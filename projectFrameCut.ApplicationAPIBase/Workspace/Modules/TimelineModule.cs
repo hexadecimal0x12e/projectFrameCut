@@ -18,6 +18,7 @@ public sealed class TimelineModule(DraftStructureJSON? draft = null) : Workspace
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };
     private readonly object _gate = new();
     private readonly List<ClipDraftDTO> _clips = draft?.Clips?.Select(Clone).ToList() ?? [];
+    private HashSet<uint> _mutedTracks = new(draft?.MutedTracks ?? []);
     public const string ModuleId = "timeline.core";
     public override string Id => ModuleId;
     public IReadOnlyCollection<Type> Dependencies { get; } = [typeof(ProjectModule)];
@@ -29,6 +30,17 @@ public sealed class TimelineModule(DraftStructureJSON? draft = null) : Workspace
         ArgumentNullException.ThrowIfNull(clips);
         lock (_gate) { _clips.Clear(); _clips.AddRange(clips.Select(Clone)); }
         Notify(TimelineChangeKind.Reset, _clips.Select(x => x.Id));
+    }
+
+    public void ResetDraft(DraftStructureJSON draft)
+    {
+        lock (_gate)
+        {
+            _clips.Clear();
+            _clips.AddRange(draft.Clips.Select(Clone));
+            _mutedTracks = new(draft.MutedTracks ?? []);
+        }
+        Notify(TimelineChangeKind.Reset, draft.Clips.Select(x => x.Id));
     }
 
     public ClipDraftDTO Get(Guid id) { lock (_gate) return Clone(Find(id)); }
@@ -92,6 +104,7 @@ public sealed class TimelineModule(DraftStructureJSON? draft = null) : Workspace
         lock (_gate) return new DraftStructureJSON
         {
             SnapshotID = snapshotId, PreviousSnapshot = previousSnapshot, Clips = _clips.Select(Clone).ToArray(),
+            MutedTracks = new(_mutedTracks),
             Duration = _clips.Count == 0 ? 0 : _clips.Max(x => x.StartFrame + x.Duration), SavedAt = DateTime.UtcNow, ChangeReason = reason ?? string.Empty
         };
     }

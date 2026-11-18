@@ -164,6 +164,15 @@ public partial class DraftEffectBindingView : ContentView
         }
     }
 
+    private void OnMoreActionsClicked(object? sender, EventArgs e)
+    {
+        bool expanded = !SourcesAndOutputsButton.IsVisible;
+        SourcesAndOutputsButton.IsVisible = expanded;
+        BindingsGraphButton.IsVisible = expanded;
+        ImportMermaidButton.IsVisible = expanded;
+        MoreActionsButton.Text = expanded ? "··· ‹" : "··· ›";
+    }
+
     private void OnZoomIn(object? sender, EventArgs e) => Graph.Zoom(Graph.Viewport.Scale * 1.2);
 
     private void OnZoomOut(object? sender, EventArgs e) => Graph.Zoom(Graph.Viewport.Scale / 1.2);

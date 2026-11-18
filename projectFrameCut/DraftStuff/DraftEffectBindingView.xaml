@@ -22,13 +22,14 @@
             <FlexLayout x:Name="TopCommandBar" Wrap="Wrap" AlignItems="Center" VerticalOptions="Start" Margin="10" ZIndex="10">
                 <Picker x:Name="StagePicker" Margin="0,0,4,4" SelectedIndexChanged="OnStageChanged" />
                 <Picker x:Name="CompositionPipelinePicker" IsVisible="False" Margin="0,0,4,4" SelectedIndexChanged="OnCompositionPipelineChanged" />
-                <Button Text="{l:Localized Key=Effect_SourcesAndOutputs}" Margin="0,0,4,4" Clicked="OnSourcesAndOutputsClicked"/>
                 <Button Text="{l:Localized Key=Effect_AutoArrange}" Margin="0,0,4,4" Clicked="OnAutoArrangeClicked"/>
-                <Button Text="{l:Localized Key=AssetPage_ShowPreview}" Margin="0,0,4,4" Clicked="GeneratePreviewButton_Clicked"/>
-                <Button x:Name="StepDebugToggleButton" Text="{l:Localized Key=Effect_StepDebug_Title}" Margin="0,0,4,4"
-                        ToolTipProperties.Text="{l:Localized Key=Effect_StepDebug_Hint}" Clicked="OnStepDebugToggleClicked"/>
-                <Button Text="{l:Localized Key=Effect_BindingsGraph}" Margin="0,0,4,4" Clicked="ShowUiBindingsGraphButton_Clicked"/>
-                <Button x:Name="ImportMermaidButton" Text="{l:Localized Key=Effect_ImportMermaid}" Margin="0,0,4,4" Clicked="OnImportMermaidClicked"/>
+                <Button x:Name="MoreActionsButton" Text="··· ›" Margin="0,0,4,4" Clicked="OnMoreActionsClicked"/>
+                <Button x:Name="SourcesAndOutputsButton" Text="{l:Localized Key=Effect_SourcesAndOutputs}"
+                        IsVisible="False" Margin="0,0,4,4" Clicked="OnSourcesAndOutputsClicked"/>
+                <Button x:Name="BindingsGraphButton" Text="{l:Localized Key=Effect_BindingsGraph}"
+                        IsVisible="False" Margin="0,0,4,4" Clicked="ShowUiBindingsGraphButton_Clicked"/>
+                <Button x:Name="ImportMermaidButton" Text="{l:Localized Key=Effect_ImportMermaid}"
+                        IsVisible="False" Margin="0,0,4,4" Clicked="OnImportMermaidClicked"/>
                 <ActivityIndicator x:Name="PreviewBusyIndicator" IsVisible="False" IsRunning="False" Margin="0,0,4,4"/>
             </FlexLayout>
 
@@ -55,10 +56,19 @@
                 </Grid>
             </Border>
             <VerticalStackLayout x:Name="BottomCommandBar" HorizontalOptions="End" VerticalOptions="End" Margin="10,0,10,10" Spacing="6" ZIndex="23">
+                <HorizontalStackLayout HorizontalOptions="End" Spacing="6">
+                    <Button x:Name="GroupMultiSelectButton" Text="{l:Localized Key=EffectGroup_MultiSelect}" Clicked="OnGroupMultiSelectClicked"/>
+                    <Button Text="{l:Localized Key=EffectGroup_Pack}" Clicked="OnPackGroupClicked"/>
+                </HorizontalStackLayout>
+                <HorizontalStackLayout HorizontalOptions="End" Spacing="6">
+                    <Button Text="{l:Localized Key=AssetPage_ShowPreview}" Clicked="GeneratePreviewButton_Clicked"/>
+                    <Button x:Name="StepDebugToggleButton" Text="{l:Localized Key=Effect_StepDebug_Title}"
+                        ToolTipProperties.Text="{l:Localized Key=Effect_StepDebug_Hint}" Clicked="OnStepDebugToggleClicked"/>
+                </HorizontalStackLayout>
                 <!-- Single-step execution controls -->
                 <HorizontalStackLayout x:Name="StepDebugBar" IsVisible="False"
                                        HorizontalOptions="End" Spacing="6"
-                                       BackgroundColor="#CC1e1e1e" Padding="6,2">
+                                       BackgroundColor="#CC1e1e1e" Padding="6,2,0,2">
                     <Button x:Name="StepPrevButton" Text="◀" ToolTipProperties.Text="{l:Localized Key=Effect_StepDebug_Previous}" Clicked="OnStepPrevClicked"/>
                     <Label x:Name="StepDebugCounterLabel" TextColor="#00E5FF" FontSize="13"
                            VerticalOptions="Center" HorizontalTextAlignment="Center" MinimumWidthRequest="42"/>
@@ -67,12 +77,10 @@
                     <Button x:Name="StepRunButton" Text="⟳" ToolTipProperties.Text="{l:Localized Key=Effect_StepDebug_Rerun}" Clicked="OnStepRunClicked"/>
                     <Button x:Name="StepStopButton" Text="✕" ToolTipProperties.Text="{l:Localized Key=Effect_StepDebug_Stop}" Clicked="OnStepStopClicked"/>
                 </HorizontalStackLayout>
-                <HorizontalStackLayout HorizontalOptions="End">
-                    <Button x:Name="GroupMultiSelectButton" Margin="4,0,4,0" Text="{l:Localized Key=EffectGroup_MultiSelect}" Clicked="OnGroupMultiSelectClicked"/>
-                    <Button Margin="4,0,4,0" Text="{l:Localized Key=EffectGroup_Pack}" Clicked="OnPackGroupClicked"/>
-                    <Button x:Name="ZoomInButton" Margin="4,0,4,0" Text="+" ToolTipProperties.Text="{l:Localized Key=DraftPage_MenuBar_View_ZoomIn}"/>
-                    <Button x:Name="ResetButton" Margin="4,0,4,0" Text="↺" ToolTipProperties.Text="{l:Localized Key=DraftPage_MenuBar_View_ZoomReset}"/>
-                    <Button x:Name="ZoomOutButton" Margin="4,0,4,0" Text="-" ToolTipProperties.Text="{l:Localized Key=DraftPage_MenuBar_View_ZoomOut}"/>
+                <HorizontalStackLayout HorizontalOptions="End" Spacing="6">
+                    <Button x:Name="ZoomInButton" Text="+" ToolTipProperties.Text="{l:Localized Key=DraftPage_MenuBar_View_ZoomIn}"/>
+                    <Button x:Name="ResetButton" Text="↺" ToolTipProperties.Text="{l:Localized Key=DraftPage_MenuBar_View_ZoomReset}"/>
+                    <Button x:Name="ZoomOutButton" Text="-" ToolTipProperties.Text="{l:Localized Key=DraftPage_MenuBar_View_ZoomOut}"/>
                 </HorizontalStackLayout>
             </VerticalStackLayout>
 

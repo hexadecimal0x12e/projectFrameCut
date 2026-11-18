@@ -2,6 +2,7 @@ using Microsoft.Maui.ApplicationModel;
 using Microsoft.Maui.Devices;
 using projectFrameCut.ApplicationAPIBase.Project;
 using projectFrameCut.ApplicationAPIBase.Views.MultiWindowView;
+using static LocalizedResources.SimpleLocalizerBaseGeneratedHelper_PropertyPanel;
 using static projectFrameCut.Shared.Logger;
 
 #if WINDOWS
@@ -234,8 +235,24 @@ public partial class DraftPage
 #endif
 
     public bool SupportsPreviewFullScreen => OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
+    public string PreviewVolumeLabel => PPLocalizedResources.General_Audio_Volume;
 
     private bool UseDynamicPreviewForCurrentForm => IsPreviewForm || UseDynamicPreview;
+
+    private async void PreviewFormVolume_ValueChanged(object? sender, ValueChangedEventArgs e)
+    {
+        if (!IsPreviewForm || (float)e.NewValue == previewer.PreviewVolume) return;
+        previewer.PreviewVolume = (float)e.NewValue;
+        try
+        {
+            if (IsRemoteProject) RemotePreviewAudioPlayer.Volume = e.NewValue;
+            else if (isPlaying && previewer.HasAudioSources()) await previewer.SyncPreviewAudioVolumeAsync();
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "Set preview volume", this);
+        }
+    }
 
     private async void PreviewFormExitButton_Clicked(object? sender, EventArgs e)
     {

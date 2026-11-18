@@ -614,6 +614,7 @@ public sealed class AudioSegmentRequest
     [ProtoMember(4)] public int FrameRate { get; set; }
     [ProtoMember(5)] public int SampleRate { get; set; } = 96000;
     [ProtoMember(6)] public int Channels { get; set; } = 2;
+    [ProtoMember(7)] public bool Temporary { get; set; }
 }
 
 [ProtoContract]
@@ -624,6 +625,7 @@ public enum PreviewAudioCommand
     [ProtoEnum] Resume = 2,
     [ProtoEnum] Seek = 3,
     [ProtoEnum] Stop = 4,
+    [ProtoEnum] SetVolume = 5,
 }
 
 [ProtoContract]
@@ -633,6 +635,7 @@ public sealed class PreviewAudioCommandRequest
     [ProtoMember(2)] public PreviewAudioCommand Command { get; set; }
     [ProtoMember(3)] public uint StartFrame { get; set; }
     [ProtoMember(4)] public int FrameRate { get; set; }
+    [ProtoMember(5)] public float Volume { get; set; }
 }
 
 [ProtoContract]

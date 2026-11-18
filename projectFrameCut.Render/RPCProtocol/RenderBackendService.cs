@@ -185,6 +185,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
             PreviewAudioCommand.Pause => await audio.PauseAsync(cancellationToken).ConfigureAwait(false),
             PreviewAudioCommand.Resume => await audio.ResumeAsync(cancellationToken).ConfigureAwait(false),
             PreviewAudioCommand.Stop => await audio.StopAsync(cancellationToken).ConfigureAwait(false),
+            PreviewAudioCommand.SetVolume => await audio.SetVolumeAsync(request.Volume, cancellationToken).ConfigureAwait(false),
             _ => throw new ArgumentOutOfRangeException(nameof(request.Command)),
         };
         return ToContract(state);
@@ -950,7 +951,9 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         var frameRate = Math.Max(1, request.FrameRate);
         var length = request.Length > 0 ? request.Length : session.Duration;
         var key = ComputeTextHash($"{AudioSegmentCacheVersion}|{session.CacheNamespace}|{session.SnapshotHash}|audio|{request.StartFrame}|{length}|{frameRate}|{sampleRate}|{channels}");
-        var relativePath = $"thumbs/projectFrameCut_Render_audio_{key}.wav";
+        var relativePath = request.Temporary
+            ? $"thumbs/projectFrameCut_Render_audio_{Guid.NewGuid():N}.wav"
+            : $"thumbs/projectFrameCut_Render_audio_{key}.wav";
         var finalPath = _artifacts.ResolveProjectPath(session.ProjectRoot, relativePath);
         var cacheHit = File.Exists(finalPath);
         if (!cacheHit)
@@ -978,7 +981,8 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                             writer.Finish();
                         }
                         cancellationToken.ThrowIfCancellationRequested();
-                        _artifacts.CommitTemporaryFile(temporaryPath, finalPath);
+                        if (request.Temporary) File.Move(temporaryPath, finalPath);
+                        else _artifacts.CommitTemporaryFile(temporaryPath, finalPath);
                     }
                     finally
                     {
@@ -991,7 +995,23 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                 session.RenderGate.Release();
             }
         }
-        return _artifacts.Register(session.Id, session.ProjectRoot, relativePath, "audio/wav", cacheHit, isPreview: true, frameRate: frameRate);
+        try
+        {
+            var artifact = _artifacts.Register(session.Id, session.ProjectRoot, relativePath, "audio/wav", cacheHit,
+                isPreview: !request.Temporary, frameRate: frameRate);
+            if (request.Temporary)
+                session.TemporaryArtifactCleanup.Enqueue(() => _artifacts.Release(session.Id, artifact.ArtifactId));
+            return artifact;
+        }
+        catch
+        {
+            if (request.Temporary)
+            {
+                try { File.Delete(finalPath); }
+                catch (Exception ex) { Log(ex, "Delete temporary audio render"); }
+            }
+            throw;
+        }
     }
 
     private RenderJob StartRenderProject(RenderProjectRequest request)
@@ -1354,6 +1374,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
             foreach (var dto in draft.SoundTracks)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (draft.IsTrackMuted(dto.LayerIndex)) continue;
                 ProjectReferenceRuntime.BindPart(dto.MetaData, projectRoot);
                 if (ProjectReferencePart.Read(dto.MetaData) is not null)
                 {
@@ -1390,14 +1411,19 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
 
             if (previous is not null)
             {
-                tracks.AddRange(previous.SoundTracks.Where(track => !previous.TrackSignatures.ContainsKey(track.Id)
+                tracks.AddRange(previous.SoundTracks.Where(track => !draft.IsTrackMuted(track.LayerIndex)
+                    && !previous.TrackSignatures.ContainsKey(track.Id) && !signatures.ContainsKey(track.Id)
                     && SoundTrackMetadata.ReadSourceClipId(track.ExtraData) is Guid id
+                    && !draft.SoundTracks.Any(dto => SoundTrackMetadata.ReadSourceClipId(dto.MetaData) == id)
                     && !tracks.Any(candidate => candidate.Id == track.Id || SoundTrackMetadata.ReadSourceClipId(candidate.ExtraData) == id)
                     && clips.FirstOrDefault(clip => clip.Id == id) is { } clip && previous.Clips.Contains(clip, ReferenceEqualityComparer.Instance)));
             }
             cancellationToken.ThrowIfCancellationRequested();
-            SoundTrackMetadata.AddMissingLegacyTracks(clips, tracks, message => Log($"[RenderRPC] {message}", "warn"), cancellationToken: cancellationToken);
-            tracks.AddRange(clips.OfType<ProjectReferenceClip>().Where(c => !ClipInitializationFailure.IsMarked(c)).SelectMany(c => c.GetSoundTracks()));
+            SoundTrackMetadata.AddMissingLegacyTracks(draft, clips, tracks, log: message => Log($"[RenderRPC] {message}", "warn"),
+                cancellationToken: cancellationToken);
+            tracks.AddRange(clips.OfType<ProjectReferenceClip>()
+                .Where(c => !draft.IsTrackMuted(c.LayerIndex) && !ClipInitializationFailure.IsMarked(c))
+                .SelectMany(c => c.GetSoundTracks()));
             return tracks.ToArray();
         }
         catch
@@ -1723,6 +1749,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                 + ExternalAudioSourceRegistry.CacheToken + ExternalMaskSourceRegistry.CacheToken);
         public SemaphoreSlim RenderGate { get; } = new(1, 1);
         public FrameHashCache NodeCache { get; } = new();
+        public ConcurrentQueue<Action> TemporaryArtifactCleanup { get; } = new();
         private readonly Lock _lifetimeGate = new();
         private readonly CancellationTokenSource _lifetime = new();
         private readonly TaskCompletionSource _operationsCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1809,6 +1836,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
             try { _lifetime.Cancel(); }
             catch (Exception ex) { Log(ex, $"Cancel render session {Id}"); }
             await _operationsCompleted.Task.ConfigureAwait(false);
+            while (TemporaryArtifactCleanup.TryDequeue(out var cleanup)) cleanup();
             if (_previewAudio is not null)
             {
                 try { await _previewAudio.DisposeAsync().ConfigureAwait(false); }

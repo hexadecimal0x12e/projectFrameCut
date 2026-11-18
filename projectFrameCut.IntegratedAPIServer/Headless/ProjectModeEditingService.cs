@@ -3,7 +3,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using projectFrameCut.Drawing.Text.Entry;
-using projectFrameCut.McpCore;
 using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
@@ -12,7 +11,7 @@ using projectFrameCut.Render.RenderAPIBase.VectorContent;
 using projectFrameCut.Shared;
 using BindingDiagnostic = projectFrameCut.Render.Effect.EffectBindingHelper.BindingDiagnostic;
 
-namespace projectFrameCut.IntegratedAPIServer.MCP;
+namespace projectFrameCut.IntegratedAPIServer.Headless;
 
 internal static class ProjectModeEditingService
 {
@@ -32,31 +31,6 @@ internal static class ProjectModeEditingService
         PropertyNamingPolicy = null,
         NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals,
     };
-
-    private static readonly string[] BuiltInVectorTypes =
-    [
-        "Rectangle", "RoundedRectangle", "Ellipse", "Line", "CubicBezier",
-        "QuadraticBezier", "Arc", "Polygon", "Polyline", "Text", "ComponentGroup",
-    ];
-
-    public static object Query(
-        ProjectJSONStructure project,
-        DraftStructureJSON draft,
-        IReadOnlyList<AssetItem> assets,
-        JsonElement arguments)
-    {
-        string kind = RequiredString(arguments, "kind");
-        return kind switch
-        {
-            "projectAssets" => QueryAssets(assets, arguments),
-            "vectorComponentTypes" => new { types = BuiltInVectorTypes, count = BuiltInVectorTypes.Length },
-            "vectorComponents" => QueryVectorComponents(FindClip(draft, arguments), arguments),
-            "clipEffectProviders" => QueryProviders(FindClip(draft, arguments)),
-            "clipEffectSteps" => QueryEffectSteps(FindClip(draft, arguments), arguments),
-            "validateEffectProviderGraph" => ValidateProviderGraph(FindClip(draft, arguments)),
-            _ => throw new ArgumentException($"Unknown ProjectMode query '{kind}'.", nameof(arguments)),
-        };
-    }
 
     public static object Edit(TimelineProjectWorkspace workspace, JsonElement arguments)
     {
@@ -89,75 +63,6 @@ internal static class ProjectModeEditingService
             "setCropKeyframes" => SetCropKeyframes(workspace, arguments),
             _ => throw new ArgumentException($"Unknown ProjectMode edit '{kind}'.", nameof(arguments)),
         };
-    }
-
-    public static object GetAvailableEffects()
-    {
-        var effects = EnumerateProviderFactories()
-            .Select(static item =>
-            {
-                try { return DescribeProvider(item.TypeName, item.Factory()); }
-                catch (Exception ex)
-                {
-                    return (object)new
-                    {
-                        typeName = item.TypeName,
-                        available = false,
-                        error = ex.Message,
-                    };
-                }
-            })
-            .ToArray();
-        return new { effects, count = effects.Length };
-    }
-
-    public static object GetEffectInfo(string typeName)
-    {
-        var factory = ResolveProviderFactory(typeName);
-        return DescribeProvider(typeName, factory());
-    }
-
-    private static object QueryAssets(IReadOnlyList<AssetItem> assets, JsonElement arguments)
-    {
-        string? filter = OptionalString(arguments, "filter");
-        string? type = OptionalString(arguments, "assetType");
-        IEnumerable<AssetItem> result = assets;
-        if (!string.IsNullOrWhiteSpace(filter))
-        {
-            result = result.Where(asset =>
-                (asset.Name?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                (asset.AssetId?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                (asset.Path?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false));
-        }
-        if (!string.IsNullOrWhiteSpace(type) && Enum.TryParse(type, true, out AssetType assetType))
-            result = result.Where(asset => asset.AssetType == assetType);
-        AssetItem[] values = result.ToArray();
-        return new { assets = values, count = values.Length };
-    }
-
-    private static object QueryVectorComponents(ClipDraftDTO clip, JsonElement arguments)
-    {
-        EnsureClipType(clip, ClipMode.VectorCanvasClip);
-        JsonElement[] components = ReadVectorComponents(clip).Select(static value => value.Clone()).ToArray();
-        return new { clipId = clip.Id, components, count = components.Length };
-    }
-
-    private static object QueryProviders(ClipDraftDTO clip)
-    {
-        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(clip, out var restoreDiagnostics);
-        return new
-        {
-            clipId = clip.Id,
-            providers = DescribeProviders(providers),
-            diagnostics = restoreDiagnostics,
-        };
-    }
-
-    private static object ValidateProviderGraph(ClipDraftDTO clip)
-    {
-        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(clip, out var restoreDiagnostics);
-        var diagnostics = restoreDiagnostics.Concat(ValidateProviderPorts(providers)).Distinct().ToArray();
-        return new { valid = diagnostics.Length == 0, diagnostics };
     }
 
     private static object AddClipFromAsset(TimelineProjectWorkspace workspace, JsonElement arguments)
@@ -291,14 +196,6 @@ internal static class ProjectModeEditingService
         EnsureUniqueComponentIds(components);
         WriteVectorComponents(clip, components);
         return new { clipId = clip.Id, components, count = components.Count };
-    }
-
-    private static object QueryEffectSteps(ClipDraftDTO clip, JsonElement arguments)
-    {
-        var providers = RestoreProviders(clip, out _);
-        var provider = FindProvider(providers, RequiredGuid(arguments, "providerId")) as IKeyFramedEffectProvider
-            ?? throw new ArgumentException("Provider does not support keyframes.");
-        return DescribeEffectSteps(clip.Id, provider, OptionalInt32(arguments, "stepIndex"));
     }
 
     private static object DescribeEffectSteps(Guid clipId, IKeyFramedEffectProvider provider, int? index = null)

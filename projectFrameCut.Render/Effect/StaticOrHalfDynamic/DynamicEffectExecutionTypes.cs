@@ -168,7 +168,8 @@ internal sealed class DynamicEffectFrame
     public IAudioSamples<float> ReadClipAudio()
     {
         if (audioFrame is not null) return audioFrame;
-        return audioFrame = EffectProcessing.CurrentAudioSource?.ReadClipFrame(Clip!, Frame, CancellationToken)
+        return audioFrame = Source as IAudioSamples<float>
+            ?? EffectProcessing.CurrentAudioSource?.ReadClipFrame(Clip!, Frame, CancellationToken)
             ?? new FloatAudioSamples
             {
                 Channels = [Array.Empty<float>(), Array.Empty<float>()], SampleCount = 0, SamplePerSecond = 48000,

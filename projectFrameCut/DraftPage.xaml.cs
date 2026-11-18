@@ -19,6 +19,7 @@ using Path = System.IO.Path;
 using Grid = Microsoft.Maui.Controls.Grid;
 using Image = Microsoft.Maui.Controls.Image;
 using Application = Microsoft.Maui.Controls.Application;
+using AssetCardItemViewModel = projectFrameCut.ViewModels.AssetItemViewModel;
 
 using projectFrameCut.Render;
 using projectFrameCut.Render.ClipsAndTracks;
@@ -102,6 +103,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     const string MaterialIconPause = "\ue034";
     const string MaterialIconClose = "\ue5cd";
     public const int SubTrackOffset = 10000;
+    internal HashSet<uint> MutedTracks { get; } = [];
 
     private const string QuickCommandsSetting = "Edit_QuickCommands";
     private const string EnableQuickCommandShortcutsSetting = "Edit_EnableQuickCommandShortcuts";
@@ -184,6 +186,21 @@ public partial class DraftPage : ContentPage, IDraftPage
     private bool _keyboardMoveHasMoved = false;
     private int _keyboardMoveTrackDelta = 0;
     private double _keyboardMovePixelDelta = 0;
+    private Microsoft.Maui.Dispatching.IDispatcherTimer? _quickAddLongPressTimer;
+    private (int TrackId, double StartX, Point Anchor)? _quickAddPressCandidate;
+    private bool _suppressTimelineTapOnce;
+    private bool _suppressClipTapOnce;
+    private BoxView? _quickAddScrim;
+    private View? _quickAddTail;
+    private Border? _quickAddMenu;
+    private Label? _quickAddErrorLabel;
+    private QuickAddSource? _quickAddSource;
+    private int _quickAddTrackId;
+    private double _quickAddStartX;
+    private Point _quickAddAnchor;
+    private const double QuickAddCardWidth = 180, QuickAddCardHeight = 160;
+    private const double QuickAddHeaderHeight = 44;
+    private const double QuickAddCardSpacing = 8, QuickAddCardPadding = 4;
 #if WINDOWS
     private Guid? _panAuthorizedClipId = null;
 #endif
@@ -558,7 +575,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     {
     }
 
-    internal DraftPage(ProjectJSONStructure info, ConcurrentDictionary<Guid, ClipElementUI> clips, ConcurrentDictionary<string, AssetItem> assets, int initialTrackCount, string workingDir, string title, bool isReadonly, bool deferLoadedUiInitialization)
+    internal DraftPage(ProjectJSONStructure info, ConcurrentDictionary<Guid, ClipElementUI> clips, ConcurrentDictionary<string, AssetItem> assets, int initialTrackCount, string workingDir, string title, bool isReadonly, bool deferLoadedUiInitialization, IEnumerable<uint>? mutedTracks = null)
 #pragma warning restore CS8618
     {
         ArgumentNullException.ThrowIfNull(info, nameof(info));
@@ -651,6 +668,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         trackCount = initialTrackCount;
         ProjectName = ProjectInfo.ProjectName ??= title;
         IsReadonly = isReadonly;
+        if (mutedTracks is not null) MutedTracks.UnionWith(mutedTracks);
 
         var page = this;
         infoBuilder = new ClipInfoBuilder(this);
@@ -668,22 +686,21 @@ public partial class DraftPage : ContentPage, IDraftPage
     internal async Task InitializeLoadedUiAsync(bool yieldToDispatcher, CancellationToken cancellationToken = default)
     {
         int completed = 0;
-        var maxMainTrack = Clips.Values.Where(c => c.origTrack < SubTrackOffset).Select(c => c.origTrack ?? 0).DefaultIfEmpty(0).Max();
+        var trackIds = Clips.Values.Select(c => c.origTrack ?? 0)
+            .Concat(MutedTracks.Where(id => id <= int.MaxValue).Select(id => (int)id)).ToArray();
+        var maxMainTrack = trackIds.Where(id => id < SubTrackOffset).DefaultIfEmpty(0).Max();
         for (int i = 0; i <= maxMainTrack; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             AddATrack(i);
             if (yieldToDispatcher && ++completed % 4 == 0) await Task.Delay(1, cancellationToken);
         }
-        if (Clips.Values.Any(c => c.origTrack >= SubTrackOffset))
+        var maxSubTrack = trackIds.Where(id => id >= SubTrackOffset).DefaultIfEmpty(SubTrackOffset - 1).Max();
+        for (int i = SubTrackOffset; i <= maxSubTrack; i++)
         {
-            var maxSubTrack = Clips.Values.Where(c => c.origTrack >= SubTrackOffset).Select(c => c.origTrack ?? 0).DefaultIfEmpty(SubTrackOffset).Max();
-            for (int i = SubTrackOffset; i <= maxSubTrack; i++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                AddASubTrack(i);
-                if (yieldToDispatcher && ++completed % 4 == 0) await Task.Delay(1, cancellationToken);
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            AddASubTrack(i);
+            if (yieldToDispatcher && ++completed % 4 == 0) await Task.Delay(1, cancellationToken);
         }
         foreach (var kv in Clips.OrderBy(kv => kv.Value.origTrack ?? 0).ThenBy(kv => kv.Value.origX))
         {
@@ -881,7 +898,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     {
         if (Inited) return;
         Inited = true;
-        if (!IsRemoteProject || _remoteProjectSession!.UsesLocalArtifacts)
+        if (!IsRemoteProject)
         {
             ProjectCachePaths.Initialize(WorkingPath, ProjectInfo.ProjectName);
             previewer.LocalProjectRoot = WorkingPath;
@@ -927,6 +944,8 @@ public partial class DraftPage : ContentPage, IDraftPage
         previewer.ProjectName = ProjectName;
         previewer.ProjectAssetsProvider = () => Assets;
         DynamicPreviewProvider.SetLivePreviewer(ref previewer!);
+        DynamicPreviewProvider.ProjectHdrEnabled = () => ProjectInfo.Properties.TryGetValue("EnableHDR", out var hdr) && bool.TryParse(hdr, out var enabled) && enabled;
+        ClipEditor.ProjectHdrEnabled = DynamicPreviewProvider.ProjectHdrEnabled;
         DynamicPreviewProvider.PreviewWarmupSeconds = SettingsManager.GetSettingAs("Edit_PreviewWarmupSeconds", 5, 5);
         DynamicPreviewProvider.PreviewWarmupEnabled = SettingsManager.IsBoolSettingTrueOrDefault("Edit_PreviewWarmupEnabled", true);
         ClipEditor.UpdateVideoResolution(ProjectInfo.RelativeWidth, ProjectInfo.RelativeHeight);
@@ -1633,7 +1652,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         if (IsGuiBatchOverlayVisible && args.DetailInfo != "RPC batch") return;
         if (_workspace.State is WorkspaceState.Disposed or WorkspaceState.Faulted) return;
         var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, wrapSoundtrackAsClip: true, includeUiOnlyClips: true, fixOverlap: false, rebuildEffects: false);
-        _workspace.GetModule<TimelineModule>().Reset(draft.Clips);
+        _workspace.GetModule<TimelineModule>().ResetDraft(draft);
         if (!args.NoSave)
         {
             if (!IsReadonly) ProjectInfo.NormallyExited = false;
@@ -2024,6 +2043,9 @@ public partial class DraftPage : ContentPage, IDraftPage
         });
         RegisterClipCursor(element.LeftHandle, () => PointerCursorKind.HorizontalResize);
         RegisterClipCursor(element.RightHandle, () => PointerCursorKind.HorizontalResize);
+        AttachTimelineLongPress(clipInteractionTarget,
+            () => element.origTrack,
+            () => element.origTrack is int t && Tracks.TryGetValue(t, out var l) ? l : null);
 
 
 
@@ -2604,6 +2626,9 @@ public partial class DraftPage : ContentPage, IDraftPage
             }
         }
         Tracks = rebuiltTracks;
+        var mutedTracks = remap.Where(entry => MutedTracks.Contains((uint)entry.Key)).Select(entry => (uint)entry.Value).ToArray();
+        MutedTracks.Clear();
+        MutedTracks.UnionWith(mutedTracks);
 
         foreach (var clip in Clips.Values)
         {
@@ -2714,58 +2739,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             return;
         }
 
-        ImageButton removeBtn = new ImageButton
-        {
-            Source = ImageHelper.LoadFromAsset("icon_remove"),
-            WidthRequest = 16,
-            HeightRequest = 16
-
-        };
-        if (!BetterAccessibilityMode) DisableTabFocusOnWindows(removeBtn);
-
-        ImageButton optsBtn = new ImageButton
-        {
-            Source = ImageHelper.LoadFromAsset("icon_option"),
-            WidthRequest = 16,
-            HeightRequest = 16,
-            IsVisible = false //todo
-        };
-
-        Label label = new Label
-        {
-            Text = BuildTrackHeaderText(trackId),
-            HorizontalOptions = LayoutOptions.Fill,
-            VerticalOptions = LayoutOptions.Center,
-            LineBreakMode = LineBreakMode.TailTruncation,
-            MaxLines = 1,
-            BindingContext = trackId
-        };
-
-        var grid = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitionCollection
-            {
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = GridLength.Auto }
-            },
-            RowDefinitions = new RowDefinitionCollection
-            {
-                new RowDefinition { Height = GridLength.Auto }
-            },
-            Padding = 4
-        };
-        grid.Children.Add(label);
-        grid.Children.Add(removeBtn);
-        Grid.SetColumn(label, 0);
-        Grid.SetColumn(removeBtn, 1);
-
-        Border head = new Border
-        {
-            Content = grid,
-            HeightRequest = 60.0,
-            Margin = new Thickness(0.0, 0.0, 0.0, 2.0)
-        };
-
+        var head = CreateTrackHeader(trackId);
         AbsoluteLayout track = new AbsoluteLayout();
 
         Border content = new Border
@@ -2785,26 +2759,9 @@ public partial class DraftPage : ContentPage, IDraftPage
         track.BindingContext = trackId;
         track.GestureRecognizers.Add(timelineTrackTapGesture);
         head.GestureRecognizers.Add(UnselectTapGesture);
+        AttachTimelineLongPress(track, () => trackId, () => track);
 
         Tracks.AddOrUpdate(trackId, track, (_, _) => track);
-
-
-        int currentTrack = trackId;
-
-
-
-        removeBtn.Clicked += (s, e) =>
-        {
-            RemoveTrackAndReindex(currentTrack);
-        };
-
-        optsBtn.Clicked += (s, e) =>
-        {
-            //todo
-        };
-
-
-
 
         TrackHeadLayout.Children.Insert(TrackHeadLayout.Count, head);
         TrackContentLayout.Children.Add(content);
@@ -2831,58 +2788,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
         if (Tracks.ContainsKey(trackId)) return;
 
-        ImageButton removeBtn = new ImageButton
-        {
-            Source = ImageHelper.LoadFromAsset("icon_remove"),
-            WidthRequest = 16,
-            HeightRequest = 16
-
-        };
-        if (!BetterAccessibilityMode) DisableTabFocusOnWindows(removeBtn);
-
-        ImageButton optsBtn = new ImageButton
-        {
-            Source = ImageHelper.LoadFromAsset("icon_option"),
-            WidthRequest = 16,
-            HeightRequest = 16,
-            IsVisible = false //todo
-        };
-
-        Label label = new Label
-        {
-            Text = BuildTrackHeaderText(trackId),
-            HorizontalOptions = LayoutOptions.Fill,
-            VerticalOptions = LayoutOptions.Center,
-            LineBreakMode = LineBreakMode.TailTruncation,
-            MaxLines = 1,
-            BindingContext = trackId
-        };
-
-        var grid = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitionCollection
-            {
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = GridLength.Auto }
-            },
-            RowDefinitions = new RowDefinitionCollection
-            {
-                new RowDefinition { Height = GridLength.Auto }
-            },
-            Padding = 4
-        };
-        grid.Children.Add(label);
-        grid.Children.Add(removeBtn);
-        Grid.SetColumn(label, 0);
-        Grid.SetColumn(removeBtn, 1);
-
-        Border head = new Border
-        {
-            Content = grid,
-            HeightRequest = 60.0,
-            Margin = new Thickness(0.0, 0.0, 0.0, 2.0)
-        };
-
+        var head = CreateTrackHeader(trackId);
         AbsoluteLayout track = new AbsoluteLayout();
 
         var UnselectTapGesture = new TapGestureRecognizer();
@@ -2893,8 +2799,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         track.BindingContext = trackId;
         track.GestureRecognizers.Add(timelineTrackTapGesture);
         head.GestureRecognizers.Add(UnselectTapGesture);
-
-        int currentTrack = trackId;
+        AttachTimelineLongPress(track, () => trackId, () => track);
 
         Tracks.AddOrUpdate(trackId, track, (_, _) => track);
 
@@ -2906,20 +2811,105 @@ public partial class DraftPage : ContentPage, IDraftPage
             BindingContext = trackId
         };
 
-        removeBtn.Clicked += (s, e) =>
-        {
-            RemoveTrackAndReindex(currentTrack);
-        };
-
-        optsBtn.Clicked += (s, e) =>
-        {
-            //todo
-        };
-
         SubTrackHeadLayout.Children.Add(head);
         SubTrackContentLayout.Children.Add(content);
         UpdateTrackHeaderLayoutForViewport();
         UpdatePlayheadHeight();
+    }
+
+    private Border CreateTrackHeader(int trackId)
+    {
+        var label = new Label
+        {
+            Text = BuildTrackHeaderText(trackId),
+            VerticalOptions = LayoutOptions.Center,
+            LineBreakMode = LineBreakMode.TailTruncation,
+            MaxLines = 1,
+            BindingContext = trackId
+        };
+        var muteIcon = new FontImageSource { FontFamily = "Icons", Size = 18 };
+        muteIcon.SetAppThemeColor(FontImageSource.ColorProperty, Colors.Black, Colors.White);
+        var muteBtn = new ImageButton
+        {
+            Style = (Style)Resources["DraftTrackMuteButtonStyle"],
+            Source = muteIcon,
+            IsEnabled = !IsReadonly
+        };
+        var removeBtn = new ImageButton
+        {
+            Source = ImageHelper.LoadFromAsset("icon_remove"),
+            WidthRequest = 16,
+            HeightRequest = 16
+        };
+        if (!BetterAccessibilityMode)
+        {
+            DisableTabFocusOnWindows(muteBtn);
+            DisableTabFocusOnWindows(removeBtn);
+        }
+
+        var grid = new Grid
+        {
+            ColumnDefinitions =
+            {
+                new ColumnDefinition { Width = GridLength.Star },
+                new ColumnDefinition { Width = GridLength.Auto },
+                new ColumnDefinition { Width = GridLength.Auto }
+            },
+            Padding = 4
+        };
+        grid.Add(label, 0);
+        grid.Add(muteBtn, 1);
+        grid.Add(removeBtn, 2);
+        var head = new Border
+        {
+            Content = grid,
+            HeightRequest = 60.0,
+            Margin = new Thickness(0.0, 0.0, 0.0, 2.0)
+        };
+        UpdateTrackMuteButton(muteBtn, trackId);
+        muteBtn.Clicked += (_, _) =>
+        {
+            if (IsReadonly || IsGuiBatchOverlayVisible || GetTrackIdFromHeaderBorder(head) is not int id) return;
+            bool muted = MutedTracks.Add((uint)id);
+            if (!muted) MutedTracks.Remove((uint)id);
+            UpdateTrackMuteButton(muteBtn, id);
+            OnClipChanged?.Invoke(this, new ClipUpdateEventArgs
+            {
+                Reason = ClipUpdateReason.PropertyChanged,
+                DetailInfo = muted ? Localized.DraftPage_Track_Mute : Localized.DraftPage_Track_Unmute,
+                SourceName = BuildTrackHeaderText(id)
+            });
+        };
+        removeBtn.Clicked += (_, _) =>
+        {
+            if (IsReadonly || IsGuiBatchOverlayVisible || GetTrackIdFromHeaderBorder(head) is not int id) return;
+            RemoveTrackAndReindex(id);
+            OnClipChanged?.Invoke(this, new ClipUpdateEventArgs
+            {
+                Reason = ClipUpdateReason.PropertyChanged,
+                DetailInfo = $"Removed track {id}",
+                SourceName = BuildTrackHeaderText(id)
+            });
+        };
+        return head;
+    }
+
+    private void UpdateTrackMuteButton(ImageButton button, int trackId)
+    {
+        bool muted = MutedTracks.Contains((uint)trackId);
+        ((FontImageSource)button.Source).Glyph = muted ? "\ue04f" : "\ue050";
+        string action = muted ? Localized.DraftPage_Track_Unmute : Localized.DraftPage_Track_Mute;
+        ToolTipProperties.SetText(button, action);
+        SemanticProperties.SetDescription(button, action);
+    }
+
+    internal void RestoreMutedTracks(DraftStructureJSON draft)
+    {
+        MutedTracks.Clear();
+        MutedTracks.UnionWith(draft.MutedTracks ?? []);
+        foreach (uint id in MutedTracks.Where(id => id <= int.MaxValue).Order())
+            EnsureTrackExistsById((int)id);
+        RefreshTrackHeaderTexts();
     }
 
     private bool ShouldUseCompactTrackHeaderText()
@@ -2947,7 +2937,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private void RefreshTrackHeaderTexts()
     {
-        static void RefreshContainer(Layout layout, Func<int, string> textFactory)
+        void RefreshContainer(Layout layout)
         {
             foreach (var child in layout.Children)
             {
@@ -2955,13 +2945,14 @@ public partial class DraftPage : ContentPage, IDraftPage
                 var label = grid.Children.OfType<Label>().FirstOrDefault();
                 if (label?.BindingContext is int trackId)
                 {
-                    label.Text = textFactory(trackId);
+                    label.Text = BuildTrackHeaderText(trackId);
+                    if (grid.Children[1] is ImageButton muteBtn) UpdateTrackMuteButton(muteBtn, trackId);
                 }
             }
         }
 
-        RefreshContainer(TrackHeadLayout, BuildTrackHeaderText);
-        RefreshContainer(SubTrackHeadLayout, BuildTrackHeaderText);
+        RefreshContainer(TrackHeadLayout);
+        RefreshContainer(SubTrackHeadLayout);
     }
 
     private void UpdateTrackHeaderLayoutForViewport()
@@ -3000,6 +2991,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     public void BeginClipPlacement(Func<int, double, ClipElementUI> clipFactory, Predicate<int>? trackFilter = null, string? name = null, Action? afterPlacement = null)
     {
         ArgumentNullException.ThrowIfNull(clipFactory);
+        HideQuickAddMenu();
         _pendingClipPlacementName = name;
         _pendingClipPlacementFactory = clipFactory;
         _pendingClipPlacementTrackFilter = trackFilter;
@@ -3056,6 +3048,12 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private async void TimelineTrackTapGesture_Tapped(object? sender, TappedEventArgs e)
     {
+        if (_suppressTimelineTapOnce)
+        {
+            _suppressTimelineTapOnce = false;
+            return;
+        }
+
         if (IsClipMoving && _keyboardMoveHasMoved)
         {
             SetStatusText(Localized.DraftPage_KeyboardMove_Enabled);
@@ -3362,6 +3360,11 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private async void SelectTapGesture_Tapped(object? sender, TappedEventArgs e)
     {
+        if (_suppressClipTapOnce)
+        {
+            _suppressClipTapOnce = false;
+            return;
+        }
         if (sender is not Border border) return;
         if (!IsTapWithinBorderInteractiveBounds(border, e)) return;
         if (border.BindingContext is not ClipElementUI clip) return;
@@ -4240,6 +4243,8 @@ public partial class DraftPage : ContentPage, IDraftPage
             pasted.StartingX = dto.StartingX;
             pasted.StartingY = dto.StartingY;
             pasted.ExtraData = dto.MetaData?.ToDictionary(kv => kv.Key, kv => kv.Value) ?? new Dictionary<string, object>();
+            if (pasted.ClipType == ClipMode.TextClip)
+                TextClip.MigrateLegacyTextEntries(pasted.ExtraData);
             pasted.Effects = dto.Effects?.ToDictionary(
                 e => string.IsNullOrWhiteSpace(e.Name) ? $"Effect-{Guid.NewGuid()}" : e.Name,
                 e => PluginManager.CreateEffect(e, ProjectInfo.RelativeWidth, ProjectInfo.RelativeHeight));
@@ -7042,6 +7047,551 @@ public partial class DraftPage : ContentPage, IDraftPage
     }
     #endregion
 
+    #region quick add menu
+
+    private sealed record QuickAddSource(string Title, Func<List<AssetItem>> Load)
+    {
+        public List<AssetItem> Items => _items ??= Load();
+        private List<AssetItem>? _items;
+        public View? Content { get; set; }
+        public Action<int, double, double>? ResizeCards { get; set; }
+    }
+
+    private sealed class QuickAddTailDrawable(Color color, double baseX, double baseWidth, double tipX, bool showAbove) : IDrawable
+    {
+        public void Draw(ICanvas canvas, RectF dirtyRect)
+        {
+            canvas.FillColor = color;
+            var path = new PathF();
+            float baseY = showAbove ? 0 : dirtyRect.Height;
+            path.MoveTo((float)baseX, baseY);
+            path.LineTo((float)(baseX + baseWidth), baseY);
+            path.LineTo((float)tipX, showAbove ? dirtyRect.Height : 0);
+            path.Close();
+            canvas.FillPath(path);
+        }
+    }
+
+    private List<QuickAddSource> BuildQuickAddSources() =>
+    [
+        new QuickAddSource(Localized.DraftPage_AssetPanel_LocalAssets, () => Assets.Values.Where(a => a.AssetType != AssetType.Font).OrderBy(a => a.Name).ToList()),
+        new QuickAddSource(Localized.DraftPage_AssetPanel_SharedAssets, () => AssetDatabase.Assets.Values.Where(a => a.AssetType != AssetType.Font).OrderBy(a => a.Name).ToList()),
+    ];
+
+    private void AttachTimelineLongPress(View target, Func<int?> trackIdOf, Func<AbsoluteLayout?> trackLayoutOf)
+    {
+        if (IsReadonly) return;
+        var gesture = new PointerGestureRecognizer();
+        Point? pressLocal = null;
+
+        gesture.PointerPressed += (s, e) =>
+        {
+            _suppressTimelineTapOnce = false;
+            _suppressClipTapOnce = false;
+            CancelQuickAddLongPress();
+            if (IsReadonly || IsClipMoving || _pendingClipPlacementFactory is not null) return;
+            int? trackId = trackIdOf();
+            var trackLayout = trackLayoutOf();
+            if (trackId is null || trackLayout is null) return;
+            var pos = e.GetPosition(trackLayout);
+            if (pos is null) return;
+
+            var anchor = e.GetPosition(OverlayLayer);
+            if (anchor is null && target is VisualElement ve)
+            {
+                var rel = GetAbsolutePosition(ve, this);
+                var overlayOffset = GetAbsolutePosition(OverlayLayer, this);
+                var local = e.GetPosition(target) ?? new Point(0, 0);
+                anchor = new Point(rel.X + local.X - overlayOffset.X, rel.Y + local.Y - overlayOffset.Y);
+            }
+            if (anchor is null) return;
+
+            pressLocal = e.GetPosition(target);
+            double startX = Math.Max(0, SnapPixels(pos.Value.X));
+            _quickAddPressCandidate = (trackId.Value, startX, anchor.Value);
+
+            var timer = Dispatcher.CreateTimer();
+            timer.Interval = TimeSpan.FromMilliseconds(500);
+            timer.IsRepeating = false;
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                _quickAddLongPressTimer = null;
+                var candidate = _quickAddPressCandidate;
+                _quickAddPressCandidate = null;
+                if (candidate is null) return;
+                if (IsReadonly || IsClipMoving || _pendingClipPlacementFactory is not null) return;
+                _suppressTimelineTapOnce = true;
+                _suppressClipTapOnce = true;
+                ShowQuickAddMenu(candidate.Value.TrackId, candidate.Value.StartX, candidate.Value.Anchor);
+            };
+            _quickAddLongPressTimer = timer;
+            timer.Start();
+        };
+        gesture.PointerMoved += (s, e) =>
+        {
+            if (_quickAddPressCandidate is null || pressLocal is null) return;
+            var p = e.GetPosition(target);
+            if (p is null) return;
+            if (Math.Abs(p.Value.X - pressLocal.Value.X) > 10 || Math.Abs(p.Value.Y - pressLocal.Value.Y) > 10)
+                CancelQuickAddLongPress();
+        };
+        gesture.PointerReleased += (s, e) => CancelQuickAddLongPress();
+        gesture.PointerExited += (s, e) => CancelQuickAddLongPress();
+        target.GestureRecognizers.Add(gesture);
+    }
+
+    private void CancelQuickAddLongPress()
+    {
+        _quickAddLongPressTimer?.Stop();
+        _quickAddLongPressTimer = null;
+        _quickAddPressCandidate = null;
+    }
+
+    private async void ShowQuickAddMenu(int trackId, double startX, Point anchor)
+    {
+        HideQuickAddMenu();
+        _quickAddTrackId = trackId;
+        _quickAddStartX = startX;
+        var sources = BuildQuickAddSources();
+        _quickAddSource = sources[0];
+        var template = GetAddClipCardTemplate();
+
+        var colors = GetPopupColors();
+        var host = GetPopupHostSize();
+        _quickAddAnchor = anchor;
+
+        OverlayLayer.IsVisible = true;
+        OverlayLayer.InputTransparent = false;
+
+        var scrim = new BoxView
+        {
+            Color = Colors.Black,
+            Opacity = 0,
+            WidthRequest = host.Width,
+            HeightRequest = host.Height
+        };
+        var scrimTap = new TapGestureRecognizer();
+        scrimTap.Tapped += (_, _) => HideQuickAddMenu();
+        scrim.GestureRecognizers.Add(scrimTap);
+
+        var tabView = new TabbedView();
+        tabView.HeadersPanel.HeightRequest = QuickAddHeaderHeight;
+        foreach (var source in sources)
+        {
+            tabView.TabItems.Add(new TabbedViewItem
+            {
+                Header = source.Title,
+                LazyContentFactory = () => source.Content ??= BuildQuickAddTabContent(source, template)
+            });
+        }
+        tabView.OnTabSwitched += (_, _) =>
+        {
+            var source = sources[tabView.SelectedIndex];
+            // SelectedItem can raise this event before the lazy content is displayed.
+            if (source.Content is null || !ReferenceEquals(tabView.DisplayingContent, source.Content)) return;
+
+            bool hadError = _quickAddErrorLabel?.IsVisible == true;
+            if (ReferenceEquals(_quickAddSource, source) && !hadError) return;
+            _quickAddSource = source;
+            if (_quickAddErrorLabel is not null) _quickAddErrorLabel.IsVisible = false;
+            UpdateQuickAddLayout();
+        };
+
+        _quickAddErrorLabel = new Label
+        {
+            TextColor = Color.FromArgb("#FF6B6B"),
+            FontSize = 12,
+            IsVisible = false,
+            Margin = new Thickness(4, 4, 4, 0)
+        };
+
+        var content = new Grid
+        {
+            RowDefinitions = new RowDefinitionCollection
+            {
+                new RowDefinition(GridLength.Star),
+                new RowDefinition(GridLength.Auto)
+            }
+        };
+        content.Children.Add(tabView);
+        content.Children.Add(_quickAddErrorLabel);
+        Grid.SetRow(_quickAddErrorLabel, 1);
+
+        _quickAddMenu = new Border
+        {
+            BackgroundColor = colors.Background,
+            Stroke = colors.Border,
+            StrokeThickness = 1,
+            StrokeShape = new RoundRectangle { CornerRadius = 100 },
+            Padding = new Thickness(8, 6),
+            Content = content,
+            Opacity = 0
+        };
+        var nopTap = new TapGestureRecognizer();
+        nopTap.Tapped += (_, _) => { };
+        _quickAddMenu.GestureRecognizers.Add(nopTap);
+
+        _quickAddTail = new GraphicsView
+        {
+            InputTransparent = true,
+            Opacity = 0
+        };
+        _quickAddScrim = scrim;
+        UpdateQuickAddLayout();
+
+        OverlayLayer.Add(scrim);
+        OverlayLayer.Add(_quickAddTail);
+        OverlayLayer.Add(_quickAddMenu);
+
+        await AnimateQuickAddExpandAsync();
+    }
+
+    private void UpdateQuickAddLayout()
+    {
+        if (_quickAddMenu is null || _quickAddTail is not GraphicsView tail || _quickAddSource is null) return;
+        var host = GetPopupHostSize();
+        if (host.Width <= 0 || host.Height <= 0) return;
+        var anchor = new Point(Math.Clamp(_quickAddAnchor.X, 0, host.Width),
+            Math.Clamp(_quickAddAnchor.Y, 0, host.Height));
+        const double tailHeight = 12;
+        const double minContentHeight = QuickAddCardHeight * 1.5;
+        const double widthPadding = 18 + QuickAddCardPadding * 2;
+        const double heightPadding = 14 + QuickAddCardPadding * 2 + QuickAddHeaderHeight;
+        double margin = Math.Min(20, Math.Min(host.Width, host.Height) / 10);
+        double width = host.Width - margin * 2;
+        double above = Math.Max(0, anchor.Y - margin - tailHeight);
+        double below = Math.Max(0, host.Height - margin - anchor.Y - tailHeight);
+        bool showAbove = above >= below;
+        double anchorSideHeight = Math.Max(above, below);
+        int count = _quickAddSource.ResizeCards is null ? 0 : _quickAddSource.Items.Count;
+        double height = Math.Min(host.Height - margin * 2,
+            Math.Max(anchorSideHeight, heightPadding + minContentHeight));
+        int fittingColumns = Math.Clamp((int)((width - widthPadding + QuickAddCardSpacing)
+            / (QuickAddCardWidth + QuickAddCardSpacing)), 1, 5);
+        int maxColumns = Math.Min(fittingColumns, Math.Max(1, count));
+        double minPanelWidth = widthPadding + QuickAddCardWidth;
+        if (fittingColumns >= 2) minPanelWidth += QuickAddCardWidth + QuickAddCardSpacing;
+        int columns = 1, bestVisible = -1, bestSlots = int.MaxValue;
+        double panelWidth = 0, panelHeight = 0, cardHeight = QuickAddCardHeight;
+
+        for (int c = maxColumns; c >= 1; c--)
+        {
+            double w = Math.Min(width, Math.Max(minPanelWidth,
+                widthPadding + c * QuickAddCardWidth + (c - 1) * QuickAddCardSpacing));
+            double chrome = heightPadding;
+            if (_quickAddErrorLabel is { IsVisible: true } error)
+                chrome += Math.Ceiling(((IView)error).Measure(Math.Max(1, w - 18), double.PositiveInfinity).Height);
+
+            double available = Math.Max(0, height - chrome);
+            int maxRows = Math.Clamp((int)((available + QuickAddCardSpacing)
+                / (QuickAddCardHeight + QuickAddCardSpacing)), 1, 5);
+            int rows = Math.Clamp((int)Math.Ceiling((double)count / c), 1, maxRows);
+            int slots = c * rows;
+            int visible = Math.Min(count, slots);
+            if (visible < bestVisible || (visible == bestVisible && slots >= bestSlots)) continue;
+
+            columns = c;
+            bestVisible = visible;
+            bestSlots = slots;
+            panelWidth = w;
+            cardHeight = Math.Clamp(available, 1, QuickAddCardHeight);
+            panelHeight = Math.Min(height,
+                chrome + Math.Max(minContentHeight, rows * cardHeight + (rows - 1) * QuickAddCardSpacing));
+        }
+
+        _quickAddSource.ResizeCards?.Invoke(columns,
+            Math.Clamp((panelWidth - widthPadding - (columns - 1) * QuickAddCardSpacing) / columns,
+                1, QuickAddCardWidth), cardHeight);
+        double x = Math.Clamp(anchor.X - panelWidth / 2, margin,
+            Math.Max(margin, host.Width - margin - panelWidth));
+        double y = showAbove ? anchor.Y - tailHeight - panelHeight : anchor.Y + tailHeight;
+        y = Math.Clamp(y, margin, Math.Max(margin, host.Height - margin - panelHeight));
+        AbsoluteLayout.SetLayoutBounds(_quickAddMenu, new Rect(x, y, panelWidth, panelHeight));
+        double tailWidth = Math.Min(26, panelWidth);
+        double tailInset = Math.Min(12, (panelWidth - tailWidth) / 2);
+        double tailX = Math.Clamp(anchor.X - tailWidth / 2, x + tailInset,
+            Math.Max(x + tailInset, x + panelWidth - tailWidth - tailInset));
+        double tailLeft = Math.Min(tailX, anchor.X);
+        tail.IsVisible = panelHeight <= anchorSideHeight;
+        if (tail.IsVisible)
+        {
+            AbsoluteLayout.SetLayoutBounds(tail, new Rect(tailLeft,
+                showAbove ? y + panelHeight - 2 : y - tailHeight,
+                Math.Max(tailX + tailWidth, anchor.X) - tailLeft, tailHeight + 2));
+            tail.Drawable = new QuickAddTailDrawable(_quickAddMenu.BackgroundColor,
+                tailX - tailLeft, tailWidth, anchor.X - tailLeft, showAbove);
+            tail.Invalidate();
+        }
+        _quickAddMenu.AnchorX = (tailX + tailWidth / 2 - x) / panelWidth;
+        _quickAddMenu.AnchorY = showAbove ? 1 : 0;
+        if (_quickAddScrim is not null)
+        {
+            _quickAddScrim.WidthRequest = host.Width;
+            _quickAddScrim.HeightRequest = host.Height;
+        }
+    }
+
+    private const string QuickAddExpandAnimationName = "QuickAddExpand";
+
+    private async Task AnimateQuickAddExpandAsync()
+    {
+        var menu = _quickAddMenu;
+        if (menu is null) return;
+        var tail = _quickAddTail;
+        var scrim = _quickAddScrim;
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        const double startScaleX = 0.25, startScaleY = 0.08;
+        const double midScaleX = 1.05, midScaleY = 0.92;
+        const double endScaleX = 1, endScaleY = 1;
+        const double startOpacity = 0, endOpacity = 1;
+        const double startRadius = 100, midRadius = 20, endRadius = 8;
+        const uint phase1Duration = 280, phase2Duration = 160;
+        const double phase2StartRatio = 0.1;
+
+        double phase2StartTime = phase1Duration * phase2StartRatio;
+        double totalDuration = Math.Max(phase1Duration, phase2StartTime + phase2Duration);
+
+        var anim = new Animation(t =>
+        {
+            double elapsed = t * totalDuration;
+            double p1 = Math.Clamp(elapsed / phase1Duration, 0, 1);
+            double raw2 = (elapsed - phase2StartTime) / phase2Duration;
+            double p2 = Math.Clamp(raw2, 0, 1);
+            p1 = Easing.CubicOut.Ease(p1);
+            p2 = Easing.CubicInOut.Ease(p2);
+            double w2 = Math.Clamp(raw2, 0, 1);
+            double w1 = 1 - w2;
+
+            double scaleX1 = startScaleX + (midScaleX - startScaleX) * p1;
+            double scaleY1 = startScaleY + (midScaleY - startScaleY) * p1;
+            double scaleX2 = midScaleX + (endScaleX - midScaleX) * p2;
+            double scaleY2 = midScaleY + (endScaleY - midScaleY) * p2;
+            double opacity1 = startOpacity + (endOpacity - startOpacity) * p1;
+            double opacity2 = startOpacity + (endOpacity - startOpacity) * p2;
+            double r1 = startRadius + (midRadius - startRadius) * p1;
+            double r2 = midRadius + (endRadius - midRadius) * p2;
+
+            menu.ScaleX = scaleX1 * w1 + scaleX2 * w2;
+            menu.ScaleY = scaleY1 * w1 + scaleY2 * w2;
+            double opacity = opacity1 * w1 + opacity2 * w2;
+            menu.Opacity = opacity;
+            menu.StrokeShape = new RoundRectangle { CornerRadius = new CornerRadius(r1 * w1 + r2 * w2) };
+            if (tail is not null) tail.Opacity = opacity;
+            if (scrim is not null) scrim.Opacity = 0.25 * opacity;
+        }, 0, 1, Easing.Linear);
+
+        anim.Commit(menu, QuickAddExpandAnimationName, 16, (uint)totalDuration, finished: (_, _) => completion.TrySetResult(true));
+        // AbortAnimation 不会触发 finished 回调，超时兜底避免 async 方法悬挂
+        await Task.WhenAny(completion.Task, Task.Delay((int)totalDuration + 250));
+
+        // Animation.Commit 不保证最后一帧精确到达 t=1.0，手动复位最终状态
+        if (ReferenceEquals(_quickAddMenu, menu))
+        {
+            menu.ScaleX = endScaleX;
+            menu.ScaleY = endScaleY;
+            menu.Opacity = endOpacity;
+            menu.StrokeShape = new RoundRectangle { CornerRadius = endRadius };
+            if (tail is not null) tail.Opacity = 1;
+            if (scrim is not null) scrim.Opacity = 0.25;
+        }
+    }
+
+    private void HideQuickAddMenu()
+    {
+        CancelQuickAddLongPress();
+        if (_quickAddMenu is null && _quickAddScrim is null && _quickAddTail is null) return;
+        _suppressTimelineTapOnce = false;
+        _suppressClipTapOnce = false;
+        _quickAddMenu?.AbortAnimation(QuickAddExpandAnimationName);
+        foreach (var view in new View?[] { _quickAddScrim, _quickAddTail, _quickAddMenu })
+        {
+            if (view is null) continue;
+            try { OverlayLayer.Remove(view); } catch { }
+        }
+        _quickAddScrim = null;
+        _quickAddTail = null;
+        _quickAddMenu = null;
+        _quickAddErrorLabel = null;
+        _quickAddSource = null;
+        if (popupShowingDirection == "none")
+        {
+            OverlayLayer.IsVisible = false;
+            OverlayLayer.InputTransparent = true;
+        }
+    }
+
+    private View BuildQuickAddTabContent(QuickAddSource source, DataTemplate? template)
+    {
+        var items = source.Items;
+        if (items.Count == 0 || template is null)
+        {
+            return new ScrollView
+            {
+                Content = new Label
+                {
+                    Text = items.Count == 0 ? "没有可添加的素材。" : "无法加载素材卡片模板。",
+                    FontSize = 12,
+                    Opacity = 0.7,
+                    Margin = new Thickness(8)
+                }
+            };
+        }
+
+        var rows = new VerticalStackLayout
+        {
+            Spacing = QuickAddCardSpacing,
+            Padding = new Thickness(QuickAddCardPadding),
+            HorizontalOptions = LayoutOptions.Start
+        };
+        var scroll = new ScrollView
+        {
+            Content = rows,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Default
+        };
+        var cards = items.Select(a => BuildQuickAddCard(template, a)).ToList();
+        (int Columns, double Width, double Height) size = default;
+        source.ResizeCards = (columns, width, height) =>
+        {
+            if (size == (columns, width, height)) return;
+            if (size.Columns != columns)
+            {
+                foreach (HorizontalStackLayout row in rows.Children)
+                    row.Children.Clear();
+                rows.Children.Clear();
+                for (int i = 0; i < cards.Count; i += columns)
+                {
+                    var row = new HorizontalStackLayout { Spacing = QuickAddCardSpacing };
+                    for (int j = i; j < Math.Min(i + columns, cards.Count); j++)
+                        row.Children.Add(cards[j]);
+                    rows.Children.Add(row);
+                }
+            }
+            foreach (var card in cards)
+            {
+                card.WidthRequest = width;
+                card.HeightRequest = height;
+            }
+            size = (columns, width, height);
+        };
+        return scroll;
+    }
+
+    private View BuildQuickAddCard(DataTemplate template, AssetItem asset)
+    {
+        var card = (View)template.CreateContent();
+        card.BindingContext = BuildQuickAddCardViewModel(asset);
+        return card;
+    }
+
+    private DataTemplate? GetAddClipCardTemplate() =>
+        AddClipView is not null
+        && AddClipView.Resources.TryGetValue("AssetCardTemplate", out var value)
+        && value is DataTemplate template
+            ? template
+            : null;
+
+    private AssetCardItemViewModel BuildQuickAddCardViewModel(AssetItem asset)
+    {
+        var addClipViewModel = AddClipView?.MainTabView.BindingContext as ProjectAddClipViewModel;
+        var reference = addClipViewModel?.LocalAssets.FirstOrDefault(a => a.Id == asset.AssetId)
+            ?? addClipViewModel?.SharedAssets.FirstOrDefault(a => a.Id == asset.AssetId);
+
+        // 复制一份卡片 ViewModel：沿用添加面板卡片的描边颜色等外观信息，
+        // 仅把“添加”命令替换为放置到长按位置。
+        return new AssetCardItemViewModel(addClipViewModel!)
+        {
+            Id = reference?.Id ?? asset.AssetId ?? string.Empty,
+            Name = reference?.Name ?? asset.Name,
+            Type = reference?.Type ?? asset.AssetType.ToString(),
+            DurationDisplay = reference?.DurationDisplay ?? asset.DurationDisplay,
+            SourcePath = reference?.SourcePath ?? asset.Path ?? string.Empty,
+            ThumbPath = reference?.ThumbPath ?? asset.ThumbnailPath,
+            OriginalAsset = reference?.OriginalAsset ?? asset,
+            IsRemote = reference?.IsRemote ?? false,
+            ServerId = reference?.ServerId,
+            ServerName = reference?.ServerName,
+            ServerUrl = reference?.ServerUrl,
+            BackgroundBrush = reference?.BackgroundBrush ?? ClipElementUI.DetermineAssetColor(asset.AssetType),
+            AddAssetClipCommand = new Command(() => PlaceAssetAtQuickAddPoint(asset))
+        };
+    }
+
+    private void PlaceAssetAtQuickAddPoint(AssetItem asset)
+    {
+        ArgumentNullException.ThrowIfNull(asset,nameof(asset));
+        if (_quickAddMenu is null) return;
+        if (IsReadonly)
+        {
+            ShowQuickAddError("Readonly mode.");
+            return;
+        }
+
+        int trackId = _quickAddTrackId;
+        double startX = _quickAddStartX;
+        if (!Tracks.ContainsKey(trackId))
+        {
+            ShowQuickAddError(Localized.DraftPage_AddClipView_QuickPanel_NoTargetTrack);
+            return;
+        }
+
+        try
+        {
+            string? sourcePath = !string.IsNullOrWhiteSpace(asset.AssetId) && Assets.ContainsKey(asset.AssetId) ? asset.Path : null;
+            var clip = CreateFromAsset(asset, trackId, startX, InternalPluginBase.InternalPluginBaseID, sourcePath);
+            var newRange = GetClipFrameRange(clip);
+            bool overlap = Clips.Values
+                .Where(c => c.Id != clip.Id && c.origTrack == trackId && c.SubLayerIndex == clip.SubLayerIndex
+                    && ShouldParticipateInTimelineLayout(c))
+                .Select(GetClipFrameRange)
+                .Any(r => r.Duration > 0 && newRange.Duration > 0
+                    && (ulong)r.Start < (ulong)newRange.Start + newRange.Duration
+                    && (ulong)newRange.Start < (ulong)r.Start + r.Duration);
+            if (overlap)
+            {
+                ShowQuickAddError(Localized.DraftPage_AddClipView_QuickPanel_NoSpace);
+                return;
+            }
+
+            clip.TimelineStartFrame = newRange.Start;
+            RegisterClip(clip, false);
+            AddAClip(clip, true);
+            StartPerClipThumbGeneration(clip);
+
+            string clipName = GetClipNameForChangeReason(clip, clip.Id.ToString());
+            OnClipChanged?.Invoke(this, new ClipUpdateEventArgs
+            {
+                SourceId = clip.Id,
+                SourceName = clipName,
+                Reason = ClipUpdateReason.ClipAdded,
+                DetailInfo = ClipUpdateEventArgs.BuildChangeReason(
+                    ClipUpdateReason.ClipAdded,
+                    clipName,
+                    $"Placed at track {trackId}, x={Math.Round(startX, 2)}")
+            });
+
+            SetStatusText(Localized.DraftPage_AddClipView_ClickToPlace_Done(clip.DisplayName));
+            _ = RefreshSelectionUiAsync();
+            HideQuickAddMenu();
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "PlaceAssetAtQuickAddPoint", this);
+            ShowQuickAddError(Localized._ExceptionTemplate(ex));
+        }
+    }
+
+    private void ShowQuickAddError(string message)
+    {
+        if (_quickAddErrorLabel is null) return;
+        _quickAddErrorLabel.Text = message;
+        _quickAddErrorLabel.IsVisible = true;
+        UpdateQuickAddLayout();
+    }
+
+    #endregion
+
     #region popup
     private static (Color Background, Color Border) GetPopupColors()
     {
@@ -7163,9 +7713,19 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private Size GetPopupHostSize()
     {
+        // 不能优先使用 OverlayLayer.Width/Height：窗口缩放时 OverlayLayer 通常是隐藏的，
+        // 它缓存的是上一次显示时的旧尺寸（小窗口下会让弹框定位/钳制到大窗口的坐标而严重偏移）。
+        // 这里改用当前页面尺寸减去 OverlayLayer 相对页面的偏移，始终得到最新的宿主区域。
+        double pageWidth = Width > 0 ? Width : WindowSize.Width;
+        double pageHeight = Height > 0 ? Height : WindowSize.Height;
+        var origin = GetAbsolutePosition(OverlayLayer, this);
+        double width = pageWidth - origin.X;
+        double height = pageHeight - origin.Y;
+        if (width > 0 && height > 0) return new Size(width, height);
+
         return new(
-            OverlayLayer.Width > 0 ? OverlayLayer.Width : Width > 0 ? Width : WindowSize.Width,
-            OverlayLayer.Height > 0 ? OverlayLayer.Height : Height > 0 ? Height : WindowSize.Height);
+            OverlayLayer.Width > 0 ? OverlayLayer.Width : pageWidth,
+            OverlayLayer.Height > 0 ? OverlayLayer.Height : pageHeight);
     }
 
     public async Task HidePopup(bool force = false)
@@ -7788,7 +8348,9 @@ public partial class DraftPage : ContentPage, IDraftPage
             trackCount,
             session.ProjectRoot,
             project.ProjectName ?? "Remote project",
-            isReadonly: false);
+            isReadonly: false,
+            deferLoadedUiInitialization: false,
+            mutedTracks: draft.MutedTracks);
         page._remoteProjectSession = session;
         page.previewer.RpcClient = session.Client;
         page.previewer.RenderSessionId = session.Snapshot.RenderSession.SessionId == Guid.Empty
@@ -7806,24 +8368,6 @@ public partial class DraftPage : ContentPage, IDraftPage
         return page;
     }
 
-    internal async Task<bool> PrepareForMcpProjectReplacementAsync()
-    {
-        RemoteProjectSession? session = _remoteProjectSession;
-        if (session is null) return true;
-        if (!_workspace.GetModule<ProjectModule>().IsDirty) return true;
-
-        long previousSavedRevision = session.LastSavedRevision;
-        await Save(true, new ClipUpdateEventArgs
-        {
-            Reason = ClipUpdateReason.Unknown,
-            DetailInfo = "Auto-save before MCP project switch",
-        });
-        return session.LastSavedRevision > previousSavedRevision;
-    }
-
-    internal bool HasUnsavedRemoteChanges =>
-        _remoteProjectSession is not null && _workspace.GetModule<ProjectModule>().IsDirty;
-
     internal void DetachRemoteSessionForReplacement()
     {
         StopRemoteProjectMonitor();
@@ -7832,29 +8376,10 @@ public partial class DraftPage : ContentPage, IDraftPage
         ExitNoSave = true;
     }
 
-    internal async Task CompleteMcpProjectReplacementAsync()
-    {
-        RemoteProjectSession? session = _remoteProjectSession;
-        if (session is null) return;
-
-        try
-        {
-            await session.CloseSharedServerSessionAsync();
-        }
-        catch (Exception ex) when (
-            ex is RemoteRenderException remote && remote.ErrorCode == RenderErrorCode.SessionNotFound ||
-            ex.Data[nameof(RemoteError.Code)] is RenderErrorCode code && code == RenderErrorCode.SessionNotFound ||
-            ex.Data["RenderErrorCode"] is RenderErrorCode renderCode && renderCode == RenderErrorCode.SessionNotFound)
-        {
-        }
-
-        DetachRemoteSessionForReplacement();
-    }
-
     private void StartRemoteProjectMonitor()
     {
         RemoteProjectSession? session = _remoteProjectSession;
-        if (session is null || !session.MonitorChanges || _remoteProjectMonitorCts is not null) return;
+        if (session is null || _remoteProjectMonitorCts is not null) return;
 
         var cancellation = new CancellationTokenSource();
         _remoteProjectMonitorCts = cancellation;
@@ -8904,6 +9429,9 @@ public partial class DraftPage : ContentPage, IDraftPage
     #region events
     protected override async void OnNavigatedTo(NavigatedToEventArgs e)
     {
+#if WINDOWS
+        if (e.PreviousPage is SubtitleRecognitionPage) return;
+#endif
         if (e.WasPreviousPageACommunityToolkitPopupPage() || e.PreviousPage is GuiBatchPage) return;
         base.OnNavigatedTo(e);
         UpdateExternalRpcUi(ExternalRpcPipeSettings.Load(MauiProgram.BasicDataPath).AllowExternalRPC);
@@ -8940,11 +9468,21 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     protected override async void OnNavigatingFrom(NavigatingFromEventArgs e)
     {
+#if WINDOWS
+        if (_subtitleRecognitionPage is not null && e.DestinationPage == _subtitleRecognitionPage)
+        {
+            base.OnNavigatingFrom(e);
+            return;
+        }
+#endif
         if (e.IsDestinationPageACommunityToolkitPopupPage() || e.DestinationPage is GuiBatchPage)
         {
             base.OnNavigatingFrom(e);
             return;
         }
+#if WINDOWS
+        _subtitleRecognitionPage?.CancelRecognition();
+#endif
         // Capture before any await: the flag is only meaningful at the moment the
         // navigation begins. True when leaving for the export page (same project);
         // false when the project is actually being closed (back to HomePage/exit).
@@ -9079,8 +9617,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 previewer.CleanupMaterializedPreviews();
                 try { await RenderRpcBootstrap.DisposeAsync(); }
                 catch (Exception ex) { Log(ex, "Dispose render RPC backend", this); }
-                if (!IsRemoteProject || !_remoteProjectSession!.UsesLocalArtifacts)
-                    ProjectCachePaths.Forget(previewer.ProjectRoot);
+                ProjectCachePaths.Forget(previewer.ProjectRoot);
                 try
                 {
                     await _workspaceWindowHost.DisposeAsync();
@@ -9178,6 +9715,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private void OverlayLayer_SizeChanged(object? sender, EventArgs e)
     {
+        UpdateQuickAddLayout();
         ReAdjustPopupForWindowSize();
     }
 

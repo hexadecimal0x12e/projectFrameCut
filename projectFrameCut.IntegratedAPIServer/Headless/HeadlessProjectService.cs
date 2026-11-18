@@ -1,5 +1,3 @@
-using projectFrameCut.McpCore;
-using projectFrameCut.IntegratedAPIServer.MCP;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Project;
@@ -60,35 +58,6 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
             new OpenHeadlessProjectRequest { ProjectRoot = projectRoot, AllowedExternalSources = allowedExternalSources?.ToList() ?? [] },
             cancellationToken).ConfigureAwait(false);
         _defaultSessionId = snapshot.SessionId;
-    }
-
-    public async ValueTask EnsureDefaultProjectAsync(string projectRoot, CancellationToken cancellationToken = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
-        string normalizedRoot = Path.GetFullPath(projectRoot);
-        await _defaultSessionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            Guid previousSessionId = _defaultSessionId;
-            if (previousSessionId != Guid.Empty &&
-                _sessions.TryGetValue(previousSessionId, out HeadlessSession? previousSession) &&
-                string.Equals(
-                    previousSession.Workspace.ProjectRoot,
-                    normalizedRoot,
-                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-            {
-                return;
-            }
-
-            HeadlessProjectSnapshot replacement = await OpenAsync(
-                new OpenHeadlessProjectRequest { ProjectRoot = normalizedRoot },
-                cancellationToken).ConfigureAwait(false);
-            _defaultSessionId = replacement.SessionId;
-        }
-        finally
-        {
-            _defaultSessionGate.Release();
-        }
     }
 
     public async ValueTask ClearDefaultProjectAsync(CancellationToken cancellationToken = default)

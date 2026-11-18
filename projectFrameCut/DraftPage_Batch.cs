@@ -43,6 +43,7 @@ public partial class DraftPage
         public required ProjectJSONStructure OriginalProject { get; init; }
         public required Dictionary<string, AssetItem> OriginalAssets { get; init; }
         public required HashSet<int> OriginalTracks { get; init; }
+        public required HashSet<uint> MutedTracks { get; set; }
         public bool OriginalSnapshotDirty { get; init; }
         public bool OriginalProjectDirty { get; init; }
         public bool OriginalHistoryNavigatedByUndoRedo { get; init; }
@@ -281,6 +282,7 @@ public partial class DraftPage
                         Clips = Clips.Values.Where(c => !c.IsGhost && !c.IsShadow)
                             .Select(c => CloneGuiData(DraftImportAndExportHelper.ExportClipElementFromDraftPage(this, c, true, false))).ToArray(),
                         Duration = ProjectDuration,
+                        MutedTracks = new(MutedTracks),
                         ProjectSettings = ProjectSettingsSnapshot.Capture(ProjectInfo),
                     };
                     _currentSnapshot?.CopyTo(draft);
@@ -292,6 +294,7 @@ public partial class DraftPage
                         Clips = draft.Clips.ToDictionary(c => c.Id),
                         Assets = CloneGuiData(Assets.Values.ToList()).ToDictionary(a => a.AssetId!), Tracks = Tracks.Keys.ToHashSet(),
                         OriginalProject = originalProject, OriginalAssets = Assets.ToDictionary(a => a.Key, a => a.Value), OriginalTracks = Tracks.Keys.ToHashSet(),
+                        MutedTracks = new(draft.MutedTracks),
                         OriginalSnapshotDirty = _currentSnapshot?.IsDirty ?? true,
                         OriginalProjectDirty = _workspace.GetModule<ProjectModule>().IsDirty,
                         OriginalHistoryNavigatedByUndoRedo = _historyNavigatedByUndoRedo,
@@ -400,6 +403,7 @@ public partial class DraftPage
                     }
                     var draft = CloneGuiData(batch.Draft);
                     draft.Clips = batch.Clips.Values.ToArray();
+                    draft.MutedTracks = batch.MutedTracks;
                     batch.Applied = true;
                     await ApplyGuiBatchDataToUiAsync(draft, batch.Project, batch.Assets, batch.Tracks);
                     batch.FinishRequest(false);
@@ -469,6 +473,7 @@ public partial class DraftPage
             RegisterClip(clip, false);
             AddAClip(clip, false);
         }
+        RestoreMutedTracks(draft);
         NormalizeLoadedClipFrameSemantics();
         await UpdateAdjacencyForTrack();
         UpdateTimelineWidth();
@@ -668,6 +673,8 @@ public partial class DraftPage
                     var tracks = batch.Tracks.Where(t => t != id).Select(t => t > id && (t >= SubTrackOffset) == (id >= SubTrackOffset) ? t - 1 : t).ToArray();
                     batch.Tracks.Clear();
                     batch.Tracks.UnionWith(tracks);
+                    batch.MutedTracks = batch.MutedTracks.Where(t => t != id)
+                        .Select(t => t > id && (t >= SubTrackOffset) == (id >= SubTrackOffset) ? t - 1 : t).ToHashSet();
                     return new { TrackId = id, RemovedClipIds = removed, Tracks = batch.Tracks.Order().ToArray() };
                 }
             case GuiProjectOperation.GetAsset:
@@ -696,13 +703,13 @@ public partial class DraftPage
                 {
                     var clip = operation == GuiProjectOperation.AddTextClip ? NewGuiBatchClip(batch, a, ClipMode.TextClip, a.String("Text", "Text")!) : batch.Edit(a.Guid("ClipId"));
                     if (clip.ClipType != ClipMode.TextClip) throw new ArgumentException("Clip is not a text clip.");
-                    var style = operation == GuiProjectOperation.AddTextClip ? TimelineMcpLiveService.ResolveTextStyleProvider(a.String("StyleId") ?? "")
+                    var style = operation == GuiProjectOperation.AddTextClip ? TimelineEditingService.ResolveTextStyleProvider(a.String("StyleId") ?? "")
                         : TextClipStyles.Restore(clip.MetaData!);
                     if (style is null) throw new KeyNotFoundException("Text style not found.");
                     if (operation == GuiProjectOperation.AddTextClip) style.BasicText = a.String("Text", "")!;
-                    TimelineMcpLiveService.ApplyTextStyleFields(style, a.Fields(), strict: true);
+                    TimelineEditingService.ApplyTextStyleFields(style, a.Fields(), strict: true);
                     clip.MetaData ??= new();
-                    clip.MetaData["TextEntries"] = TimelineMcpLiveService.BuildTextEntriesWithFontFallback(style).ToList();
+                    clip.MetaData["TextEntries"] = TimelineEditingService.BuildTextEntriesWithFontFallback(style).ToList();
                     TextClipStyles.Save(style, clip.MetaData);
                     SyncGuiBatchTextArguments(clip, style);
                     batch.Put(clip);

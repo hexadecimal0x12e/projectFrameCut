@@ -17,6 +17,7 @@ public sealed class PreviewAudioSession(IAudioPreviewSinkFactory sinkFactory, IS
     private long _generation;
     private uint _startFrame;
     private int _frameRate = 30;
+    private float _volume = 1;
     private bool _paused;
     private volatile bool _hasAudio;
     private int _deviceError;
@@ -48,6 +49,7 @@ public sealed class PreviewAudioSession(IAudioPreviewSinkFactory sinkFactory, IS
             _cancellation = new CancellationTokenSource();
             _sink = sinkFactory.Create();
             await _sink.InitializeAsync(new PreviewAudioFormat(SampleRate, Channels), cancellationToken).ConfigureAwait(false);
+            if (_volume != 1) _sink.SetVolume(_volume);
             if (paused) await _sink.PauseAsync(cancellationToken).ConfigureAwait(false);
             _hasAudio = true;
             var generation = _generation;
@@ -70,6 +72,20 @@ public sealed class PreviewAudioSession(IAudioPreviewSinkFactory sinkFactory, IS
         {
             await StopCoreAsync().ConfigureAwait(false);
             throw;
+        }
+        finally { _gate.Release(); }
+    }
+
+    public async ValueTask<PreviewAudioState> SetVolumeAsync(float volume, CancellationToken cancellationToken)
+    {
+        if (!float.IsFinite(volume)) throw new ArgumentOutOfRangeException(nameof(volume));
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            _volume = Math.Clamp(volume, 0f, 1f);
+            try { _sink?.SetVolume(_volume); }
+            catch (PreviewAudioDeviceUnavailableException ex) { Interlocked.Exchange(ref _deviceError, ex.HResult); }
+            return GetState();
         }
         finally { _gate.Release(); }
     }

@@ -2524,6 +2524,7 @@ public partial class DraftSettingPage
             parent.RegisterClip(item, false);
             parent.AddAClip(item, false);
         }
+        parent.RestoreMutedTracks(draft);
         parent.NormalizeLoadedClipFrameSemantics();
         _ = parent.UpdateAdjacencyForTrack();
         parent.UpdateTimelineWidth();

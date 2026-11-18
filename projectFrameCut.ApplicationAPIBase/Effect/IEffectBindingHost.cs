@@ -15,7 +15,7 @@ namespace projectFrameCut.ApplicationAPIBase.Effect
     /// provider before its property UI is built, so each field can offer a "bind" action.
     /// </summary>
     /// <remarks>
-    /// When no host is injected (e.g. the property UI is built by scripts / MCP), fields degrade to
+    /// When no host is injected (e.g. the property UI is built by scripts), fields degrade to
     /// static editors without a bind button.
     /// </remarks>
     public interface IEffectBindingHost

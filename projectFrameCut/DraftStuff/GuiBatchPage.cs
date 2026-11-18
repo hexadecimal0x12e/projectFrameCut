@@ -1,14 +1,11 @@
-using Microsoft.Maui.Controls.PlatformConfiguration;
-using Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific;
-
 namespace projectFrameCut.DraftStuff;
 
-internal sealed class GuiBatchPage : ContentPage
+using projectFrameCut.Controls;
+internal sealed class GuiBatchPage : DimmedModalPage
 {
     private readonly Label _status = new()
     {
         Text = Localized.DraftPage_RpcProcessing,
-        TextColor = Colors.White,
         HorizontalTextAlignment = TextAlignment.Center,
     };
     private readonly Button _cancel = new()
@@ -19,24 +16,15 @@ internal sealed class GuiBatchPage : ContentPage
 
     public GuiBatchPage(Func<Task> cancel)
     {
-        BackgroundColor = Color.FromArgb("#A0000000");
-        Padding = 0;
-        Shell.SetNavBarIsVisible(this, false);
-        Microsoft.Maui.Controls.NavigationPage.SetHasNavigationBar(this, false);
-        On<iOS>().SetModalPresentationStyle(UIModalPresentationStyle.OverFullScreen);
         Content = new Grid
         {
             Children =
             {
-                new VerticalStackLayout
+                CreateModalPanel(new VerticalStackLayout
                 {
-                    HorizontalOptions = LayoutOptions.Center,
-                    VerticalOptions = LayoutOptions.Center,
-                    MaximumWidthRequest = 640,
-                    Padding = 24,
                     Spacing = 16,
-                    Children = { new ActivityIndicator { IsRunning = true, Color = Colors.White }, _status, _cancel },
-                },
+                    Children = { new ActivityIndicator { IsRunning = true }, _status, _cancel },
+                }, 640),
             },
         };
         _cancel.Clicked += async (_, _) => await cancel();

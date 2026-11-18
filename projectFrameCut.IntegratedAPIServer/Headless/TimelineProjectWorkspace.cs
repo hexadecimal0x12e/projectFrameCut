@@ -4,7 +4,7 @@ using projectFrameCut.Shared;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace projectFrameCut.McpCore;
+namespace projectFrameCut.IntegratedAPIServer.Headless;
 
 public sealed class TimelineProjectWorkspace
 {

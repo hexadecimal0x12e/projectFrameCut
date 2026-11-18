@@ -116,6 +116,7 @@ public sealed partial class DynamicPreview
                 token.ThrowIfCancellationRequested();
                 if (checkVersion && prepareVersion != Volatile.Read(ref _prepareVersion)) return null;
                 SuppressCompositedPreviews(prepared);
+                ComposeTransparentHdrPreviews(prepared, canvasWidth, canvasHeight, projectWidth, projectHeight, frameIndex, token);
                 CacheOverlayPreparedPreviews(prepared);
                 return prepared;
             }

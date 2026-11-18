@@ -135,7 +135,6 @@ namespace projectFrameCut.DraftStuff
                 ("mixture", r.Tabs_Mixture),
                 ("colorAdjust", r.Tabs_ColorAdjust),
                 ("effectClassic", r.Tabs_Effect_Classic),
-                ("textClassic", r.TextOption_TabTitle_Classic),
                 ("add", Localized.DraftPage_CenterMenuBar_AddClip)
             ];
         }
@@ -260,15 +259,6 @@ namespace projectFrameCut.DraftStuff
                         LazyContentFactory = () => BuildClassicEffectTab(clip, handler),
                         Tag = "effectClassic"
                     });
-                    if (clip.ClipType == ClipMode.TextClip)
-                    {
-                        tabs.Add(new TabbedViewItem
-                        {
-                            Header = PPLocalizedResources.TextOption_TabTitle_Classic,
-                            LazyContentFactory = () => BuildTextOptionClassicTab(clip, handler),
-                            Tag = "textClassic"
-                        });
-                    }
                 }
             }
 

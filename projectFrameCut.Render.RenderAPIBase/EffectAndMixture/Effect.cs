@@ -141,7 +141,7 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
 
 
         /// <summary>
-        /// Get the info of this effect. Used in MCP calling in agent.
+        /// Get the info of this effect.
         /// </summary>
         /// <remarks>
         /// For UI displaying purposes, use the EffectProvider's display information instead.

@@ -169,80 +169,9 @@ public static class TextEntryExtensions
 /// the new pipeline would render text as a tiny speck.
 /// </para>
 ///
-/// <para>
-/// This helper is <b>not</b> applied automatically. Migration from the
-/// legacy <c>TextClipEntry</c> record continues to be handled by
-/// <see cref="TextEntryHelper.MigrateFromTextClipEntry"/> (those entries were
-/// already in pixel space). Use the methods below from a one-off project
-/// upgrade command when you know the entries were saved in the legacy
-/// mixed-normalised form.
-/// </para>
 /// </summary>
 public static class TextEntryMigration
 {
-    /// <summary>
-    /// Convert a legacy <see cref="TextClipEntry"/> (project-pixel coordinates,
-    /// degrees, 1.0-baseline line spacing) into a new <see cref="TextEntry"/>
-    /// using the new pipeline's pixel-space convention.
-    /// <para>
-    /// No coordinate normalisation is applied: <c>TextClipEntry.x/y/fontSize/etc.</c>
-    /// were already in project pixels and remain so on the migrated entry.
-    /// Rotation is converted to radians; line spacing is rebased from
-    /// "1.0 = single" (legacy) to "0.0 = single" (new).
-    /// </para>
-    /// </summary>
-    public static TextEntry MigrateFromTextClipEntry(TextClipEntry old)
-    {
-        var entry = new TextEntry
-        {
-            Text = old.text ?? string.Empty,
-            FontName = old.fontFamily ?? string.Empty,
-            FontSize = old.fontSize,
-            X = old.x,
-            Y = old.y,
-            FontStyle = old.fontStyle.ToString(),
-            FillR = old.r,
-            FillG = old.g,
-            FillB = old.b,
-            FillA = (Half)(old.a ?? 1f),
-            StrokeR = old.strokeR,
-            StrokeG = old.strokeG,
-            StrokeB = old.strokeB,
-            StrokeThickness = old.strokeWidth ?? 0f,
-            StrokeA = (old.strokeWidth ?? 0f) > 0f ? Half.One : Half.Zero,
-            LineSpacing = old.lineSpacing - 1f,
-            Rotation = old.rotation * MathF.PI / 180f,
-            Alignment = old.horizontalAlignment switch
-            {
-                ClipHorizontalAlignment.Center => TextAlignment.Center,
-                ClipHorizontalAlignment.Right => TextAlignment.Right,
-                _ => TextAlignment.Left,
-            },
-        };
-        entry.SetUseVerticalLayout(old.UseVerticalLayout);
-        entry.SetKeepNonCJKTextAsHorizontal(old.KeepNonCJKTextAsHorizontal);
-        entry.SetWrappingWidth(old.wrappingWidth);
-        entry.SetScaleWithTarget(old.ScaleWithTarget);
-        entry.SetDpi(old.dpi);
-        entry.SetStyleId(old.StyleId);
-        entry.SetSampleText(old.SampleText);
-        entry.SetLanguage(old.Language);
-        entry.SetShouldInSubtrack(old.ShouldInSubtrack);
-        entry.SetVerticalAlignment(old.verticalAlignment);
-        return entry;
-    }
-
-    /// <summary>List overload of <see cref="MigrateFromTextClipEntry"/>.</summary>
-    public static List<TextEntry> MigrateFromTextClipEntries(IReadOnlyList<TextClipEntry> oldEntries)
-    {
-        var result = new List<TextEntry>(oldEntries.Count);
-        foreach (var old in oldEntries)
-        {
-            result.Add(MigrateFromTextClipEntry(old));
-        }
-        return result;
-    }
-
     /// <summary>
     /// Convert a single entry from the legacy mixed-normalised form to
     /// pixel space, assuming it was saved against a canvas of

@@ -1527,7 +1527,7 @@ public partial class RenderPage : ContentPage
 
             clips = DraftImportAndExportHelper.JSONToIClips(draftSrc, false, projectAssets: _projectAssets).Where(c => c.ClipType != ClipMode.AudioClip).ToArray();
             var tracks = DraftImportAndExportHelper.JSONToISoundTracks(draftSrc, false, _projectAssets).ToList();
-            SoundTrackMetadata.AddMissingLegacyTracks(clips, tracks, message => Log(message, "warn"), initialize: false);
+            SoundTrackMetadata.AddMissingLegacyTracks(draftSrc, clips, tracks, log: message => Log(message, "warn"), initialize: false);
             audioTracks = tracks.ToArray();
 
             if (clips == null || clips.Length == 0)
@@ -1862,7 +1862,7 @@ public partial class RenderPage : ContentPage
 
         var clips = DraftImportAndExportHelper.JSONToIClips(draftSrc, false, projectAssets: _projectAssets).Where(c => c.ClipType == ClipMode.AudioClip || c.ClipType == ClipMode.VideoClip).ToArray();
         var tracks = DraftImportAndExportHelper.JSONToISoundTracks(draftSrc, projectAssets: _projectAssets).ToList();
-        SoundTrackMetadata.AddMissingLegacyTracks(clips, tracks, message => Log(message, "warn"));
+        SoundTrackMetadata.AddMissingLegacyTracks(draftSrc, clips, tracks, log: message => Log(message, "warn"));
 
         if (tracks.Count == 0)
         {

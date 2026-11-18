@@ -446,11 +446,11 @@ public partial class DraftPage
                     dto.Name = S("Name") ?? $"Copy of {dto.Name}";
                     dto.StartFrame = U("StartFrame", checked(dto.StartFrame + dto.Duration));
                     dto.LayerIndex = U("TrackId", dto.LayerIndex);
-                    result = GuiClipSnapshot(TimelineMcpLiveService.ReplaceClip(this, dto));
+                    result = GuiClipSnapshot(TimelineEditingService.ReplaceClip(this, dto));
                     break;
                 }
             case GuiProjectOperation.RemoveClip:
-                if (!TimelineMcpLiveService.DeleteClip(this, Clip().Id)) throw new InvalidOperationException("Clip could not be removed.");
+                if (!TimelineEditingService.DeleteClip(this, Clip().Id)) throw new InvalidOperationException("Clip could not be removed.");
                 await RefreshSelectionUiAsync(refreshPreview: false);
                 result = null; break;
             case GuiProjectOperation.GetTrack:
@@ -487,17 +487,17 @@ public partial class DraftPage
                 return PluginManager.LoadedPlugins.Values.OfType<IApplicationPluginBase>().SelectMany(x => x.TextClipStyleProvider)
                     .Select(x => new { StyleId = x.Key, FromPlugin = x.Value().FromPlugin }).ToArray();
             case GuiProjectOperation.GetTextStyleField:
-                return (TimelineMcpLiveService.ResolveTextStyleProvider(S("StyleId") ?? "") ?? throw new KeyNotFoundException("Text style not found."))
+                return (TimelineEditingService.ResolveTextStyleProvider(S("StyleId") ?? "") ?? throw new KeyNotFoundException("Text style not found."))
                     .SettableFields.Values.Select(f => new { FieldId = f.Id, FieldType = f.FieldType.ToString(), f.DefaultValue, f.MinValue, f.MaxValue, f.PresetOptions, f.Remarks }).ToArray();
             case GuiProjectOperation.AddTextClip:
                 {
                     if (!Tracks.ContainsKey(I("TrackId"))) throw new ArgumentException("Track not found.");
-                    var c = TimelineMcpLiveService.AddTextClipToPage(this, S("StyleId") ?? "", S("Text") ?? "",
+                    var c = TimelineEditingService.AddTextClipToPage(this, S("StyleId") ?? "", S("Text") ?? "",
                         0, I("TrackId"), Fields(), strictFields: true);
                     result = GuiClipSnapshot(ApplyGuiClipParameters(c, p)); break;
                 }
             case GuiProjectOperation.SetTextClipStyle:
-                TimelineMcpLiveService.SetTextClipStyleFields(this, Clip().Id, Fields(), strictFields: true);
+                TimelineEditingService.SetTextClipStyleFields(this, Clip().Id, Fields(), strictFields: true);
                 result = GuiClipSnapshot(Clip()); break;
             case GuiProjectOperation.GetVectorComponentType:
             case GuiProjectOperation.GetVectorClip:
@@ -585,7 +585,7 @@ public partial class DraftPage
             if (parameters.TryGetProperty(source, out var value)) node[target] = JsonNode.Parse(value.GetRawText());
         var dto = node.Deserialize<ClipDraftDTO>()!;
         if (dto.Duration == 0 || dto.LayerIndex > int.MaxValue || !Tracks.ContainsKey((int)dto.LayerIndex)) throw new ArgumentException("Invalid duration or track.");
-        return TimelineMcpLiveService.ReplaceClip(this, dto);
+        return TimelineEditingService.ReplaceClip(this, dto);
     }
 
     private static void ApplyGuiProviderFields(IEffectProvider provider, Dictionary<string, object> values, bool reset)
@@ -894,7 +894,7 @@ public partial class DraftPage
                 arguments.RestoreStaticValues(arguments.StaticValues.Where(x => !keys.Contains(x.Key)).ToDictionary());
                 foreach (var key in keys) arguments.ClearFieldBinding(key);
             }
-            clip = TimelineMcpLiveService.ReplaceClip(this, GuiEditableDto(clip));
+            clip = TimelineEditingService.ReplaceClip(this, GuiEditableDto(clip));
             Logger.Log($"GUI RPC updated geometry of clip {clip.Id}.", "info");
             return GuiClipGeometry(clip);
         }
@@ -962,7 +962,7 @@ public partial class DraftPage
         if (a.Has("MaskSourceType") || a.Has("SourceArguments")) ApplyGuiSourceArguments(clip, a);
         double volume = a.Number("AudioVolume", 1);
         if (volume is < 0 or > 1) throw new ArgumentException("AudioVolume must be between 0 and 1.");
-        clip = TimelineMcpLiveService.ReplaceClip(this, GuiEditableDto(clip));
+        clip = TimelineEditingService.ReplaceClip(this, GuiEditableDto(clip));
         if (a.Has("AudioEnabled")) SetClipAudioEnabled(clip, a.Bool("AudioEnabled"));
         if (a.Has("AudioVolume")) SetClipAudioVolume(clip, volume);
         Guid? detachedId = null;
@@ -1032,7 +1032,7 @@ public partial class DraftPage
         else dto.FilePath = EmptyVideoSource.CreatePath(dto.TargetWidth, dto.TargetHeight);
         var clip = DraftImportAndExportHelper.ConvertToElement(dto);
         if (clip.ClipType == ClipMode.MaskClip) ApplyGuiSourceArguments(clip, a);
-        clip = TimelineMcpLiveService.ReplaceClip(this, GuiEditableDto(clip));
+        clip = TimelineEditingService.ReplaceClip(this, GuiEditableDto(clip));
         Logger.Log($"GUI RPC created {clip.ClipType} {clip.Id}.", "info");
         return GuiClipSnapshot(clip);
     }
@@ -1159,7 +1159,7 @@ public partial class DraftPage
             }
             var mask = DraftImportAndExportHelper.ConvertToElement(dto);
             ApplyGuiSourceArguments(mask, a);
-            return GuiClipSnapshot(TimelineMcpLiveService.ReplaceClip(this, GuiEditableDto(mask)));
+            return GuiClipSnapshot(TimelineEditingService.ReplaceClip(this, GuiEditableDto(mask)));
         }
         if (a.Has("SourceArguments")) throw new ArgumentException("SourceArguments requires a mask source.");
         AssetItem asset;
@@ -1400,7 +1400,7 @@ public partial class DraftPage
                 dto.Duration = Math.Max(1, SubtitleData.FrameAt(data.Cues.Max(c => c.EndMilliseconds), ProjectInfo.TargetFrameRate));
             if ((ulong)dto.StartFrame + dto.Duration > int.MaxValue) throw new ArgumentException("Subtitle clip exceeds the timeline range.");
             dto.MetaData![SubtitleData.MetadataKey] = data;
-            return GuiSubtitleSnapshot(TimelineMcpLiveService.ReplaceClip(this, dto));
+            return GuiSubtitleSnapshot(TimelineEditingService.ReplaceClip(this, dto));
         }
         var clip = GuiEditableClip(a.Guid("ClipId"));
         var subtitles = GuiSubtitleData(clip);
@@ -1437,7 +1437,7 @@ public partial class DraftPage
             updated.Duration = length;
         }
         updated.MetaData![SubtitleData.MetadataKey] = subtitles;
-        clip = TimelineMcpLiveService.ReplaceClip(this, updated);
+        clip = TimelineEditingService.ReplaceClip(this, updated);
         Logger.Log($"GUI RPC {operation}: subtitle clip {clip.Id}, {subtitles.Cues.Count} cues.", "info");
         return edited is not null ? GuiSubtitleCue(clip.Id, edited) : GuiSubtitleSnapshot(clip);
     }
@@ -1934,7 +1934,7 @@ public partial class DraftPage
     {
         bool showDefaultHandles = components.Count != 1 || VectorClipServices.GetHandler(components[0])?.HasDefaultHandles != false;
         cancellationToken.ThrowIfCancellationRequested();
-        var clip = TimelineMcpLiveService.ReplaceClip(this, dto);
+        var clip = TimelineEditingService.ReplaceClip(this, dto);
         clip.ShowDefaultHandles = showDefaultHandles;
         return clip;
     }

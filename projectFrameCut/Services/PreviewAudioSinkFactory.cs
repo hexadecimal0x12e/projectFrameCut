@@ -36,6 +36,7 @@ internal sealed class FfplayPreviewAudioSink : IAudioPreviewSink
     private long _writtenFrames;
     private bool _paused;
     private bool _startRequested;
+    private volatile float _volume = 1;
 
     public ValueTask InitializeAsync(PreviewAudioFormat format, CancellationToken cancellationToken)
     {
@@ -71,12 +72,14 @@ internal sealed class FfplayPreviewAudioSink : IAudioPreviewSink
         foreach (var buffer in _startupBuffers)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            _input.Write(buffer);
+            WriteBuffer(buffer);
         }
         _startupBuffers.Clear();
         if (Interlocked.Read(ref _writtenFrames) > 0 && !_clock.IsRunning) _clock.Start();
         return ValueTask.CompletedTask;
     }
+
+    public void SetVolume(float volume) => _volume = volume;
 
     public ValueTask WriteAsync(ReadOnlyMemory<float> interleavedSamples, CancellationToken cancellationToken)
     {
@@ -91,8 +94,20 @@ internal sealed class FfplayPreviewAudioSink : IAudioPreviewSink
         }
         if (!_clock.IsRunning) _clock.Start();
         cancellationToken.ThrowIfCancellationRequested();
-        _input.Write(bytes);
+        WriteBuffer(bytes);
         return ValueTask.CompletedTask;
+    }
+
+    private void WriteBuffer(byte[] buffer)
+    {
+        var volume = _volume;
+        if (volume == 0) buffer.AsSpan().Clear();
+        else if (volume != 1)
+        {
+            var samples = MemoryMarshal.Cast<byte, float>(buffer.AsSpan());
+            for (int i = 0; i < samples.Length; i++) samples[i] *= volume;
+        }
+        _input!.Write(buffer);
     }
 
     public ValueTask PauseAsync(CancellationToken cancellationToken)

@@ -1656,8 +1656,7 @@ namespace projectFrameCut.Render.Rendering
             });
             string? signature = null;
             if (!string.IsNullOrWhiteSpace(RenderResumeSignature) && !string.IsNullOrWhiteSpace(DynamicPreviewCacheProjectRoot)
-                && !Clips.Any(c => c is VideoClip { Decoder: EncodeAndDecode.DecoderContextPJFCProject }
-                    || Uri.TryCreate(c.FilePath, UriKind.Absolute, out var uri) && !uri.IsFile))
+                && !Clips.Any(c => c is VideoClip { Decoder: EncodeAndDecode.HttpDecoderContext } || (Uri.TryCreate(c.FilePath, UriKind.Absolute, out var uri) && !uri.IsFile)))
             {
                 signature = FrameHashHelper.HashValue(new
                 {

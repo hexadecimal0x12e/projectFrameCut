@@ -139,6 +139,10 @@ namespace projectFrameCut.InteractableEditor
         private List<string> _previewResolutionOptions = [];
         private Dictionary<string, long> _dynamicPreviewTargetResolutionOptions = [];
         private bool _suppressPreviewResolutionChanged;
+        public Func<bool>? ProjectHdrEnabled { get; set; }
+#if WINDOWS
+        private projectFrameCut.Platforms.Windows.HdrPreviewDisplayMonitor? _hdrDisplayMonitor;
+#endif
         private long _lastPreviewRefreshTick;
         private int _isPreviewRefreshRunning;
         private int _hasPendingPreviewRefresh;
@@ -1111,6 +1115,7 @@ namespace projectFrameCut.InteractableEditor
         {
             BindingContext = this;
             InitializeComponent();
+            Unloaded += (_, _) => StopHdrDisplayMonitor();
             CheckerboardBackgroundView.Drawable = new CheckerboardDrawable();
             ThicknessEntry.Text = DefaultReferenceLineThickness.ToString("F1");
 
@@ -5009,7 +5014,51 @@ namespace projectFrameCut.InteractableEditor
         private void OptionsButton_Clicked(object sender, EventArgs e)
         {
             UpdateDynamicPreviewResolutionOptions();
+            SdrHdrBrightnessSlider.Value = DynamicPreview.SdrHdrBrightness;
+            SdrHdrBrightnessValue.Text = $"{DynamicPreview.SdrHdrBrightness:F0} nit";
+#if WINDOWS
+            StopHdrDisplayMonitor();
+            if (Window is { } window)
+            {
+                try { _hdrDisplayMonitor = new(window, _ => MainThread.BeginInvokeOnMainThread(UpdateSdrHdrBrightnessAvailability)); }
+                catch (Exception ex) { Log(ex, "Detect HDR preview settings display", this); }
+            }
+#endif
+            UpdateSdrHdrBrightnessAvailability();
             OptionsOverlay.IsVisible = true;
+        }
+
+        private void UpdateSdrHdrBrightnessAvailability()
+        {
+#if WINDOWS
+            SdrHdrBrightnessOptions.IsEnabled = _hdrDisplayMonitor?.IsHdr == true && ProjectHdrEnabled?.Invoke() == false;
+#else
+            SdrHdrBrightnessOptions.IsEnabled = false;
+#endif
+        }
+
+        private void StopHdrDisplayMonitor()
+        {
+#if WINDOWS
+            _hdrDisplayMonitor?.Dispose();
+            _hdrDisplayMonitor = null;
+#endif
+        }
+
+        private void SdrHdrBrightnessSlider_ValueChanged(object sender, ValueChangedEventArgs e)
+        {
+            if (SdrHdrBrightnessValue is null) return;
+            SdrHdrBrightnessValue.Text = $"{e.NewValue:F0} nit";
+            if (!OptionsOverlay.IsVisible) return;
+            UpdateSdrHdrBrightnessAvailability();
+            if (!SdrHdrBrightnessOptions.IsEnabled) return;
+            DynamicPreview.SdrHdrBrightness = Math.Round(e.NewValue);
+            SettingsManager.WriteSetting("Edit_SdrHdrBrightness", DynamicPreview.SdrHdrBrightness.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        private void SdrHdrBrightnessSlider_DragCompleted(object sender, EventArgs e)
+        {
+            LogDiagnostic($"SDR preview brightness changed to {DynamicPreview.SdrHdrBrightness:F0} nits.");
         }
 
         private void UpdateDynamicPreviewResolutionOptions()
@@ -5034,11 +5083,13 @@ namespace projectFrameCut.InteractableEditor
 
         private void CloseOptionsButton_Clicked(object sender, EventArgs e)
         {
+            StopHdrDisplayMonitor();
             OptionsOverlay.IsVisible = false;
         }
 
         private void OptionsOverlayBackground_Clicked(object sender, EventArgs e)
         {
+            StopHdrDisplayMonitor();
             OptionsOverlay.IsVisible = false;
         }
 

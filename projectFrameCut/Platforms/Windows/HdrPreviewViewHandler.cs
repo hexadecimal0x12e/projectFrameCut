@@ -1,4 +1,5 @@
 using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.UI.Composition;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.Maui.Handlers;
@@ -67,6 +68,9 @@ public sealed class HdrPreviewViewHandler : ViewHandler<HdrPreviewView, Platform
     private PreviewLoadDiagnostics? _presentTiming;
     private bool _frameSubmitted;
     private bool _presentationConfigured;
+    private HdrPreviewDisplayMonitor? _displayMonitor;
+    private float _brightness = 1;
+    private float _transparentBrightness = 1;
 
     public HdrPreviewViewHandler() : base(Mapper)
     {
@@ -85,6 +89,7 @@ public sealed class HdrPreviewViewHandler : ViewHandler<HdrPreviewView, Platform
     {
         base.ConnectHandler(platformView);
         _connected = true;
+        projectFrameCut.InteractableEditor.DynamicPreview.SdrHdrBrightnessChanged += RefreshBrightness;
         VirtualView.Timing?.Stage("native handler connected");
         _panel.Loaded += OnPanelLoaded;
         _panel.SizeChanged += OnPanelSizeChanged;
@@ -95,6 +100,9 @@ public sealed class HdrPreviewViewHandler : ViewHandler<HdrPreviewView, Platform
     protected override void DisconnectHandler(PlatformGrid platformView)
     {
         _connected = false;
+        projectFrameCut.InteractableEditor.DynamicPreview.SdrHdrBrightnessChanged -= RefreshBrightness;
+        _displayMonitor?.Dispose();
+        _displayMonitor = null;
         _requestedFrame = null;
         _hasFrameRequest = false;
         VirtualView.Timing?.Finish("handler detached");
@@ -186,6 +194,11 @@ public sealed class HdrPreviewViewHandler : ViewHandler<HdrPreviewView, Platform
                 if (!_device.IsPixelFormatSupported(CanvasDirectXPixelFormat.R16G16B16A16Float))
                     throw new NotSupportedException("The active Direct3D device does not support R16G16B16A16_FLOAT.");
                 _presentTiming?.Stage("graphics device ready");
+
+                float brightness = frame.IsSdrProject && _displayMonitor?.IsHdr == true
+                    ? (float)(projectFrameCut.InteractableEditor.DynamicPreview.SdrHdrBrightness / 80) : 1;
+                if (_brightness != brightness) _swapChainContentDirty = true;
+                _brightness = brightness;
 
                 if (materialized.HasTransparency)
                     PresentTransparentFrame(materialized);
@@ -350,7 +363,7 @@ public sealed class HdrPreviewViewHandler : ViewHandler<HdrPreviewView, Platform
         EnsureDrawingSurface(frame.Width, frame.Height);
         _presentTiming?.Stage("composition surface ready");
 
-        if (HasSameContent(_transparentFrame, frame))
+        if (HasSameContent(_transparentFrame, frame) && _transparentBrightness == _brightness)
         {
             _transparentFrame = frame;
             SetSurfaceVisibility(true);
@@ -363,15 +376,54 @@ public sealed class HdrPreviewViewHandler : ViewHandler<HdrPreviewView, Platform
         using (var drawing = CanvasComposition.CreateDrawingSession(_surface!))
         {
             drawing.Clear(Microsoft.UI.Colors.Transparent);
-            drawing.DrawImage(_transparentBitmap!);
+            DrawPreview(drawing, _transparentBitmap!);
         }
+        _transparentBrightness = _brightness;
         _transparentFrame = frame;
         SetSurfaceVisibility(true);
         ContentSubmitted("composition drawing submitted");
     }
 
     private void OnPanelLoaded(object sender, RoutedEventArgs e)
-        => RefreshOpaqueFrame();
+    {
+        if (_displayMonitor is null && VirtualView.Window is { } window)
+        {
+            try
+            {
+                _displayMonitor = new(window, _ => RefreshBrightness());
+                RefreshBrightness();
+            }
+            catch (Exception ex) { Log(ex, "Detect HDR preview display", this); }
+        }
+        RefreshOpaqueFrame();
+    }
+
+    private void RefreshBrightness()
+    {
+        PlatformView.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_connected) return;
+            _hasFrameRequest = false;
+            UpdateFrame(VirtualView.Frame);
+        });
+    }
+
+    private void DrawPreview(CanvasDrawingSession drawing, CanvasBitmap bitmap)
+    {
+        if (_brightness == 1)
+        {
+            drawing.DrawImage(bitmap);
+            return;
+        }
+        using var effect = new ColorMatrixEffect
+        {
+            Source = bitmap,
+            ColorMatrix = new Matrix5x4 { M11 = _brightness, M22 = _brightness, M33 = _brightness, M44 = 1 },
+            ClampOutput = false,
+            BufferPrecision = CanvasBufferPrecision.Precision16Float,
+        };
+        drawing.DrawImage(effect);
+    }
 
     private void OnPanelSizeChanged(object sender, Microsoft.UI.Xaml.SizeChangedEventArgs e)
         => RefreshOpaqueFrame();
@@ -419,7 +471,7 @@ public sealed class HdrPreviewViewHandler : ViewHandler<HdrPreviewView, Platform
         // A real layout change needs Present; the next back buffer may still hold an older frame.
         using (var drawing = _swapChain.CreateDrawingSession(Microsoft.UI.Colors.Transparent))
         {
-            drawing.DrawImage(_opaqueBitmap);
+            DrawPreview(drawing, _opaqueBitmap);
         }
         _presentTiming?.Stage("swap chain drawing submitted");
         _swapChain.Present(0);

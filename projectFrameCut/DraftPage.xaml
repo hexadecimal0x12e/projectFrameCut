@@ -25,6 +25,12 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <Style x:Key="DraftTrackMuteButtonStyle" TargetType="ImageButton">
+            <Setter Property="WidthRequest" Value="28" />
+            <Setter Property="HeightRequest" Value="28" />
+            <Setter Property="Padding" Value="4" />
+            <Setter Property="BackgroundColor" Value="Transparent" />
+        </Style>
     </ContentPage.Resources>
     <ContentPage.MenuBarItems>
         <MenuBarItem x:Name="ProjectNameMenuBarItem" Text="{l:Localized Key=DraftPage_MenuBar_Project}">
@@ -404,9 +410,9 @@
               IsVisible="{Binding IsPreviewForm}"
               BackgroundColor="{DynamicResource MultiWindowViewBackgroundColor}">
             <editor:LightweightInteractableEditor x:Name="PreviewFormEditor" />
-            <Grid Grid.Row="1" Padding="12,4,12,8" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="12">
+            <Grid Grid.Row="1" Padding="12,4,12,8" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="12">
                 <Slider x:Name="PreviewFormProgress"
-                        Grid.ColumnSpan="4"
+                        Grid.ColumnSpan="5"
                         Minimum="0"
                         Maximum="1"
                         ValueChanged="PreviewFormProgress_ValueChanged"
@@ -425,15 +431,24 @@
                         Clicked="PlayPauseButton_Clicked"
                         ToolTipProperties.Text="{l:Localized Key=DraftPage_MenuBar_Edit_PlayPause}"
                         SemanticProperties.Description="{l:Localized Key=DraftPage_MenuBar_Edit_PlayPause}" />
+                <Grid Grid.Row="1" Grid.Column="2" ColumnDefinitions="Auto,*" ColumnSpacing="4"
+                      MaximumWidthRequest="140" HorizontalOptions="Fill" VerticalOptions="Center">
+                    <Label Text="&#xe050;" FontFamily="Icons" FontSize="20" VerticalOptions="Center"
+                           AutomationProperties.IsInAccessibleTree="False" />
+                    <Slider Grid.Column="1" Minimum="0" Maximum="1" Value="1"
+                            ValueChanged="PreviewFormVolume_ValueChanged"
+                            ToolTipProperties.Text="{Binding PreviewVolumeLabel}"
+                            SemanticProperties.Description="{Binding PreviewVolumeLabel}" />
+                </Grid>
                 <Label x:Name="PreviewFormTimeLabel"
                        Grid.Row="1"
-                       Grid.Column="2"
+                       Grid.Column="3"
                        Text="00:00.00 / 00:00.00"
                        HorizontalOptions="End"
                        VerticalOptions="Center" />
                 <Button x:Name="PreviewFormFullScreenButton"
                         Grid.Row="1"
-                        Grid.Column="3"
+                        Grid.Column="4"
                         Text="{l:Localized Key=DraftPage_Preview_FullScreen}"
                         IsVisible="{Binding SupportsPreviewFullScreen}"
                         Clicked="PreviewFormFullScreenButton_Clicked" />

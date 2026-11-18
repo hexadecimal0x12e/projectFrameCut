@@ -16,6 +16,7 @@ public interface IAudioPreviewSink : IAsyncDisposable
 {
     ValueTask InitializeAsync(PreviewAudioFormat format, CancellationToken cancellationToken);
     ValueTask StartAsync(CancellationToken cancellationToken);
+    void SetVolume(float volume);
     ValueTask WriteAsync(ReadOnlyMemory<float> interleavedSamples, CancellationToken cancellationToken);
     ValueTask PauseAsync(CancellationToken cancellationToken);
     ValueTask ResumeAsync(CancellationToken cancellationToken);

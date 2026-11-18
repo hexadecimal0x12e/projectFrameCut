@@ -36,6 +36,11 @@ internal sealed class CoreAudioPreviewAudioSink : IAudioPreviewSink
         return ValueTask.CompletedTask;
     }
 
+    public void SetVolume(float volume)
+    {
+        if (_player is { } player) player.Volume = volume;
+    }
+
     public ValueTask WriteAsync(ReadOnlyMemory<float> interleavedSamples, CancellationToken cancellationToken)
     {
         var player = _player ?? throw new InvalidOperationException("CoreAudio is not initialized.");

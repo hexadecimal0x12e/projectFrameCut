@@ -314,6 +314,10 @@ namespace projectFrameCut.Render.RenderAPIBase.Project
         /// </summary>
         public SoundtrackDTO[] SoundTracks { get; set; } = Array.Empty<SoundtrackDTO>();
 
+        public HashSet<uint> MutedTracks { get; set; } = [];
+
+        public bool IsTrackMuted(uint layerIndex) => MutedTracks?.Contains(layerIndex) == true;
+
         /// <summary>
         /// Get the total duration of the draft in frames.
         /// </summary>

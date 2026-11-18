@@ -1463,8 +1463,8 @@ namespace projectFrameCut.StandaloneRender
                     {
                         audioClips = JSONToIClips(timeline, assets, bpp, initialize: false);
                         tracks = JSONToISoundTracks(timeline, assets).ToList();
-                        SoundTrackMetadata.AddMissingLegacyTracks(audioClips.Where(c => c.ClipType is ClipMode.AudioClip or ClipMode.VideoClip).ToArray(),
-                            tracks, message => Log(message, "warn"));
+                        SoundTrackMetadata.AddMissingLegacyTracks(timeline, audioClips.Where(c => c.ClipType is ClipMode.AudioClip or ClipMode.VideoClip).ToArray(),
+                            tracks, log: message => Log(message, "warn"));
                     }
                     string merged = await coordinator.MergeAsync(
                         (mergeProgress, mergeEta) =>
@@ -1488,7 +1488,7 @@ namespace projectFrameCut.StandaloneRender
             {
                 var clips = JSONToIClips(timeline, assets, bpp).Where(c => c.ClipType == ClipMode.AudioClip || c.ClipType == ClipMode.VideoClip).ToArray();
                 var tracks = JSONToISoundTracks(timeline, assets).ToList();
-                SoundTrackMetadata.AddMissingLegacyTracks(clips, tracks, message => Log(message, "warn"));
+                SoundTrackMetadata.AddMissingLegacyTracks(timeline, clips, tracks, log: message => Log(message, "warn"));
 
                 if (tracks.Count == 0)
                 {
@@ -2727,6 +2727,7 @@ namespace projectFrameCut.StandaloneRender
 
             foreach (var track in tracks)
             {
+                if (json.IsTrackMuted(track.LayerIndex)) continue;
                 var trackJson = JsonSerializer.SerializeToElement(track);
                 var trackInstance = PluginManager.CreateSoundTrack(trackJson);
                 trackInstance.ExtraData = track.MetaData ?? new();

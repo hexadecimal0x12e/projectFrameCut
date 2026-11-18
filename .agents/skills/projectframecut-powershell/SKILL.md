@@ -1,6 +1,6 @@
 ---
 name: projectframecut-powershell
-description: Use the projectFrameCut.PowerShell binary module to discover, create, open, connect to, inspect, edit, save, and disconnect projectFrameCut projects. Applies when the task asks an Agent to operate projectFrameCut through PowerShell rather than MCP or in-process APIs.
+description: Use the projectFrameCut.PowerShell binary module to discover, create, open, connect to, inspect, edit, save, and disconnect projectFrameCut projects. Applies when the task asks an Agent to operate projectFrameCut through PowerShell rather than in-process APIs.
 ---
 
 # projectFrameCut PowerShell
@@ -10,7 +10,7 @@ Use this Skill when the requested work should be performed through the `projectF
 - Offline mode manages `.pjfc` project directories without opening the GUI.
 - Connected GUI mode operates the project currently open in an authorized projectFrameCut window through RPC.
 
-Do not treat the module as an in-process page API. It returns serialized snapshots, not `$page` or live `InnerClip` objects. Do not use this Skill for `pjfc mcp` workflows; use the projectFrameCut MCP Skill for those.
+Do not treat the module as an in-process page API. It returns serialized snapshots, not `$page` or live `InnerClip` objects.
 
 ## Route the task
 

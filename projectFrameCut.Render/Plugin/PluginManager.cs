@@ -223,7 +223,15 @@ namespace projectFrameCut.Render.Plugin
             {
                 if (dto is not null && VideoClipRotation.Migrate(dto)) source = JsonSerializer.SerializeToElement(dto);
                 var clip = plugin.ClipCreator(source);
-                clip.ExtraData = dto?.MetaData ?? new();
+                if (clip is TextClip { ClipType: ClipMode.TextClip } textClip)
+                {
+                    textClip.ExtraData ??= new();
+                    if (dto?.MetaData is { } textData)
+                        foreach (var (key, value) in textData)
+                            if (key != nameof(IClip.ExtraData)) textClip.ExtraData[key] = value;
+                    textClip.InitializeTextEntries();
+                }
+                else clip.ExtraData = dto?.MetaData ?? new();
                 clip.Rotation = VideoClipRotation.Normalize(dto?.Rotation ?? 0);
                 clip.Opacity = dto?.Opacity ?? 1;
                 if (clip is IVectorContentClip vectorClip)

@@ -400,7 +400,7 @@ namespace projectFrameCut.LivePreview
                 using var audioMark = new UserMarkRange("Preview.InitializeSoundTracks", $"soundtracks={json.SoundTracks?.Length ?? 0}");
 #endif
                 var soundTracks = DraftImportAndExportHelper.JSONToISoundTracks(json, InitAtLoad: false, projectAssets).ToList();
-                SoundTrackMetadata.AddMissingLegacyTracks(Clips, soundTracks, message => Log($"[LiveRender] {message}", "warn"), initialize: false);
+                SoundTrackMetadata.AddMissingLegacyTracks(json, Clips, soundTracks, log: message => Log($"[LiveRender] {message}", "warn"), initialize: false);
                 foreach (var track in SoundTracks ?? [])
                 {
                     try { track.Dispose(); }

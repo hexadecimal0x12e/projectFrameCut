@@ -1,50 +1,14 @@
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.Effect;
-using projectFrameCut.Render.ProjectReferences;
 using projectFrameCut.Shared;
 using System.Text.Json;
 
-namespace projectFrameCut.McpCore;
+namespace projectFrameCut.IntegratedAPIServer.Headless;
 
 public sealed class TimelineProjectEditor(TimelineProjectWorkspace workspace)
 {
     public TimelineProjectWorkspace Workspace { get; } = workspace;
-
-    public ClipDraftDTO ImportProjectReference(string source, ProjectReferenceMode mode, uint startFrame, uint layerIndex)
-    {
-        var reference = ProjectReferenceStore.Capture(source, Workspace.ProjectRoot, Workspace.ProjectInfo.ProjectUniqueId, mode);
-        var clip = ProjectReferenceEditing.Create(reference, Workspace.ProjectInfo, Workspace.ProjectRoot, startFrame, layerIndex);
-        ProjectReferenceEditing.Validate(clip, Workspace.ProjectRoot);
-        return UpsertClip(clip);
-    }
-
-    public ClipDraftDTO RefreshProjectReference(string id, string? source = null)
-    {
-        var clip = GetClip(id);
-        var reference = ProjectReference.Read(clip.MetaData) ?? throw new ArgumentException("Clip is not a project reference.");
-        var refreshed = ProjectReferenceStore.Capture(ProjectReferenceStore.Resolve(Workspace.ProjectRoot, source ?? reference.SourcePath),
-            Workspace.ProjectRoot, Workspace.ProjectInfo.ProjectUniqueId, reference.Mode);
-        var configuration = ProjectReferenceEditing.Create(refreshed, Workspace.ProjectInfo, Workspace.ProjectRoot, 0, 0);
-        ProjectReferenceEditing.Validate(configuration, Workspace.ProjectRoot);
-        clip.MetaData![ProjectReference.MetadataKey] = refreshed;
-        clip.MetaData.Remove("ProjectReferenceError");
-        clip.FilePath = refreshed.SnapshotPath;
-        clip.SourceDuration = configuration.SourceDuration;
-        return clip;
-    }
-
-    public DraftStructureJSON UngroupProjectReference(string id)
-    {
-        var clip = GetClip(id);
-        var detached = ProjectReferenceEditing.Detach(clip, Workspace.ProjectInfo, Workspace.ProjectRoot);
-        if (detached.Clips.Any(c => Workspace.Draft.Clips.Any(existing => existing.Id == c.Id))
-            || detached.SoundTracks.Any(t => Workspace.Draft.SoundTracks.Any(existing => existing.Id == t.Id)))
-            throw new InvalidOperationException("Detached clip ID collision.");
-        Workspace.Draft.Clips = Workspace.Draft.Clips.Where(c => c.Id != clip.Id).Concat(detached.Clips).ToArray();
-        Workspace.Draft.SoundTracks = Workspace.Draft.SoundTracks.Concat(detached.SoundTracks).ToArray();
-        return detached;
-    }
 
     public IReadOnlyList<ClipDraftDTO> ListClips()
         => Workspace.Draft.Clips.OrderBy(c => c.LayerIndex).ThenBy(c => c.StartFrame).ThenBy(c => c.SubLayerIndex).ToList();
@@ -168,31 +132,6 @@ public sealed class TimelineProjectEditor(TimelineProjectWorkspace workspace)
 
     public ClipDraftDTO? FindClip(string id)
         => Workspace.Draft.Clips.FirstOrDefault(c => c.Id == Guid.Parse(id));
-
-    public EffectInfo? GetEffectInfo(string typeName)
-    {
-        var effect = Workspace.Draft.Clips.SelectMany(c => c.Effects ?? [])
-            .FirstOrDefault(e => string.Equals(e.TypeName, typeName, StringComparison.Ordinal));
-
-        return effect is null
-            ? null
-            : new EffectInfo
-            {
-                FromPlugin = effect.FromPlugin,
-                TypeName = effect.TypeName,
-                Name = effect.Name,
-                Description = "Effect metadata from project timeline.",
-                Parameters = effect.Parameters?.ToDictionary(k => k.Key, k => new EffectParameterInfo
-                {
-                    Name = k.Key,
-                    ParameterType = k.Value?.GetType().FullName ?? "unknown",
-                    DefaultValue = k.Value
-                }) ?? new Dictionary<string, EffectParameterInfo>(),
-                EffectType = effect.IsContinuousEffect
-                    ? EffectType.ContinuousEffect
-                    : EffectType.NormalEffect
-            };
-    }
 
     private static void ApplyClipPatch(ClipDraftDTO clip, Dictionary<string, object?> patch)
     {

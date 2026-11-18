@@ -71,22 +71,14 @@ projectFrameCut性能的差异不会随着CPU或者GPU的变化而差异很大�
 对于MacCatalyst目标，我们支持MacOS 14.0\(macOS Sonoma\) 或者更新的系统上运行，同时支持Intel或者Apple芯片的Mac。**我们建议使用至少有16GB的统一内存Apple芯片的Mac。**
 
 ### Agent 自动化
-外部的AI Agent也可以使用脚本引擎 (详见[projectFrameCut.PowerShell](tools/projectFrameCut.PowerShell/README.md))和 MCP 服务，允许他们（例如Codex，Claude Code等）为你自动完成一些任务，甚至帮你完成整个视频创作。
+外部的AI Agent也可以使用脚本引擎 (详见[projectFrameCut.PowerShell](tools/projectFrameCut.PowerShell/README.md))，允许他们（例如Codex，Claude Code等）为你自动完成一些任务，甚至帮你完成整个视频创作。
 
 #### 脚本引擎
 [projectFrameCut.PowerShell](tools/projectFrameCut.PowerShell/README.md) 提供了一组PowerShell脚本接口，允许你使用PowerShell连接到客户端，并且完成一些任务。
 按照指南连接到客户端后，你可以直接使用PowerShell来完成一些任务。
 
 #### Agent Skill
-仓库的 [`.agents/skills`](.agents/skills) 提供外部 Agent 使用的 Skill，包含视频创作、PowerShell 和 MCP 操作指南。
-
-#### MCP Server
-> [!NOTE]
-> 由于工具切换可能带来的兼容性问题，我们建议在可用的情况下，优先考虑使用PowerShell集成而不是MCP服务。
-> 一部分Agent可能会在使用 MCP 服务时遇到一些问题，如果你遇到了问题，请尝试使用PowerShell集成。
-MCP 服务支持 STDIO、HTTP 和命名管道，允许第三方 Agent 连接并控制软件。
-
-MCP 服务提供项目、时间轴、素材和效果等操作接口，连接方式见 [MCP Server 文档](./projectFrameCut.IntegratedAPIServer/README.md)。
+仓库的 [`.agents/skills`](.agents/skills) 提供外部 Agent 使用的 Skill，包含视频创作、PowerShell 操作指南。
 
 ### 可扩展性
 你可以使用插件来扩展projectFrameCut，
@@ -111,7 +103,7 @@ GUI RPC 使用命名管道连接。调用方可以发起一次性授权请求，
 
 RPC 还支持外部视频源：外部程序保持运行并注册视频源目录，projectFrameCut 在读取素材帧时通过同一条双工命名管道向调用方请求创建、初始化、读取和释放。协议支持 8/16 位数据、Alpha 和 HDR 帧，项目中保存的是虚拟源引用而不是管道凭据，因此外部程序可以在重新授权并重新注册后恢复源的读取。
 
-第三方 Agent 可以根据使用场景选择 MCP、PowerShell 或直接实现 Render RPC 客户端来编辑项目。
+第三方 Agent 可以根据使用场景选择 PowerShell 或直接实现 Render RPC 客户端来编辑项目。
 
 
 

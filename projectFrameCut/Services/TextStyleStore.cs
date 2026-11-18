@@ -16,7 +16,6 @@ public sealed class TextClipPreset
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";
     public string SampleText { get; set; } = "";
-    public string? LegacyKey { get; set; }
     public TextClipStyleState Style { get; set; } = new();
     public ClipDraftDTO Clip { get; set; } = new() { ClipType = ClipMode.TextClip, Opacity = 1 };
 }
@@ -33,20 +32,27 @@ public static class TextStyleStore
 
     public static TextClipPreset Parse(byte[] json)
     {
-        ReadOnlySpan<byte> content = json;
-        if (content.StartsWith(new byte[] { 0xef, 0xbb, 0xbf })) content = content[3..];
-        var preset = JsonSerializer.Deserialize<TextClipPreset>(content, DraftImportAndExportHelper.DraftJSONOption)
-            ?? throw new InvalidOperationException("Empty text style file.");
+        var preset = ReadPreset(json);
         Validate(preset);
         return preset;
     }
+
+    private static TextClipPreset ReadPreset(byte[] json)
+    {
+        ReadOnlySpan<byte> content = json;
+        if (content.StartsWith(new byte[] { 0xef, 0xbb, 0xbf })) content = content[3..];
+        return JsonSerializer.Deserialize<TextClipPreset>(content, DraftImportAndExportHelper.DraftJSONOption)
+            ?? throw new InvalidOperationException("Empty text style file.");
+    }
+
+    private static bool IsRemovedStyle(TextClipPreset preset) => preset.Style?.TypeName == "OldTextClipEntry";
 
     private static void Validate(TextClipPreset preset)
     {
         if (preset.Version != 1 || preset.Id == Guid.Empty || string.IsNullOrWhiteSpace(preset.Name)
             || preset.Style is null || preset.Style.Version != 1 || preset.Style.Fields is null || preset.Style.Bindings is null
             || preset.Style.MetaData is null || string.IsNullOrWhiteSpace(preset.Style.FromPlugin) || string.IsNullOrWhiteSpace(preset.Style.TypeName)
-            || preset.Clip is null || preset.Clip.ClipType != ClipMode.TextClip)
+            || IsRemovedStyle(preset) || preset.Clip is null || preset.Clip.ClipType != ClipMode.TextClip)
             throw new InvalidOperationException("Invalid text style file or version.");
         var providers = preset.Clip.EffectProviders ?? [];
         var ids = providers.Select(p => p.Id).ToHashSet();
@@ -108,17 +114,10 @@ public static class TextStyleStore
             foreach (var p in value.EnumerateObject()) CheckFiles(p.Value, p.Name);
         else if (value.ValueKind == JsonValueKind.Array)
             foreach (var item in value.EnumerateArray()) CheckFiles(item, key);
-        else if (value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text)
-        {
-            if (key == "TextEntriesJson")
-            {
-                using var document = JsonDocument.Parse(text);
-                CheckFiles(document.RootElement);
-            }
-            else if ((key.Contains("Path", StringComparison.OrdinalIgnoreCase) || key is "FontFamily" or "FontName" or "FileName")
-                && Path.IsPathRooted(text) && !File.Exists(text) && !Directory.Exists(text))
-                throw new FileNotFoundException($"{Localized.TextStyles_MissingFile}: {text}");
-        }
+        else if (value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text
+            && (key.Contains("Path", StringComparison.OrdinalIgnoreCase) || key is "FontFamily" or "FontName" or "FileName")
+            && Path.IsPathRooted(text) && !File.Exists(text) && !Directory.Exists(text))
+            throw new FileNotFoundException($"{Localized.TextStyles_MissingFile}: {text}");
     }
 
     public static async Task<List<TextStyleLibraryItem>> LoadAsync()
@@ -128,14 +127,15 @@ public static class TextStyleStore
         {
             return await Task.Run(() =>
             {
-                MigrateLegacy();
                 var items = new List<TextStyleLibraryItem>();
                 if (!Directory.Exists(DirectoryPath)) return items;
                 foreach (var path in Directory.EnumerateFiles(DirectoryPath, "*.json"))
                 {
                     try
                     {
-                        var preset = Parse(File.ReadAllBytes(path));
+                        var preset = ReadPreset(File.ReadAllBytes(path));
+                        if (IsRemovedStyle(preset)) continue;
+                        Validate(preset);
                         if (Path.GetFileNameWithoutExtension(path) != preset.Id.ToString()) throw new InvalidOperationException("Text style ID mismatch.");
                         items.Add(new(preset, GetError(preset)));
                     }
@@ -185,7 +185,6 @@ public static class TextStyleStore
         await stream.CopyToAsync(content);
         var preset = Parse(content.ToArray());
         preset.Id = Guid.NewGuid();
-        preset.LegacyKey = null;
         StripText(preset);
         var names = (await LoadAsync()).Select(i => i.Preset.Name).ToHashSet(StringComparer.CurrentCultureIgnoreCase);
         string name = preset.Name;
@@ -294,40 +293,6 @@ public static class TextStyleStore
         preset.Clip.MetaData ??= new();
         EffectGroupHelper.Write(preset.Clip.MetaData, groups);
         return preset;
-    }
-
-    private static void MigrateLegacy()
-    {
-        string path = Path.Combine(MauiProgram.BasicDataPath, "TextTemplates.json");
-        if (!File.Exists(path)) return;
-        string marker = Path.Combine(DirectoryPath, "legacy-imported.txt");
-        try
-        {
-            var imported = File.Exists(marker) ? JsonSerializer.Deserialize<HashSet<string>>(File.ReadAllText(marker)) ?? new() : new HashSet<string>();
-            var templates = JsonSerializer.Deserialize<Dictionary<string, TextClipEntry>>(File.ReadAllText(path)) ?? new();
-            foreach (var (key, entry) in templates)
-            {
-                if (imported.Contains(key)) continue;
-                var provider = TextStyleServices.FromLegacyEntry(entry);
-                var preset = FromProvider(provider, key);
-                if (string.IsNullOrWhiteSpace(preset.SampleText)) preset.SampleText = key;
-                // Stable IDs make interrupted migrations safe to repeat.
-                preset.Id = new Guid(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("TextTemplate:" + key)).AsSpan(0, 16));
-                preset.LegacyKey = key;
-                StripText(preset);
-                if (!File.Exists(Path.Combine(DirectoryPath, preset.Id + ".json"))) Write(preset);
-                imported.Add(key);
-            }
-            Directory.CreateDirectory(DirectoryPath);
-            string temp = Path.Combine(DirectoryPath, Guid.NewGuid() + ".tmp");
-            try
-            {
-                File.WriteAllText(temp, JsonSerializer.Serialize(imported));
-                File.Move(temp, marker, overwrite: true);
-            }
-            finally { if (File.Exists(temp)) File.Delete(temp); }
-        }
-        catch (Exception ex) { Logger.Log(ex, "Migrate text templates", typeof(TextStyleStore)); }
     }
 }
 #endif

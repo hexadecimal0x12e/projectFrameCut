@@ -838,6 +838,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
                             RemotePreviewAudioPlayer = new MediaElement
                             {
+                                Volume = previewer.PreviewVolume,
                                 ShouldAutoPlay = false,
                                 ShouldKeepScreenOn = false,
                                 ShouldLoopPlayback = false,

@@ -86,6 +86,8 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
             ClipInitializationFailure.Clear(element.ExtraData);
             try
             {
+                if (element.ClipType == ClipMode.TextClip)
+                    TextClip.MigrateLegacyTextEntries(element.ExtraData);
                 VideoClipRotation.Migrate(dto);
                 if (element.ClipType == ClipMode.ExtendClip)
                 {
@@ -263,6 +265,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                 ProjectSettings = ProjectSettingsSnapshot.Capture(page.ProjectInfo),
                 Clips = clips.ToArray(),
                 SoundTracks = soundtracks.ToArray(),
+                MutedTracks = new(page.MutedTracks.Order()),
                 Duration = (uint)max,
                 SavedAt = DateTime.Now
             };
@@ -360,20 +363,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                 {
                     IReadOnlyList<TextEntry>? entries = rawEntries as IReadOnlyList<TextEntry>;
                     if (entries is null && rawEntries is JsonElement je)
-                    {
-                        try { entries = je.Deserialize<IReadOnlyList<TextEntry>>(); }
-                        catch
-                        {
-                            // Fall back to old TextClipEntry format
-                            try
-                            {
-                                var oldEntries = je.Deserialize<IReadOnlyList<TextClipEntry>>();
-                                if (oldEntries is { Count: > 0 })
-                                    entries = TextEntryMigration.MigrateFromTextClipEntries(oldEntries);
-                            }
-                            catch { }
-                        }
-                    }
+                        entries = je.Deserialize<IReadOnlyList<TextEntry>>();
                     if (entries is { Count: > 0 })
                     {
                         var bounds = TextServices.MeasureBounds(entries, 1920, 1080);
@@ -599,6 +589,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
 
             foreach (var track in tracks ?? [])
             {
+                if (json.IsTrackMuted(track.LayerIndex)) continue;
                 ProjectReferenceRuntime.BindPart(track.MetaData, Environment.CurrentDirectory);
                 if (ProjectReferencePart.Read(track.MetaData) is not null && !string.IsNullOrWhiteSpace(track.FilePath))
                 {
@@ -663,7 +654,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                 tracksList.Add(trackInstance);
             }
 
-            foreach (var dto in json.Clips.Where(c => c.ClipType == ClipMode.ProjectReferenceClip))
+            foreach (var dto in json.Clips.Where(c => c.ClipType == ClipMode.ProjectReferenceClip && !json.IsTrackMuted(c.LayerIndex)))
             {
                 var reference = ProjectReference.Read(dto.MetaData) ?? throw new InvalidDataException("Missing project reference configuration.");
                 var node = JsonSerializer.SerializeToNode(dto, DraftJSONOption)!;

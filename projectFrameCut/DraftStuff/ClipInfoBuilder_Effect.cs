@@ -183,6 +183,7 @@ namespace projectFrameCut.DraftStuff
                         };
                         page.MainMultiWindowView.AddWindow(v);
                         v.Maximize();
+                        v.Focus();
                         v.CloseClicked += async (s, e) => await RunPanelActionAsync(async () =>
                         {
                             if (!e.Cancel) await CompleteEditing();

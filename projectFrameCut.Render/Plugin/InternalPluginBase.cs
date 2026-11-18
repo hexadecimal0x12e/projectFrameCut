@@ -66,7 +66,6 @@ public class InternalPluginBase : IPluginBase
         ["Basic"] = () => new BasicTextStyleProvider(),
         ["Title"] = () => new TitleTextStyleProvider(),
         ["Pinyin"] = () => new PinyinTextStyleProvider(),
-        ["OldTextClipEntry"] = () => new OldTextClipEntryTextStyleProvider(),
     };
 
     public Dictionary<string, Func<IEffectProvider>> EffectProviderProvider => new Dictionary<string, Func<IEffectProvider>>
@@ -221,9 +220,7 @@ public class InternalPluginBase : IPluginBase
             { "AlphaBrightnessDecoderContext", (AlwaysTrue, new AlphaBrightnessDecoderContext()) },
             { "HttpDecoderContext", (AlwaysTrue, new HttpDecoderContext()) },
             { "FFmpegDeviceDecoderContext", (AlwaysTrue, new FFmpegDeviceDecoderContext()) },
-            { "RPSVDecoderContext", (AlwaysTrue, new RawPictureSequenceStreamVideoDecoderContext()) },
-            { "DecoderContextPJFCProject", (AlwaysTrue, new DecoderContextPJFCProject()) },
-            { nameof(EmptyVideoSource), (AlwaysTrue, new EmptyVideoSource()) }
+            { "EmptyVideoSource", (AlwaysTrue, new EmptyVideoSource()) }
         }.ComputeCondition();
 
     public IVideoSource VideoSourceCreator(string filePath)

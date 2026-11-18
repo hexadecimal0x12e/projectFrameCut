@@ -4,6 +4,7 @@ using projectFrameCut.Drawing.Vector.ImportExport;
 using projectFrameCut.Render.ClipsAndTracks.Text;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using projectFrameCut.Render.Effect;
@@ -55,40 +56,35 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public List<TextEntry> TextEntries { get; set; } = new List<TextEntry>();
 
         [JsonPropertyName("TextEntries")]
-        public List<object> TextEntriesJson
+        public JsonElement TextEntriesJson
         {
-            get => TextEntries.Cast<object>().ToList();
+            get => JsonSerializer.SerializeToElement(TextEntries.Cast<object>());
             set
             {
-                TextEntries = new List<TextEntry>(value.Count);
-                foreach (var item in value)
+                legacyFirstEntry = default;
+                TextEntries = [];
+                var entries = ReadJson(value);
+                if (entries.ValueKind != JsonValueKind.Array || entries.GetArrayLength() == 0) return;
+                if (IsLegacyEntry(entries[0]))
                 {
-                    if (item is TextEntry te)
+                    legacyFirstEntry = entries[0];
+                    return;
+                }
+
+                foreach (var entry in entries.EnumerateArray())
+                {
+                    if (entry.ValueKind != JsonValueKind.Object) continue;
+                    try
                     {
-                        TextEntries.Add(te);
+                        if (entry.Deserialize<TextEntry>() is { } parsed) TextEntries.Add(parsed);
                     }
-                    else if (item is JsonElement je)
-                    {
-                        try
-                        {
-                            TextEntries.Add(je.Deserialize<TextEntry>()!);
-                        }
-                        catch
-                        {
-                            try
-                            {
-                                var old = je.Deserialize<TextClipEntry>();
-                                if (old is not null)
-                                    TextEntries.Add(TextEntryMigration.MigrateFromTextClipEntry(old));
-                            }
-                            catch { }
-                        }
-                    }
+                    catch (JsonException ex) { Logger.Log(ex, "Read text entry", typeof(TextClip)); }
                 }
             }
         }
 
         public string FontPath { get; set; } = string.Empty;
+        private JsonElement legacyFirstEntry;
         private ITextClipStyleProvider? textStyle;
         private bool textStyleLoaded;
 
@@ -238,9 +234,115 @@ namespace projectFrameCut.Render.ClipsAndTracks
             textStyle = null;
             textStyleLoaded = false;
             ClearFrameCache();
+            InitializeTextEntries();
             if (!string.IsNullOrWhiteSpace(FontPath))
                 TextClipFontRegistry.AddFont(FontPath);
            EffectHelper.ResolveClipEffects(this);
+        }
+
+        internal void InitializeTextEntries()
+        {
+            if (ClipType != ClipMode.TextClip) return;
+            if (MigrateLegacyTextEntries(ExtraData ??= new(), legacyFirstEntry) is { } migrated)
+            {
+                TextEntries = migrated;
+                textStyleLoaded = false;
+            }
+            legacyFirstEntry = default;
+        }
+
+        public static void MigrateLegacyTextEntries(Dictionary<string, object> data) =>
+            MigrateLegacyTextEntries(data, default);
+
+        private static List<TextEntry>? MigrateLegacyTextEntries(Dictionary<string, object> data, JsonElement serializedFirstEntry)
+        {
+            const string oldProvider = "OldTextClipEntry";
+            var rawEntries = data.GetValueOrDefault("TextEntries");
+            var rawState = data.GetValueOrDefault(TextClipStyles.StateKey);
+            var state = rawState is TextClipStyleState ? default : ReadJson(rawState);
+            string? type = (rawState as TextClipStyleState)?.TypeName
+                ?? ReadEntryValue(state, "TypeName")
+                ?? data.GetValueOrDefault(TextClipStyles.TypeKey)?.ToString();
+            bool oldStyle = type == oldProvider;
+            var first = rawEntries is IReadOnlyList<TextEntry> && !oldStyle ? default : FirstEntry(rawEntries);
+            if (!oldStyle && !IsLegacyEntry(first) && !IsLegacyEntry(serializedFirstEntry)) return null;
+
+            if (!oldStyle && !string.IsNullOrWhiteSpace(type))
+            {
+                if (IsLegacyEntry(first)) data.Remove("TextEntries");
+                return null;
+            }
+
+            if (oldStyle)
+            {
+                object? stored = null;
+                if (rawState is TextClipStyleState typedState)
+                    stored = typedState.MetaData.GetValueOrDefault("TextEntriesJson");
+                else if (state.ValueKind == JsonValueKind.Object && state.TryGetProperty("MetaData", out var metadata))
+                    stored = ReadEntryValue(metadata, "TextEntriesJson");
+
+                stored ??= ReadEntryValue(ReadJson(data.GetValueOrDefault(TextClipStyles.MetaDataKey)), "TextEntriesJson")
+                    ?? ReadEntryValue(ReadJson(data.GetValueOrDefault(TextClipStyles.ParametersKey)), "TextEntriesJson");
+                var storedFirst = FirstEntry(stored);
+                if (storedFirst.ValueKind == JsonValueKind.Object) first = storedFirst;
+            }
+            if (first.ValueKind != JsonValueKind.Object) first = serializedFirstEntry;
+
+            var style = new BasicTextStyleProvider
+            {
+                BasicText = ReadEntryValue(first, "text", "Text") ?? string.Empty
+            };
+            var fields = style.GetParameters();
+            if (ReadEntryValue(first, "fontFamily", "FontName") is { Length: > 0 } family)
+                fields["FontFamily"] = family;
+            if (float.TryParse(ReadEntryValue(first, "fontSize", "FontSize"), NumberStyles.Float, CultureInfo.InvariantCulture, out float size)
+                && float.IsFinite(size) && size >= 1)
+                fields["FontSize"] = size.ToString(CultureInfo.InvariantCulture);
+            if (Enum.TryParse<ClipFontStyle>(ReadEntryValue(first, "fontStyle", "FontStyle"), true, out var fontStyle)
+                && Enum.IsDefined(fontStyle))
+                fields["FontStyle"] = fontStyle.ToString();
+
+            var entries = style.BuildEntries().ToList();
+            TextClipStyles.Save(style, data);
+            data["TextEntries"] = entries;
+            return entries;
+        }
+
+        private static bool IsLegacyEntry(JsonElement entry) =>
+            entry.ValueKind == JsonValueKind.Object
+            && !entry.TryGetProperty("FontName", out _)
+            && (entry.TryGetProperty("text", out _) || entry.TryGetProperty("fontFamily", out _) || entry.TryGetProperty("fontSize", out _));
+
+        private static string? ReadEntryValue(JsonElement entry, string key, string? alternateKey = null) =>
+            entry.ValueKind == JsonValueKind.Object
+            && (entry.TryGetProperty(key, out var value) || alternateKey is not null && entry.TryGetProperty(alternateKey, out value))
+            && value.ValueKind is JsonValueKind.String or JsonValueKind.Number ? value.ToString() : null;
+
+        private static JsonElement FirstEntry(object? raw)
+        {
+            var json = ReadJson(raw);
+            return json.ValueKind == JsonValueKind.Array && json.GetArrayLength() > 0 ? json[0] : default;
+        }
+
+        private static JsonElement ReadJson(object? raw)
+        {
+            if (raw is JsonElement { ValueKind: JsonValueKind.String } text) raw = text.GetString();
+            try
+            {
+                return raw switch
+                {
+                    null => default,
+                    JsonElement json => json,
+                    string json when !string.IsNullOrWhiteSpace(json) => JsonSerializer.Deserialize<JsonElement>(json),
+                    string => default,
+                    _ => JsonSerializer.SerializeToElement(raw)
+                };
+            }
+            catch (JsonException ex)
+            {
+                Logger.Log(ex, "Read saved text clip data", typeof(TextClip));
+                return default;
+            }
         }
 
         public void Dispose()
@@ -422,65 +524,18 @@ namespace projectFrameCut.Render.ClipsAndTracks
             if (GetTextStyle() is { } style) return style.BuildEntries();
             if (ExtraData?.TryGetValue("TextEntries", out var rawEntries) == true)
             {
-                // Try new format (TextEntry) first
-                if (rawEntries is List<TextEntry> list && list.Count > 0)
-                    return list;
+                if (rawEntries is List<TextEntry> { Count: > 0 } list) return list;
 
-                // Handle old format (List<TextClipEntry>) stored directly by migration paths
-                if (rawEntries is List<TextClipEntry> oldList && oldList.Count > 0)
+                try
                 {
-                    var migrated = TextEntryMigration.MigrateFromTextClipEntries(oldList);
-                    ExtraData["TextEntries"] = migrated;
-                    return migrated;
-                }
-
-                if (rawEntries is JsonElement je)
-                {
-                    try
+                    var json = ReadJson(rawEntries);
+                    if (json.ValueKind == JsonValueKind.Array && json.Deserialize<List<TextEntry>>() is { Count: > 0 } parsed)
                     {
-                        var parsed = je.Deserialize<List<TextEntry>>();
-                        if (parsed is { Count: > 0 }) { ExtraData["TextEntries"] = parsed; return parsed; }
-                    }
-                    catch
-                    {
-                        // Fall back to old TextClipEntry format
-                        try
-                        {
-                            var oldParsed = je.Deserialize<List<TextClipEntry>>();
-                            if (oldParsed is { Count: > 0 })
-                            {
-                                var migrated = TextEntryMigration.MigrateFromTextClipEntries(oldParsed);
-                                ExtraData["TextEntries"] = migrated;
-                                return migrated;
-                            }
-                        }
-                        catch { }
+                        ExtraData["TextEntries"] = parsed;
+                        return parsed;
                     }
                 }
-
-                if (rawEntries is string json && !string.IsNullOrWhiteSpace(json))
-                {
-                    try
-                    {
-                        var parsed = JsonSerializer.Deserialize<List<TextEntry>>(json);
-                        if (parsed is { Count: > 0 }) { ExtraData["TextEntries"] = parsed; return parsed; }
-                    }
-                    catch
-                    {
-                        // Fall back to old TextClipEntry format
-                        try
-                        {
-                            var oldParsed = JsonSerializer.Deserialize<List<TextClipEntry>>(json);
-                            if (oldParsed is { Count: > 0 })
-                            {
-                                var migrated = TextEntryMigration.MigrateFromTextClipEntries(oldParsed);
-                                ExtraData["TextEntries"] = migrated;
-                                return migrated;
-                            }
-                        }
-                        catch { }
-                    }
-                }
+                catch (JsonException ex) { Logger.Log(ex, "Read saved text entries", typeof(TextClip)); }
             }
 
             return TextEntries;

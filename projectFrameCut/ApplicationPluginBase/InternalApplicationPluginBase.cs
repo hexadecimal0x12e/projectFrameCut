@@ -51,7 +51,6 @@ namespace projectFrameCut.ApplicationPluginBase
 
         public Dictionary<string, Func<ITextClipStyleProvider, ITextClipStyleUIProvider>> TextClipStyleUIProvider => new()
         {
-            ["OldTextClipEntry"] = p => new OldTextClipEntryTextStyleUIProvider(),
         };
 
         public ITextClipStyleUIProvider? GetDefaultTextClipStyleUIProvider(ITextClipStyleProvider source) => new TextClipStyleUIProvider();

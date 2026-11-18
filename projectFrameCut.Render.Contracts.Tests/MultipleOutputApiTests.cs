@@ -1,4 +1,4 @@
-using projectFrameCut.McpCore;
+using projectFrameCut.IntegratedAPIServer.Headless;
 using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
@@ -51,7 +51,7 @@ public sealed class MultipleOutputApiTests
             File.WriteAllText(Path.Combine(root, "project.json"), JsonSerializer.Serialize(new ProjectJSONStructure()));
             File.WriteAllText(Path.Combine(root, "timeline.json"), JsonSerializer.Serialize(new DraftStructureJSON { Clips = [clip] }));
             var workspace = TimelineProjectWorkspace.Load(root);
-            var service = typeof(TimelineProjectWorkspace).Assembly.GetType("projectFrameCut.IntegratedAPIServer.MCP.ProjectModeEditingService", true)!;
+            var service = typeof(TimelineProjectWorkspace).Assembly.GetType("projectFrameCut.IntegratedAPIServer.Headless.ProjectModeEditingService", true)!;
             var edit = service.GetMethod("Edit", BindingFlags.Public | BindingFlags.Static)!;
             object Edit(object arguments) => edit.Invoke(null, [workspace, JsonSerializer.SerializeToElement(arguments)])!;
             var error = Assert.ThrowsExactly<TargetInvocationException>(() => Edit(new

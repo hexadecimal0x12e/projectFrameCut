@@ -359,6 +359,7 @@ public sealed class ProjectReferenceRuntime : IDisposable
             }
             foreach (var dto in Draft.SoundTracks)
             {
+                if (Draft.IsTrackMuted(dto.LayerIndex) && editedTrack is null) continue;
                 BindPart(dto.MetaData, root);
                 var previousPart = dto.MetaData?.GetValueOrDefault(ProjectReferencePart.MetadataKey);
                 if (editedTrack is not null && dto.Id == PartSourceId)
@@ -376,12 +377,13 @@ public sealed class ProjectReferenceRuntime : IDisposable
                 track.Ratio = dto.SecondPerFrameRatio > 0 ? dto.SecondPerFrameRatio : 1;
                 if (SoundTrackMetadata.ReadBool(track.ExtraData, SoundTrackMetadata.EnabledKey, true)) SoundTrackMetadata.ReInit(track);
             }
-            SoundTrackMetadata.AddMissingLegacyTracks(clips, tracks);
+            SoundTrackMetadata.AddMissingLegacyTracks(editedTrack is null ? Draft : null, clips, tracks);
             if (editedTrack is not null)
                 foreach (var track in tracks.Where(t => SoundTrackMetadata.ReadSourceClipId(t.ExtraData)?.ToString() == PartSourceId)) track.Volume = 1;
             ownedClips = clips.ToArray(); ownedTracks = tracks.ToArray();
             Visual = ExpandVisual(ownedClips);
-            Tracks = ownedTracks.Concat(ownedClips.OfType<ProjectReferenceClip>().SelectMany(c => c.GetSoundTracks())).ToArray();
+            Tracks = ownedTracks.Concat(ownedClips.OfType<ProjectReferenceClip>()
+                .Where(c => !Draft.IsTrackMuted(c.LayerIndex)).SelectMany(c => c.GetSoundTracks())).ToArray();
             Audio = new(ownedClips, Tracks, (int)Project.TargetFrameRate) { TotalProjectFrames = Math.Max(Draft.Duration, Draft.AudioDuration) };
         }
         catch

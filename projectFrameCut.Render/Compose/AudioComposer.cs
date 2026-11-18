@@ -554,7 +554,9 @@ namespace projectFrameCut.Render.Compose
                     var output = (IAudioSamples)graph.EvaluateRenderValue(owner, frame, RenderOutputProvider.AudioKey, input,
                         ValueProviderFrameContext.CancellationToken);
                     if (output.SampleCount != input.SampleCount || output.SamplePerSecond != input.SamplePerSecond || output.channelCount != input.channelCount)
-                        throw new InvalidOperationException($"Render audio for clip {owner.Id} changed the sample layout.");
+                        throw new InvalidOperationException($"Render audio for clip {owner.Id} changed the sample layout "
+                            + $"from {input.SampleCount} samples, {input.SamplePerSecond} Hz, {input.channelCount} channels "
+                            + $"to {output.SampleCount} samples, {output.SamplePerSecond} Hz, {output.channelCount} channels.");
                     return ToFloatSamples(output);
                 }
             }

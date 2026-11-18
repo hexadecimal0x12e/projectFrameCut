@@ -12,20 +12,11 @@ using static LocalizedResources.SimpleLocalizerBaseGeneratedHelper_PropertyPanel
 using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders;
 using System.Security.Cryptography;
-using System.Text.Json;
 
 namespace projectFrameCut.Services;
 
 public static class TextStyleServices
 {
-    public static ITextClipStyleProvider FromLegacyEntry(TextClipEntry entry)
-    {
-        var provider = new OldTextClipEntryTextStyleProvider();
-        provider.GetParameters()["TextEntriesJson"] = JsonSerializer.Serialize(new[] { entry });
-        provider.BasicText = entry.SampleText ?? entry.text ?? "Text";
-        return provider;
-    }
-
     public static async Task RunAsync(Page page, Func<Task> action)
     {
         try { await action(); }
@@ -157,7 +148,7 @@ public static class TextStyleServices
                 preset.SampleText = provider.BasicText;
                 if (preset.Clip.Duration == 0)
                     preset.Clip.Duration = Setting.SettingManager.SettingsManager.GetSettingAs<uint>("Edit_DefaultInfLengthClipLength", 300, 300);
-                if (!replace) { preset.Id = Guid.NewGuid(); preset.LegacyKey = null; }
+                if (!replace) preset.Id = Guid.NewGuid();
                 TextStyleStore.StripText(preset);
                 await TextStyleStore.SaveAsync(preset);
                 await page.HidePopup();
@@ -188,7 +179,6 @@ public static class TextStyleServices
         foreach (var (plugin, instance) in PluginManager.LoadedPlugins)
         foreach (var (type, factory) in instance.TextClipStyleProvider)
         {
-            if (type == "OldTextClipEntry") continue;
             styles.Add(styles.ContainsKey(type) ? $"{type} ({plugin})" : type, factory);
         }
         return styles;

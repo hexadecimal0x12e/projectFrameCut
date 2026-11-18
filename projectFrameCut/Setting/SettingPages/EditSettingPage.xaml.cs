@@ -41,7 +41,6 @@ public partial class EditSettingPage : ContentPage
 
     };
 
-    Dictionary<string, TextClipEntry> TextTemplates = new();
     public readonly Dictionary<string, string> TransformOrderStringMapping = new()
     {
         [Localized.Transform_AfterEffects] = nameof(TransformRenderOrder.AfterEffects),
@@ -290,12 +289,6 @@ public partial class EditSettingPage : ContentPage
                         && seconds is >= 1 and <= 60)
                         WriteSetting(args.Id, seconds.ToString(CultureInfo.InvariantCulture));
                     return;
-                case "TextTemplates":
-                    {
-                        File.WriteAllText(Path.Combine(MauiProgram.BasicDataPath, "TextTemplates.json"), System.Text.Json.JsonSerializer.Serialize(TextTemplates));
-                        BuildPPB();
-                        break;
-                    }
                 case "Edit_UpperContentHeight_AutoSave":
                 case "Edit_UseDynamicPreview":
                 case "Edit_PreviewWarmupEnabled":
@@ -320,67 +313,6 @@ public partial class EditSettingPage : ContentPage
         catch (Exception ex)
         {
             await DisplayAlertAsync(Localized._Warn, Localized._ExceptionTemplate(ex), Localized._OK);
-        }
-    }
-
-    public static void LoadTextTemplates(ref Dictionary<string, TextClipEntry> TextTemplates)
-    {
-
-        var templatePath = Path.Combine(MauiProgram.BasicDataPath, "TextTemplates.json");
-        if (File.Exists(templatePath))
-        {
-            try
-            {
-                var json = File.ReadAllText(templatePath);
-                var t = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, TextClipEntry>>(json) ?? new();
-                foreach (var item in t)
-                {
-                    TextTemplates.Add(item.Key, item.Value);
-                }
-            }
-            catch (Exception ex)
-            {
-                Log(ex, "Load text templates failed");
-            }
-        }
-        if (TextTemplates.Count == 0)
-        {
-            var defaultTemplates = new List<TextClipEntry>
-            {
-                new TextClipEntry
-                {
-                    StyleId = "Default",
-                    r = 65535,
-                    g = 65535,
-                    b = 65535,
-                    a = null,
-                    fontFamily = "Arial",
-                    fontSize = 20
-                },
-                new TextClipEntry
-                {
-                    StyleId = "Title",
-                    r = 65535,
-                    g = 65535,
-                    b = 65535,
-                    a = null,
-                    fontFamily = "Arial",
-                    fontSize = 64
-                },
-                new TextClipEntry
-                {
-                    StyleId = "Subtitle",
-                    r = 65535,
-                    g = 65535,
-                    b = 65535,
-                    a = null,
-                    fontFamily = "Arial",
-                    fontSize = 32,
-                    ShouldInSubtrack = true,
-                }
-            };
-            TextTemplates = defaultTemplates.ToDictionary(c => c.StyleId);
-            File.WriteAllText(Path.Combine(MauiProgram.BasicDataPath, "TextTemplates.json"), System.Text.Json.JsonSerializer.Serialize(TextTemplates));
         }
     }
 }

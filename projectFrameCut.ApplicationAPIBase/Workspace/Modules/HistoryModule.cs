@@ -35,7 +35,7 @@ public sealed class HistoryModule(int maximumSnapshots = 100) : WorkspaceModuleB
     public DraftStructureJSON Redo() { if (!CanRedo) throw new InvalidOperationException("No later snapshot is available."); return Apply(++_index); }
     private DraftStructureJSON Apply(int index)
     {
-        var snapshot = _snapshots[index]; Context!.Modules.Get<TimelineModule>().Reset(snapshot.Clips); RaiseChanged(); return snapshot;
+        var snapshot = _snapshots[index]; Context!.Modules.Get<TimelineModule>().ResetDraft(snapshot); RaiseChanged(); return snapshot;
     }
     public Task SaveSnapshotAsync(DraftStructureJSON snapshot, string slotName, CancellationToken cancellationToken = default)
     {

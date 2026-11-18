@@ -1564,14 +1564,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "McpClient_WaitingForProject",
-        "Value": "\u7B49\u5F85 MCP \u8C03\u7528\u65B9\u6253\u5F00\u9879\u76EE\u2026",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
         "Id": "Misc_ClearCache",
         "Value": "\u6E05\u9664\u7F13\u5B58",
         "Mode": "ConstString",
@@ -6290,15 +6282,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "McpClient_WaitingForProject",
-        "Value": "Waiting for the MCP caller to open a project\u2026",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
         "Id": "Edit_RememberWindowLayout",
         "Value": "Remember window/page layout",
         "Mode": "ConstString",
@@ -10107,15 +10090,6 @@
       {
         "Id": "Render_ChunkRender_KeepFiles",
         "Value": "\u6210\u529F\u5F8C\u4FDD\u7559\u5206\u584A\u5FEB\u53D6",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
-        "Id": "McpClient_WaitingForProject",
-        "Value": "\u7B49\u5F85 MCP \u547C\u53EB\u65B9\u958B\u555F\u5C08\u6848\u2026",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -13951,15 +13925,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "McpClient_WaitingForProject",
-        "Value": "MCP \u547C\u3073\u51FA\u3057\u5143\u304C\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u958B\u304F\u306E\u3092\u5F85\u6A5F\u4E2D\u2026",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
         "Id": "Edit_RememberWindowLayout",
         "Value": "\u30A6\u30A3\u30F3\u30C9\u30A6/\u30DA\u30FC\u30B8\u914D\u7F6E\u3092\u8A18\u61B6",
         "Mode": "ConstString",
@@ -17782,15 +17747,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "McpClient_WaitingForProject",
-        "Value": "MCP \uD638\uCD9C\uC790\uAC00 \uD504\uB85C\uC81D\uD2B8\uB97C \uC5F4\uAE30\uB97C \uAE30\uB2E4\uB9AC\uB294 \uC911\u2026",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
         "Id": "Edit_RememberWindowLayout",
         "Value": "\uCC3D/\uD398\uC774\uC9C0 \uB808\uC774\uC544\uC6C3 \uAE30\uC5B5",
         "Mode": "ConstString",
@@ -21605,15 +21561,6 @@
       {
         "Id": "Render_ChunkRender_KeepFiles",
         "Value": "Conserver le cache des chunks apr\u00E8s succ\u00E8s",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
-        "Id": "McpClient_WaitingForProject",
-        "Value": "En attente que l\u0027appelant MCP ouvre le projet\u2026",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -25447,15 +25394,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "McpClient_WaitingForProject",
-        "Value": "\u0641\u064A \u0627\u0646\u062A\u0638\u0627\u0631 \u0623\u0646 \u064A\u0641\u062A\u062D \u0645\u0633\u062A\u062F\u0639\u064A MCP \u0627\u0644\u0645\u0634\u0631\u0648\u0639\u2026",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
         "Id": "Edit_RememberWindowLayout",
         "Value": "\u062A\u0630\u0643\u0651\u0631 \u062A\u062E\u0637\u064A\u0637 \u0627\u0644\u0646\u0627\u0641\u0630\u0629/\u0627\u0644\u0635\u0641\u062D\u0629",
         "Mode": "ConstString",
@@ -29269,15 +29207,6 @@
       {
         "Id": "Render_ChunkRender_KeepFiles",
         "Value": "Chunk-Cache nach Erfolg behalten",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
-        "Id": "McpClient_WaitingForProject",
-        "Value": "Warten darauf, dass der MCP-Aufrufer das Projekt \u00F6ffnet\u2026",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -33109,15 +33038,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "McpClient_WaitingForProject",
-        "Value": "Esperando a que el llamador de MCP abra el proyecto\u2026",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
         "Id": "Edit_RememberWindowLayout",
         "Value": "Recordar dise\u00F1o de ventana/p\u00E1gina",
         "Mode": "ConstString",
@@ -36934,15 +36854,6 @@
       {
         "Id": "Render_ChunkRender_KeepFiles",
         "Value": "Mantieni la cache dei chunk in caso di successo",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
-        "Id": "McpClient_WaitingForProject",
-        "Value": "In attesa che il chiamante MCP apra il progetto\u2026",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -40773,15 +40684,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "McpClient_WaitingForProject",
-        "Value": "Oczekiwanie, a\u017C wywo\u0142uj\u0105cy MCP otworzy projekt\u2026",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
         "Id": "Edit_RememberWindowLayout",
         "Value": "Zapami\u0119taj uk\u0142ad okien/stron",
         "Mode": "ConstString",
@@ -44598,15 +44500,6 @@
       {
         "Id": "Render_ChunkRender_KeepFiles",
         "Value": "Manter cache de blocos ap\u00F3s sucesso",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
-        "Id": "McpClient_WaitingForProject",
-        "Value": "Aguardando o chamador MCP abrir o projeto\u2026",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -48441,15 +48334,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "McpClient_WaitingForProject",
-        "Value": "\u041E\u0436\u0438\u0434\u0430\u043D\u0438\u0435, \u043F\u043E\u043A\u0430 \u0432\u044B\u0437\u044B\u0432\u0430\u044E\u0449\u0430\u044F \u0441\u0442\u043E\u0440\u043E\u043D\u0430 MCP \u043E\u0442\u043A\u0440\u043E\u0435\u0442 \u043F\u0440\u043E\u0435\u043A\u0442\u2026",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
         "Id": "Edit_RememberWindowLayout",
         "Value": "\u0417\u0430\u043F\u043E\u043C\u043D\u0438\u0442\u044C \u0440\u0430\u0441\u043F\u043E\u043B\u043E\u0436\u0435\u043D\u0438\u0435 \u043E\u043A\u043E\u043D/\u0441\u0442\u0440\u0430\u043D\u0438\u0446",
         "Mode": "ConstString",
@@ -52268,15 +52152,6 @@
       {
         "Id": "Render_ChunkRender_KeepFiles",
         "Value": "Ba\u015Far\u0131dan sonra par\u00E7a \u00F6nbelle\u011Fini koru",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
-        "Id": "McpClient_WaitingForProject",
-        "Value": "MCP \u00E7a\u011F\u0131ran\u0131n\u0131n projeyi a\u00E7mas\u0131 bekleniyor\u2026",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],

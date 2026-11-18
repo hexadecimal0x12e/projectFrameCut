@@ -4,7 +4,6 @@ using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.RPCProtocol;
 using projectFrameCut.Setting.SettingManager;
-using projectFrameCut.Shared;
 
 namespace projectFrameCut.Services;
 
@@ -17,32 +16,21 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
 {
     private readonly IRenderClient _client;
     private readonly Func<RenderArtifact, string, CancellationToken, Task<string>> _artifactResolver;
-    private readonly bool _ownsClient;
-    private readonly bool _closeSession;
-    private readonly bool _monitorChanges;
     private bool _closed;
 
     private RemoteProjectSession(
         IRenderClient client,
         HeadlessProjectSnapshot snapshot,
-        Func<RenderArtifact, string, CancellationToken, Task<string>> artifactResolver,
-        bool ownsClient,
-        bool closeSession,
-        bool monitorChanges)
+        Func<RenderArtifact, string, CancellationToken, Task<string>> artifactResolver)
     {
         _client = client;
         Snapshot = snapshot;
         _artifactResolver = artifactResolver;
-        _ownsClient = ownsClient;
-        _closeSession = closeSession;
-        _monitorChanges = monitorChanges;
     }
 
     public IRenderClient Client => _client;
     public HeadlessProjectSnapshot Snapshot { get; private set; }
     public long LastSavedRevision { get; private set; } = -1;
-    public bool MonitorChanges => _monitorChanges;
-    public bool UsesLocalArtifacts { get; private init; }
     public string ProjectRoot => Snapshot.ProjectRoot;
     public ProjectJSONStructure Project => Deserialize<ProjectJSONStructure>(Snapshot.ProjectJson);
     public DraftStructureJSON Draft => Deserialize<DraftStructureJSON>(Snapshot.TimelineJson);
@@ -81,33 +69,13 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
             return new RemoteProjectSession(
                 client,
                 snapshot,
-                (artifact, localProjectRoot, ct) => DownloadArtifactAsync(transport, artifact, localProjectRoot, ct),
-                ownsClient: true,
-                closeSession: true,
-                monitorChanges: true);
+                (artifact, localProjectRoot, ct) => DownloadArtifactAsync(transport, artifact, localProjectRoot, ct));
         }
         catch
         {
             await client.DisposeAsync().ConfigureAwait(false);
             throw;
         }
-    }
-
-    public static RemoteProjectSession CreateNamedPipeSession(
-        IRenderClient client,
-        HeadlessProjectSnapshot snapshot)
-    {
-        ArgumentNullException.ThrowIfNull(client);
-        ArgumentNullException.ThrowIfNull(snapshot);
-        if (!string.IsNullOrWhiteSpace(snapshot.RenderSession.CacheRoot))
-            ProjectCachePaths.Bind(snapshot.ProjectRoot, snapshot.RenderSession.CacheRoot, Deserialize<ProjectJSONStructure>(snapshot.ProjectJson).ProjectName);
-        return new RemoteProjectSession(
-            client,
-            snapshot,
-            (artifact, _, _) => Task.FromResult(ResolveLocalArtifact(artifact, snapshot.ProjectRoot)),
-            ownsClient: false,
-            closeSession: false,
-            monitorChanges: false) { UsesLocalArtifacts = true };
     }
 
     public async Task<string> MaterializeArtifactAsync(
@@ -153,13 +121,6 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
             try { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); } catch { }
         }
         return localPath;
-    }
-
-    private static string ResolveLocalArtifact(RenderArtifact artifact, string projectRoot)
-    {
-        string path = RenderRpcBootstrap.ResolveArtifactPath(projectRoot, artifact);
-        if (!File.Exists(path)) throw new FileNotFoundException("The named-pipe render artifact was not found.", path);
-        return path;
     }
 
     public async Task ApplyAndSaveAsync(
@@ -230,20 +191,12 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
         _closed = true;
         try
         {
-            if (_closeSession)
-                await _client.CloseProjectAsync(Snapshot.SessionId, cancellationToken).ConfigureAwait(false);
+            await _client.CloseProjectAsync(Snapshot.SessionId, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            if (_ownsClient) await _client.DisposeAsync().ConfigureAwait(false);
+            await _client.DisposeAsync().ConfigureAwait(false);
         }
-    }
-
-    public async Task CloseSharedServerSessionAsync(CancellationToken cancellationToken = default)
-    {
-        if (_closed) return;
-        await _client.CloseProjectAsync(Snapshot.SessionId, cancellationToken).ConfigureAwait(false);
-        _closed = true;
     }
 
     public async ValueTask DisposeAsync() => await CloseAsync().ConfigureAwait(false);

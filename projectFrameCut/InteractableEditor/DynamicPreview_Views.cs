@@ -12,6 +12,7 @@ namespace projectFrameCut.InteractableEditor
 {
     public sealed partial class DynamicPreview
     {
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<PreparedPreview, PreviewFrameSource> _previewFrames = new();
         private static bool TryUpdatePreviewTreeInPlace(View existing, View incoming)
         {
             if (ReferenceEquals(existing, incoming))
@@ -119,18 +120,23 @@ namespace projectFrameCut.InteractableEditor
             }
         }
 
-        private static PreparedPreview CreatePreparedClipPreview(IClip clip, PreviewFrameSource frame, bool positioned)
+        private PreparedPreview CreatePreparedClipPreview(IClip clip, PreviewFrameSource frame, bool positioned)
         {
+            frame = frame with { IsSdrProject = ProjectHdrEnabled?.Invoke() == false };
             frame = HdrPreviewView.PrepareFrame(frame);
 #if WINDOWS
             if (frame.TargetPixelFormat == PreviewPixelFormat.Rgba16FloatScRgb || frame.RequireSwapChain)
-                return new PreparedPreview(clip.Id, () => new HdrPreviewView
+            {
+                var preview = new PreparedPreview(clip.Id, () => new HdrPreviewView
                 {
                     Frame = frame,
                     HorizontalOptions = LayoutOptions.Fill,
                     VerticalOptions = LayoutOptions.Fill,
                     AutomationId = $"hdr-clip={clip.ClipType},id={clip.Id}",
                 }, null, clip, isPositionedClipPreview: positioned, isTransparentAt: CreatePreviewTransparencyHitTest(frame));
+                _previewFrames.Add(preview, frame);
+                return preview;
+            }
 #endif
             var bytes = frame.Png!;
             var source = ImageSource.FromStream(() => new MemoryStream(bytes, writable: false));
@@ -236,6 +242,7 @@ namespace projectFrameCut.LivePreview
         PreviewPixelFormat TargetPixelFormat,
         bool RequireSwapChain)
     {
+        public bool IsSdrProject { get; init; }
         internal ScRgbFrame? ScRgb { get; init; }
         internal byte[]? Png { get; init; }
         internal byte[]? AlphaMask { get; init; }

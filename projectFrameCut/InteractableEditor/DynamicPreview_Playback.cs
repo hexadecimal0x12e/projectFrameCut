@@ -72,6 +72,7 @@ namespace projectFrameCut.InteractableEditor
                         }
                     });
                     SuppressCompositedPreviews(prepared);
+                    ComposeTransparentHdrPreviews(prepared, cache.CanvasWidth, cache.CanvasHeight, projectWidth, projectHeight, frameIndex, token);
                     return prepared;
                 }
                 finally { ReleaseClipsSnapshot(); }
@@ -90,9 +91,38 @@ namespace projectFrameCut.LivePreview
         private readonly ConcurrentDictionary<string, DynamicPreviewFrameStore> _dynamicPreviewFrameStores = new(StringComparer.Ordinal);
         private string? _dynamicPreviewSnapshotHash;
         private readonly SemaphoreSlim _dynamicPreviewControlGate = new(1, 1);
+        private readonly SemaphoreSlim _previewVolumeGate = new(1, 1);
+        private (IRenderClient Client, Guid SessionId, float Volume)? _sentPreviewVolume;
+        private volatile float _previewVolume = 1;
 
         internal bool HasDynamicPreview => _dynamicPreviewCache is not null;
         internal double? DynamicPreviewBufferingFrameRate { get; private set; }
+        internal float PreviewVolume { get => _previewVolume; set => _previewVolume = value; }
+
+        internal Task SyncPreviewAudioVolumeAsync()
+            => _backendReady.Task.IsCompletedSuccessfully
+                ? SyncPreviewAudioVolumeAsync(RpcClient ?? RenderRpcBootstrap.Client, RenderSessionId, CancellationToken.None)
+                : Task.CompletedTask;
+
+        private async Task SyncPreviewAudioVolumeAsync(IRenderClient client, Guid sessionId, CancellationToken token, bool force = false)
+        {
+            await _previewVolumeGate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                var volume = PreviewVolume;
+                if (!force && _sentPreviewVolume is { } sent && ReferenceEquals(sent.Client, client)
+                    && sent.SessionId == sessionId && sent.Volume == volume) return;
+                _sentPreviewVolume = null;
+                await client.ControlPreviewAudioAsync(new()
+                {
+                    SessionId = sessionId,
+                    Command = PreviewAudioCommand.SetVolume,
+                    Volume = volume,
+                }, token).ConfigureAwait(false);
+                _sentPreviewVolume = (client, sessionId, volume);
+            }
+            finally { _previewVolumeGate.Release(); }
+        }
 
         internal async Task<DynamicPreviewCache> StartDynamicPreviewAsync(uint startFrame, int canvasWidth, int canvasHeight,
             int projectWidth, int projectHeight, double frameRate, CancellationToken token)
@@ -128,10 +158,17 @@ namespace projectFrameCut.LivePreview
                 {
                     DynamicPreviewBufferingFrameRate = null;
                     OnProgressChanged?.Invoke(0, TimeSpan.Zero);
+                    var startAudio = HasAudioSources();
+                    if (startAudio)
+                    {
+                        try { await SyncPreviewAudioVolumeAsync(client, sessionId, token, force: true).ConfigureAwait(false); }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                        catch (Exception ex) { Log(ex, "Set dynamic preview startup volume", this); }
+                    }
                     var startup = client.StartDynamicPreviewAsync(new()
                     {
                         SessionId = sessionId, PlaybackId = playbackId, StartFrame = startFrame, CanvasWidth = canvasWidth, CanvasHeight = canvasHeight,
-                        ProjectWidth = projectWidth, ProjectHeight = projectHeight, FrameRate = frameRate, StartAudio = HasAudioSources(),
+                        ProjectWidth = projectWidth, ProjectHeight = projectHeight, FrameRate = frameRate, StartAudio = startAudio,
                         MaxParallelWorkers = RenderSchedulingSettings.MaxParallelWorkers,
                         AllowWorkerOversubscription = RenderSchedulingSettings.AllowWorkerOversubscription,
                         RenderAheadFrames = RenderSchedulingSettings.RenderAheadFrames,
@@ -254,6 +291,8 @@ namespace projectFrameCut.LivePreview
 
         public IRenderClient Client { get; }
         public DynamicPreviewSession Session { get; }
+        internal int CanvasWidth => _canvasWidth;
+        internal int CanvasHeight => _canvasHeight;
         public bool IsCompleted => _stopped || _clock.IsCompleted;
         public bool IsRunning => _clock.IsRunning;
         public bool IsBuffering => _clock.BufferingProgress.HasValue;

@@ -2,12 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Microsoft.Extensions.DependencyInjection;
-using ModelContextProtocol;
-using ModelContextProtocol.Protocol;
-using ModelContextProtocol.Server;
 using projectFrameCut.IntegratedAPIServer.Headless;
-using projectFrameCut.IntegratedAPIServer.MCP;
 using projectFrameCut.Render.Contracts;
 using WatsonWebserver.Core;
 using WatsonWebserver.Lite;
@@ -17,55 +12,39 @@ namespace projectFrameCut.IntegratedAPIServer;
 
 public sealed class IntegratedApiServer : IAsyncDisposable
 {
-    private const int MaxMcpRequestBytes = 16 * 1024 * 1024;
-
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
-    private readonly Dictionary<string, McpSession> _mcpSessions = new(StringComparer.Ordinal);
     private WebserverLite? _server;
-    private ServiceProvider? _services;
     private byte[]? _rpcTokenHash;
     private HeadlessProjectService? _headlessService;
-    private IIntegratedApiBackend? _backend;
-    private EndpointAuthorizationManager? _authorization;
-    private IntegratedApiRequestContextAccessor? _requestContextAccessor;
-    private bool _enableMcp;
-    private bool _requireMcpAuthorization;
-    private bool _includeIntegratedClientMcpTools;
+    private bool _ownsHeadlessService;
 
     public bool IsRunning => _server?.IsListening == true;
 
     public Uri? ListenUri { get; private set; }
 
-    public async Task StartAsync(IntegratedApiServerOptions options, IIntegratedApiBackend backend, CancellationToken cancellationToken = default)
-        => await StartCoreAsync(options, backend, null, cancellationToken).ConfigureAwait(false);
-
-    public async Task StartAsync(
-        IntegratedApiServerOptions options,
-        IIntegratedApiBackend backend,
-        HeadlessProjectService headlessService,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(backend);
-        ArgumentNullException.ThrowIfNull(headlessService);
-        await StartCoreAsync(options, backend, headlessService, cancellationToken).ConfigureAwait(false);
-    }
+    public Task StartAsync(IntegratedApiServerOptions options, CancellationToken cancellationToken = default)
+        => StartCoreAsync(options, null, cancellationToken);
 
     public async Task StartHeadlessAsync(IntegratedApiServerOptions options, CancellationToken cancellationToken = default)
-        => await StartCoreAsync(options, null, null, cancellationToken).ConfigureAwait(false);
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (string.IsNullOrWhiteSpace(options.ProjectRoot)) throw new ArgumentException("Headless mode requires a project root.", nameof(options));
+        if (string.IsNullOrEmpty(options.RpcToken)) throw new ArgumentException("Headless mode requires an RPC token.", nameof(options));
+        await StartCoreAsync(options, null, cancellationToken).ConfigureAwait(false);
+    }
 
     public async Task StartHeadlessAsync(IntegratedApiServerOptions options, HeadlessProjectService headlessService, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(headlessService);
-        await StartCoreAsync(options, null, headlessService, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(options.RpcToken)) throw new ArgumentException("Headless mode requires an RPC token.", nameof(options));
+        await StartCoreAsync(options, headlessService, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task StartCoreAsync(IntegratedApiServerOptions options, IIntegratedApiBackend? backend, HeadlessProjectService? headlessServiceOverride, CancellationToken cancellationToken)
+    private async Task StartCoreAsync(IntegratedApiServerOptions options, HeadlessProjectService? headlessServiceOverride, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
         ValidateListenUri(options.ListenUri);
-        bool enableRpc = !string.IsNullOrEmpty(options.RpcToken) || headlessServiceOverride is not null;
-        if (backend is null && string.IsNullOrEmpty(options.RpcToken)) throw new ArgumentException("Headless mode requires an RPC token.", nameof(options));
-        if (backend is null && headlessServiceOverride is null && string.IsNullOrWhiteSpace(options.ProjectRoot)) throw new ArgumentException("Headless mode requires a project root.", nameof(options));
         if (!string.IsNullOrEmpty(options.RpcToken)) ValidateRpcToken(options.RpcToken);
 
         await _lifecycleLock.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -75,28 +54,16 @@ public sealed class IntegratedApiServer : IAsyncDisposable
             if (string.Equals(options.ListenUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && !IsLoopbackHost(options.ListenUri.Host))
                 options.WarningSink?.Invoke("The integrated API server is listening on an unencrypted LAN HTTP endpoint. Credentials and project data are not protected in transit.");
 
-            _backend = backend;
-            _enableMcp = backend is not null && options.EnableMcp;
-            _requireMcpAuthorization = options.RequireMcpAuthorization;
-            _includeIntegratedClientMcpTools = options.IncludeIntegratedClientMcpTools;
-            _authorization = new EndpointAuthorizationManager();
-            _requestContextAccessor = new IntegratedApiRequestContextAccessor();
-            _headlessService = headlessServiceOverride ?? (enableRpc ? new HeadlessProjectService(options.GlobalAssetsDatabasePath) : null);
+            _ownsHeadlessService = headlessServiceOverride is null && !string.IsNullOrEmpty(options.RpcToken);
+            _headlessService = headlessServiceOverride ?? (_ownsHeadlessService ? new HeadlessProjectService(options.GlobalAssetsDatabasePath) : null);
             _rpcTokenHash = string.IsNullOrEmpty(options.RpcToken) ? null : SHA256.HashData(Encoding.UTF8.GetBytes(options.RpcToken));
-
-            var serviceCollection = new ServiceCollection();
-            serviceCollection.AddSingleton(_requestContextAccessor);
-            serviceCollection.AddSingleton(_authorization);
-            if (backend is not null) serviceCollection.AddSingleton(backend);
-            if (_headlessService is not null) serviceCollection.AddSingleton(_headlessService);
-            _services = serviceCollection.BuildServiceProvider();
 
             if (_headlessService is not null && !_headlessService.IsInitialized && !string.IsNullOrWhiteSpace(options.ProjectRoot))
                 await _headlessService.InitializeAsync(options.ProjectRoot, cancellationToken, projectFrameCut.Render.PluginIsolation.ProjectExternalSourceDatabase.ParseApprovals(options.ProjectRoot, options.AllowExternalSources)).ConfigureAwait(false);
 
             bool ssl = string.Equals(options.ListenUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
             var settings = new WebserverSettings(options.ListenUri.Host, options.ListenUri.Port, ssl);
-            settings.IO.MaxRequestBodySize = Math.Max(RenderProtocol.MaxPipeFrameBytes, MaxMcpRequestBytes);
+            settings.IO.MaxRequestBodySize = RenderProtocol.MaxPipeFrameBytes;
             settings.IO.EnableKeepAlive = true;
             settings.Ssl.SslCertificate = options.SslCertificate;
             settings.Ssl.PfxCertificateFile = options.SslCertificateFile;
@@ -104,7 +71,7 @@ public sealed class IntegratedApiServer : IAsyncDisposable
 
             var server = new WebserverLite(settings, DispatchRequestAsync);
             try { await server.StartAsync(cancellationToken).ConfigureAwait(false); }
-            catch { server.Dispose(); await DisposeRuntimeAsync().ConfigureAwait(false); throw; }
+            catch { server.Dispose(); throw; }
             _server = server;
             ListenUri = options.ListenUri;
         }
@@ -133,9 +100,6 @@ public sealed class IntegratedApiServer : IAsyncDisposable
                 case WatsonHttpMethod.GET when path == "/echo": await HandleEchoAsync(context).ConfigureAwait(false); return;
 #endif
                 case WatsonHttpMethod.POST when path == "/rpc": await HandleRpcAsync(context).ConfigureAwait(false); return;
-                case WatsonHttpMethod.GET when path == "/mcp" && _enableMcp: await HandleMcpGetAsync(context).ConfigureAwait(false); return;
-                case WatsonHttpMethod.POST when path == "/mcp" && _enableMcp: await HandleMcpPostAsync(context).ConfigureAwait(false); return;
-                case WatsonHttpMethod.DELETE when path == "/mcp" && _enableMcp: await HandleMcpDeleteAsync(context).ConfigureAwait(false); return;
                 case WatsonHttpMethod.GET when path.StartsWith("/artifact/", StringComparison.Ordinal): await HandleArtifactAsync(context, path).ConfigureAwait(false); return;
                 default: context.Response.StatusCode = 404; await context.Response.Send(context.Token).ConfigureAwait(false); return;
             }
@@ -198,121 +162,12 @@ public sealed class IntegratedApiServer : IAsyncDisposable
         catch (DirectoryNotFoundException) { context.Response.StatusCode = 404; await context.Response.Send(context.Token).ConfigureAwait(false); }
     }
 
-    private async Task HandleMcpPostAsync(HttpContextBase context)
-    {
-        if (!AcceptsMcpResponse(context)) { await SendTextAsync(context, "MCP clients must accept application/json and text/event-stream.", 406).ConfigureAwait(false); return; }
-        byte[]? body = await context.Request.ReadBodyAsync(context.Token).ConfigureAwait(false);
-        if (body is null || body.Length == 0 || body.Length > MaxMcpRequestBytes) { await SendTextAsync(context, "The MCP request body is invalid.", 400).ConfigureAwait(false); return; }
-
-        JsonRpcMessage? message;
-        try { message = JsonSerializer.Deserialize<JsonRpcMessage>(body, McpJsonUtilities.DefaultOptions); }
-        catch (JsonException) { await SendTextAsync(context, "The MCP request body is not valid JSON-RPC.", 400).ConfigureAwait(false); return; }
-        if (message is null) { await SendTextAsync(context, "The MCP request body is empty.", 400).ConfigureAwait(false); return; }
-
-        string? requestedSessionId = context.Request.RetrieveHeaderValue("Mcp-Session-Id");
-        McpSession session;
-        if (string.IsNullOrWhiteSpace(requestedSessionId))
-        {
-            if (message is not JsonRpcRequest { Method: RequestMethods.Initialize }) { await SendTextAsync(context, "A new MCP session must begin with initialize.", 400).ConfigureAwait(false); return; }
-            session = CreateMcpSession();
-            context.Response.Headers["Mcp-Session-Id"] = session.Id;
-        }
-        else if (!_mcpSessions.TryGetValue(requestedSessionId, out McpSession? existingSession))
-        { await SendTextAsync(context, "The MCP session was not found.", 404).ConfigureAwait(false); return; }
-        else
-        {
-            session = existingSession;
-        }
-
-        using var requestScope = _requestContextAccessor!.Push(GetRemoteAddress(context));
-        using var response = new MemoryStream();
-        bool wroteResponse = await session.Transport.HandlePostRequestAsync(message, response, context.Token).ConfigureAwait(false);
-        if (!wroteResponse) { context.Response.StatusCode = 202; await context.Response.Send(context.Token).ConfigureAwait(false); return; }
-        byte[] responseBytes = response.ToArray();
-        context.Response.ContentType = responseBytes.Length > 0 && responseBytes[0] == (byte)'{' ? "application/json" : "text/event-stream";
-        await SendBytesAsync(context, responseBytes).ConfigureAwait(false);
-    }
-
-    private async Task HandleMcpGetAsync(HttpContextBase context)
-    {
-        string? sessionId = context.Request.RetrieveHeaderValue("Mcp-Session-Id");
-        if (string.IsNullOrWhiteSpace(sessionId) || !_mcpSessions.TryGetValue(sessionId, out McpSession? session)) { await SendTextAsync(context, "The MCP session was not found.", 404).ConfigureAwait(false); return; }
-        using var requestScope = _requestContextAccessor!.Push(GetRemoteAddress(context));
-        using var response = new MemoryStream();
-        await session.Transport.HandleGetRequestAsync(response, context.Token).ConfigureAwait(false);
-        context.Response.ContentType = "text/event-stream";
-        await SendBytesAsync(context, response.ToArray()).ConfigureAwait(false);
-    }
-
-    private async Task HandleMcpDeleteAsync(HttpContextBase context)
-    {
-        string? sessionId = context.Request.RetrieveHeaderValue("Mcp-Session-Id");
-        if (string.IsNullOrWhiteSpace(sessionId) || !_mcpSessions.Remove(sessionId, out McpSession? session)) { context.Response.StatusCode = 404; await context.Response.Send(context.Token).ConfigureAwait(false); return; }
-        await session.DisposeAsync().ConfigureAwait(false);
-        await context.Response.Send(context.Token).ConfigureAwait(false);
-    }
-
-    private McpSession CreateMcpSession()
-    {
-        string id = Guid.NewGuid().ToString("N");
-        var transport = new StreamableHttpServerTransport(null) { SessionId = id, Stateless = false, FlowExecutionContextFromRequests = true };
-        ProjectModeMcpToolCollection? dynamicTools = _backend is ProjectMcpModeController modeController
-            ? new ProjectModeMcpToolCollection(
-                modeController,
-                _authorization!,
-                _requestContextAccessor!,
-                _requireMcpAuthorization,
-                _includeIntegratedClientMcpTools)
-            : null;
-        McpServerPrimitiveCollection<McpServerTool> tools;
-        if (dynamicTools is not null)
-        {
-            tools = dynamicTools.Tools;
-        }
-        else
-        {
-            tools = new McpServerPrimitiveCollection<McpServerTool>(StringComparer.Ordinal);
-            foreach (McpServerTool tool in IntegratedApiToolCatalog.Create(
-                _backend!,
-                _authorization!,
-                _requestContextAccessor!,
-                _requireMcpAuthorization,
-                _includeIntegratedClientMcpTools))
-            {
-                tools.Add(tool);
-            }
-        }
-        var options = new McpServerOptions
-        {
-            ServerInfo = new Implementation { Name = "projectFrameCut.IntegratedAPIServer", Version = "1.0.0" },
-            ToolCollection = tools,
-        };
-#pragma warning disable MCPEXP002
-        var server = McpServer.Create(transport, options, loggerFactory: null, _services);
-#pragma warning restore MCPEXP002
-        var session = new McpSession(id, transport, server, dynamicTools);
-        _mcpSessions.Add(id, session);
-        session.RunTask = server.RunAsync();
-        return session;
-    }
-
     private bool ValidateBearerToken(HttpContextBase context)
     {
         if (_rpcTokenHash is null) return false;
         string authorization = context.Request.Authorization?.BearerToken ?? string.Empty;
         string supplied = authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? authorization["Bearer ".Length..] : string.Empty;
         return CryptographicOperations.FixedTimeEquals(_rpcTokenHash, SHA256.HashData(Encoding.UTF8.GetBytes(supplied)));
-    }
-
-    private static bool AcceptsMcpResponse(HttpContextBase context)
-    {
-        string accept = context.Request.RetrieveHeaderValue("Accept") ?? string.Empty;
-        return accept.Contains("application/json", StringComparison.OrdinalIgnoreCase) && accept.Contains("text/event-stream", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static string? GetRemoteAddress(HttpContextBase context)
-    {
-        return string.IsNullOrWhiteSpace(context.Request.Source?.IpAddress) ? null : context.Request.Source.IpAddress;
     }
 
     private static bool TryParseRange(string? value, long length, out long start, out long end)
@@ -353,8 +208,6 @@ public sealed class IntegratedApiServer : IAsyncDisposable
         {
             WebserverLite? server = _server; _server = null; ListenUri = null;
             server?.Stop(); server?.Dispose();
-            foreach (McpSession session in _mcpSessions.Values.ToArray()) await session.DisposeAsync().ConfigureAwait(false);
-            _mcpSessions.Clear();
             await DisposeRuntimeAsync().ConfigureAwait(false);
         }
         finally { _lifecycleLock.Release(); }
@@ -362,8 +215,13 @@ public sealed class IntegratedApiServer : IAsyncDisposable
 
     private async ValueTask DisposeRuntimeAsync()
     {
-        if (_services is not null) await _services.DisposeAsync().ConfigureAwait(false);
-        _services = null; _headlessService = null; _backend = null; _authorization = null; _requestContextAccessor = null; _rpcTokenHash = null; _enableMcp = false; _requireMcpAuthorization = true; _includeIntegratedClientMcpTools = true;
+        var headlessService = _headlessService;
+        _headlessService = null;
+        _rpcTokenHash = null;
+        bool ownsHeadlessService = _ownsHeadlessService;
+        _ownsHeadlessService = false;
+        if (ownsHeadlessService && headlessService is not null)
+            await headlessService.DisposeAsync().ConfigureAwait(false);
     }
 
     public async ValueTask DisposeAsync() { await StopAsync().ConfigureAwait(false); _lifecycleLock.Dispose(); }
@@ -372,35 +230,16 @@ public sealed class IntegratedApiServer : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(uri);
         if (!uri.IsAbsoluteUri || (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
-            throw new ArgumentException("The MCP listen address must be an absolute HTTP or HTTPS URL.", nameof(uri));
-        if (!string.IsNullOrEmpty(uri.AbsolutePath.Trim('/')) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)) throw new ArgumentException("The MCP listen address must not include a path, query, or fragment.", nameof(uri));
-        if (uri.IsDefaultPort) throw new ArgumentException("The MCP listen address must include an explicit port.", nameof(uri));
+            throw new ArgumentException("The RPC listen address must be an absolute HTTP or HTTPS URL.", nameof(uri));
+        if (!string.IsNullOrEmpty(uri.AbsolutePath.Trim('/')) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)) throw new ArgumentException("The RPC listen address must not include a path, query, or fragment.", nameof(uri));
+        if (uri.IsDefaultPort) throw new ArgumentException("The RPC listen address must include an explicit port.", nameof(uri));
         string host = uri.Host; string unbracketedHost = host.Trim('[', ']');
         if ((IPAddress.TryParse(unbracketedHost, out var address) && (address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any))) || host.Contains('*', StringComparison.Ordinal) || host.Contains('+', StringComparison.Ordinal))
-            throw new ArgumentException("Wildcard MCP listen addresses are not allowed; use a concrete host or IP address.", nameof(uri));
+            throw new ArgumentException("Wildcard RPC listen addresses are not allowed; use a concrete host or IP address.", nameof(uri));
     }
 
     public static void ValidateRpcToken(string token)
     { if (string.IsNullOrEmpty(token) || token.Length < 32 || token.Any(char.IsWhiteSpace)) throw new ArgumentException("The RPC token must contain at least 32 non-whitespace characters.", nameof(token)); }
 
     private static bool IsLoopbackHost(string host) => string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) || (IPAddress.TryParse(host.Trim('[', ']'), out var address) && IPAddress.IsLoopback(address));
-
-    private sealed class McpSession(
-        string id,
-        StreamableHttpServerTransport transport,
-        McpServer server,
-        IDisposable? dynamicTools) : IAsyncDisposable
-    {
-        public string Id { get; } = id;
-        public StreamableHttpServerTransport Transport { get; } = transport;
-        public McpServer Server { get; } = server;
-        public Task? RunTask { get; set; }
-        public async ValueTask DisposeAsync()
-        {
-            dynamicTools?.Dispose();
-            await Server.DisposeAsync().ConfigureAwait(false);
-            if (RunTask is not null) await RunTask.ConfigureAwait(false);
-            await Transport.DisposeAsync().ConfigureAwait(false);
-        }
-    }
 }

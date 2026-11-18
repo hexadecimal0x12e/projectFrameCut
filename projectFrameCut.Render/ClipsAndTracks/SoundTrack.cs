@@ -133,10 +133,20 @@ namespace projectFrameCut.Render.ClipsAndTracks
 
         public static void AddMissingLegacyTracks(IEnumerable<IClip> clips, ICollection<ISoundTrack> tracks, Action<string>? log = null,
             bool initialize = true, CancellationToken cancellationToken = default)
+            => AddMissingLegacyTracks(null, clips, tracks, log, initialize, cancellationToken);
+
+        public static void AddMissingLegacyTracks(DraftStructureJSON? draft, IEnumerable<IClip> clips, ICollection<ISoundTrack> tracks,
+            Action<string>? log = null, bool initialize = true, CancellationToken cancellationToken = default)
         {
+            var mutedTracks = draft?.MutedTracks is { Count: > 0 }
+                ? draft.SoundTracks?.Where(t => draft.IsTrackMuted(t.LayerIndex)).ToArray() : null;
             foreach (var clip in clips.Where(c => c.ClipType is ClipMode.AudioClip or ClipMode.VideoClip))
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (draft?.IsTrackMuted(clip.LayerIndex) == true
+                    || mutedTracks?.Any(t => (!string.IsNullOrWhiteSpace(clip.BindedSoundTrack) && t.Id == clip.BindedSoundTrack)
+                        || ReadSourceClipId(t.MetaData) == clip.Id) == true)
+                    continue;
                 if (EmptyVideoSource.IsPath(clip.FilePath)) continue;
                 if (ReadBool(clip.ExtraData, DetachedKey)) continue;
                 if (clip.ExtraData?.ContainsKey(ProbeHasStreamKey) == true

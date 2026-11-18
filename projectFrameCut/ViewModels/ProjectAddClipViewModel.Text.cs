@@ -48,7 +48,6 @@ public partial class ProjectAddClipViewModel
         foreach (var plugin in PluginManager.LoadedPlugins.Values)
         foreach (var (type, factory) in plugin.TextClipStyleProvider)
         {
-            if (type == "OldTextClipEntry") continue;
             try
             {
                 var provider = factory();

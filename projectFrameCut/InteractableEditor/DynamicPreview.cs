@@ -13,6 +13,23 @@ namespace projectFrameCut.InteractableEditor;
 
 public sealed partial class DynamicPreview : IDisposable
 {
+    public Func<bool>? ProjectHdrEnabled { get; set; }
+
+    public static event Action? SdrHdrBrightnessChanged;
+
+    // scRGB white (1.0) represents 80 nits. Apply this only when presenting SDR projects.
+    public static double SdrHdrBrightness
+    {
+        get;
+        set
+        {
+            value = double.IsFinite(value) ? Math.Clamp(value, 80, 1000) : 203;
+            if (field == value) return;
+            field = value;
+            SdrHdrBrightnessChanged?.Invoke();
+        }
+    } = Math.Clamp(projectFrameCut.Setting.SettingManager.SettingsManager.GetSettingAs("Edit_SdrHdrBrightness", 203, 203), 80, 1000);
+
     private IClip[]? _clips;
     private LivePreviewer? _previewer;
     private long _renderVersion;

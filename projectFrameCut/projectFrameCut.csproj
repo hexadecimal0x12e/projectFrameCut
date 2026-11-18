@@ -203,6 +203,9 @@
 
 	<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">
 		<PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
+		<PackageReference Include="Whisper.net" Version="1.9.1" />
+		<PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
+		<PackageReference Include="Whisper.net.Runtime.NoAvx" Version="1.9.1" />
 		<PackageReference Include="Woohoo.Platform.Windows" Version="0.1.0" />
 		<PackageReference Include="System.Management" Version="11.0.0-rc.2.26504.105" />
 		<PackageReference Include="Microsoft.WindowsAppSDK" Version="2.5.1" />
@@ -315,7 +318,7 @@
 		<Compile Remove="DraftStuff\**\*.cs" />
 		<Compile Include="DraftStuff\DraftImportAndExportHelper.cs" />
 		<Compile Remove="Localize\MAUILocalizedHelper.cs;Template\TemplateVariableItem.cs" />
-		<Compile Remove="Services\EffectServices.cs;Services\TextServices.cs;Services\TextStyleServices.cs;Services\UIServices.cs;Services\UIThreadWatchdogService*.cs;Services\ScreenReaderService.cs;Services\IntegratedApiBackend.cs;Services\TimelineMcpLiveService.cs;Services\RemoteProjectSession.cs;Services\VectorComponentHandlerServices.cs;Services\VectorClipServices*.cs;Services\TransformServices.cs;Services\FileSystemService.cs" />
+		<Compile Remove="Services\EffectServices.cs;Services\TextServices.cs;Services\TextStyleServices.cs;Services\UIServices.cs;Services\UIThreadWatchdogService*.cs;Services\ScreenReaderService.cs;Services\TimelineEditingService.cs;Services\RemoteProjectSession.cs;Services\VectorComponentHandlerServices.cs;Services\VectorClipServices*.cs;Services\TransformServices.cs;Services\FileSystemService.cs" />
 		<Compile Remove="Services\SubtitleServices.cs" />
 		<MauiXaml Remove="**\*.xaml" />
 		<MauiIcon Remove="@(MauiIcon)" />

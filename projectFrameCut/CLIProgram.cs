@@ -10,7 +10,6 @@ using projectFrameCut.Drawing.Base;
 using projectFrameCut.Drawing.Vector.ImportExport;
 using projectFrameCut.IntegratedAPIServer;
 using projectFrameCut.IntegratedAPIServer.Headless;
-using projectFrameCut.IntegratedAPIServer.MCP;
 using projectFrameCut.Render.Compose;
 using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.Render.Contracts;
@@ -266,12 +265,6 @@ namespace projectFrameCut
                 return SuccessExitCode;
             }
 
-            if (command.Equals("mcp", StringComparison.OrdinalIgnoreCase))
-            {
-                WriteMcpHelp();
-                return SuccessExitCode;
-            }
-
             if (command.Equals("gui", StringComparison.OrdinalIgnoreCase))
             {
                 WriteGuiHelp();
@@ -327,221 +320,8 @@ namespace projectFrameCut
 
         private static int RunMcp(string[] args)
         {
-            if (args.Any(IsHelpOption))
-            {
-                WriteMcpHelp();
-                return SuccessExitCode;
-            }
-
-            string? projectRoot = GetOption(args, "projectRoot", required: false)
-                ?? GetOption(args, "project", required: false)
-                ?? args.FirstOrDefault(static argument => !argument.StartsWith("--", StringComparison.Ordinal));
-
-            if (!string.IsNullOrWhiteSpace(projectRoot) && !Directory.Exists(projectRoot))
-            {
-                Console.Error.WriteLine($"MCP project root does not exist: {projectRoot}");
-                return InvalidCommandExitCode;
-            }
-
-            string dataRoot;
-            try
-            {
-                dataRoot = Path.GetFullPath(ResolveDataRoot(GetOption(args, "dataRoot", required: false)));
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine($"Failed to resolve the MCP user data root: {ex.Message}");
-                return InvalidCommandExitCode;
-            }
-
-            string transportValue = GetOption(args, "transport") ?? "stdio";
-            McpTransportMode transport;
-            if (transportValue.Equals("stdio", StringComparison.OrdinalIgnoreCase))
-            {
-                if (!args.Contains("--quiet"))
-                {
-                    Console.Error.WriteLine("Error: MCP stdio transport requires --quiet flag.");
-                    Console.Error.WriteLine("To avoid unexpected behavior, MCP stdio server cannot run without the --quiet flag.");
-                    return InvalidCommandExitCode;
-                }
-
-                transport = McpTransportMode.Stdio;
-            }
-            else if (transportValue.Equals("http", StringComparison.OrdinalIgnoreCase))
-            {
-                transport = McpTransportMode.Http;
-            }
-            else if (transportValue.Equals("raw_pipe", StringComparison.OrdinalIgnoreCase))
-            {
-#if WINDOWS || LINUX || HEADLESS
-                var origColor = Console.ForegroundColor;
-                Console.ForegroundColor = ConsoleColor.Yellow;
-                Console.Error.WriteLine("WARNNING: 'raw_pipe' transport is used internally ONLY. The behave of this transport is not guaranteed to be stable and may change with time.");
-                Console.Error.WriteLine("You can ignore this message safely when this client was start by Agent.");
-                Console.ForegroundColor = origColor;
-#else
-                Log("'raw_pipe' transport is used internally ONLY. The behave of this transport is not guaranteed to be stable and may change with time.", "warn");
-#endif
-                transport = McpTransportMode.RawPipe;
-            }
-            else
-            {
-                Console.Error.WriteLine("mcp --transport must be either 'stdio' or 'http'.");
-                return InvalidCommandExitCode;
-            }
-
-            Uri? httpListenUri = null;
-            string? httpListen = GetOption(args, "listen", required: false);
-            if (transport == McpTransportMode.Http)
-            {
-                if (string.IsNullOrWhiteSpace(httpListen) ||
-                    !Uri.TryCreate(httpListen, UriKind.Absolute, out httpListenUri))
-                {
-                    Console.Error.WriteLine("HTTP MCP transport requires --listen=<http[s]://host:port>.");
-                    return InvalidCommandExitCode;
-                }
-
-                try
-                {
-                    IntegratedApiServer.ValidateListenUri(httpListenUri);
-                }
-                catch (ArgumentException ex)
-                {
-                    Console.Error.WriteLine($"Invalid MCP HTTP listen address: {ex.Message}");
-                    return InvalidCommandExitCode;
-                }
-            }
-            else if (!string.IsNullOrWhiteSpace(httpListen))
-            {
-                Console.Error.WriteLine("mcp --listen is only valid with --transport=http.");
-                return InvalidCommandExitCode;
-            }
-
-            string? rawPipeName = GetOption(args, "pipe", required: false);
-            string? rawPipeParentPid = GetOption(args, "parentPid", required: false);
-            if (transport == McpTransportMode.RawPipe)
-            {
-                if (string.IsNullOrWhiteSpace(rawPipeName))
-                {
-                    Console.Error.WriteLine("Raw pipe MCP transport requires --pipe=<pipeName>.");
-                    return InvalidCommandExitCode;
-                }
-                if (!string.IsNullOrWhiteSpace(rawPipeParentPid) &&
-                    (!int.TryParse(rawPipeParentPid, out int parentPid) || parentPid <= 0))
-                {
-                    Console.Error.WriteLine("Raw pipe parent PID must be a positive process ID.");
-                    return InvalidCommandExitCode;
-                }
-            }
-            else if (!string.IsNullOrWhiteSpace(rawPipeName))
-            {
-                Console.Error.WriteLine("mcp --pipe is only valid with --transport=raw_pipe.");
-                return InvalidCommandExitCode;
-            }
-            else if (!string.IsNullOrWhiteSpace(rawPipeParentPid))
-            {
-                Console.Error.WriteLine("mcp --parentPid is only valid with --transport=raw_pipe.");
-                return InvalidCommandExitCode;
-            }
-
-            Uri? rpcListenUri = null;
-            string? rpcToken = GetOption(args, "rpcToken", required: false)
-                ?? GetOption(args, "projectServerToken", required: false);
-            string globalAssetsDatabasePath = Path.Combine(dataRoot, "My Assets", ".database", "database.json");
-            bool startClient =
-#if HEADLESS
-                false;
-#else
-                !args.Any(static argument => argument.Equals("--headless", StringComparison.OrdinalIgnoreCase));
-#endif
-            string? rpcListen = GetOption(args, "rpcListen", required: false)
-                ?? GetOption(args, "projectServer", required: false);
-            if (!string.IsNullOrWhiteSpace(rpcListen))
-            {
-                if (!Uri.TryCreate(rpcListen, UriKind.Absolute, out rpcListenUri))
-                {
-                    Console.Error.WriteLine("mcp --rpcListen requires an absolute <http[s]://host:port> address.");
-                    return InvalidCommandExitCode;
-                }
-
-                try
-                {
-                    IntegratedApiServer.ValidateListenUri(rpcListenUri);
-                    IntegratedApiServer.ValidateRpcToken(rpcToken ?? string.Empty);
-                }
-                catch (ArgumentException ex)
-                {
-                    Console.Error.WriteLine($"Invalid MCP RPC server configuration: {ex.Message}");
-                    return InvalidCommandExitCode;
-                }
-
-            }
-            else if (!string.IsNullOrWhiteSpace(rpcToken))
-            {
-                Console.Error.WriteLine("mcp --rpcToken requires --rpcListen=<http[s]://host:port>.");
-                return InvalidCommandExitCode;
-            }
-
-            using var cancellation = new CancellationTokenSource();
-#if WINDOWS || LINUX || HEADLESS
-            Console.CancelKeyPress += (_, eventArgs) =>
-            {
-                eventArgs.Cancel = true;
-                cancellation.Cancel();
-            };
-#endif
-
-            try
-            {
-                McpService.RunAsync(new McpServiceOptions
-                {
-                    ProjectRoot = projectRoot,
-                    UserDataRoot = dataRoot,
-                    Transport = transport,
-                    RawPipeName = rawPipeName,
-                    RawPipeParentPid = rawPipeParentPid,
-                    HttpListenUri = httpListenUri,
-                    RpcListenUri = rpcListenUri,
-                    RpcToken = rpcToken,
-                    GlobalAssetsDatabasePath = globalAssetsDatabasePath,
-                    StartClient = startClient,
-                    RenderRuntimeInitializer = _ =>
-                    {
-                        InitializeRenderRuntime(dataRoot);
-                        return ValueTask.CompletedTask;
-                    },
-                    ClientExited = () =>
-                    {
-                        try { cancellation.Cancel(); }
-                        catch (ObjectDisposedException) { }
-                    },
-#if WINDOWS
-                    ClientExecutable = $"projectFrameCutCompatible_{MauiProgram.AppIdentifier}_{Assembly.GetExecutingAssembly().GetName().Version}.exe",
-#elif LINUX
-                    ClientExecutable = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName,
-#endif
-                    WarningSink = warning => Console.Error.WriteLine($"Warning: {warning}"),
-                    HttpMcpServerStarted = uri =>
-                    {
-                        Console.Error.WriteLine($"projectFrameCut MCP HTTP server listening at {uri.AbsoluteUri.TrimEnd('/')}/mcp");
-                    },
-                    RpcServerStarted = uri =>
-                    {
-                        string serverAddress = uri.AbsoluteUri.TrimEnd('/');
-                        Console.Error.WriteLine($"projectFrameCut RPC server listening at {serverAddress}/rpc");
-                    },
-                }, cancellation.Token).GetAwaiter().GetResult();
-                return SuccessExitCode;
-            }
-            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-            {
-                return SuccessExitCode;
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine($"MCP {transportValue.ToLowerInvariant()} server failed: {ex}");
-                return 1;
-            }
+            Console.Error.WriteLine("MCP was no longer supported. Use PowerShell integration instead.");
+            return -1;
         }
 
         #endregion
@@ -619,7 +399,6 @@ namespace projectFrameCut
                     ProjectRoot = projectRoot,
                     AllowExternalSources = allowExternalSources,
                     GlobalAssetsDatabasePath = Path.Combine(dataRoot, "My Assets", ".database", "database.json"),
-                    EnableMcp = false,
                     WarningSink = warning => Console.Error.WriteLine($"Warning: {warning}"),
                 }, cancellationToken).ConfigureAwait(false);
 
@@ -801,7 +580,6 @@ namespace projectFrameCut
                     ListenUri = listenUri,
                     RpcToken = token,
                     ProjectRoot = projectRoot,
-                    EnableMcp = false,
                     WarningSink = warning => Console.Error.WriteLine($"Warning: {warning}"),
                 }, headlessService, cancellationToken).ConfigureAwait(false);
             }
@@ -999,7 +777,6 @@ namespace projectFrameCut
                 assets = JsonSerializer.Deserialize<ConcurrentDictionary<string, AssetItem>>(File.ReadAllText(assetDb), jsonOptions) ?? assets;
             foreach (var asset in projectAssets.Where(a => !string.IsNullOrWhiteSpace(a.AssetId))) assets[asset.AssetId!] = asset;
             AssetDatabase.Assets = assets;
-            DecoderContextPJFCProject.GlobalAssetGetter = new(() => assets);
             Environment.CurrentDirectory = projectRoot;
 
             var target = switches.GetValueOrDefault("target", "all").ToLowerInvariant();
@@ -1066,7 +843,7 @@ namespace projectFrameCut
                 var clips = clipSession?.Clips ?? DraftImportAndExportHelper.JSONToIClips(timeline, false, bpp).Where(c => c.ClipType != ClipMode.AudioClip).ToArray();
                 var audioTracks = clipSession is null ? DraftImportAndExportHelper.JSONToISoundTracks(timeline, false).ToList() : new List<ISoundTrack>();
                 if (clipSession is null)
-                    SoundTrackMetadata.AddMissingLegacyTracks(clips, audioTracks, message => Log(message, "warn"), initialize: false);
+                    SoundTrackMetadata.AddMissingLegacyTracks(timeline, clips, audioTracks, log: message => Log(message, "warn"), initialize: false);
                 if (clips.Length == 0) throw new InvalidOperationException("No video clips in the project.");
                 if (clipSession is null)
                     foreach (var clip in clips) clip.ReInit(bpp);
@@ -1205,7 +982,7 @@ namespace projectFrameCut
                                 clipSession = new RenderClipSession(allClips.Where(c => c.ClipType != ClipMode.AudioClip).ToArray());
                                 foreach (var clip in allClips.Where(c => c.ClipType == ClipMode.AudioClip)) clip.Dispose();
                                 chunkAudioTracks = DraftImportAndExportHelper.JSONToISoundTracks(timeline, false).ToList();
-                                SoundTrackMetadata.AddMissingLegacyTracks(clipSession.Clips, chunkAudioTracks, message => Log(message, "warn"), initialize: false);
+                                SoundTrackMetadata.AddMissingLegacyTracks(timeline, clipSession.Clips, chunkAudioTracks, log: message => Log(message, "warn"), initialize: false);
                                 chunkAudioSamples = new AudioSampleSource(clipSession.Clips, chunkAudioTracks.ToArray(), fps, 96000);
                             }
                             await RenderVideoRange(chunkPath, segment.StartFrame, segment.Duration, chunkThreads,
@@ -1239,8 +1016,8 @@ namespace projectFrameCut
                     {
                         audioClips = DraftImportAndExportHelper.JSONToIClips(timeline, false, IPicture.PicturePixelMode.BytePicture);
                         tracks = DraftImportAndExportHelper.JSONToISoundTracks(timeline).ToList();
-                        SoundTrackMetadata.AddMissingLegacyTracks(audioClips.Where(c => c.ClipType is ClipMode.AudioClip or ClipMode.VideoClip).ToArray(),
-                            tracks, message => Log(message, "warn"));
+                        SoundTrackMetadata.AddMissingLegacyTracks(timeline, audioClips.Where(c => c.ClipType is ClipMode.AudioClip or ClipMode.VideoClip).ToArray(),
+                            tracks, log: message => Log(message, "warn"));
                     }
                     string merged = await coordinator.MergeAsync(
                         (mergeProgress, mergeEta) => progress?.Invoke(
@@ -1261,7 +1038,7 @@ namespace projectFrameCut
             {
                 var clips = DraftImportAndExportHelper.JSONToIClips(timeline, false, IPicture.PicturePixelMode.BytePicture).Where(c => c.ClipType is ClipMode.AudioClip or ClipMode.VideoClip).ToArray();
                 var tracks = DraftImportAndExportHelper.JSONToISoundTracks(timeline).ToList();
-                SoundTrackMetadata.AddMissingLegacyTracks(clips, tracks, message => Log(message, "warn"));
+                SoundTrackMetadata.AddMissingLegacyTracks(timeline, clips, tracks, log: message => Log(message, "warn"));
                 if (tracks.Count == 0)
                 {
                     foreach (var clip in clips) clip.Dispose();
@@ -2150,13 +1927,11 @@ Commands:
   gui         Launch the projectFrameCut graphical interface.
   headless    Start the headless backend for remote access and automation.
   rpc_request Request a one-time or persistent-client external RPC pipe.
-  mcp         Serve the user library or one project over MCP in HTTP/stdio.
   help        Show general help or detailed help for a command.
   about       Show version and build information.
 
 Commands provided by instance manager (installed separately):   
 
-  stdio_mcp  Starts the stdio background MCP server.
              No any parameters are required. 
 
   instance   Launch the instance manager CLI. 
@@ -2202,9 +1977,9 @@ Usage:
   pjfc help [command]
 
 Commands:
-  rpc_server  Start the headless backend as same as projectFrameCut client. Advanced usage, not recommended for normal usage.
+  render_server  Start the headless backend as same as projectFrameCut client. Advanced usage, not recommended for normal usage.
+  edit_server    Start the headless editor backend as same as projectFrameCut client. Advanced usage, not recommended for normal usage.
   headless    Start the headless backend for remote access and automation.
-  mcp         Serve the user library or one project over MCP in HTTP/stdio.
   help        Show general help or detailed help for a command.
   about       Show version and build information.
 
@@ -2235,51 +2010,6 @@ Help options:
   -h, --help, /?    Show this help text.
 ");
 #endif
-        }
-
-        private static void WriteMcpHelp()
-        {
-            Console.WriteLine(
-@"Start a projectFrameCut MCP server
-
-Usage:
-  pjfc mcp --transport=stdio --quiet [--projectRoot=<path>] [options]
-  pjfc mcp --transport=http --listen=<http[s]://host:port>
-           [--projectRoot=<path>] [options]
-
-Options:
-  --transport    MCP transport mode: stdio or http.
-  --listen       MCP HTTP listen address. Required for HTTP transport; the MCP
-                 endpoint is /mcp.
-  --projectRoot  Optional project directory to load. Without it, the server
-                 starts in no-project mode. --project=<path> and a positional
-                 path are also accepted.
-  --dataRoot     Optional user data root containing My Drafts, My Templates,
-                 and My Assets.
-  --headless     Do not start the graphical client in MCP mode. 
-                 When not set, the client connects through an authenticated 
-                 local named pipe and waits for enter_project when no project
-                 is loaded. Exiting this client also stops the MCP server.
-
-Optional RPC server:
-  --rpcListen    HTTP listen address for the protobuf RPC server.
-  --rpcToken     Bearer token for RPC clients. Required with --rpcListen and
-                 must contain at least 32 non-whitespace characters.
-
-The MCP server can switch between no-project library tools and project
-editing tools without reconnecting. Entering or exiting a project emits a tool
-list-changed notification. 
-
-No graphical interface is started when --headless is supplied. 
-Diagnostics and failures are written to stderr.
-
-For HTTP MCP, --rpcListen may equal --listen; /mcp and /rpc then share one
-listener. 
-
-For stdio MCP, the --quiet flag is required to suppress all log outputs.
-To avoid unexpected log messages in the stdio stream, if the --quiet flag is not specified, 
-the stdio MCP server will exit with an error.
-");
         }
 
         private static void WriteBackendHelp()

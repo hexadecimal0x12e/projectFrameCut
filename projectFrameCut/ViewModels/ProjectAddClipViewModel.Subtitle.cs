@@ -10,10 +10,19 @@ public partial class ProjectAddClipViewModel
 {
     public ICommand NewSubtitleCommand { get; private set; } = null!;
     public ICommand ImportSubtitleCommand { get; private set; } = null!;
+    public ICommand GenerateSubtitleCommand { get; private set; } = null!;
+    public bool CanGenerateSubtitles => OperatingSystem.IsWindows() && !_draftPage.IsReadonly && !_draftPage.IsRemoteProject;
 
     private void InitializeSubtitleCommands()
     {
         NewSubtitleCommand = new Command(() => AddSubtitle(new(), Localized.Subtitle_Title));
+        GenerateSubtitleCommand = new Command(async () =>
+        {
+#if WINDOWS
+            if (CanGenerateSubtitles && await _draftPage.OpenSubtitleRecognitionAsync())
+                ClipAdded?.Invoke(this, EventArgs.Empty);
+#endif
+        });
         ImportSubtitleCommand = new Command(async () =>
         {
             if (_draftPage.IsReadonly) return;

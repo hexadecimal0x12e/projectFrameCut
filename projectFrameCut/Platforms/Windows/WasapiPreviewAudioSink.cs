@@ -65,6 +65,23 @@ internal sealed class WasapiPreviewAudioSink : IAudioPreviewSink
         return ValueTask.CompletedTask;
     }
 
+    public void SetVolume(float volume)
+    {
+        lock (_gate)
+        {
+            var client = _client ?? throw new InvalidOperationException("WASAPI is not initialized.");
+            var id = typeof(IAudioStreamVolume).GUID;
+            ThrowIfFailed(client.GetService(ref id, out var service));
+            try
+            {
+                var streamVolume = (IAudioStreamVolume)service;
+                for (uint channel = 0; channel < _format.Channels; channel++)
+                    ThrowIfFailed(streamVolume.SetChannelVolume(channel, volume));
+            }
+            finally { Marshal.ReleaseComObject(service); }
+        }
+    }
+
     public ValueTask WriteAsync(ReadOnlyMemory<float> interleavedSamples, CancellationToken cancellationToken)
     {
         float[] source;
@@ -264,6 +281,13 @@ internal sealed class WasapiPreviewAudioSink : IAudioPreviewSink
         [PreserveSig] int Reset();
         [PreserveSig] int SetEventHandle(IntPtr eventHandle);
         [PreserveSig] int GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object service);
+    }
+
+    [ComImport, Guid("93014887-242D-4068-8A15-CF5E93B90FE3"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioStreamVolume
+    {
+        [PreserveSig] int GetChannelCount(out uint count);
+        [PreserveSig] int SetChannelVolume(uint channel, float volume);
     }
 
     [ComImport, Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

@@ -33,7 +33,7 @@ Connect-ProjectFrameCut -Name Agent -Author Agent -Purpose 'Edit the requested p
 Get-ProjectInfo
 ```
 
-`-AddSID` is an optional `string[]` in the one-time authorization parameter set. Each entry is forwarded as a separate `--addSID=<SID>` argument. The CLI validates and deduplicates the SIDs. Use the actual required SID list; do not guess values or substitute `Everyone`. They grant read/write access only to the requested pipe. Approval and token authentication still apply; this does not change global pipe permissions, filesystem access, or MCP transport permissions. `-AddSID` is not available with persistent authorization, `-PipeId`, or `-PipeName`.
+`-AddSID` is an optional `string[]` in the one-time authorization parameter set. Each entry is forwarded as a separate `--addSID=<SID>` argument. The CLI validates and deduplicates the SIDs. Use the actual required SID list; do not guess values or substitute `Everyone`. They grant read/write access only to the requested pipe. Approval and token authentication still apply; this does not change global pipe permissions or filesystem access. `-AddSID` is not available with persistent authorization, `-PipeId`, or `-PipeName`.
 
 For direct CLI use or an older module without `-AddSID`, run `pjfc rpc_request --name=Agent --author=Agent --purpose='Edit the requested project' --wait "--addSID=$sandboxSid"`. Capture stdout and stderr separately without echoing them, and check the exit code. With `--wait`, the success JSON is on **stderr**, not stdout. Parse the response only after exit code `0` and `status=success`, then connect in the runspace used for editing:
 

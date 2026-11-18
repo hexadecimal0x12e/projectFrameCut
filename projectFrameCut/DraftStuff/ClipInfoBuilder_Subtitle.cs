@@ -163,7 +163,7 @@ public partial class ClipInfoBuilder
             try { await page.JumpToSubtitleAsync(clip, selected); }
             catch (Exception ex) { ShowError(ex); }
         });
-        var add = new Button { Text = Localized.Subtitle_AddCue };
+        var add = new Button { Text = Localized.Subtitle_AddCue, HorizontalOptions = LayoutOptions.Fill };
         add.Clicked += (_, _) => RunPanelAction(() =>
         {
             if (!SaveCurrent()) return;
@@ -183,7 +183,7 @@ public partial class ClipInfoBuilder
                 ShowError(ex);
             }
         });
-        var import = new Button { Text = Localized.Subtitle_Import };
+        var import = new Button { Text = Localized.Subtitle_Import, HorizontalOptions = LayoutOptions.Fill };
         import.Clicked += async (_, _) => await RunPanelActionAsync(async () =>
         {
             if (!SaveCurrent()) return;
@@ -201,7 +201,7 @@ public partial class ClipInfoBuilder
             catch (Exception ex) { ShowError(ex); }
             finally { import.IsEnabled = true; }
         });
-        var fit = new Button { Text = Localized.Subtitle_FitLength };
+        var fit = new Button { Text = Localized.Subtitle_FitLength, HorizontalOptions = LayoutOptions.Fill };
         fit.Clicked += (_, _) => RunPanelAction(() =>
         {
             if (!SaveCurrent() || data.Cues.Count == 0) return;
@@ -227,8 +227,9 @@ public partial class ClipInfoBuilder
         root.Children.Add(new Label { Text = Localized.Subtitle_End });
         root.Children.Add(end);
         root.Children.Add(new Label { Text = Localized.Subtitle_Markdown });
-        root.Children.Add(markdown);
         root.Children.Add(new Label { Text = Localized.Subtitle_MarkdownHint, FontSize = 12 });
+        root.Children.Add(markdown);
+        root.Children.Add(new Label { Text = Localized.RenderPage_PreviewLabel, FontSize = 12 });
         root.Children.Add(preview);
         root.Children.Add(error);
         root.Children.Add(new HorizontalStackLayout { Spacing = 8, Children = { apply, jump, fit } });

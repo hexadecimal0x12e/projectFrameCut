@@ -564,13 +564,11 @@ internal sealed class DraftStatisticsView : ContentView
 
         string role = contributor.Operator switch
         {
-            ClipChangeOperatorKind.Unknown => Localized.DraftSettingPage_Statistics_Operator_Unknown,
             ClipChangeOperatorKind.AIAgent => Localized.DraftSettingPage_Statistics_Operator_AIAgent,
-            ClipChangeOperatorKind.MCP => Localized.DraftSettingPage_Statistics_Operator_MCP,
             ClipChangeOperatorKind.ExternalApp => Localized.DraftSettingPage_Statistics_Operator_ExternalApp,
             ClipChangeOperatorKind.ExternalRPC => Localized.DraftSettingPage_Statistics_Operator_ExternalRPC,
             ClipChangeOperatorKind.System => Localized.DraftSettingPage_Statistics_Operator_System,
-            _ => contributor.Operator.ToString()
+            _ => Localized.DraftSettingPage_Statistics_Operator_Unknown
         };
         return string.IsNullOrWhiteSpace(detail) ? role : $"{role} · {detail}";
     }

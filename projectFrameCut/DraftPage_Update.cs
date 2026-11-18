@@ -826,7 +826,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             });
             var timelineModule = _workspace.GetModule<TimelineModule>();
             var assetModule = _workspace.GetModule<AssetModule>();
-            timelineModule.Reset(draft.Clips);
+            timelineModule.ResetDraft(draft);
             assetModule.Reset(assets);
 
             if (_remoteProjectSession is not null)
@@ -1012,6 +1012,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             draft.ProjectSettings,
             draft.Clips,
             draft.SoundTracks,
+            MutedTracks = (draft.MutedTracks ?? []).Order(),
             draft.Duration,
             draft.AudioDuration
         }, savingOpts);
@@ -1355,6 +1356,8 @@ public partial class DraftPage : ContentPage, IDraftPage
                 AddAClip(item, false);
             }
 
+            RestoreMutedTracks(draftJson);
+            _workspace.GetModule<TimelineModule>().ResetDraft(draftJson);
             NormalizeLoadedClipFrameSemantics();
             EnsureContinuousTrackIndices();
             await UpdateAdjacencyForTrack();

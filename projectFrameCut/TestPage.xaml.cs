@@ -1357,9 +1357,7 @@ public partial class TestPage : ContentPage
                     new IntegratedApiServerOptions
                     {
                         ListenUri = listenUri,
-                        EnableMcp = false,
-                    },
-                    new TestIntegratedApiBackend());
+                    });
             }
             catch
             {
@@ -1405,15 +1403,6 @@ public partial class TestPage : ContentPage
         {
             return null;
         }
-    }
-
-    private sealed class TestIntegratedApiBackend : IIntegratedApiBackend
-    {
-        public ValueTask<JsonElement> ExecuteAsync(IntegratedApiOperation operation, JsonElement arguments, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException("The network isolation test server does not expose RPC operations.");
-
-        public ValueTask<bool> RequestAuthorizationAsync(IntegratedApiAuthorizationRequest request, CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult(false);
     }
 
     #endregion

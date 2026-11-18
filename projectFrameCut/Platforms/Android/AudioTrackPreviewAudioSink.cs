@@ -38,6 +38,12 @@ internal sealed class AudioTrackPreviewAudioSink : IAudioPreviewSink
         return ValueTask.CompletedTask;
     }
 
+    public void SetVolume(float volume)
+    {
+        var result = (_track ?? throw new InvalidOperationException("AudioTrack is not initialized.")).SetVolume(volume);
+        if ((int)result < 0) throw new IOException($"AudioTrack volume update failed: {result}.");
+    }
+
     public ValueTask WriteAsync(ReadOnlyMemory<float> interleavedSamples, CancellationToken cancellationToken)
     {
         var track = _track ?? throw new InvalidOperationException("AudioTrack is not initialized.");
