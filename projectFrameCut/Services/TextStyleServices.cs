@@ -36,7 +36,7 @@ public static class TextStyleServices
                 accept: Localized._OK, cancel: Localized._Cancel, initialValue: preset.Name);
             if (string.IsNullOrWhiteSpace(name)) return;
             preset.Name = name.Trim();
-            await TextStyleStore.SaveAsync(preset);
+            await TextStyleStore.SaveAsync(page.EditingClient, preset);
         });
     }
 
@@ -48,8 +48,11 @@ public static class TextStyleServices
         if (entries.Length == 0) return null;
         copy.Clip.MetaData ??= new();
         TextClipStyles.Save(provider, copy.Clip.MetaData);
+        // Bump when the preview pipeline changes: these files are pure caches, and older
+        // entries may have been produced by a broken renderer (e.g. the pre-FP16 path).
+        const string cacheVersion = "v2";
         var hash = Convert.ToHexString(SHA256.HashData(TextStyleStore.Serialize(copy)));
-        var directory = Path.Combine(MauiProgram.CachePath, "TextStylePreviews");
+        var directory = Path.Combine(MauiProgram.CachePath, "TextStylePreviews", cacheVersion);
         string path = Path.Combine(directory, hash + ".png");
         if (File.Exists(path)) return ImageSource.FromFile(path);
         var bounds = TextServices.MeasureBounds(entries, 1920, 1080);
@@ -63,11 +66,15 @@ public static class TextStyleServices
             TargetWidth = w, TargetHeight = h, Effects = copy.Clip.Effects, EffectProviders = copy.Clip.EffectProviders,
             Rotation = copy.Clip.Rotation, Opacity = copy.Clip.Opacity,
         };
-        clip.ReInit(8);
+        var pixelMode = IPicture.PicturePixelMode.Float16Picture;
+        clip.ReInit(pixelMode);
         using var picture = projectFrameCut.Render.RPCProtocol.ClipPreviewRenderer.Render(clip, [clip],
             Math.Max(1, (int)(w * scale)), Math.Max(1, (int)(h * scale)), w, h, clip.Duration / 2,
-            CancellationToken.None, 8, initializeClips: false);
+            CancellationToken.None, pixelMode, initializeClips: false);
         if (picture is null) return null;
+        // A failed render comes back as an error fallback frame instead of throwing.
+        // Never write it to the cache, otherwise the failure sticks to this style/text.
+        if (ClipInitializationFailure.IsMarked(clip.ExtraData)) return null;
         Directory.CreateDirectory(directory);
         string temp = Path.Combine(directory, Guid.NewGuid() + ".png");
         try
@@ -150,7 +157,7 @@ public static class TextStyleServices
                     preset.Clip.Duration = Setting.SettingManager.SettingsManager.GetSettingAs<uint>("Edit_DefaultInfLengthClipLength", 300, 300);
                 if (!replace) preset.Id = Guid.NewGuid();
                 TextStyleStore.StripText(preset);
-                await TextStyleStore.SaveAsync(preset);
+                await TextStyleStore.SaveAsync(page.EditingClient, preset);
                 await page.HidePopup();
                 refresh();
             });

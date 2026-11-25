@@ -160,6 +160,9 @@ namespace projectFrameCut.Render.Effect
                         instance.AnchorsBindingState = p.AnchorsBindingState ?? new Dictionary<string, string>();
                         instance.MetaData = p.MetaData ?? new Dictionary<string, object>();
                         instance.Stage = declaredStage;
+                        if (declaredStage == EffectStage.Composition && instance.SupportedStages.Contains(EffectStage.SpeedVariance)
+                            && (instance.TypeOfEffect == EffectType.SpeedVarianceProvider || SpeedVarianceBindings.IsConversion(instance)))
+                            instance.Stage = EffectStage.SpeedVariance;
                         EffectStages.Validate(instance);
                         RestoreStaticFields(instance, p.StaticFields);
                         if (!result.TryAdd(instance.Id, instance))
@@ -447,7 +450,9 @@ namespace projectFrameCut.Render.Effect
 
                         var effects = provider is CustomSpeedVarianceProvider
                             ? new IEffect[] { CustomSpeedVarianceProvider.BuildGraph(provider, effectProviders) }
-                            : inlineValues?.FindEffects(provider.Id) ?? BuildProviderEffects(provider, types);
+                            : SpeedVarianceBindings.IsSpeed(provider)
+                                ? new IEffect[] { SpeedVarianceChain.BuildTerminal(provider, effectProviders) }
+                                : inlineValues?.FindEffects(provider.Id) ?? BuildProviderEffects(provider, types);
 
                         if (!provider.Target.HasFlag(EffectTarget.ValueProvider)
                             && effects.Any(e => e.TypeOfEffect.GetStage() != provider.Stage))
@@ -735,6 +740,16 @@ namespace projectFrameCut.Render.Effect
                 var hasPictureInput = provider.HasMainPictureInput();
                 if (!hasPictureInput)
                 {
+                    if (provider.Stage == EffectStage.SpeedVariance)
+                    {
+                        if (provider.TypeOfEffect == EffectType.SpeedVarianceProvider || SpeedVarianceBindings.IsConversion(provider))
+                        {
+                            // Speed providers chain through 'Upstream'; drop the legacy picture input instead of keeping an undefined binding.
+                            state.Remove(EffectProviderAnchorExtensions.InputKey);
+                        }
+                        provider.AnchorsBindingState = state;
+                        continue;
+                    }
                     var declaredPictureInputs = provider.InFields
                         .Where(field => field.Value.FieldType.HasFlag(EffectArgumentFieldType.IPicture))
                         .Select(field => field.Key)
@@ -1035,6 +1050,17 @@ namespace projectFrameCut.Render.Effect
                 newProvider.SetFieldBinding(MixtureProviderBase.LowerInputKey,
                     effectProviders.Values.OfType<Compose.MixtureSourceProvider>().First(p => p.IsUnder).Id.ToString());
                 SetFinalOutput(effectProviders, newProvider.Id, EffectStage.Composition);
+                return;
+            }
+            if (newProvider.Stage == EffectStage.SpeedVariance && newProvider.TypeOfEffect == EffectType.SpeedVarianceProvider)
+            {
+                var previous = effectProviders.Values.FirstOrDefault(p => p.Id != newProvider.Id
+                    && p.Stage == EffectStage.SpeedVariance && p.TypeOfEffect == EffectType.SpeedVarianceProvider
+                    && p.IsFinalOutputSource());
+                if (previous is not null)
+                    newProvider.SetFieldBinding(CustomSpeedVarianceProvider.UpstreamKey, previous.GetFinalOutputSourceId());
+                newProvider.DisconnectMainInput();
+                SetFinalOutput(effectProviders, newProvider.Id, EffectStage.SpeedVariance);
                 return;
             }
             if (!newProvider.Target.HasFlag(EffectTarget.ValueProvider)

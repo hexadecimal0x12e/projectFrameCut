@@ -583,6 +583,8 @@ public partial class RenderPage : ContentPage
             try { RenderRpcBootstrap.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
             catch (Exception ex) { Log(ex, "Dispose render backend", this); }
         }
+        try { EditingRpcBootstrap.DisposeAsync(_workingPath).AsTask().GetAwaiter().GetResult(); }
+        catch (Exception ex) { Log(ex, "Dispose editing backend", this); }
         try { ProjectPluginService.UnloadProjectPluginsAsync().GetAwaiter().GetResult(); }
         catch (Exception ex) { Log(ex, "Unload project plugins", this); }
         try { ProjectExternalSourceService.CloseAsync(_workingPath).GetAwaiter().GetResult(); }
@@ -2277,10 +2279,12 @@ public partial class RenderPage : ContentPage
 
     private async Task RenderAudioViaRpcAsync(RenderPageViewModel vm, string resultPath)
     {
-        RenderRpcBootstrap.Initialize(_workingPath, projectName: _project.ProjectName);
+        RenderRpcBootstrap.Initialize(_workingPath, projectName: _project.ProjectName,
+            useEditing: EditingRpcBootstrap.ForProject(_workingPath) is not null);
         await RenderRpcBootstrap.Client.OpenProjectAsync(new OpenProjectRequest
         {
             SessionId = _renderRpcSessionId,
+            UseSuppliedState = true,
             ProjectRoot = _workingPath,
             CacheRoot = ProjectCachePaths.Initialize(_workingPath, _project.ProjectName),
             AllowedExternalSources = ProjectExternalSourceService.GetApprovals(_workingPath),
@@ -2541,6 +2545,7 @@ public partial class RenderPage : ContentPage
             });
             Log($"Automatic GUI render completed: '{_launchOptions?.OutputPath}'. Exiting application.");
             await RenderRpcBootstrap.DisposeAsync();
+            await EditingRpcBootstrap.DisposeAsync(_workingPath);
             await ProjectPluginService.UnloadProjectPluginsAsync();
             await ProjectExternalSourceService.CloseAsync(_workingPath);
             Microsoft.Maui.Controls.Application.Current?.Quit();

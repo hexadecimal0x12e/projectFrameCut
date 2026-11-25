@@ -84,7 +84,7 @@ public partial class DraftPage
                     .Select(a => new AssetPathEntry { AssetId = a.Key, Path = a.Value.Path! }).ToList()
             };
             OnClipChanged += TimelineChanged;
-            RenderRpcBootstrap.Initialize(WorkingPath, projectName: ProjectInfo.ProjectName, cancellationToken: token);
+            RenderRpcBootstrap.Initialize(WorkingPath, projectName: ProjectInfo.ProjectName, cancellationToken: token, useEditing: ProjectEditing is not null);
             client = RenderRpcBootstrap.Client;
             await client.OpenProjectAsync(request, token);
             var artifact = await client.RenderAudioSegmentAsync(new AudioSegmentRequest

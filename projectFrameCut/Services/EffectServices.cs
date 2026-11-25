@@ -131,6 +131,28 @@ namespace projectFrameCut.Services
             return new ApplicationPluginBase.Effect.KeyFramedEffectUI(provider);
         }
 
+        public static Dictionary<string, string> GetLocalizedEffectProviderNames(Render.Contracts.ContentCatalog? catalog, string splitter = " ", bool haveSubFix = true)
+        {
+            var local = GetLocalizedEffectProviderNames(splitter, haveSubFix);
+            if (catalog is not { Effects.Count: > 0 }) return local;
+            foreach (var effect in catalog.Effects)
+            {
+                try
+                {
+                    var fallback = string.IsNullOrWhiteSpace(effect.Name) ? effect.TypeName : effect.Name;
+                    var displayName = string.IsNullOrWhiteSpace(effect.DisplayNameKey)
+                        ? fallback
+                        : PluginManager.GetLocalizationItem(effect.DisplayNameKey, fallback);
+                    local[effect.TypeName] = haveSubFix ? $"{displayName}{splitter}({effect.EffectType})" : displayName;
+                }
+                catch (Exception ex)
+                {
+                    projectFrameCut.Shared.Logger.Log(ex, $"Read catalog effect name '{effect.TypeName}'", typeof(EffectServices));
+                }
+            }
+            return local;
+        }
+
         public static Dictionary<string, string> GetLocalizedEffectProviderNames(string splitter = " ", bool haveSubFix = true)
         {
             string GetEffectDisplayName(KeyValuePair<string, Func<IEffectProvider>> e)

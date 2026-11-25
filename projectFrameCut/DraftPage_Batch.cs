@@ -44,9 +44,7 @@ public partial class DraftPage
         public required Dictionary<string, AssetItem> OriginalAssets { get; init; }
         public required HashSet<int> OriginalTracks { get; init; }
         public required HashSet<uint> MutedTracks { get; set; }
-        public bool OriginalSnapshotDirty { get; init; }
         public bool OriginalProjectDirty { get; init; }
-        public bool OriginalHistoryNavigatedByUndoRedo { get; init; }
         public int OperationCount { get; set; }
         public bool Applied { get; set; }
         public bool Saved { get; set; }
@@ -203,33 +201,20 @@ public partial class DraftPage
         }
         if (batch.Applied)
         {
+            if (ProjectEditing is { } editing)
+                InitializeEditingVersion(await editing.RollbackBatchAsync(batch.Id));
             await ApplyGuiBatchDataToUiAsync(batch.Draft, batch.OriginalProject, batch.OriginalAssets, batch.OriginalTracks);
-            ProjectInfo.SnapshotIDMapping = CloneGuiData(batch.OriginalProject.SnapshotIDMapping);
             if (batch.OriginalProjectDirty) _workspace.GetModule<ProjectModule>().MarkDirty();
             else _workspace.GetModule<ProjectModule>().MarkClean();
             ProjectInfo.LastChanged = batch.OriginalProject.LastChanged;
             ProjectInfo.PluginUsed = batch.OriginalProject.PluginUsed;
-            if (CurrentSnapshotID == batch.Id)
-                await WriteCurrentSnapshotAsync(batch.Draft, $"slot_{batch.Draft.SnapshotID}", batch.OriginalSnapshotDirty);
             ProjectInfo.NormallyExited = batch.OriginalProject.NormallyExited;
-            _historyNavigatedByUndoRedo = batch.OriginalHistoryNavigatedByUndoRedo;
-            await WriteSnapshotJsonAsync(Path.Combine(WorkingPath, ProjectJSONStructure.SnapshotMappingFileName), ProjectInfo.SnapshotIDMapping);
-            await WriteSnapshotJsonAsync(Path.Combine(WorkingPath, "project.pjfc"), ProjectInfo);
             await DraftChangedAsync(this, new() { NoSave = true, DetailInfo = "RPC batch" }, throwOnFailure: true);
             ForwardClipChangeToWorkspace(this, new() { NoSave = true, DetailInfo = "RPC batch" });
             RefreshHistorySubWindowContent();
             _activeHistoryProvider?.NotifyExternalSnapshotChanged();
         }
         foreach (string path in batch.CopiedFiles) File.Delete(path);
-        string slot = Path.Combine(WorkingPath, "saveSlots", $"slot_{batch.Id}");
-        if (Directory.Exists(slot))
-        {
-            File.Delete(Path.Combine(slot, "timeline.json"));
-            File.Delete(Path.Combine(slot, "assets.json"));
-            File.Delete(Path.Combine(slot, "timeline.json.tmp"));
-            File.Delete(Path.Combine(slot, "assets.json.tmp"));
-            if (!Directory.EnumerateFileSystemEntries(slot).Any()) Directory.Delete(slot);
-        }
         batch.Saved = false;
         Log($"GUI RPC batch {batch.Id} cancelled ({batch.OperationCount} operations).");
         _lastGuiBatchId = batch.Id;
@@ -250,8 +235,7 @@ public partial class DraftPage
             {
                 if (IsReadonly || IsRemoteProject) throw new InvalidOperationException("Batch editing requires a writable local GUI project.");
                 if (connectionId == Guid.Empty || request.BatchId == Guid.Empty) throw new ArgumentException("Batch and connection IDs are required.");
-                if (ProjectInfo.SnapshotIDMapping.ContainsKey(request.BatchId) || request.BatchId == _lastGuiBatchId
-                    || Directory.Exists(Path.Combine(WorkingPath, "saveSlots", $"slot_{request.BatchId}")))
+                if (request.BatchId == _lastGuiBatchId)
                     throw new ArgumentException("Use a new batch ID.");
                 if (IsGuiBatchOverlayVisible)
                     throw new InvalidOperationException("A project batch is already active.");
@@ -268,15 +252,11 @@ public partial class DraftPage
                     _renderOneFrameCts?.Cancel();
                     foreach (var cts in _perClipThumbCts.Values) cts.Cancel();
                     CancelGeneratedSoundTrackSync();
-                    lock (_snapshotSaveGate)
-                    {
-                        _snapshotSaveCts?.Cancel();
-                    }
                     await saveLocker.WaitAsync(ct);
                     saveLocker.Release();
-                    // Flush only a change that was already pending before entering batch mode.
-                    if (_pendingSnapshotSaveArgs is not null || CurrentSnapshotID == Guid.Empty) await Save(args: _pendingSnapshotSaveArgs, throwOnFailure: true);
-                    ct.ThrowIfCancellationRequested();
+                    var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
+                    var editingState = await editing.BeginBatchAsync(request.BatchId, ct);
+                    InitializeEditingVersion(editingState.Version);
                     var draft = new DraftStructureJSON
                     {
                         Clips = Clips.Values.Where(c => !c.IsGhost && !c.IsShadow)
@@ -285,9 +265,8 @@ public partial class DraftPage
                         MutedTracks = new(MutedTracks),
                         ProjectSettings = ProjectSettingsSnapshot.Capture(ProjectInfo),
                     };
-                    _currentSnapshot?.CopyTo(draft);
+                    draft.SnapshotID = editingState.Version.SnapshotId;
                     var originalProject = CloneGuiData(ProjectInfo);
-                    originalProject.SnapshotIDMapping = CloneGuiData(ProjectInfo.SnapshotIDMapping);
                     _guiBatch = new()
                     {
                         Id = request.BatchId, Owner = connectionId, Project = CloneGuiData(ProjectInfo), Draft = draft,
@@ -295,9 +274,7 @@ public partial class DraftPage
                         Assets = CloneGuiData(Assets.Values.ToList()).ToDictionary(a => a.AssetId!), Tracks = Tracks.Keys.ToHashSet(),
                         OriginalProject = originalProject, OriginalAssets = Assets.ToDictionary(a => a.Key, a => a.Value), OriginalTracks = Tracks.Keys.ToHashSet(),
                         MutedTracks = new(draft.MutedTracks),
-                        OriginalSnapshotDirty = _currentSnapshot?.IsDirty ?? true,
                         OriginalProjectDirty = _workspace.GetModule<ProjectModule>().IsDirty,
-                        OriginalHistoryNavigatedByUndoRedo = _historyNavigatedByUndoRedo,
                     };
                     Log($"GUI RPC batch {request.BatchId} started.");
                     return new { BatchId = request.BatchId, OperationCount = 0 };
@@ -366,16 +343,8 @@ public partial class DraftPage
         {
             if (!batch.Applied)
             {
-                if (FindSlotDirectory(batch.Draft.SnapshotID) is { } previousSlot)
-                {
-                    string path = Path.Combine(previousSlot, "timeline.json");
-                    var previous = JsonSerializer.Deserialize<DraftStructureJSON>(await File.ReadAllTextAsync(path, ct), savingOpts)!;
-                    if (previous.ProjectSettings is null)
-                    {
-                        previous.ProjectSettings = batch.Draft.ProjectSettings;
-                        await WriteSnapshotJsonAsync(path, previous);
-                    }
-                }
+                var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
+                await editing.PrepareBatchAsync(batch.Draft.SnapshotID, JsonSerializer.Serialize(batch.Draft.ProjectSettings, savingOpts), ct);
                 var files = batch.Assets.Values.Select(a => a.Path).Append(batch.Project.ThumbPath).ToHashSet();
                 foreach (var (destination, source) in batch.PendingFiles.Where(p => files.Contains(p.Key)))
                 {
@@ -419,8 +388,14 @@ public partial class DraftPage
             ct.ThrowIfCancellationRequested();
             if (!batch.Saved)
             {
-                await SaveCoreAsync(false, CreateGuiProjectChange(request), true,
-                    requestedSnapshotId: batch.Id, previousSnapshotId: batch.Draft.SnapshotID);
+                var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
+                UpdateProjectSaveMetadata();
+                var draft = DraftImportAndExportHelper.ExportFromDraftPage(this);
+                var state = CaptureEditingDraft(draft, CreateGuiProjectChange(request), noSave: false, batchId: batch.Id);
+                InitializeEditingVersion(await editing.CommitBatchAsync(state, ct));
+                _workspace.GetModule<TimelineModule>().ResetDraft(draft);
+                _workspace.GetModule<AssetModule>().Reset(Assets.Values);
+                _workspace.GetModule<ProjectModule>().MarkDirty(state.Change?.ChangeReason);
                 batch.Saved = true;
             }
             ct.ThrowIfCancellationRequested();
@@ -446,8 +421,8 @@ public partial class DraftPage
         {
             try
             {
-                await PruneOldestSaveSlotsAsync();
-                await WriteSnapshotJsonAsync(Path.Combine(WorkingPath, ProjectJSONStructure.SnapshotMappingFileName), ProjectInfo.SnapshotIDMapping);
+                if (ProjectEditing is { } editing)
+                    InitializeEditingVersion(await editing.FinalizeBatchAsync(batch.Id));
             }
             catch (Exception ex) { Log(ex, "Prune GUI RPC batch history", this); }
         }
@@ -830,7 +805,8 @@ public partial class DraftPage
         {
             EffectStage.Text => EffectTarget.Text | EffectTarget.ValueProvider,
             EffectStage.VectorContent => EffectTarget.VectorComponent | EffectTarget.VectorPicture | EffectTarget.ValueProvider,
-            EffectStage.Composition => EffectTarget.SpeedVariance | EffectTarget.Transform | EffectTarget.ValueProvider
+            EffectStage.SpeedVariance => EffectTarget.SpeedVariance | EffectTarget.ValueProvider,
+            EffectStage.Composition => EffectTarget.Transform | EffectTarget.ValueProvider
                 | (ClipType == ClipMode.AudioClip ? 0 : EffectTarget.Mixture),
             EffectStage.SourceReplacement => EffectTarget.SourceReplacement | EffectTarget.ValueProvider,
             EffectStage.Render => EffectTarget.ValueProvider | (ClipType == ClipMode.AudioClip ? EffectTarget.Audio
@@ -1233,9 +1209,14 @@ public partial class DraftPage
     private static ISpeedVarianceProvider? GuiBatchSpeed(ClipDraftDTO clip)
     {
         if (clip.ClipType == ClipMode.ProjectReferenceClip || clip.MetaData?.ContainsKey(ProjectReferencePart.MetadataKey) == true) return null;
-        if (clip.EffectProviders?.Any(p => p.Stage == EffectStage.Composition) != true) return null;
-        return EffectBindingHelper.RebuildAllEffects(EffectBindingHelper.MigrateToEffectProviders(clip.EffectProviders, null), null, extraData: clip.MetaData)
-            ?.Values.OfType<ISpeedVarianceProvider>().FirstOrDefault();
+        if (clip.EffectProviders?.Any(p => p.Stage == EffectStage.SpeedVariance) != true) return null;
+        var providers = EffectBindingHelper.MigrateToEffectProviders(clip.EffectProviders, null);
+        var effects = EffectBindingHelper.RebuildAllEffects(providers, null, extraData: clip.MetaData);
+        var speed = effects?.Values.OfType<ISpeedVarianceProvider>().ToList() ?? new List<ISpeedVarianceProvider>();
+        var terminal = providers.Values.FirstOrDefault(p => p.Stage == EffectStage.SpeedVariance
+            && p.TypeOfEffect == EffectType.SpeedVarianceProvider && p.IsFinalOutputSource());
+        return terminal is null ? speed.FirstOrDefault()
+            : speed.FirstOrDefault(e => e.BindedEffectProvidingSystemID == terminal.Id.ToString()) ?? speed.FirstOrDefault();
     }
     private static uint GuiBatchDuration(ClipDraftDTO clip) => ClipTiming.EffectiveDuration(clip.Duration, GuiBatchSpeed(clip));
     private static TransformClipInfo[] GuiBatchTransformInfos(GuiBatchState batch, bool audio) => batch.Clips.Values

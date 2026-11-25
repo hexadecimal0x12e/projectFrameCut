@@ -1,0 +1,246 @@
+using projectFrameCut.Render.Contracts;
+using ProtoBuf;
+
+namespace projectFrameCut.Editing;
+
+public enum EditingOperation
+{
+    GetCapabilities = 1001, OpenProject, CloseProject, GetProjectState, ApplyDraftState, SaveProject,
+    GetProjectHistory, GetHistoryGraph, Undo, Redo, RestoreSnapshot, DeleteSnapshot, GetRenderProjectState,
+    BeginBatch, PrepareBatch, CommitBatch, RollbackBatch, FinalizeBatch, GetRevision, CancelPendingSave,
+    GetAssetLibraries, ImportGlobalAsset, DeleteGlobalAsset, ListTemplates, GetTemplate,
+    ListTextStyles, SaveTextStyle, DeleteTextStyle, ImportTextStyle,
+    GetClipEffectPanel, ApplyClipEffectEdit
+}
+
+/// <summary>
+/// Describes one clip effect panel request. <see cref="ProvidersJson"/> carries the current
+/// <c>EffectProviderJSONStructure[]</c>; <see cref="ActionJson"/> optionally carries an
+/// <see cref="EffectEditAction"/> that the backend applies before returning the panel.
+/// </summary>
+[ProtoContract]
+public sealed class EffectPanelRequest
+{
+    [ProtoMember(1)] public string ProvidersJson { get; set; } = "";
+    [ProtoMember(2)] public int Stage { get; set; }
+    [ProtoMember(3)] public int ClipType { get; set; }
+    [ProtoMember(4)] public bool ShowAllEffects { get; set; }
+    [ProtoMember(5)] public bool DynamicEffects { get; set; }
+    [ProtoMember(6)] public bool HasBoundSoundTrack { get; set; }
+    [ProtoMember(7)] public bool SupportsNativeEffects { get; set; }
+    [ProtoMember(8)] public int ClipStartFrame { get; set; }
+    [ProtoMember(9)] public int ClipDuration { get; set; }
+    [ProtoMember(10)] public string ActionJson { get; set; } = "";
+}
+
+[ProtoContract]
+public sealed class EffectPanelResponse
+{
+    [ProtoMember(1)] public bool Available { get; set; }
+    [ProtoMember(2)] public string UnavailableReason { get; set; } = "";
+    [ProtoMember(3)] public string PanelJson { get; set; } = "";
+    [ProtoMember(4)] public bool Changed { get; set; }
+    [ProtoMember(5)] public string ErrorMessage { get; set; } = "";
+}
+
+[ProtoContract]
+public sealed class OpenEditingProjectRequest
+{
+    [ProtoMember(1)] public string ProjectRoot { get; set; } = "";
+    [ProtoMember(2)] public bool ReadOnly { get; set; }
+    [ProtoMember(3)] public Guid RecoverySnapshotId { get; set; }
+    [ProtoMember(4)] public bool UseSavedTimeline { get; set; }
+    [ProtoMember(5)] public bool ConfirmRecovery { get; set; }
+}
+
+[ProtoContract]
+public sealed class OpenEditingProjectResponse
+{
+    [ProtoMember(1)] public EditingProjectState State { get; set; } = new();
+    [ProtoMember(2)] public EditingProjectState? SavedTimeline { get; set; }
+    [ProtoMember(3)] public EditingProjectState? LatestSnapshot { get; set; }
+    [ProtoMember(4)] public bool NeedsRecoveryChoice { get; set; }
+    [ProtoMember(5)] public bool Recovered { get; set; }
+}
+
+[ProtoContract]
+public sealed class EditingProjectState
+{
+    [ProtoMember(1)] public string ProjectJson { get; set; } = "";
+    [ProtoMember(2)] public string TimelineJson { get; set; } = "";
+    [ProtoMember(3)] public string AssetsJson { get; set; } = "";
+    [ProtoMember(4)] public EditingRevision Version { get; set; } = new();
+    [ProtoMember(5)] public string ProjectRoot { get; set; } = "";
+}
+
+[ProtoContract]
+public sealed class EditingRevision
+{
+    [ProtoMember(1)] public Guid SessionId { get; set; }
+    [ProtoMember(2)] public long Revision { get; set; }
+    [ProtoMember(3)] public Guid SnapshotId { get; set; }
+    [ProtoMember(4)] public bool IsDirty { get; set; }
+    [ProtoMember(5)] public bool Changed { get; set; }
+}
+
+[ProtoContract]
+public sealed class ApplyDraftStateRequest
+{
+    [ProtoMember(1)] public string ProjectJson { get; set; } = "";
+    [ProtoMember(2)] public string TimelineJson { get; set; } = "";
+    [ProtoMember(3)] public string AssetsJson { get; set; } = "";
+    [ProtoMember(4)] public EditingChange? Change { get; set; }
+    [ProtoMember(5)] public bool NoSave { get; set; }
+    [ProtoMember(6)] public int MaximumSaveSlot { get; set; } = 8;
+    [ProtoMember(7)] public bool AutoSave { get; set; }
+    [ProtoMember(8)] public Guid BatchId { get; set; }
+    [ProtoMember(9)] public bool PreviewOnly { get; set; }
+    [ProtoMember(10)] public List<AssetPathEntry> GlobalAssets { get; set; } = [];
+    [ProtoMember(11)] public List<EditingClipLength> ClipLengths { get; set; } = [];
+    [ProtoMember(12)] public uint? RenderDuration { get; set; }
+}
+
+[ProtoContract]
+public sealed class EditingClipLength
+{
+    [ProtoMember(1)] public Guid Id { get; set; }
+    [ProtoMember(2)] public long Length { get; set; }
+    [ProtoMember(3)] public long Maximum { get; set; }
+}
+
+[ProtoContract]
+public sealed class EditingChange
+{
+    [ProtoMember(1)] public string ChangeReason { get; set; } = "";
+    [ProtoMember(2)] public string Detail { get; set; } = "";
+    [ProtoMember(3)] public int Operator { get; set; }
+    [ProtoMember(4)] public string OperatorName { get; set; } = "";
+    [ProtoMember(5)] public Guid UserId { get; set; }
+    [ProtoMember(6)] public string UserName { get; set; } = "";
+}
+
+[ProtoContract]
+public sealed class SaveEditingProjectRequest
+{
+    [ProtoMember(1)] public ApplyDraftStateRequest? State { get; set; }
+    [ProtoMember(2)] public bool NoSlot { get; set; }
+    [ProtoMember(3)] public bool PendingOnly { get; set; }
+}
+
+[ProtoContract]
+public sealed class RenderProjectStateResponse
+{
+    [ProtoMember(1)] public string ProjectJson { get; set; } = "";
+    [ProtoMember(2)] public string TimelineJson { get; set; } = "";
+    [ProtoMember(3)] public List<AssetPathEntry> Assets { get; set; } = [];
+    [ProtoMember(4)] public long Revision { get; set; }
+    [ProtoMember(5)] public Guid SessionId { get; set; }
+}
+
+[ProtoContract]
+public sealed class RenderProjectStateRequest
+{
+    [ProtoMember(1)] public Guid SessionId { get; set; }
+    [ProtoMember(2)] public long MinimumRevision { get; set; }
+    [ProtoMember(3)] public long KnownRevision { get; set; }
+    [ProtoMember(4)] public string ProjectRoot { get; set; } = "";
+}
+
+[ProtoContract]
+public sealed class EditingSnapshotRequest
+{
+    [ProtoMember(1)] public Guid SnapshotId { get; set; }
+    [ProtoMember(2)] public string ProjectSettingsJson { get; set; } = "";
+    [ProtoMember(3)] public List<Guid> SnapshotIds { get; set; } = [];
+}
+
+[ProtoContract]
+public sealed class HistoryGraphResponse
+{
+    [ProtoMember(1)] public ProjectHistory History { get; set; } = new();
+    [ProtoMember(2)] public List<HistoryGraphLink> Edges { get; set; } = [];
+}
+
+[ProtoContract]
+public sealed class HistoryGraphLink
+{
+    [ProtoMember(1)] public Guid From { get; set; }
+    [ProtoMember(2)] public Guid To { get; set; }
+    [ProtoMember(3)] public bool IsCurrentPath { get; set; }
+}
+
+[ProtoContract]
+public sealed class AssetLibrariesResponse
+{
+    [ProtoMember(1)] public string ProjectAssetsJson { get; set; } = "";
+    [ProtoMember(2)] public string GlobalAssetsJson { get; set; } = "";
+    [ProtoMember(3)] public string GlobalDatabasePath { get; set; } = "";
+}
+
+[ProtoContract]
+public sealed class ImportGlobalAssetRequest
+{
+    [ProtoMember(1)] public string Name { get; set; } = "";
+    [ProtoMember(2)] public string SourcePath { get; set; } = "";
+    [ProtoMember(3)] public byte[] Content { get; set; } = [];
+    [ProtoMember(4)] public string AssetType { get; set; } = "";
+}
+
+[ProtoContract]
+public sealed class AssetEntryResponse
+{
+    [ProtoMember(1)] public string AssetJson { get; set; } = "";
+}
+
+[ProtoContract]
+public sealed class DeleteGlobalAssetRequest
+{
+    [ProtoMember(1)] public string AssetId { get; set; } = "";
+    [ProtoMember(2)] public bool DeleteFile { get; set; }
+}
+
+[ProtoContract]
+public sealed class TemplateCatalogResponse
+{
+    [ProtoMember(1)] public List<string> ListingJson { get; set; } = [];
+}
+
+[ProtoContract]
+public sealed class GetTemplateRequest
+{
+    [ProtoMember(1)] public Guid TemplateId { get; set; }
+}
+
+[ProtoContract]
+public sealed class TemplatePackageResponse
+{
+    [ProtoMember(1)] public byte[] PackageContent { get; set; } = [];
+    [ProtoMember(2)] public string FileName { get; set; } = "";
+    [ProtoMember(3)] public string Error { get; set; } = "";
+}
+
+[ProtoContract]
+public sealed class TextStyleCatalogResponse
+{
+    [ProtoMember(1)] public List<string> PresetJson { get; set; } = [];
+}
+
+[ProtoContract]
+public sealed class SaveTextStyleRequest
+{
+    [ProtoMember(1)] public string PresetJson { get; set; } = "";
+}
+
+[ProtoContract]
+public sealed class DeleteTextStyleRequest
+{
+    [ProtoMember(1)] public Guid Id { get; set; }
+}
+
+[ProtoContract]
+public sealed class ImportTextStyleRequest
+{
+    [ProtoMember(1)] public string PresetJson { get; set; } = "";
+}
+
+public sealed record EditingPipeEndpoint(string PipeName, string Token, bool UnixSocket = false);

@@ -37,6 +37,14 @@ internal static class ProjectSnapshotStore
 {
     internal const int CurrentSnapshotSlotCount = 3;
 
+    internal static CurrentSnapshotRecord CreateRecord(DraftStructureJSON draft, string slotName, bool dirty) => new()
+    {
+        SnapshotID = draft.SnapshotID, PreviousSnapshot = draft.PreviousSnapshot, SlotName = slotName, IsDirty = dirty,
+        SavedAt = draft.SavedAt, ChangeReason = draft.ChangeReason, DetailedChangeReason = draft.DetailedChangeReason,
+        ChangedByUser = draft.ChangedByUser, ChangedByUserDisplayName = draft.ChangedByUserDisplayName,
+        Operator = draft.Operator, OperatorDetailName = draft.OperatorDetailName
+    };
+
     internal static List<CurrentSnapshotRecord> ReadCurrentRecords(string projectPath, JsonSerializerOptions options, out bool hasInvalidRecords)
     {
         hasInvalidRecords = false;

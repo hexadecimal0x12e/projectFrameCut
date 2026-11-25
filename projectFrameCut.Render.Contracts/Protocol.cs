@@ -77,6 +77,7 @@ public enum RenderOperation
     [ProtoEnum] StopDynamicPreview = 59,
     [ProtoEnum] GenerateTimelineThumbnails = 60,
     [ProtoEnum] RenderEffectBindingPreview = 61,
+    [ProtoEnum] GetContentCatalog = 62,
     [ProtoEnum] RegisterGuiProject = 30,
     [ProtoEnum] UnregisterGuiProject = 31,
     [ProtoEnum] GetGuiProjectWork = 32,
@@ -273,7 +274,8 @@ public sealed class RenderRequestEnvelope
     [ProtoMember(1)] public int ProtocolVersion { get; set; } = RenderProtocol.CurrentVersion;
     [ProtoMember(2)] public Guid RequestId { get; set; } = Guid.NewGuid();
     [ProtoMember(3)] public string ClientId { get; set; } = string.Empty;
-    [ProtoMember(4)] public RenderOperation Operation { get; set; }
+    [ProtoMember(4)] public int OperationCode { get; set; }
+    [ProtoIgnore] public RenderOperation Operation { get => (RenderOperation)OperationCode; set => OperationCode = (int)value; }
     [ProtoMember(5)] public byte[] Payload { get; set; } = [];
     [ProtoMember(6)] public Guid CancelRequestId { get; set; }
     // Assigned by the server transport, never accepted from the wire.
@@ -338,6 +340,9 @@ public sealed class OpenProjectRequest
     [ProtoMember(10)] public string CacheNamespace { get; set; } = string.Empty;
     [ProtoMember(11)] public List<ProjectExternalSourceApproval> AllowedExternalSources { get; set; } = [];
     [ProtoMember(12)] public string CacheRoot { get; set; } = string.Empty;
+    [ProtoMember(13)] public Guid EditingSessionId { get; set; }
+    [ProtoMember(14)] public long EditingRevision { get; set; }
+    [ProtoMember(15)] public bool UseSuppliedState { get; set; }
 }
 
 [ProtoContract]
@@ -776,6 +781,93 @@ public sealed class PluginDescriptor
     [ProtoMember(1)] public string PluginId { get; set; } = string.Empty;
     [ProtoMember(2)] public string Name { get; set; } = string.Empty;
     [ProtoMember(3)] public string Version { get; set; } = string.Empty;
+}
+
+[ProtoContract]
+public sealed class ContentCatalogRequest
+{
+}
+
+[ProtoContract]
+public sealed class ContentCatalog
+{
+    [ProtoMember(1)] public List<EffectCapability> Effects { get; set; } = [];
+    [ProtoMember(2)] public List<VectorCapability> VectorComponents { get; set; } = [];
+    [ProtoMember(3)] public List<TextStyleCapability> TextStyles { get; set; } = [];
+    [ProtoMember(4)] public List<MaskCapability> Masks { get; set; } = [];
+    [ProtoMember(5)] public List<PluginDescriptor> Plugins { get; set; } = [];
+}
+
+[ProtoContract]
+public sealed class FieldCapability
+{
+    [ProtoMember(1)] public string Id { get; set; } = string.Empty;
+    [ProtoMember(2)] public string TypeName { get; set; } = string.Empty;
+    [ProtoMember(3)] public int FieldType { get; set; }
+    [ProtoMember(4)] public string DefaultValue { get; set; } = string.Empty;
+    [ProtoMember(5)] public string MinValue { get; set; } = string.Empty;
+    [ProtoMember(6)] public string MaxValue { get; set; } = string.Empty;
+    [ProtoMember(7)] public string DisplayName { get; set; } = string.Empty;
+    [ProtoMember(8)] public string LocalizedNameKey { get; set; } = string.Empty;
+    [ProtoMember(9)] public string Remarks { get; set; } = string.Empty;
+    [ProtoMember(10)] public bool IsDynamic { get; set; }
+    [ProtoMember(11)] public List<string> PresetOptions { get; set; } = [];
+}
+
+[ProtoContract]
+public sealed class EffectCapability
+{
+    [ProtoMember(1)] public string TypeName { get; set; } = string.Empty;
+    [ProtoMember(2)] public string Name { get; set; } = string.Empty;
+    [ProtoMember(3)] public string PluginId { get; set; } = string.Empty;
+    [ProtoMember(4)] public string EffectType { get; set; } = string.Empty;
+    [ProtoMember(5)] public string Target { get; set; } = string.Empty;
+    [ProtoMember(6)] public string Description { get; set; } = string.Empty;
+    [ProtoMember(7)] public string Icon { get; set; } = string.Empty;
+    [ProtoMember(8)] public string DisplayNameKey { get; set; } = string.Empty;
+    [ProtoMember(9)] public string DescriptionKey { get; set; } = string.Empty;
+    [ProtoMember(10)] public List<string> SupportedStages { get; set; } = [];
+    [ProtoMember(11)] public List<FieldCapability> Fields { get; set; } = [];
+}
+
+[ProtoContract]
+public sealed class VectorCapability
+{
+    [ProtoMember(1)] public string TypeName { get; set; } = string.Empty;
+    [ProtoMember(2)] public string PluginId { get; set; } = string.Empty;
+    [ProtoMember(3)] public string DisplayName { get; set; } = string.Empty;
+    [ProtoMember(4)] public string Icon { get; set; } = string.Empty;
+    [ProtoMember(5)] public string Description { get; set; } = string.Empty;
+    [ProtoMember(6)] public string DisplayNameKey { get; set; } = string.Empty;
+    [ProtoMember(7)] public string DescriptionKey { get; set; } = string.Empty;
+}
+
+[ProtoContract]
+public sealed class TextStyleCapability
+{
+    [ProtoMember(1)] public string TypeName { get; set; } = string.Empty;
+    [ProtoMember(2)] public string PluginId { get; set; } = string.Empty;
+    [ProtoMember(3)] public string DisplayName { get; set; } = string.Empty;
+    [ProtoMember(4)] public string Icon { get; set; } = "\ue262";
+    [ProtoMember(5)] public string Description { get; set; } = string.Empty;
+    [ProtoMember(6)] public string DisplayNameKey { get; set; } = string.Empty;
+    [ProtoMember(7)] public string DescriptionKey { get; set; } = string.Empty;
+    [ProtoMember(8)] public string SampleText { get; set; } = string.Empty;
+    [ProtoMember(9)] public List<FieldCapability> Fields { get; set; } = [];
+}
+
+[ProtoContract]
+public sealed class MaskCapability
+{
+    [ProtoMember(1)] public string TypeName { get; set; } = string.Empty;
+    [ProtoMember(2)] public string PluginId { get; set; } = string.Empty;
+    [ProtoMember(3)] public string DisplayName { get; set; } = string.Empty;
+    [ProtoMember(4)] public string Icon { get; set; } = string.Empty;
+    [ProtoMember(5)] public string Description { get; set; } = string.Empty;
+    [ProtoMember(6)] public string DisplayNameKey { get; set; } = string.Empty;
+    [ProtoMember(7)] public string DescriptionKey { get; set; } = string.Empty;
+    [ProtoMember(8)] public bool IsDeterministic { get; set; }
+    [ProtoMember(9)] public List<FieldCapability> Fields { get; set; } = [];
 }
 
 [ProtoContract]

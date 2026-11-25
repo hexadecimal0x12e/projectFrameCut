@@ -13,10 +13,13 @@ namespace projectFrameCut.Render.Effect
         public override string FromPlugin => InternalPluginBase.InternalPluginBaseID;
         public override EffectType TypeOfEffect => EffectType.SpeedVarianceProvider;
         public override EffectTarget Target => EffectTarget.SpeedVariance;
-        public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.Composition];
+        public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.SpeedVariance];
         public override bool IsDeterministic => true;
         protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields()
-            => new Dictionary<string, EffectArgumentFieldDescriptor>();
+            => new Dictionary<string, EffectArgumentFieldDescriptor>
+            {
+                [CustomSpeedVarianceProvider.UpstreamKey] = Field(CustomSpeedVarianceProvider.UpstreamKey, EffectArgumentFieldType.SpeedVariance | EffectArgumentFieldType.NotVisibleInEffectPanel, ""),
+            };
         protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields() => [];
         protected override EffectImplementType[] SupportedImplementTypes() => [EffectImplementType.NotSpecified];
     }
@@ -26,7 +29,7 @@ namespace projectFrameCut.Render.Effect
     /// </summary>
     public class ClassicSpeedVarianceProviderEffectProvider : EffectProviderBase
     {
-        public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.Composition];
+        public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.SpeedVariance];
 
         public override bool IsDeterministic => true;
 
@@ -45,7 +48,10 @@ namespace projectFrameCut.Render.Effect
         public override string FromPlugin => InternalPluginBase.InternalPluginBaseID;
 
         protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() =>
-            new Dictionary<string, EffectArgumentFieldDescriptor>();
+            new Dictionary<string, EffectArgumentFieldDescriptor>
+            {
+                [CustomSpeedVarianceProvider.UpstreamKey] = Field(CustomSpeedVarianceProvider.UpstreamKey, EffectArgumentFieldType.SpeedVariance | EffectArgumentFieldType.NotVisibleInEffectPanel, ""),
+            };
 
         protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields()
         {

@@ -369,13 +369,16 @@
                             <Grid RowDefinitions="*,Auto">
                                 <VerticalStackLayout Padding="8" Spacing="4" VerticalOptions="Center">
                                     <Label Text="{Binding Icon}" FontFamily="Icons" FontSize="40" HorizontalOptions="Center"/>
-                                    <Label Text="{Binding Description}" FontSize="11" MaxLines="2" LineBreakMode="TailTruncation" HorizontalTextAlignment="Center"/>
+                                   <!-- <Label Text="{Binding Description}" FontSize="11" MaxLines="2" LineBreakMode="TailTruncation" HorizontalTextAlignment="Center"/> -->
+                                    <Label Text="{Binding UnavailableReason}" IsVisible="{Binding IsUnavailable}"
+                                           FontSize="10" TextColor="OrangeRed" HorizontalTextAlignment="Center"/>
                                 </VerticalStackLayout>
                                 <Grid Grid.Row="1" ColumnDefinitions="*,50" Padding="4"
                                       BackgroundColor="{AppThemeBinding Light=#E0E0E0, Dark=#333333}">
                                     <Label Text="{Binding Name}" ToolTipProperties.Text="{Binding Name}"
                                            FontSize="12" MaxLines="1" LineBreakMode="TailTruncation" VerticalOptions="Center"/>
                                     <Button Grid.Column="1" Text="➕" FontSize="16" CornerRadius="4"
+                                            IsEnabled="{Binding CanAdd}"
                                             ToolTipProperties.Text="{l:Localized Key=DraftPage_CenterMenuBar_AddClip}"
                                             Command="{Binding AddCommand}"/>
                                 </Grid>
@@ -403,11 +406,15 @@
                             <Grid RowDefinitions="*,Auto">
                                 <Image Source="{Binding PreviewSource}" Aspect="AspectFit" Margin="4"
                                        ToolTipProperties.Text="{Binding Name}"/>
+                                <Label Text="{Binding UnavailableReason}" IsVisible="{Binding IsUnavailable}"
+                                       FontSize="10" TextColor="OrangeRed" HorizontalOptions="Center"
+                                       VerticalOptions="Center"/>
                                 <Grid Grid.Row="1" ColumnDefinitions="*,50" Padding="4"
                                       BackgroundColor="{AppThemeBinding Light=#E0E0E0, Dark=#333333}">
                                     <Label Text="{Binding Name}" ToolTipProperties.Text="{Binding Name}"
                                            FontSize="12" MaxLines="1" LineBreakMode="TailTruncation" VerticalOptions="Center"/>
                                     <Button Grid.Column="1" Text="➕" FontSize="16" CornerRadius="4"
+                                            IsEnabled="{Binding CanAdd}"
                                             ToolTipProperties.Text="{l:Localized Key=DraftPage_CenterMenuBar_AddClip}"
                                             Command="{Binding AddCommand}"/>
                                 </Grid>
@@ -419,26 +426,40 @@
         </tv:TabbedViewItem>
         <tv:TabbedViewItem Header="{l:Localized Key=DraftPage_AddClipView_AddText}" Tag="Text" x:Name="AddTextTab" x:FieldModifier="public">
             <Grid RowDefinitions="Auto,*" Padding="8" RowSpacing="8">
-                <Editor Placeholder="{l:Localized Key=DraftPage_AddClipView_AddText_InputPlaceholder}"
+                <Editor x:Name="TextToAddEditor"
+                        Grid.Row="0"
+                        Placeholder="{l:Localized Key=DraftPage_AddClipView_AddText_InputPlaceholder}"
                         MinimumHeightRequest="76" MaximumHeightRequest="160" AutoSize="TextChanges"
                         IsSpellCheckEnabled="True" Text="{Binding TextToAdd, Mode=TwoWay}"/>
                 <CollectionView Grid.Row="1" x:Name="TextStyleProviderCollectionView"
                                 ItemsSource="{Binding FilteredAvailableTextStyleProviders}"
                                 SelectionMode="None" SizeChanged="OnCollectionViewSizeChanged">
                     <CollectionView.Header>
-                        <VerticalStackLayout Spacing="6">
+                        <VerticalStackLayout Spacing="8" Padding="0,0,0,8">
                             <Label Text="{l:Localized Key=TextStyles_InputHint}" FontSize="12" Opacity="0.7"/>
-                            <FlexLayout Wrap="Wrap" AlignItems="Center">
-                                <Button Text="{l:Localized Key=DraftPage_AddClipView_AddText_PreviewInput}"
-                                        Command="{Binding GenerateTextPreviewCommand}" Margin="0,0,8,4"/>
-                                <Button Text="{l:Localized Key=TextStyles_Import}"
-                                        Command="{Binding ImportTextStyleCommand}" Margin="0,0,8,4"/>
-                                <HorizontalStackLayout Spacing="0">
-                                    <CheckBox IsChecked="{Binding TextClipInSubTrack, Mode=TwoWay}"/>
+                            <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
+                                <Button Grid.Column="0"
+                                        Text="{l:Localized Key=DraftPage_AddClipView_AddText_PreviewInput}"
+                                        HeightRequest="34"
+                                        CornerRadius="6"
+                                        Padding="14,0"
+                                        VerticalOptions="Center"
+                                        Command="{Binding GenerateTextPreviewCommand}"/>
+                                <Button Grid.Column="1"
+                                        Text="{l:Localized Key=TextStyles_Import}"
+                                        HeightRequest="34"
+                                        CornerRadius="6"
+                                        Padding="14,0"
+                                        VerticalOptions="Center"
+                                        Command="{Binding ImportTextStyleCommand}"/>
+                                <HorizontalStackLayout Grid.Column="2" Spacing="4" VerticalOptions="Center">
+                                    <CheckBox IsChecked="{Binding TextClipInSubTrack, Mode=TwoWay}" VerticalOptions="Center"/>
                                     <Label Text="{l:Localized Key=DraftPage_AddClipView_AddText_ShouldInSubtrack}" VerticalOptions="Center"/>
                                 </HorizontalStackLayout>
-                            </FlexLayout>
-                            <Picker SelectedIndex="{Binding TextStyleFilter, Mode=TwoWay}" Title="{l:Localized Key=DraftPage_AddClipView_AddText_SelectStyle}">
+                            </Grid>
+                            <Picker x:Name="TextStyleFilterPicker"
+                                    SelectedIndex="{Binding TextStyleFilter, Mode=TwoWay}"
+                                    Title="{l:Localized Key=DraftPage_AddClipView_AddText_SelectStyle}">
                                 <Picker.Items>
                                     <l:Localized Key="TextStyles_All"/>
                                     <l:Localized Key="TextStyles_BuiltIn"/>
@@ -458,13 +479,15 @@
                                 <Border.GestureRecognizers>
                                     <TapGestureRecognizer NumberOfTapsRequired="2" Command="{Binding AddTextClipWithStyleProviderCommand}"/>
                                 </Border.GestureRecognizers>
-                                <Grid RowDefinitions="*,Auto,Auto,Auto" Padding="8" RowSpacing="4">
+                                <Grid RowDefinitions="*,Auto,Auto,Auto" Padding="10" RowSpacing="6">
                                     <Image Source="{Binding PreviewSource}" Aspect="AspectFit"/>
                                     <Label Grid.Row="1" Text="{Binding Name}" FontAttributes="Bold" MaxLines="1" LineBreakMode="TailTruncation"/>
                                     <Label Grid.Row="2" Text="{Binding Description}" FontSize="11" MaxLines="1" LineBreakMode="TailTruncation" Opacity="0.7"/>
-                                    <Grid Grid.Row="3" ColumnDefinitions="*,38" ColumnSpacing="4">
-                                        <Button Text="{l:Localized Key=TextStyles_Add}" Command="{Binding AddTextClipWithStyleProviderCommand}" Padding="4"/>
+                                    <Grid Grid.Row="3" ColumnDefinitions="*,34" ColumnSpacing="6">
+                                        <Button Text="{l:Localized Key=TextStyles_Add}" Command="{Binding AddTextClipWithStyleProviderCommand}"
+                                                IsEnabled="{Binding CanAdd}" Padding="4,0" HeightRequest="32" CornerRadius="6"/>
                                         <Button Grid.Column="1" Text="⋯" Command="{Binding MenuCommand}" Padding="0"
+                                                HeightRequest="32" CornerRadius="6"
                                                 ToolTipProperties.Text="{l:Localized Key=TextStyles_Actions}"/>
                                     </Grid>
                                 </Grid>
@@ -482,8 +505,7 @@
                 <Label Text="{l:Localized Key=Subtitle_Formats}" />
                 <Button Text="{l:Localized Key=Subtitle_New}" Command="{Binding NewSubtitleCommand}" />
                 <Button Text="{l:Localized Key=Subtitle_Import}" Command="{Binding ImportSubtitleCommand}" />
-                <Button Text="{l:Localized Key=Subtitle_AsrGenerate}" Command="{Binding GenerateSubtitleCommand}"
-                        IsVisible="{Binding CanGenerateSubtitles}" />
+                <Button Text="{Binding CanGenerateSubtitles, Converter={toolkit:BoolToObjectConverter TrueObject={l:Localized Key=Subtitle_AsrGenerate}, FalseObject={l:Localized Key=Subtitle_AsrGenerateDisabled}}}" Command="{Binding GenerateSubtitleCommand}" IsEnabled="{Binding CanGenerateSubtitles}" />
             </VerticalStackLayout>
         </tv:TabbedViewItem>
         <!-- <tv:TabbedViewItem Header="{l:Localized Key=DraftPage_AddClipView_AddPicture}" Tag="Picture" x:Name="AddPictureTab" x:FieldModifier="public" >

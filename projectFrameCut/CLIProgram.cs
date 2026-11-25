@@ -1,4 +1,6 @@
-﻿using FFmpeg.AutoGen;
+﻿﻿using projectFrameCut.Editing;
+using projectFrameCut.Rpc;
+using FFmpeg.AutoGen;
 using LocalizedResources;
 #if !HEADLESS
 using projectFrameCut.ApplicationAPIBase.Plugins;
@@ -90,7 +92,7 @@ namespace projectFrameCut
 
             if (args.Contains("--logDiagnostic"))
             {
-                Log($"Command line args: {Environment.NewLine}{string.Join(Environment.NewLine, args.Select(c => c.StartsWith("--token=", StringComparison.OrdinalIgnoreCase) ? "- --token=<redacted>" : $"- {c}"))}");
+                Log($"Command line args: {Environment.NewLine}{string.Join(Environment.NewLine, args.Select(c => c.Split('=', 2)[0].EndsWith("token", StringComparison.OrdinalIgnoreCase) ? $"- {c.Split('=', 2)[0]}=<redacted>" : $"- {c}"))}");
             }
 
             if (args.Length == 0 || IsHelpOption(args[0]))
@@ -167,6 +169,8 @@ namespace projectFrameCut
                 case "headless":
                     StartLog(args[0].ToLowerInvariant());
                     return RunBackend(args.Skip(1).ToArray());
+                case "editing_server":
+                    return RunEditingServer(args.Skip(1).ToArray());
                 case "rpc_server":
                     StartLog(args[0].ToLowerInvariant());
                     return RunRpcServer(args.Skip(1).ToArray());
@@ -388,7 +392,7 @@ namespace projectFrameCut
         {
             InitializeRenderRuntime(dataRoot);
             await using var server = new IntegratedApiServer();
-            Console.WriteLine($"projectFrameCut backend listening at {listenUri.AbsoluteUri.TrimEnd('/')}/rpc");
+            Console.WriteLine($"projectFrameCut backend listening at {listenUri.AbsoluteUri.TrimEnd('/')}/render/rpc and /editing/rpc");
             Console.WriteLine("Press Ctrl+C to stop.");
             try
             {
@@ -398,6 +402,7 @@ namespace projectFrameCut
                     RpcToken = token,
                     ProjectRoot = projectRoot,
                     AllowExternalSources = allowExternalSources,
+                    DataRoot = dataRoot,
                     GlobalAssetsDatabasePath = Path.Combine(dataRoot, "My Assets", ".database", "database.json"),
                     WarningSink = warning => Console.Error.WriteLine($"Warning: {warning}"),
                 }, cancellationToken).ConfigureAwait(false);
@@ -411,14 +416,63 @@ namespace projectFrameCut
             }
         }
 
+        private static int RunEditingServer(string[] args)
+        {
+            try
+            {
+                var gui = new EditingPipeEndpoint(GetOption(args, "guiPipe") ?? "", GetOption(args, "guiToken") ?? "");
+                var render = new EditingPipeEndpoint(GetOption(args, "renderPipe") ?? "", GetOption(args, "renderToken") ?? "");
+                var dataRoot = GetOption(args, "dataRoot");
+                var userDataRoot = GetOption(args, "userDataRoot", required: false) ?? dataRoot;
+                var root = GetOption(args, "projectRoot");
+                ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
+                ArgumentException.ThrowIfNullOrWhiteSpace(root);
+                StartLog("editing_server", dataRoot);
+                var address = GetOption(args, "http", required: false);
+                using var cancellation = new CancellationTokenSource();
+                ConsoleCancelEventHandler stop = (_, e) => { e.Cancel = true; cancellation.Cancel(); };
+                Console.CancelKeyPress += stop;
+                try
+                {
+                    RunEditingServerAsync(root, userDataRoot, dataRoot, gui, render, GetOption(args, "parentPid", required: false),
+                        address is null ? null : new Uri(address, UriKind.Absolute),
+                        GetOption(args, "httpToken", required: false), cancellation.Token).GetAwaiter().GetResult();
+                }
+                finally { Console.CancelKeyPress -= stop; }
+                return SuccessExitCode;
+            }
+            catch (OperationCanceledException) { return SuccessExitCode; }
+            catch (Exception ex)
+            {
+                Log(ex, "Editing RPC server failed");
+                Console.Error.WriteLine(ex.Message);
+                return InvalidCommandExitCode;
+            }
+        }
+
+        private static async Task RunEditingServerAsync(string root, string userDataRoot, string dataRoot, EditingPipeEndpoint gui,
+            EditingPipeEndpoint render, string? parentPid, Uri? http, string? httpToken, CancellationToken ct)
+        {
+            // Effect parameter handling runs in this backend; initialize the plugin runtime
+            // lazily on the first effect panel request instead of slowing down project open.
+            await using var host = new EditingServerHost(root, userDataRoot,
+                new projectFrameCut.Render.RPCProtocol.EditingEffectRuntime(() => InitializeRenderRuntime(dataRoot)));
+            await host.RunAsync(gui, render, parentPid, ct, http, httpToken).ConfigureAwait(false);
+        }
+
         private static int RunRpcServer(string[] args)
         {
             try
             {
                 var token = GetOption(args, "token") ?? string.Empty;
+                var editingPipe = GetOption(args, "editingPipe", required: false);
+                var editingToken = GetOption(args, "editingToken", required: false);
+                if (string.IsNullOrWhiteSpace(editingPipe) != string.IsNullOrWhiteSpace(editingToken))
+                    throw new ArgumentException("--editingPipe and --editingToken must be provided together.");
+                var editing = string.IsNullOrWhiteSpace(editingPipe) ? null : new EditingPipeEndpoint(editingPipe, editingToken!);
 #if HEADLESS
-                var pipe = RenderProtocol.AdditionalPipePrefix + token;
-                if (token.Length != 64 || !token.All(Uri.IsHexDigit))
+                var pipe = editing is null ? RenderProtocol.AdditionalPipePrefix + token : GetOption(args, "pipe") ?? string.Empty;
+                if (editing is null && (token.Length != 64 || !token.All(Uri.IsHexDigit)))
                 {
                     Console.Error.WriteLine("rpc_server requires --token=<64 hexadecimal characters>.");
                     return InvalidCommandExitCode;
@@ -477,7 +531,7 @@ namespace projectFrameCut
                 };
 #endif
                 return RunRpcServerAsync(pipe, token, parentPid, dataRoot, httpListenUri, httpToken, httpProjectRoot,
-                    previewAcceleratorDeviceName, cancellation.Token).GetAwaiter().GetResult();
+                    previewAcceleratorDeviceName, editing, cancellation.Token).GetAwaiter().GetResult();
             }
             catch (OperationCanceledException)
             {
@@ -499,10 +553,11 @@ namespace projectFrameCut
             string? httpToken,
             string? httpProjectRoot,
             string? previewAcceleratorDeviceName,
+            EditingPipeEndpoint? editing,
             CancellationToken cancellationToken)
         {
 #if HEADLESS
-            ExternalRpcPipeSettings.EnsureAllowed(dataRoot);
+            if (editing is null) ExternalRpcPipeSettings.EnsureAllowed(dataRoot);
 #endif
             InitializeRenderRuntime(dataRoot);
 #if WINDOWS || LINUX || HEADLESS
@@ -516,34 +571,39 @@ namespace projectFrameCut
             // The named-pipe server and the optional HTTP RPC endpoint share this
             // render backend, so sessions opened through either channel are
             // visible to clients of the other one.
+            await using var editingState = editing is null ? null : new EditingStateClient(EditingClient.Connect(editing, "projectFrameCut-render"));
             await using var service = new RenderBackendService(
                 stateRoot: dataRoot,
                 completionSink: RenderCompletionNotifier.Notify,
                 progressSink: RenderCompletionNotifier.NotifyProgress,
-                previewAudioSinkFactory: PreviewAudioSinkFactory.Instance);
+                previewAudioSinkFactory: PreviewAudioSinkFactory.Instance, editing: editingState);
 #if HEADLESS
-            await using var headlessService = new HeadlessProjectService(service,
-                Path.Combine(dataRoot, "My Assets", ".database", "database.json"));
-            if (!string.IsNullOrWhiteSpace(httpProjectRoot))
-                await headlessService.InitializeAsync(httpProjectRoot, cancellationToken).ConfigureAwait(false);
+            if (editing is null)
+            {
+                await using var headlessService = new HeadlessProjectService(service,
+                    Path.Combine(dataRoot, "My Assets", ".database", "database.json"));
+                if (!string.IsNullOrWhiteSpace(httpProjectRoot))
+                    await headlessService.InitializeAsync(httpProjectRoot, cancellationToken).ConfigureAwait(false);
+                await using var headlessHttpHost = httpListenUri is null
+                    ? null
+                    : await StartHttpRpcServerAsync(service, httpListenUri, httpToken!, httpProjectRoot, dataRoot, cancellationToken, headlessService, editing).ConfigureAwait(false);
+                Console.WriteLine($"projectFrameCut external RPC server listening on {pipe}");
+                await new NamedPipeRenderServer(headlessService,
+                    additionalPipeFactory: OperatingSystem.IsWindows()
+                        ? (name, _) => ExternalRpcPipePermissions.CreatePipe(name, dataRoot, maxInstances: System.IO.Pipes.NamedPipeServerStream.MaxAllowedServerInstances)
+                        : null,
+                    externalPipeSingleConnection: OperatingSystem.IsWindows()
+                        ? () => ExternalRpcPipePermissions.LoadSingleConnection(dataRoot)
+                        : null,
+                    externalRpcAllowed: () => ExternalRpcPipeSettings.Load(dataRoot).AllowExternalRPC,
+                    externalSourcesAllowed: () => ExternalSourceSettings.Load(dataRoot).AllowRpcSources)
+                    .RunExternalAsync(token, parentPid, cancellationToken).ConfigureAwait(false);
+                return SuccessExitCode;
+            }
+#endif
             await using var httpHost = httpListenUri is null
                 ? null
-                : await StartHttpRpcServerAsync(service, httpListenUri, httpToken!, httpProjectRoot, dataRoot, cancellationToken, headlessService).ConfigureAwait(false);
-            Console.WriteLine($"projectFrameCut external RPC server listening on {pipe}");
-            await new NamedPipeRenderServer(headlessService,
-                additionalPipeFactory: OperatingSystem.IsWindows()
-                    ? (name, _) => ExternalRpcPipePermissions.CreatePipe(name, dataRoot, maxInstances: System.IO.Pipes.NamedPipeServerStream.MaxAllowedServerInstances)
-                    : null,
-                externalPipeSingleConnection: OperatingSystem.IsWindows()
-                    ? () => ExternalRpcPipePermissions.LoadSingleConnection(dataRoot)
-                    : null,
-                externalRpcAllowed: () => ExternalRpcPipeSettings.Load(dataRoot).AllowExternalRPC,
-                externalSourcesAllowed: () => ExternalSourceSettings.Load(dataRoot).AllowRpcSources)
-                .RunExternalAsync(token, parentPid, cancellationToken).ConfigureAwait(false);
-#else
-            await using var httpHost = httpListenUri is null
-                ? null
-                : await StartHttpRpcServerAsync(service, httpListenUri, httpToken!, httpProjectRoot, dataRoot, cancellationToken).ConfigureAwait(false);
+                : await StartHttpRpcServerAsync(service, httpListenUri, httpToken!, httpProjectRoot, dataRoot, cancellationToken, editingEndpoint: editing).ConfigureAwait(false);
             await new NamedPipeRenderServer(service, allowAdditionalPipes: true, requestDirectory: Path.Combine(AppDataPath, "RpcRequest"),
                 externalRpcAllowed: () => ExternalRpcPipeSettings.Load(dataRoot).AllowExternalRPC,
                 externalSourcesAllowed: () => ExternalSourceSettings.Load(dataRoot).AllowRpcSources,
@@ -556,7 +616,6 @@ namespace projectFrameCut
 #endif
             { AllowTestingBackendCrash = !string.IsNullOrWhiteSpace(parentPid) }
                 .RunAsync(pipe, token, parentPid, cancellationToken).ConfigureAwait(false);
-#endif
             return SuccessExitCode;
         }
 
@@ -567,11 +626,15 @@ namespace projectFrameCut
             string? projectRoot,
             string dataRoot,
             CancellationToken cancellationToken,
-            HeadlessProjectService? sharedHeadlessService = null)
+            HeadlessProjectService? sharedHeadlessService = null,
+            EditingPipeEndpoint? editingEndpoint = null)
         {
             var headlessService = sharedHeadlessService ?? new HeadlessProjectService(
                 renderService,
                 Path.Combine(dataRoot, "My Assets", ".database", "database.json"));
+            EditingProxyDispatcher? editingDispatcher = editingEndpoint is null
+                ? null
+                : new EditingProxyDispatcher(editingEndpoint, "editing-http");
             var server = new IntegratedApiServer();
             try
             {
@@ -580,28 +643,33 @@ namespace projectFrameCut
                     ListenUri = listenUri,
                     RpcToken = token,
                     ProjectRoot = projectRoot,
+                    DataRoot = dataRoot,
+                    EditingDispatcher = editingDispatcher,
                     WarningSink = warning => Console.Error.WriteLine($"Warning: {warning}"),
                 }, headlessService, cancellationToken).ConfigureAwait(false);
             }
             catch
             {
                 await server.DisposeAsync().ConfigureAwait(false);
+                if (editingDispatcher is not null) await editingDispatcher.DisposeAsync().ConfigureAwait(false);
                 await headlessService.DisposeAsync().ConfigureAwait(false);
                 throw;
             }
-            Console.WriteLine($"projectFrameCut HTTP RPC server listening at {listenUri.AbsoluteUri.TrimEnd('/')}/rpc");
-            return new HttpRpcServerHost(server, headlessService);
+            Console.WriteLine($"projectFrameCut HTTP RPC server listening at {listenUri.AbsoluteUri.TrimEnd('/')}/render/rpc and /editing/rpc");
+            return new HttpRpcServerHost(server, headlessService, editingDispatcher);
         }
 
         /// <summary>
         /// Owns the HTTP RPC server and its headless project service. The shared
         /// render backend is deliberately left alive; the caller disposes it.
         /// </summary>
-        private sealed class HttpRpcServerHost(IntegratedApiServer server, HeadlessProjectService headlessService) : IAsyncDisposable
+        private sealed class HttpRpcServerHost(IntegratedApiServer server, HeadlessProjectService headlessService,
+            EditingProxyDispatcher? editingDispatcher) : IAsyncDisposable
         {
             public async ValueTask DisposeAsync()
             {
                 await server.DisposeAsync().ConfigureAwait(false);
+                if (editingDispatcher is not null) await editingDispatcher.DisposeAsync().ConfigureAwait(false);
                 await headlessService.DisposeAsync().ConfigureAwait(false);
             }
         }

@@ -86,6 +86,8 @@ namespace projectFrameCut.DraftStuff
         TabbedView tabbedView = new();
         private string? lastSelectedTab;
 
+        internal ContentCatalog? CapabilityCatalog => projectFrameCut.Services.RenderCapabilityCatalogService.TryGet(page);
+
         static JsonSerializerOptions savingOpts = new() { WriteIndented = true, NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };
 
         static bool showAllEffect = false;

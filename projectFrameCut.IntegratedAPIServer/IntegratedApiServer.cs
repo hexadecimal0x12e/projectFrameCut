@@ -2,8 +2,10 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using projectFrameCut.Editing;
 using projectFrameCut.IntegratedAPIServer.Headless;
 using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.RPCProtocol;
 using WatsonWebserver.Core;
 using WatsonWebserver.Lite;
 using WatsonHttpMethod = WatsonWebserver.Core.HttpMethod;
@@ -17,6 +19,11 @@ public sealed class IntegratedApiServer : IAsyncDisposable
     private byte[]? _rpcTokenHash;
     private HeadlessProjectService? _headlessService;
     private bool _ownsHeadlessService;
+    private EditingServerHost? _editingHost;
+    private EditingClient? _editingProjectClient;
+    private EditingStateClient? _editingStateClient;
+    private RenderBackendService? _ownedRenderService;
+    private IRpcDispatcher? _editingDispatcher;
 
     public bool IsRunning => _server?.IsListening == true;
 
@@ -54,9 +61,45 @@ public sealed class IntegratedApiServer : IAsyncDisposable
             if (string.Equals(options.ListenUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && !IsLoopbackHost(options.ListenUri.Host))
                 options.WarningSink?.Invoke("The integrated API server is listening on an unencrypted LAN HTTP endpoint. Credentials and project data are not protected in transit.");
 
-            _ownsHeadlessService = headlessServiceOverride is null && !string.IsNullOrEmpty(options.RpcToken);
-            _headlessService = headlessServiceOverride ?? (_ownsHeadlessService ? new HeadlessProjectService(options.GlobalAssetsDatabasePath) : null);
-            _rpcTokenHash = string.IsNullOrEmpty(options.RpcToken) ? null : SHA256.HashData(Encoding.UTF8.GetBytes(options.RpcToken));
+            bool hasRpc = !string.IsNullOrEmpty(options.RpcToken);
+            _ownsHeadlessService = headlessServiceOverride is null && hasRpc;
+            _rpcTokenHash = hasRpc ? SHA256.HashData(Encoding.UTF8.GetBytes(options.RpcToken!)) : null;
+
+            if (hasRpc)
+            {
+                // Both endpoints are hosted by this process. Unless the caller
+                // supplies a dispatcher (for example a proxy to the editing
+                // worker), the editing backend runs in-process and owns the
+                // project state consumed by the render backend.
+                _editingDispatcher = options.EditingDispatcher;
+                if (_editingDispatcher is null)
+                {
+                    _editingHost = new EditingServerHost(options.ProjectRoot, options.DataRoot,
+                        projectFrameCut.Render.RPCProtocol.EditingEffectRuntime.Instance);
+                    _editingDispatcher = _editingHost.GuiDispatcher;
+                    _editingProjectClient = _editingHost.ConnectGui();
+                }
+
+                if (headlessServiceOverride is not null)
+                {
+                    _headlessService = headlessServiceOverride;
+                    if (_editingHost is not null && !_headlessService.HasEditingState)
+                    {
+                        _editingStateClient = new EditingStateClient(_editingHost.ConnectRender("integrated-render"));
+                        _headlessService.AttachEditingState(_editingStateClient);
+                    }
+                }
+                else
+                {
+                    if (_editingHost is not null)
+                        _editingStateClient = new EditingStateClient(_editingHost.ConnectRender("integrated-render"));
+                    _ownedRenderService = new RenderBackendService(stateRoot: options.DataRoot, editing: _editingStateClient);
+                    _headlessService = new HeadlessProjectService(_ownedRenderService, options.GlobalAssetsDatabasePath);
+                }
+            }
+
+            if (_editingProjectClient is not null && !string.IsNullOrWhiteSpace(options.ProjectRoot))
+                await _editingProjectClient.OpenProjectAsync(new OpenEditingProjectRequest { ProjectRoot = options.ProjectRoot }, cancellationToken).ConfigureAwait(false);
 
             if (_headlessService is not null && !_headlessService.IsInitialized && !string.IsNullOrWhiteSpace(options.ProjectRoot))
                 await _headlessService.InitializeAsync(options.ProjectRoot, cancellationToken, projectFrameCut.Render.PluginIsolation.ProjectExternalSourceDatabase.ParseApprovals(options.ProjectRoot, options.AllowExternalSources)).ConfigureAwait(false);
@@ -99,8 +142,9 @@ public sealed class IntegratedApiServer : IAsyncDisposable
 #if DEBUG
                 case WatsonHttpMethod.GET when path == "/echo": await HandleEchoAsync(context).ConfigureAwait(false); return;
 #endif
-                case WatsonHttpMethod.POST when path == "/rpc": await HandleRpcAsync(context).ConfigureAwait(false); return;
-                case WatsonHttpMethod.GET when path.StartsWith("/artifact/", StringComparison.Ordinal): await HandleArtifactAsync(context, path).ConfigureAwait(false); return;
+                case WatsonHttpMethod.POST when path == "/render/rpc": await HandleRenderRpcAsync(context).ConfigureAwait(false); return;
+                case WatsonHttpMethod.POST when path == "/editing/rpc": await HandleEditingRpcAsync(context).ConfigureAwait(false); return;
+                case WatsonHttpMethod.GET when path.StartsWith("/render/artifact/", StringComparison.Ordinal): await HandleArtifactAsync(context, path).ConfigureAwait(false); return;
                 default: context.Response.StatusCode = 404; await context.Response.Send(context.Token).ConfigureAwait(false); return;
             }
         }
@@ -117,7 +161,13 @@ public sealed class IntegratedApiServer : IAsyncDisposable
     }
 #endif
 
-    private async Task HandleRpcAsync(HttpContextBase context)
+    private Task HandleRenderRpcAsync(HttpContextBase context)
+        => _headlessService is { } service ? HandleRpcAsync(context, service) : SendNotFoundAsync(context);
+
+    private Task HandleEditingRpcAsync(HttpContextBase context)
+        => _editingDispatcher is { } dispatcher ? HandleRpcAsync(context, dispatcher) : SendNotFoundAsync(context);
+
+    private async Task HandleRpcAsync(HttpContextBase context, IRpcDispatcher dispatcher)
     {
         if (!ValidateBearerToken(context)) { await SendProtobufAsync(context, UnauthorizedResponse(), 401).ConfigureAwait(false); return; }
         if (!string.Equals(context.Request.ContentType, "application/x-protobuf", StringComparison.OrdinalIgnoreCase))
@@ -130,15 +180,18 @@ public sealed class IntegratedApiServer : IAsyncDisposable
         RenderRequestEnvelope request;
         try { request = RenderRpcSerializer.Deserialize<RenderRequestEnvelope>(body); }
         catch (Exception ex) { await SendProtobufAsync(context, InvalidRequestResponse("The request body is not a valid protobuf RPC envelope.", ex.Message), 400).ConfigureAwait(false); return; }
-        RenderResponseEnvelope response = await _headlessService!.DispatchAsync(request, context.Token).ConfigureAwait(false);
+        RenderResponseEnvelope response = await dispatcher.DispatchAsync(request, context.Token).ConfigureAwait(false);
         await SendProtobufAsync(context, response, 200).ConfigureAwait(false);
     }
+
+    private static async Task SendNotFoundAsync(HttpContextBase context)
+    { context.Response.StatusCode = 404; await context.Response.Send(context.Token).ConfigureAwait(false); }
 
     private async Task HandleArtifactAsync(HttpContextBase context, string path)
     {
         if (!ValidateBearerToken(context)) { context.Response.StatusCode = 401; await context.Response.Send(context.Token).ConfigureAwait(false); return; }
-        string[] parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 3 || !Guid.TryParse(parts[1], out Guid sessionId) || !Guid.TryParse(parts[2], out Guid artifactId))
+        string[] parts = path["/render/artifact/".Length..].Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 2 || !Guid.TryParse(parts[0], out Guid sessionId) || !Guid.TryParse(parts[1], out Guid artifactId))
         { context.Response.StatusCode = 404; await context.Response.Send(context.Token).ConfigureAwait(false); return; }
 
         try
@@ -216,12 +269,30 @@ public sealed class IntegratedApiServer : IAsyncDisposable
     private async ValueTask DisposeRuntimeAsync()
     {
         var headlessService = _headlessService;
-        _headlessService = null;
-        _rpcTokenHash = null;
         bool ownsHeadlessService = _ownsHeadlessService;
+        var editingStateClient = _editingStateClient;
+        var editingProjectClient = _editingProjectClient;
+        var ownedRenderService = _ownedRenderService;
+        var editingHost = _editingHost;
+        _headlessService = null;
         _ownsHeadlessService = false;
+        _rpcTokenHash = null;
+        _editingStateClient = null;
+        _editingProjectClient = null;
+        _ownedRenderService = null;
+        _editingHost = null;
+        _editingDispatcher = null;
+
         if (ownsHeadlessService && headlessService is not null)
             await headlessService.DisposeAsync().ConfigureAwait(false);
+        if (editingProjectClient is not null)
+            await editingProjectClient.DisposeAsync().ConfigureAwait(false);
+        if (editingStateClient is not null)
+            await editingStateClient.DisposeAsync().ConfigureAwait(false);
+        if (ownedRenderService is not null)
+            await ownedRenderService.DisposeAsync().ConfigureAwait(false);
+        if (editingHost is not null)
+            await editingHost.DisposeAsync().ConfigureAwait(false);
     }
 
     public async ValueTask DisposeAsync() { await StopAsync().ConfigureAwait(false); _lifecycleLock.Dispose(); }

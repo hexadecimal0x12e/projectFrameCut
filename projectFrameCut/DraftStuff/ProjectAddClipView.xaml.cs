@@ -18,10 +18,14 @@ public partial class ProjectAddClipView : ContentView
         InitializeComponent();
         _page = draftPage;
         _viewModel = new ProjectAddClipViewModel(ref draftPage);
-        _viewModel.LoadVectorComponents();
+        _ = _viewModel.LoadVectorComponentsAsync();
         _ = _viewModel.LoadMaskSources();
         BindingContext = _viewModel;
-        Loaded += (_, _) => Services.TextStyleStore.Changed += RefreshTextStyles;
+        Loaded += (_, _) =>
+        {
+            Services.TextStyleStore.Changed += RefreshTextStyles;
+            _ = Services.RenderCapabilityCatalogService.GetAsync(_page);
+        };
         Unloaded += (_, _) => Services.TextStyleStore.Changed -= RefreshTextStyles;
         _rpcSourcesTabIndex = MainTabView.TabItems.IndexOf(RpcSourcesTab);
         UpdateExternalSourceAvailability();
@@ -34,7 +38,19 @@ public partial class ProjectAddClipView : ContentView
             _ => 0
         };
         CollapseHeaderControls();
+#if WINDOWS
+        TextToAddEditor.HandlerChanged += (_, _) => ApplyRoundedCorner(TextToAddEditor, 8);
+        TextStyleFilterPicker.HandlerChanged += (_, _) => ApplyRoundedCorner(TextStyleFilterPicker, 6);
+#endif
     }
+
+#if WINDOWS
+    private static void ApplyRoundedCorner(VisualElement view, float radius)
+    {
+        if (view.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.Control control)
+            control.CornerRadius = new Microsoft.UI.Xaml.CornerRadius(radius);
+    }
+#endif
 
     internal Task RefreshExternalSourcesAsync()
     {
@@ -64,9 +80,9 @@ public partial class ProjectAddClipView : ContentView
         CollapseHeaderControls();
 
         OrderOptionContainer.IsVisible = e.Tag is "LocalAssets" or "SharedAssets" or "RpcSources" or "Templates";
-        SearchContainer.IsVisible = e.Tag is not ("Sketch" or "More");
+        SearchContainer.IsEnabled = e.Tag is not ("Subtitles" or "More");
         if (e.Tag == "RpcSources") _ = _viewModel.LoadRpcVideoSources();
-        if (e.Tag == "Graphics") _viewModel.LoadVectorComponents();
+        if (e.Tag == "Graphics") _ = _viewModel.LoadVectorComponentsAsync();
         if (e.Tag == "Masks") _ = _viewModel.LoadMaskSources();
         if (e.Tag == "Text") RefreshTextStyles();
     }

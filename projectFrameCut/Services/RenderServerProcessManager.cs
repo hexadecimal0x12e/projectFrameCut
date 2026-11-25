@@ -1,3 +1,5 @@
+using projectFrameCut.Editing;
+using projectFrameCut.Rpc;
 using System.Diagnostics;
 using System.Net.Sockets;
 using System.Runtime.Versioning;
@@ -53,6 +55,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
     /// </summary>
     public string? ProjectRoot => _projectRoot;
     public bool IsIndependentWorker => _independentWorker;
+    public bool UsesEditing { get; private set; }
     public Guid? JobId => _jobId;
     public string? CliPreviewPath { get; private set; }
     public Task? WorkerExitTask
@@ -116,29 +119,35 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
     /// <param name="projectName">
     /// The name of the project. This is used to identify the project in the UI.
     /// </param>
-    public void Start(string? projectRoot = null, bool independentWorker = false, string? projectName = null, CancellationToken cancellationToken = default)
+    public void Start(string? projectRoot = null, bool independentWorker = false, string? projectName = null, CancellationToken cancellationToken = default, bool useEditing = false)
     {
         if (_client is not null) return;
         cancellationToken.ThrowIfCancellationRequested();
         _projectRoot = string.IsNullOrWhiteSpace(projectRoot) ? null : Path.GetFullPath(projectRoot);
         _independentWorker = independentWorker;
+        UsesEditing = useEditing;
+        var editing = useEditing
+            ? EditingRpcBootstrap.ForProject(_projectRoot) ?? throw new InvalidOperationException("Start Editing before starting the render worker.")
+            : null;
+        var editingEndpoint = editing?.RenderEndpoint;
         _projectName = string.IsNullOrWhiteSpace(projectName) ? Localized._Unknown : projectName;
 
         if (!SupportsCliRenderProcess)
         {
-            _directHost = new RenderServiceHost(_clientId, previewAudioSinkFactory: PreviewAudioSinkFactory.Instance);
+            _directHost = new RenderServiceHost(_clientId, previewAudioSinkFactory: PreviewAudioSinkFactory.Instance,
+                editing: editing is null ? null : new EditingStateClient(editing.CreateRenderClient()));
             _client = _directHost.Client;
             return;
         }
 
 #if ANDROID
-        StartAndroidEditorWorker(cancellationToken);
+        StartAndroidEditorWorker(cancellationToken, editingEndpoint);
 #else
         if (_independentWorker && TryConnectRegisteredWorker()) return;
         var enableHttp = SettingsManager.IsBoolSettingTrue("render_RpcServerEnableHttp");
 #if WINDOWS || MACOS || LINUX || HEADLESS
         List<Exception> failures = [];
-        foreach (var executable in CliProcessLauncher.GetExecutableCandidates())
+        foreach (var executable in CliProcessLauncher.GetExecutableCandidates("render"))
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
@@ -172,6 +181,11 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
             startInfo.ArgumentList.Add("rpc_server");
             startInfo.ArgumentList.Add($"--pipe={_pipeName}");
             startInfo.ArgumentList.Add($"--token={_token}");
+            if (editingEndpoint is not null)
+            {
+                startInfo.ArgumentList.Add($"--editingPipe={editingEndpoint.PipeName}");
+                startInfo.ArgumentList.Add($"--editingToken={editingEndpoint.Token}");
+            }
             if (!_independentWorker)
             {
                 startInfo.ArgumentList.Add($"--parentPid={Environment.ProcessId}");
@@ -211,7 +225,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
             ApplyAdditionalBackendOptions(startInfo);
             try
             {
-                LogDiagnostic($"Starting worker {startInfo.FileName} with args: {JsonSerializer.Serialize(startInfo.ArgumentList)}");
+                LogDiagnostic($"Starting worker {startInfo.FileName} with args: {JsonSerializer.Serialize(startInfo.ArgumentList.Select(arg => arg.StartsWith("--editingToken=", StringComparison.OrdinalIgnoreCase) ? "--editingToken=<redacted>" : arg))}");
                 _process = Process.Start(startInfo)
                     ?? throw new InvalidOperationException("Unable to start pjfc-cli.exe RPC server.");
                 ProcessPriorityBoost.RaiseToHighest(_process);
@@ -330,7 +344,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
     }
 
 #if ANDROID
-    private void StartAndroidEditorWorker(CancellationToken cancellationToken)
+    private void StartAndroidEditorWorker(CancellationToken cancellationToken, EditingPipeEndpoint? editingEndpoint)
     {
         _pipeName = AndroidRenderWorkerController.CreateSocketPath();
         var dataRoot = MauiProgram.BasicDataPath;
@@ -342,7 +356,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
                 dataRoot,
                 _projectRoot,
                 _projectName,
-                ffmpeg.RootPath);
+                ffmpeg.RootPath, editingEndpoint);
             ConnectAndroidTransport(cancellationToken);
         }
         catch
@@ -426,7 +440,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
     private void StartCliProcess(CliRenderProcessOptions options)
     {
         Exception? firstError = null;
-        foreach (var executable in CliProcessLauncher.GetExecutableCandidates())
+        foreach (var executable in CliProcessLauncher.GetExecutableCandidates("render"))
         {
             try
             {
@@ -494,6 +508,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
             }
             catch (Exception ex)
             {
+                Log(ex, $"Start CLI render worker '{executable}'", this);
                 firstError ??= ex;
                 try { _client?.DisposeAsync().AsTask().GetAwaiter().GetResult(); } catch { }
                 try { _process?.Kill(entireProcessTree: true); } catch { }

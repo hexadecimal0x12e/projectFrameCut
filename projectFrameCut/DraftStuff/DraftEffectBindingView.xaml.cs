@@ -283,6 +283,7 @@ public partial class DraftEffectBindingView : ContentView
         UpdateClipValuesPanel();
         EndPortConnection();
         _nodes.Clear();
+        _mixturePlaceholder = null;
         _inputNode = null;
         _outputNode = null;
         _selectedNode = null;
@@ -307,6 +308,7 @@ public partial class DraftEffectBindingView : ContentView
             }
         }
 
+        SyncMixturePlaceholder();
         AddSystemNodes();
 
         SubscribeToPageEvents();
@@ -398,6 +400,7 @@ public partial class DraftEffectBindingView : ContentView
                 && (p.Target.HasFlag(EffectTarget.Pipeline) || p.Target.HasFlag(EffectTarget.ValueProvider) || EffectBindingHelper.AreTargetsCompatible(p.Target, _clip.GetEffectSelectionTarget(_stage)))))
             .ToDictionary(p => p.Id);
         foreach (var node in _nodes.Values.Where(n => n.Provider is not null && n.TerminalField is null
+            && !IsMixturePlaceholder(n.Provider)
             && (!visible.ContainsKey(n.Provider!.Id) || n.Provider is MixtureSourceProvider && !IsSourceOutputEnabled("content"))).ToArray())
         {
             Graph.RemoveNode(node.Id);
@@ -420,6 +423,7 @@ public partial class DraftEffectBindingView : ContentView
             node.BuildPortsFromProvider();
             if (node.VisualSignature != GetNodeVisualSignature(node)) RecreateNodeView(node);
         }
+        SyncMixturePlaceholder();
         AddSystemNodes();
         if (_selectedNode is not null && !_nodes.ContainsKey(_selectedNode.Id))
         {
@@ -752,7 +756,7 @@ public partial class DraftEffectBindingView : ContentView
                 pointer.PointerEntered += (_, _) =>
                 {
                     if (_closing || _isDraggingNodeOrPort) return;
-                    var provider = _clip?.EffectProviders?.GetValueOrDefault(PortProviderId(node, port));
+                    var provider = FindDisplayProvider(PortProviderId(node, port));
                     if (!TryGetPortBindingSource(provider, port.Key, out var sourceId)) return;
                     nameLabel.Text = $"← {GetBoundSourceDisplayName(provider, sourceId)}";
                     nameLabel.TextColor = Color.FromArgb("#f2c94c");
@@ -1085,7 +1089,7 @@ public partial class DraftEffectBindingView : ContentView
     private void NavigateToBoundSource(NodeViewModel node, NodePort port)
     {
         if (_closing || _isDraggingNodeOrPort || ConnectionsLayer.Width <= 0 || ConnectionsLayer.Height <= 0) return;
-        var provider = _clip?.EffectProviders?.GetValueOrDefault(PortProviderId(node, port));
+        var provider = FindDisplayProvider(PortProviderId(node, port));
         if (provider is null || !TryGetPortBindingSource(provider, port.Key, out var sourceId)) return;
         if (!TryParseBindingSource(sourceId, out var id, out _))
         {
@@ -1273,6 +1277,8 @@ public partial class DraftEffectBindingView : ContentView
             SetStatusText(PPLocalizedResources.EffectBindView_ConnectedFail);
             return false;
         }
+        if (IsMixturePlaceholder(source.Provider) || IsMixturePlaceholder(target.Provider))
+            MaterializeMixturePlaceholder();
         var sourceProviderId = PortProviderId(source, sourcePort);
         var targetProviderId = PortProviderId(target, targetPort);
         var sourceProvider = providers.GetValueOrDefault(sourceProviderId);
@@ -1335,6 +1341,7 @@ public partial class DraftEffectBindingView : ContentView
     /// </summary>
     private bool TryDisconnectDroppedPort(NodeViewModel node, PortKind portKind, int portIndex)
     {
+        if (IsMixturePlaceholder(node.Provider)) MaterializeMixturePlaceholder();
         if (node.Group is not null)
         {
             var port = PortOf(node, portKind, portIndex);
@@ -1447,6 +1454,7 @@ public partial class DraftEffectBindingView : ContentView
     /// </summary>
     private void DisconnectAllFromNode(NodeViewModel node)
     {
+        if (IsMixturePlaceholder(node.Provider)) MaterializeMixturePlaceholder();
         if (node.Group is not null)
         {
             foreach (var port in node.Group.Ports.ToArray())
@@ -1606,10 +1614,12 @@ public partial class DraftEffectBindingView : ContentView
                 bindingHostHolder.BindingHost = new ClipBindingHost(_clip, node.Provider, _page,
                     onChanged: () =>
                     {
+                        MaterializeMixturePlaceholder();
                         OnBindingConfigurationChanged();
                         RefreshNodeParams(node);
                         RefreshSelectedNode();
-                    });
+                    },
+                    beforeChange: () => MaterializeMixturePlaceholder());
             }
             var ppb = ui.CreateUI(node.Provider);
             ArgumentNullException.ThrowIfNull(ppb, $"CreateUI() for {node.Provider?.TypeName}");
@@ -1618,6 +1628,8 @@ public partial class DraftEffectBindingView : ContentView
             ppb.PropertyChanged += (s, args) =>
             {
                 ArgumentNullException.ThrowIfNull(node.Provider);
+                // 占位符一旦被实际编辑就实体化为真实混合器，参与后续的绑定与渲染配置。
+                MaterializeMixturePlaceholder();
                 if (!args.Id.StartsWith(ClipInfoBuilder.ContinuousEffectRangePropertyPrefix, StringComparison.Ordinal)
                     && node.Provider is IEffectProvider p)
                 {
@@ -1682,7 +1694,7 @@ public partial class DraftEffectBindingView : ContentView
                 SelectNode(node);
                 RightTabView.SelectedIndex = 0;
             }));
-            if (node.Kind == NodeKind.Effect)
+            if (node.Kind == NodeKind.Effect && !IsMixturePlaceholder(node.Provider))
                 actions.Add((Localized.DraftPage_ContextMenu_Delete, () => RemoveEffect(node)));
             actions.Add((Localized.Effect_ToggleParamDirection, () => ToggleParamDirection(node)));
         }
@@ -1747,6 +1759,8 @@ public partial class DraftEffectBindingView : ContentView
     {
         if (_clip == null) return;
         if (node.Kind != NodeKind.Effect) return;
+        // 默认混合器占位符不是真实配置，不能删除。
+        if (IsMixturePlaceholder(node.Provider)) return;
 
         if (_clip.EffectProviders is { } providers)
             EffectBindingHelper.RemoveProvider(providers, node.Id);
@@ -2147,7 +2161,7 @@ public partial class DraftEffectBindingView : ContentView
         var bindings = new List<UIBinding>();
         if (_clip?.EffectProviders is not { } providers) return bindings;
 
-        foreach (var provider in providers.Values)
+        foreach (var provider in EnumerateDisplayProviders())
         {
             if (provider.Stage != _stage || !_nodes.Values.Any(n => n.Provider?.Id == provider.Id)) continue;
             var input = provider.GetMainInputSource();
@@ -2156,7 +2170,9 @@ public partial class DraftEffectBindingView : ContentView
                 && GetNodeByBindingId(inputId) is not null)
                 bindings.Add(new UIBinding(UIBindingKind.Picture, inputId, provider.Id, SourcePortKey: outputId));
 
-            if (provider.IsFinalOutputSource())
+            // 占位符存在时由它接管最终输出，真实 provider 的最终输出连线暂时让位。
+            if (provider.IsFinalOutputSource()
+                && (_mixturePlaceholder is null || ReferenceEquals(provider, _mixturePlaceholder)))
                 bindings.Add(new UIBinding(UIBindingKind.Picture, provider.Id, IEffectProvider.OutputAnchorGUID, SourcePortKey: provider.GetFinalOutputFieldId()));
 
             foreach (var fieldBinding in provider.EnumerateFieldBindings())
@@ -2166,7 +2182,8 @@ public partial class DraftEffectBindingView : ContentView
             }
         }
 
-        if (_inputNode is not null && _outputNode is not null && !providers.Values.Any(p => p.Stage == _stage && p.IsFinalOutputSource()))
+        if (_inputNode is not null && _outputNode is not null && _mixturePlaceholder is null
+            && !providers.Values.Any(p => p.Stage == _stage && p.IsFinalOutputSource()))
             bindings.Add(new UIBinding(UIBindingKind.Picture, BindingIdOf(_inputNode), IEffectProvider.OutputAnchorGUID));
         return bindings;
     }
@@ -2242,7 +2259,7 @@ public partial class DraftEffectBindingView : ContentView
             _previewDiagnostics = _previewDiagnostics.Where(d => d.Code != "FieldTypeResolutionFailure").ToArray();
             var diagnostics = GetAllBindingDiagnostics();
             _bindingDiagnostics = diagnostics;
-            foreach (var node in _nodes.Values.Where(n => n.Provider is not null).ToArray())
+            foreach (var node in _nodes.Values.Where(n => n.Provider is not null && !IsMixturePlaceholder(n.Provider)).ToArray())
             {
                 string before = GetPortTypeSignature(node);
                 node.FieldTypes = types;

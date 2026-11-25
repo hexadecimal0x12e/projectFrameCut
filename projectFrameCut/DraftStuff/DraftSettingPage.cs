@@ -1,3 +1,4 @@
+using projectFrameCut.Editing;
 using LocalizedResources;
 using Microsoft.Maui.Controls.Shapes;
 using projectFrameCut.ApplicationAPIBase.Effect;
@@ -748,14 +749,7 @@ public partial class DraftSettingPage
                 VerticalOptions = LayoutOptions.Center
             };
 
-            if (parent.ProjectInfo.SnapshotIDMapping.TryGetValue(parent.CurrentSnapshotID, out var curPtr))
-            {
-                ToolTipProperties.SetText(slotLabel, $"forked from {curPtr.Previous}, next forks [{string.Join(", ", curPtr.Next)}]");
-            }
-            else
-            {
-                ToolTipProperties.SetText(slotLabel, $"unknown fork info");
-            }
+            ToolTipProperties.SetText(slotLabel, $"forked from {item.PreviousSnapshot}");
 
             var lastChangeLabel = new Label
             {
@@ -996,8 +990,10 @@ public partial class DraftSettingPage
         }
         else
         {
-            mapping = parent.ProjectInfo.SnapshotIDMapping ?? [];
-            currentSnapshotId = parent.CurrentSnapshotID;
+            var history = (await parent.GetEditingHistoryGraphAsync()).History;
+            mapping = history.Nodes.ToDictionary(n => n.SnapshotId,
+                n => new ProjectJSONStructure.SnapshotIDMappingStructure { Previous = n.PreviousSnapshotId, Next = n.NextSnapshotIds });
+            currentSnapshotId = history.State.CurrentSnapshotId;
         }
 
         if (currentSnapshotId == Guid.Empty)
@@ -1047,6 +1043,13 @@ public partial class DraftSettingPage
 
         try
         {
+            if (!IsStandaloneJsonMode)
+            {
+                await parent.DeleteEditingSnapshotsAsync(snapshotIdsToDelete);
+                parent.SetStateOK(Localized._Done);
+                tabView.SelectedItem.Content = BuildHistoryGraphTab();
+                return;
+            }
             foreach (var snapshotId in snapshotIdsToDelete)
             {
                 DeleteSaveSlotDirectory(projectRoot, snapshotId);
@@ -1078,21 +1081,6 @@ public partial class DraftSettingPage
                 await SaveStandaloneProjectInfo(standaloneProjectInfo);
                 await ShowInfoAsync(Localized._Done);
             }
-            else
-            {
-                parent.ProjectInfo.SnapshotIDMapping = mapping;
-                string projectFilePath = ResolveLiveProjectFilePath();
-                if (string.IsNullOrWhiteSpace(projectFilePath))
-                {
-                    throw new InvalidOperationException("Project file path is invalid.");
-                }
-
-                await System.IO.File.WriteAllTextAsync(projectFilePath, System.Text.Json.JsonSerializer.Serialize(parent.ProjectInfo, DraftPage.DraftJSONOption));
-                parent.ProjectInfo.SaveSnapshotMapping(System.IO.Path.GetDirectoryName(projectFilePath)!, DraftPage.DraftJSONOption);
-                DraftImportAndExportHelper.EnsureProjectDirectoryShellIntegration(System.IO.Path.GetDirectoryName(projectFilePath)!);
-                parent.SetStateOK(Localized._Done);
-            }
-
             tabView.SelectedItem.Content = BuildHistoryGraphTab();
         }
         catch (Exception ex)
@@ -1130,8 +1118,10 @@ public partial class DraftSettingPage
         }
         else
         {
-            mapping = parent.ProjectInfo.SnapshotIDMapping ?? [];
-            currentSnapshotId = parent.CurrentSnapshotID;
+            var history = (await parent.GetEditingHistoryGraphAsync()).History;
+            mapping = history.Nodes.ToDictionary(n => n.SnapshotId,
+                n => new ProjectJSONStructure.SnapshotIDMappingStructure { Previous = n.PreviousSnapshotId, Next = n.NextSnapshotIds });
+            currentSnapshotId = history.State.CurrentSnapshotId;
         }
 
         if (currentSnapshotId == Guid.Empty)
@@ -1162,6 +1152,13 @@ public partial class DraftSettingPage
         try
         {
             var pastSnapshotIds = CollectPastSnapshotIds(currentSnapshotId, mapping);
+            if (!IsStandaloneJsonMode)
+            {
+                await parent.DeleteEditingSnapshotsAsync(pastSnapshotIds);
+                parent.SetStateOK(Localized._Done);
+                tabView.SelectedItem.Content = BuildHistoryGraphTab();
+                return;
+            }
             foreach (var snapshotId in pastSnapshotIds)
             {
                 DeleteSaveSlotDirectory(projectRoot, snapshotId);
@@ -1179,21 +1176,6 @@ public partial class DraftSettingPage
                 await SaveStandaloneProjectInfo(standaloneProjectInfo);
                 await ShowInfoAsync(Localized._Done);
             }
-            else
-            {
-                parent.ProjectInfo.SnapshotIDMapping = mapping;
-                string projectFilePath = ResolveLiveProjectFilePath();
-                if (string.IsNullOrWhiteSpace(projectFilePath))
-                {
-                    throw new InvalidOperationException("Project file path is invalid.");
-                }
-
-                await System.IO.File.WriteAllTextAsync(projectFilePath, System.Text.Json.JsonSerializer.Serialize(parent.ProjectInfo, DraftPage.DraftJSONOption));
-                parent.ProjectInfo.SaveSnapshotMapping(System.IO.Path.GetDirectoryName(projectFilePath)!, DraftPage.DraftJSONOption);
-                DraftImportAndExportHelper.EnsureProjectDirectoryShellIntegration(System.IO.Path.GetDirectoryName(projectFilePath)!);
-                parent.SetStateOK(Localized._Done);
-            }
-
             tabView.SelectedItem.Content = BuildHistoryGraphTab();
         }
         catch (Exception ex)
@@ -1243,23 +1225,6 @@ public partial class DraftSettingPage
         {
             System.IO.Directory.Delete(slotPath, true);
         }
-    }
-
-    private string ResolveLiveProjectFilePath()
-    {
-        string projectRoot = ResolveJsonProjectRoot();
-        if (string.IsNullOrWhiteSpace(projectRoot))
-        {
-            return string.Empty;
-        }
-
-        string pjfcPath = System.IO.Path.Combine(projectRoot, "project.pjfc");
-        if (System.IO.File.Exists(pjfcPath))
-        {
-            return pjfcPath;
-        }
-
-        return System.IO.Path.Combine(projectRoot, "project.json");
     }
 
     private async Task RestoreSlotStandalone(Guid snapshotId, string date)
@@ -1312,7 +1277,19 @@ public partial class DraftSettingPage
     }
 
     internal List<SaveSlotHistoryItem> ReadSaveSlotHistory()
-        => HistoryGraphDataBuilder.ReadSaveSlotHistoryFromPath(ResolveJsonProjectRoot());
+            {
+        try
+        {
+            return HistoryGraphDataBuilder.SlotHistory(IsStandaloneJsonMode
+                ? ProjectHistoryReader.Read(ResolveJsonProjectRoot())
+                : parent.GetEditingHistoryGraphAsync().GetAwaiter().GetResult());
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "Read project history", this);
+            return [];
+        }
+    }
 
     #endregion
 
@@ -2114,8 +2091,8 @@ public partial class DraftSettingPage
         if (project.SnapshotIDMapping.TryGetValue(draft.PreviousSnapshot, out var previous)) previous.Next.Add(draft.SnapshotID);
         string slotName = $"slot_{draft.SnapshotID}";
         string slotPath = System.IO.Path.Combine(root, "saveSlots", slotName);
-        var record = DraftPage.CreateCurrentSnapshotRecord(draft, slotName);
-        record.Sequence = (DraftPage.ReadCurrentSnapshotRecords(root).FirstOrDefault()?.Sequence ?? 0) + 1;
+        var record = ProjectSnapshotStore.CreateRecord(draft, slotName, false);
+        record.Sequence = (ProjectSnapshotStore.ReadCurrentRecords(root, DraftPage.DraftJSONOption, out _).FirstOrDefault()?.Sequence ?? 0) + 1;
         record.UpdatedAtUtc = DateTime.UtcNow;
         var writes = new Dictionary<string, string>
         {
@@ -2705,7 +2682,7 @@ public partial class DraftSettingPage
 
         await parent.ClipEditor.UpdateClips(parent.Clips);
         parent.ClipEditor.SetCurrentFrame((uint)Math.Max(0, parent.CurrentFrame));
-        await parent.previewer.UpdateDraft(draft);
+        await parent.UpdatePreviewDraftAsync(draft);
         parent.DynamicPreviewProvider.SetClips(parent.previewer.Clips);
         await parent.Save();
         parent.SetStateOK(successText);
@@ -2760,7 +2737,7 @@ public partial class DraftSettingPage
 
                 await parent.ClipEditor.UpdateClips(parent.Clips);
                 parent.ClipEditor.SetCurrentFrame((uint)Math.Max(0, parent.CurrentFrame));
-                await parent.previewer.UpdateDraft(draft);
+                await parent.UpdatePreviewDraftAsync(draft);
                 parent.DynamicPreviewProvider.SetClips(parent.previewer.Clips);
                 await parent.Save();
             }

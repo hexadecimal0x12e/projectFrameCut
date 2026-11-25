@@ -25,7 +25,7 @@ using System.Text.Json.Serialization;
 
 namespace projectFrameCut.Render.RPCProtocol;
 
-public sealed partial class RenderBackendService(IRenderArtifactStore? artifactStore = null, string? stateRoot = null, Action<RenderJob>? completionSink = null, Action<RenderJob>? progressSink = null, IAudioPreviewSinkFactory? previewAudioSinkFactory = null) : IRenderService, IAsyncDisposable
+public sealed partial class RenderBackendService(IRenderArtifactStore? artifactStore = null, string? stateRoot = null, Action<RenderJob>? completionSink = null, Action<RenderJob>? progressSink = null, IAudioPreviewSinkFactory? previewAudioSinkFactory = null, EditingStateClient? editing = null) : IRenderService, IAsyncDisposable
 {
     //FOR AGENTS: DO NOT change these configuration values.
     public const string ClipPreviewCacheVersion = $"vfd-raw-cache_APIv8";
@@ -36,6 +36,21 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
     public const string TimelineFrameCacheVersion = ClipPreviewCacheVersion;
     private static readonly TimeSpan PreviewCacheRetention = TimeSpan.FromHours(240);
     private static readonly VfdV2PictureEncoder PreviewVfdEncoder = new(VfdCompression.Zstandard, zstandardLevel: 1);
+
+    internal EditingStateClient? Editing { get; private set; } = editing;
+
+    /// <summary>
+    /// Attaches (or replaces) the editing state source used to resolve project
+    /// state for open/render requests. The caller keeps ownership and is
+    /// responsible for disposing the client.
+    /// </summary>
+    public void AttachEditing(EditingStateClient? editingState)
+    {
+        Editing = editingState;
+    }
+
+    /// <summary>Whether an editing state source is attached.</summary>
+    public bool HasEditing => Editing is not null;
 
     private readonly IRenderArtifactStore _artifacts = artifactStore ?? new RenderArtifactStore();
     private readonly string? _stateRoot = string.IsNullOrWhiteSpace(stateRoot) ? null : Path.GetFullPath(stateRoot);
@@ -77,10 +92,12 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                 RenderOperation.SetProjectExternalSources => Success(request, await SetProjectExternalSourcesAsync(Read<SetProjectExternalSourcesRequest>(request), cancellationToken).ConfigureAwait(false)),
                 RenderOperation.OpenProject => Success(request, await OpenProjectAsync(Read<OpenProjectRequest>(request), cancellationToken).ConfigureAwait(false)),
                 RenderOperation.CloseProject => Success(request, await CloseProjectAsync(Read<SessionRequest>(request), cancellationToken).ConfigureAwait(false)),
+                RenderOperation.GetProjectHistory when Editing is not null => Success(request, await Editing.GetHistoryAsync(cancellationToken).ConfigureAwait(false)),
                 RenderOperation.GetProjectSnapshot => Success(request, GetProjectSnapshot(Read<SessionRequest>(request))),
                 RenderOperation.GetTimeline => Success(request, GetTimeline(Read<SessionRequest>(request))),
                 RenderOperation.GetAssetMetadata => Success(request, await GetAssetMetadataAsync(Read<AssetMetadataRequest>(request), cancellationToken).ConfigureAwait(false)),
                 RenderOperation.GetAvailableEffects => Success(request, GetAvailableEffects(Read<EffectCatalogRequest>(request))),
+                RenderOperation.GetContentCatalog => Success(request, GetContentCatalog()),
                 RenderOperation.RenderTimelineFrame => Success(request, await RenderTimelineFrameAsync(Read<TimelineFrameRequest>(request), cancellationToken).ConfigureAwait(false)),
                 RenderOperation.RenderTimelineSegment => Success(request, await RenderTimelineSegmentAsync(Read<TimelineSegmentRequest>(request), cancellationToken).ConfigureAwait(false)),
                 RenderOperation.RenderAudioSegment => Success(request, await RenderAudioSegmentAsync(Read<AudioSegmentRequest>(request), cancellationToken).ConfigureAwait(false)),
@@ -228,6 +245,14 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
     private async ValueTask<RenderSession> OpenProjectCoreAsync(OpenProjectRequest request, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(request.ProjectRoot);
+        bool useEditing = Editing is not null && !request.UseSuppliedState;
+        if (useEditing)
+        {
+            var state = await Editing!.GetStateAsync(request, cancellationToken).ConfigureAwait(false);
+            request.ProjectJson = state.ProjectJson;
+            request.TimelineJson = state.TimelineJson;
+            request.Assets = state.Assets;
+        }
         ArgumentException.ThrowIfNullOrWhiteSpace(request.TimelineJson);
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.ProjectRoot));
         if (!Directory.Exists(root)) throw new DirectoryNotFoundException($"Project root '{root}' does not exist.");
@@ -274,9 +299,19 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                 group => ResolveProjectSourcePath(root, group.Last().Path) ?? string.Empty,
                 StringComparer.Ordinal);
 
+        var projectConfiguration = request.ProjectJson;
+        if (useEditing && project is not null)
+        {
+            var metadata = JsonSerializer.SerializeToNode(project, _jsonOptions)!.AsObject();
+            metadata.Remove(nameof(ProjectJSONStructure.LastChanged));
+            metadata.Remove(nameof(ProjectJSONStructure.LastSnapshotID));
+            metadata.Remove(nameof(ProjectJSONStructure.NormallyExited));
+            metadata.Remove(nameof(ProjectJSONStructure.PluginUsed));
+            projectConfiguration = metadata.ToJsonString(_jsonOptions);
+        }
         var sourceReuseConfiguration = ComputeTextHash(JsonSerializer.Serialize(new
         {
-            request.ProjectJson, request.ProxyRoot, request.ProjectWidth, request.ProjectHeight, request.FrameRate,
+            ProjectJson = projectConfiguration, request.ProxyRoot, request.ProjectWidth, request.ProjectHeight, request.FrameRate,
             request.CacheNamespace,
             ProjectSources = externalSources.CacheToken,
             RpcSources = ExternalVideoSourceRegistry.CacheToken,
@@ -291,7 +326,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
             Assets = assets.OrderBy(item => item.Key, StringComparer.Ordinal).ToArray(),
         }, _jsonOptions));
         var reusable = previous is not null && previous.SourceReuseConfiguration == sourceReuseConfiguration && previous.ProjectRoot == root ? previous : null;
-        var snapshotHash = ComputeTextHash($"{request.ProjectJson}\n{request.TimelineJson}");
+        var snapshotHash = ComputeTextHash($"{projectConfiguration}\n{request.TimelineJson}");
         if (reusable?.SnapshotHash == snapshotHash && reusable.SourceConfiguration == sourceConfiguration
             && reusable.Clips.All(clip => !ClipInitializationFailure.IsMarked(clip))
             && reusable.SoundTracks.All(track => !SoundTrackMetadata.IsSourceUnavailable(track.ExtraData)))
@@ -1885,9 +1920,9 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
 public sealed class RenderServiceHost : IAsyncDisposable
 {
     private readonly RenderBackendService _service;
-    public RenderServiceHost(string? clientId = null, IRenderArtifactStore? artifactStore = null, IAudioPreviewSinkFactory? previewAudioSinkFactory = null)
+    public RenderServiceHost(string? clientId = null, IRenderArtifactStore? artifactStore = null, IAudioPreviewSinkFactory? previewAudioSinkFactory = null, EditingStateClient? editing = null)
     {
-        _service = new RenderBackendService(artifactStore, previewAudioSinkFactory: previewAudioSinkFactory);
+        _service = new RenderBackendService(artifactStore, previewAudioSinkFactory: previewAudioSinkFactory, editing: editing);
         Transport = new DirectRenderTransport(_service);
         Client = new RenderClient(Transport, clientId);
     }
@@ -1899,6 +1934,10 @@ public sealed class RenderServiceHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await Client.DisposeAsync().ConfigureAwait(false);
-        await _service.DisposeAsync().ConfigureAwait(false);
+        try { await _service.DisposeAsync().ConfigureAwait(false); }
+        finally
+        {
+            if (_service.Editing is { } editing) await editing.DisposeAsync().ConfigureAwait(false);
+        }
     }
 }

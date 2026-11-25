@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using System.Security.Cryptography.X509Certificates;
+using projectFrameCut.Render.Contracts;
 
 namespace projectFrameCut.IntegratedAPIServer;
 
@@ -22,6 +23,16 @@ public sealed class IntegratedApiServerOptions
     public string? GlobalAssetsDatabasePath { get; init; }
 
     public Action<string>? WarningSink { get; init; }
+
+    /// <summary>
+    /// Optional editing RPC dispatcher served at <c>/editing/rpc</c>. When null
+    /// the server hosts its own in-process editing backend rooted at
+    /// <see cref="ProjectRoot"/>.
+    /// </summary>
+    public IRpcDispatcher? EditingDispatcher { get; init; }
+
+    /// <summary>Optional application data root handed to the render backend.</summary>
+    public string? DataRoot { get; init; }
 
     /// <summary>Optional certificate used by the lightweight HTTPS listener.</summary>
     public X509Certificate2? SslCertificate { get; init; }

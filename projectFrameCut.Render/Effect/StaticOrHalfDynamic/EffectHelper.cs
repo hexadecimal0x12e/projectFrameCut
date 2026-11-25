@@ -212,7 +212,12 @@ namespace projectFrameCut.Render.Effect
                         case IValueProviderEffect:
                             break;
                         case ISpeedVarianceProvider sv:
-                            if (speed is not null) throw new InvalidOperationException("Multiple SpeedVarianceProvider effects found.");
+                            if (speed is not null)
+                            {
+                                (sv as IDisposable)?.Dispose();
+                                Logger.LogDiagnostic($"Ignored additional SpeedVarianceProvider effect {sv.TypeName}.");
+                                break;
+                            }
                             speed = sv;
                             break;
                         case IMixture m:
@@ -274,7 +279,13 @@ namespace projectFrameCut.Render.Effect
                     all.Add(e);
                     if (e is ISpeedVarianceProvider p)
                     {
-                        if (provider is not null) throw new InvalidOperationException("Multiple SpeedVarianceProvider effects found.");
+                        if (provider is not null)
+                        {
+                            all.Remove(e);
+                            (e as IDisposable)?.Dispose();
+                            Logger.LogDiagnostic($"Ignored additional SpeedVarianceProvider effect {e.TypeName}.");
+                            continue;
+                        }
                         provider = p;
                     }
                     else if (e is IMixture m)

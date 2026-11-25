@@ -19,7 +19,7 @@ public static class DynamicEffectBindings
 
     public static bool CanBindOutput(IEffectProvider p) => p is not (ClipArgumentProvider or RenderOutputProvider or EffectVariableWriteProvider or IClipValueEndpointProvider { IsExport: true })
         && (p.Target.HasFlag(EffectTarget.ValueProvider)
-            || p.Stage is EffectStage.Render or EffectStage.VectorContent or EffectStage.Text or EffectStage.Composition);
+            || p.Stage is EffectStage.Render or EffectStage.VectorContent or EffectStage.Text or EffectStage.Composition or EffectStage.SpeedVariance);
 
     public static Dictionary<string, IEffectArgumentField> InputFields(IEffectProvider p)
     {
@@ -117,7 +117,9 @@ public static class DynamicEffectBindings
         {
             var fields = InputFields(p);
             var state = new Dictionary<string, string>(p.AnchorsBindingState);
-            if (p.TypeOfEffect == EffectType.SpeedVarianceProvider)
+            // Speed providers consume the 'Upstream' port; the reserved picture input anchor no longer exists for them.
+            var speedLike = p.TypeOfEffect == EffectType.SpeedVarianceProvider || SpeedVarianceBindings.IsConversion(p);
+            if (p.TypeOfEffect == EffectType.SpeedVarianceProvider && p.Stage != EffectStage.SpeedVariance)
             {
                 if (state.TryGetValue(EffectProviderAnchorExtensions.InputKey, out var source) && source != IEffectProvider.NoConnectionGUID.ToString()
                     || p.IsFinalOutputSource())
@@ -126,6 +128,8 @@ public static class DynamicEffectBindings
                 state[EffectProviderAnchorExtensions.OutputKey] = IEffectProvider.NoConnectionGUID.ToString();
                 state.Remove(EffectProviderAnchorExtensions.OutputFieldKey);
             }
+            else if (speedLike && state.ContainsKey(EffectProviderAnchorExtensions.InputKey))
+                state[EffectProviderAnchorExtensions.InputKey] = IEffectProvider.NoConnectionGUID.ToString();
             foreach (var key in state.Keys.ToArray())
             {
                 if (key == EffectProviderAnchorExtensions.OutputFieldKey) continue;
@@ -258,7 +262,8 @@ public static class DynamicEffectBindings
                 if (binding.Value == IEffectProvider.InputAnchorGUID.ToString())
                 {
                     if (!EffectFieldTypes.AreCompatible(p.Stage.GetContentType(), inputType, null, types.GetInputContract(p, binding.Key))
-                        || !IsGraphProvider(p) && binding.Key != EffectProviderAnchorExtensions.InputKey)
+                        || !IsGraphProvider(p) && binding.Key != EffectProviderAnchorExtensions.InputKey
+                            && inputType.BaseType() != p.Stage.GetContentType().BaseType())
                         errors.Add(new(p.Id, "IncompatibleInput", $"Source picture cannot feed '{binding.Key}' on {p.Id}.") { FieldId = binding.Key });
                     continue;
                 }

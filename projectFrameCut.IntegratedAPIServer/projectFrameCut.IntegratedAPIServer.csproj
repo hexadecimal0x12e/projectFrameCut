@@ -12,6 +12,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\projectFrameCut.Editing\projectFrameCut.Editing.csproj" />
     <ProjectReference Include="..\projectFrameCut.Render.Contracts\projectFrameCut.Render.Contracts.csproj" />
     <ProjectReference Include="..\projectFrameCut.Render\projectFrameCut.Render.csproj" />
   </ItemGroup>

@@ -1,4 +1,4 @@
-using CommunityToolkit.Maui;
+﻿﻿using CommunityToolkit.Maui;
 using CommunityToolkit.Maui.Extensions;
 using CommunityToolkit.Maui.Views;
 using Microsoft.Maui.Controls.Shapes;
@@ -19,6 +19,7 @@ using projectFrameCut.Asset;
 using projectFrameCut.Controls;
 using projectFrameCut.Converters;
 using projectFrameCut.Drawing.Base.Picture;
+using projectFrameCut.Editing;
 using projectFrameCut.InteractableEditor;
 using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.Render.ClipsAndTracks.Text;
@@ -118,26 +119,33 @@ namespace projectFrameCut.DraftStuff
             EventHandler<PropertyPanelPropertyChangedEventArgs> handler, EffectStage stage)
         {
             var sw = Stopwatch.StartNew();
-            var selectionTarget = clip.GetEffectSelectionTarget(stage);
             PropertyPanelBuilder ppb = new();
-            var providerSnapshot = new Dictionary<Guid, IEffectProvider>(clip.EffectProviders ?? []);
-            var localizedProviderNames = EffectServices.GetLocalizedEffectProviderNames("", false);
-            foreach (var p in providerSnapshot.Values)
-                if (string.IsNullOrWhiteSpace(p.Name)) p.Name = localizedProviderNames.GetValueOrDefault(p.TypeName, p.TypeName);
-            var types = providerSnapshot.Count > 0 ? await EffectFieldTypeResolution.ResolveAsync(providerSnapshot) : null;
-            var bindingDiagnostics = await Task.Run(() => EffectBindingHelper.ValidateBindings(providerSnapshot, types, DynamicEffectCalculation.Enabled(clip.ExtraData)));
-            var diagnosticsByProvider = bindingDiagnostics.Where(d => d.ProviderId.HasValue).ToLookup(d => d.ProviderId!.Value);
-            var mixturePlaceholder = stage == EffectStage.Composition && clip.ClipType != ClipMode.AudioClip
-                && !providerSnapshot.Values.Any(p => p.TypeOfEffect == EffectType.MixtureProvider)
-                ? new ClassicOverlayMixtureProvider() : null;
-
-            if (bindingDiagnostics.Count > 0)
+            var snapshot = await RequestEffectPanelAsync(clip, stage, null);
+            if (snapshot is null)
             {
                 ppb.AddText(new Label
                 {
-                    Text = string.Join(Environment.NewLine, bindingDiagnostics.Select(d => $"⚠ [{d.Code}] {d.Message}")),
-                    TextColor = Colors.OrangeRed,
-                    FontAttributes = FontAttributes.Bold,
+                    Text = PPLocalizedResources.EffectBind_NoConnection + " (editing RPC unavailable)",
+                    TextColor = Colors.OrangeRed, LineBreakMode = LineBreakMode.WordWrap
+                });
+                return ppb;
+            }
+            if (!snapshot.Available)
+            {
+                ppb.AddText(new Label
+                {
+                    Text = snapshot.UnavailableReason ?? "Effect editing is unavailable.",
+                    TextColor = Colors.OrangeRed, LineBreakMode = LineBreakMode.WordWrap
+                });
+                return ppb;
+            }
+
+            if (snapshot.Diagnostics.Count > 0)
+            {
+                ppb.AddText(new Label
+                {
+                    Text = string.Join(Environment.NewLine, snapshot.Diagnostics.Select(d => $"⚠ [{d.Code}] {d.Message}")),
+                    TextColor = Colors.OrangeRed, FontAttributes = FontAttributes.Bold,
                     LineBreakMode = LineBreakMode.WordWrap
                 });
                 ppb.AddSeparator();
@@ -202,235 +210,128 @@ namespace projectFrameCut.DraftStuff
                 }
 
             }));
-            var bundlesFactories = EffectServices.GetAvailableEffectProviders(provider =>
-                provider.SupportedStages.Contains(stage)
-                && (stage != EffectStage.SourceReplacement || provider.TypeOfEffect == EffectType.SourceReplacement));
+            var localizedProviderNames = EffectServices.GetLocalizedEffectProviderNames(CapabilityCatalog, "", false);
+            var displayProviders = MaterializePanelProviders(clip, snapshot);
             var inputSources = new Dictionary<(Guid ProviderId, string Display), string>();
-            var inputDisplayNames = new Dictionary<string, string>();
-            var inputEditVersions = new Dictionary<Guid, int>();
-            var haveManySpeedVarianceProvider = (clip.EffectProviders?.Count(c => c.Value.TypeOfEffect.HasFlag(EffectType.SpeedVarianceProvider)) ?? 0) >= 2;
-            if (providerSnapshot.Count > 0 || mixturePlaceholder is not null)
+            foreach (var entry in snapshot.Providers)
             {
-                var filteredProviders = providerSnapshot
-                     .Where(c => c.Value.Stage == stage
-                         && (stage != EffectStage.SourceReplacement || c.Value.TypeOfEffect == EffectType.SourceReplacement)
-                         && c.Value.TypeOfEffect != EffectType.Transform && (
-                         showAllEffect
-                         || (!c.Value.Target.HasFlag(EffectTarget.IsNotVisibleInEffectEditor)
-                              && (c.Value.Target.HasFlag(EffectTarget.ValueProvider)
-                                  || EffectBindingHelper.AreTargetsCompatible(c.Value.Target,
-                                      stage == EffectStage.SourceReplacement ? selectionTarget : clip.GetEffectTarget())))
-                         || (c.Value.Target == EffectTarget.SpeedVariance && haveManySpeedVarianceProvider)
-                         || (c.Value.Target == EffectTarget.Mixture && stage == EffectStage.Composition)))
-                     .ToList();
-                if (mixturePlaceholder is not null) filteredProviders.Add(new(mixturePlaceholder.Id, mixturePlaceholder));
+                if (!displayProviders.TryGetValue(entry.Id, out var bundleInstance) || bundleInstance is null) continue;
+                var bundleId = entry.Id;
+                var locedName = localizedProviderNames.GetValueOrDefault(bundleInstance.TypeName, bundleInstance.TypeName);
+                var locedType = bundleInstance.TypeOfEffect switch
+                {
+                    Shared.EffectType.ContinuousEffect => PPLocalizedResources.Effect_ContinuousEffect,
+                    Shared.EffectType.AudioContinuousEffect => PPLocalizedResources.Effect_ContinuousEffect,
+                    (EffectType)2 => PPLocalizedResources.Effect_BindableArgsEffect,
+                    (EffectType)5 => PPLocalizedResources.Effect_BindableArgsEffect,
+                    Shared.EffectType.VectorPictureEffect => Localized.Effect_VectorPictureEffect,
+                    Shared.EffectType.VectorComponentEffect => Localized.Effect_VectorComponentEffect,
+                    Shared.EffectType.TextEffect => PPLocalizedResources.Effect_TextEffect,
+                    Shared.EffectType.ContinuousTextEffect => PPLocalizedResources.Effect_ContinuousTextEffect,
+                    Shared.EffectType.ClipPositionProvider => Localized.EffectType_ClipPosition,
+                    _ => PPLocalizedResources.Effect_GeneralEffect,
+                };
+                if (string.IsNullOrWhiteSpace(bundleInstance.Name)) bundleInstance.Name = locedName;
 
-                // Sort providers by their single stored picture input. Fan-out is allowed.
-                var sortedProviders = new List<KeyValuePair<Guid, IEffectProvider>>();
-                var providersById = filteredProviders.ToDictionary(p => p.Key);
-                var consumers = filteredProviders.ToLookup(p => EffectProviderOutputExtensions.TryParseOutputSourceId(p.Value.GetMainInputSource(), out var id, out _)
-                    ? id : IEffectProvider.NoConnectionGUID);
-                var visitedIds = new HashSet<Guid>();
-                var traverseQueue = new Queue<Guid>();
-                foreach (var b in filteredProviders)
+                if (entry.Id != snapshot.Providers[0].Id) ppb.AddSeparator();
+                try
                 {
-                    if (b.Value.GetMainInputSource() == IEffectProvider.InputAnchorGUID.ToString())
+                    var bundleUI = EffectServices.GetUIProvider(bundleInstance);
+                    if (bundleUI is IBindingHostHolder bundleBindingHostHolder)
                     {
-                        traverseQueue.Enqueue(b.Key);
-                    }
-                }
-                while (traverseQueue.Count > 0)
-                {
-                    var id = traverseQueue.Dequeue();
-                    if (!visitedIds.Add(id)) continue;
-                    sortedProviders.Add(providersById[id]);
-                    foreach (var b in consumers[id])
-                    {
-                        if (!visitedIds.Contains(b.Key))
-                        {
-                            traverseQueue.Enqueue(b.Key);
-                        }
-                    }
-                }
-                // Append any remaining bundles not connected to the main chain
-                foreach (var b in filteredProviders)
-                {
-                    if (!visitedIds.Contains(b.Key))
-                        sortedProviders.Add(b);
-                }
-
-                var inputOptions = types is null ? new Dictionary<Guid, List<string>>()
-                    : await Task.Run(() => BuildInputCandidateSources(sortedProviders.Select(p => p.Value).ToArray(), providerSnapshot, types, showAllEffect, DynamicEffectCalculation.Enabled(clip.ExtraData)));
-                var outputTargets = new Dictionary<string, List<string>>();
-                foreach (var p in providerSnapshot.Values)
-                {
-                    AddOutputTarget(p.GetMainInputSource(), $"{p.Name} ({p.Id}) [{PPLocalizedResources.EffectBind_InputAnchor}]");
-                    foreach (var binding in p.EnumerateFieldBindings())
-                        AddOutputTarget(binding.Value, $"{p.Name} ({p.Id}) [{binding.Key}]");
-                }
-                void AddOutputTarget(string source, string display)
-                {
-                    if (!EffectProviderOutputExtensions.TryParseOutputSourceId(source, out var id, out _) || !providerSnapshot.ContainsKey(id)) return;
-                    if (!outputTargets.TryGetValue(source, out var targets)) outputTargets[source] = targets = [];
-                    targets.Add(display);
-                }
-                Log($"Prepared effect panel for {clip.Id}, stage {stage}, providers {providerSnapshot.Count}, candidates {inputOptions.Values.Sum(o => o.Count)}, elapsed {sw.ElapsedMilliseconds} ms.", "debug");
-
-                foreach (var bundleKvp in sortedProviders)
-                {
-                    if (bundleKvp.Key != sortedProviders[0].Key) ppb.AddSeparator();
-                    var bundleId = bundleKvp.Key;
-                    var bundleInstance = bundleKvp.Value;
-                    var locedName = localizedProviderNames.GetValueOrDefault(bundleInstance.TypeName, bundleInstance.TypeName);
-                    var locedType = bundleInstance.TypeOfEffect switch
-                    {
-                        Shared.EffectType.ContinuousEffect => PPLocalizedResources.Effect_ContinuousEffect,
-                        Shared.EffectType.AudioContinuousEffect => PPLocalizedResources.Effect_ContinuousEffect,
-                        // Deprecated effect types are not used in the new system, but we still provide a localized name for them.
-                        (EffectType)2 => PPLocalizedResources.Effect_BindableArgsEffect,
-                        (EffectType)5 => PPLocalizedResources.Effect_BindableArgsEffect,
-                        Shared.EffectType.VectorPictureEffect => Localized.Effect_VectorPictureEffect,
-                        Shared.EffectType.VectorComponentEffect => Localized.Effect_VectorComponentEffect,
-                        Shared.EffectType.TextEffect => PPLocalizedResources.Effect_TextEffect,
-                        Shared.EffectType.ContinuousTextEffect => PPLocalizedResources.Effect_ContinuousTextEffect,
-                        Shared.EffectType.ClipPositionProvider => Localized.EffectType_ClipPosition,
-                        _ => PPLocalizedResources.Effect_GeneralEffect,
-                    };
-                    if (string.IsNullOrWhiteSpace(bundleInstance.Name)) bundleInstance.Name = locedName;
-
-                    string GetInputAnchorSelection(string id)
-                    {
-                        HashSet<Guid>? visited = null;
-                        while (EffectProviderOutputExtensions.TryParseOutputSourceId(id, out var hiddenId, out _)
-                            && providerSnapshot.TryGetValue(hiddenId, out var hidden) && !showAllEffect
-                            && hidden.Target.HasFlag(EffectTarget.IsNotVisibleInEffectEditor))
-                        {
-                            visited ??= [];
-                            if (!visited.Add(hiddenId)) return PPLocalizedResources.EffectBind_NoConnection;
-                            id = hidden.GetMainInputSource();
-                        }
-                        if (id == IEffectProvider.NoConnectionGUID.ToString()) return PPLocalizedResources.EffectBind_NoConnection;
-                        if (id == IEffectProvider.InputAnchorGUID.ToString()) return PPLocalizedResources.EffectBind_SourcePicture;
-                        if (id == ValueProviderFrameContext.BuiltInFrameProviderId) return PPLocalizedResources.EffectBindView_BoundSource_FrameIndex;
-                        if (id == ValueProviderFrameContext.BuiltInProgressProviderId) return PPLocalizedResources.EffectBindView_BoundSource_Progress;
-                        if (id == ValueProviderFrameContext.ClipAudioProviderId) return Localized.Effect_RenderSourceAudio;
-                        if (id == ValueProviderFrameContext.ClipPositionProviderId) return Localized.Effect_RenderSourcePosition;
-                        if (id == ValueProviderFrameContext.BuiltInClipFrameProviderId) return Localized.Effect_ClipCurrentFrame;
-                        if (id == ValueProviderFrameContext.BuiltInProjectProgressProviderId) return Localized.Effect_ProjectProgress;
-                        if (id == ValueProviderFrameContext.BuiltInAudioSampleProviderId) return Localized.Effect_GlobalMix;
-                        if (EffectProviderOutputExtensions.TryParseOutputSourceId(id, out var providerId, out var outputId)
-                            && providerSnapshot.TryGetValue(providerId, out var b))
-                        {
-                            if (!inputDisplayNames.TryGetValue(id, out var display))
-                                inputDisplayNames[id] = display = outputId is null ? $"{b.Name} ({b.Id})" : $"{b.Name} [{outputId}] ({b.Id})";
-                            inputSources[(bundleId, display)] = id;
-                            return display;
-                        }
-                        return string.Empty;
-                    }
-
-                    try
-                    {
-                        // Inject the binding host so each field can offer a bind action
-                        // even outside the node binding view.
-                        var bundleUI = EffectServices.GetUIProvider(bundleInstance);
-                        if (bundleUI is IBindingHostHolder bundleBindingHostHolder)
-                        {
-                            bundleBindingHostHolder.BindingHost = new ClipBindingHost(clip, bundleInstance, page,
-                                onChanged: () =>
+                        bundleBindingHostHolder.BindingHost = new ClipBindingHost(clip, bundleInstance, page,
+                            onChanged: () =>
+                            {
+                                if (ReferenceEquals(bundleInstance, displayProviders.GetValueOrDefault(bundleId))
+                                    && entry.IsPlaceholder && !TryMaterializeMixturePlaceholder(clip, bundleInstance))
                                 {
-                                    if (ReferenceEquals(bundleInstance, mixturePlaceholder)
-                                        && !TryMaterializeMixturePlaceholder(clip, bundleInstance))
-                                    {
-                                        handler?.Invoke(ppb, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
-                                        return;
-                                    }
-                                    RebuildAllEffects(clip, false);
                                     handler?.Invoke(ppb, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
-                                });
-                        }
-
-                        var bundlePpb = bundleUI.CreateUI(bundleInstance);
-
-                        ppb.AddText(new TitleAndDescriptionLineLabel(locedName, locedType));
-                        var providerDiagnostics = diagnosticsByProvider[bundleId];
-                        if (providerDiagnostics.Any())
-                        {
-                            ppb.AddText(new Label
-                            {
-                                Text = string.Join(Environment.NewLine, providerDiagnostics.Select(d => $"⚠ [{d.Code}] {d.Message}")),
-                                TextColor = Colors.OrangeRed,
-                                FontAttributes = FontAttributes.Bold,
-                                LineBreakMode = LineBreakMode.WordWrap
+                                    return;
+                                }
+                                RebuildAllEffects(clip);
+                                handler?.Invoke(ppb, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
                             });
-                        }
-                        ppb.AddCheckbox($"Provider|{bundleId}|Enabled", PPLocalizedResources._Enabled, bundleInstance.Enabled);
-                        ppb.AddEntry($"Provider|{bundleId}|Name", Localized.VectorContentEditorView_Name, bundleInstance.Name ?? locedName, locedName);
-
-                        if (!bundleInstance.Target.HasFlag(EffectTarget.IsKeyFramed))
-                        {
-                            ppb.AddSeparator();
-
-                            ppb.AddFromAnother(bundlePpb, bundleInstance);
-                        }
-
-                        AddContinuousEffectRangeUI(ppb, bundleInstance, clip, page);
-
-                        //they can't be reordered
-                        if (bundleInstance.TypeOfEffect is EffectType.Transform or EffectType.SpeedVarianceProvider or EffectType.MixtureProvider or EffectType.SourceReplacement) goto remove_btn;
-
-                        ppb.AddSeparator();
-
-                        var resolvedInAnchorId = bundleInstance.GetMainInputSource();
-                        var inAnchorProviderOptions = inputOptions.GetValueOrDefault(bundleId, []).Select(GetInputAnchorSelection).ToList();
-                        var curIn = GetInputAnchorSelection(resolvedInAnchorId);
-                        if (curIn is not null && !inAnchorProviderOptions.Contains(curIn))
-                            inAnchorProviderOptions.Add(curIn);
-
-                        if (bundleInstance.InFields.ContainsKey(EffectProviderAnchorExtensions.InputKey))
-                        {
-                            ppb.AddPicker($"Provider|{bundleId}|InAnchor", PPLocalizedResources.EffectBind_InputAnchor,
-                                inAnchorProviderOptions.Append(PPLocalizedResources.EffectBind_NoConnection).Distinct().ToArray(), curIn);
-                        }
-                        if (bundleInstance is IMultipleOutputEffectProvider multiple)
-                        {
-                            foreach (var output in multiple.OutFields.Values)
-                            {
-                                string source = EffectProviderOutputExtensions.CreateOutputSourceId(bundleId, output.Id);
-                                var targets = new List<string>();
-                                if (bundleInstance.IsFinalOutputSource() && bundleInstance.GetFinalOutputFieldId() == output.Id)
-                                    targets.Add(PPLocalizedResources.EffectBind_FinalResult);
-                                if (outputTargets.TryGetValue(source, out var boundTargets)) targets.AddRange(boundTargets);
-                                string current = targets.Count > 0 ? string.Join("; ", targets) : PPLocalizedResources.EffectBind_NoConnection;
-                                var options = new List<string> { current };
-                                if ((types?.GetOutputType(bundleInstance, output.Id) ?? output.FieldType).IsContent()) options.Add(PPLocalizedResources.EffectBind_FinalResult);
-                                options.Add(PPLocalizedResources.EffectBind_NoConnection);
-                                ppb.AddPicker($"Provider|{bundleId}|OutAnchor|{Uri.EscapeDataString(output.Id)}",
-                                    $"{PPLocalizedResources.EffectBind_OutputAnchor} ({output.Id})", options.Distinct().ToArray(), current);
-                            }
-                        }
-                        else if ((types?.GetOutputType(bundleInstance) ?? bundleInstance.OutField.FieldType).IsContent())
-                            ppb.AddPicker($"Provider|{bundleId}|OutAnchor", PPLocalizedResources.EffectBind_OutputAnchor,
-                                [PPLocalizedResources.EffectBind_FinalResult, PPLocalizedResources.EffectBind_NoConnection],
-                                bundleInstance.IsFinalOutputSource() ? PPLocalizedResources.EffectBind_FinalResult : PPLocalizedResources.EffectBind_NoConnection);
-
-                    remove_btn:
-                        if (stage != EffectStage.Composition || bundleInstance.TypeOfEffect is not (EffectType.Transform or EffectType.MixtureProvider))
-                            ppb.AddButton($"Provider|{bundleId}|Remove", PPLocalizedResources.EffectProp_Remove);
                     }
-                    catch (Exception ex)
+
+                    var bundlePpb = bundleUI.CreateUI(bundleInstance);
+                    ppb.AddText(new TitleAndDescriptionLineLabel(locedName, locedType));
+                    if (entry.Diagnostics.Count > 0)
                     {
-                        if (page.IsGuiRpcRequest) throw;
-                        if (Debugger.IsAttached)
+                        ppb.AddText(new Label
                         {
-                            if (Microsoft.Maui.Controls.Application.Current?.Windows?.First()?.Page is Page page)
-                            {
-                                if (await page.DisplayAlertAsync(Localized._Error, $"Error loading bundle {bundleInstance.TypeName}: {ex.Message}", "Throw", Localized._OK)) throw;
-                            }
-                        }
-                        Log(ex, $"loading bundle {bundleInstance.TypeName}", this);
-                        ppb.AddText(new Label { Text = $"Error loading bundle {bundleInstance.TypeName}: {ex.Message}", TextColor = Colors.Yellow });
+                            Text = string.Join(Environment.NewLine, entry.Diagnostics.Select(d => $"⚠ [{d.Code}] {d.Message}")),
+                            TextColor = Colors.OrangeRed, FontAttributes = FontAttributes.Bold,
+                            LineBreakMode = LineBreakMode.WordWrap
+                        });
                     }
+                    ppb.AddCheckbox($"Provider|{bundleId}|Enabled", PPLocalizedResources._Enabled, bundleInstance.Enabled);
+                    ppb.AddEntry($"Provider|{bundleId}|Name", Localized.VectorContentEditorView_Name, bundleInstance.Name ?? locedName, locedName);
+
+                    if (!bundleInstance.Target.HasFlag(EffectTarget.IsKeyFramed))
+                    {
+                        ppb.AddSeparator();
+                        ppb.AddFromAnother(bundlePpb, bundleInstance);
+                    }
+
+                    AddContinuousEffectRangeUI(ppb, bundleInstance, clip, page);
+
+                    if (bundleInstance.TypeOfEffect is EffectType.Transform or EffectType.SpeedVarianceProvider
+                        or EffectType.MixtureProvider or EffectType.SourceReplacement) goto remove_btn;
+
+                    ppb.AddSeparator();
+
+                    string InputDisplay(EffectPanelPortOption option) => option.Kind switch
+                    {
+                        "NoConnection" => PPLocalizedResources.EffectBind_NoConnection,
+                        "SourcePicture" => PPLocalizedResources.EffectBind_SourcePicture,
+                        "FrameIndex" => PPLocalizedResources.EffectBindView_BoundSource_FrameIndex,
+                        "Progress" => PPLocalizedResources.EffectBindView_BoundSource_Progress,
+                        "ClipAudio" => Localized.Effect_RenderSourceAudio,
+                        "ClipPosition" => Localized.Effect_RenderSourcePosition,
+                        "ClipFrame" => Localized.Effect_ClipCurrentFrame,
+                        "ProjectProgress" => Localized.Effect_ProjectProgress,
+                        "GlobalMix" => Localized.Effect_GlobalMix,
+                        _ => $"{option.ProviderName} [{option.OutputId}] ({option.ProviderId})",
+                    };
+                    var inAnchorProviderOptions = entry.InputOptions.Select(InputDisplay).ToList();
+                    foreach (var option in entry.InputOptions)
+                        inputSources[(bundleId, InputDisplay(option))] = option.SourceId;
+                    var currentOption = entry.InputOptions.FirstOrDefault(o => o.SourceId == entry.CurrentInputSource);
+                    var curIn = currentOption is null ? PPLocalizedResources.EffectBind_NoConnection : InputDisplay(currentOption);
+                    if (!inAnchorProviderOptions.Contains(curIn)) inAnchorProviderOptions.Add(curIn);
+                    if (entry.HasMainInputAnchor)
+                    {
+                        ppb.AddPicker($"Provider|{bundleId}|InAnchor", PPLocalizedResources.EffectBind_InputAnchor,
+                            inAnchorProviderOptions.Append(PPLocalizedResources.EffectBind_NoConnection).Distinct().ToArray(), curIn);
+                    }
+                    foreach (var output in entry.Outputs)
+                    {
+                        var display = new List<string>();
+                        if (output.IsFinal) display.Add(PPLocalizedResources.EffectBind_FinalResult);
+                        display.AddRange(output.Targets.Select(t => $"{t.ConsumerName} [{t.FieldId}]"));
+                        var current = display.Count > 0 ? string.Join("; ", display) : PPLocalizedResources.EffectBind_NoConnection;
+                        if (entry.Outputs.Count == 1 && !output.IsContent) continue;
+                        var options = new List<string> { current };
+                        if (output.IsContent) options.Add(PPLocalizedResources.EffectBind_FinalResult);
+                        options.Add(PPLocalizedResources.EffectBind_NoConnection);
+                        var componentId = entry.Outputs.Count > 1
+                            ? $"Provider|{bundleId}|OutAnchor|{Uri.EscapeDataString(output.OutputId)}"
+                            : $"Provider|{bundleId}|OutAnchor";
+                        ppb.AddPicker(componentId,
+                            entry.Outputs.Count > 1
+                                ? $"{PPLocalizedResources.EffectBind_OutputAnchor} ({output.OutputId})"
+                                : PPLocalizedResources.EffectBind_OutputAnchor,
+                            options.Distinct().ToArray(), current);
+                    }
+
+                remove_btn:
+                    if (entry.CanRemove) ppb.AddButton($"Provider|{bundleId}|Remove", PPLocalizedResources.EffectProp_Remove);
+                }
+                catch (Exception ex)
+                {
+                    if (page.IsGuiRpcRequest) throw;
+                    Log(ex, $"loading bundle {bundleInstance.TypeName}", this);
+                    ppb.AddText(new Label { Text = $"Error loading bundle {bundleInstance.TypeName}: {ex.Message}", TextColor = Colors.Yellow });
                 }
             }
 
@@ -438,267 +339,80 @@ namespace projectFrameCut.DraftStuff
             {
                 ppb.AddSeparator();
                 ppb.AddText(new SingleLineLabel(PPLocalizedResources.Effect_Add_Title, 20));
-                ppb.AddCustomChild(BuildAddEffectPanel(selectionTarget, page, bundlesFactories, ppb, handler, hideKeyFramedProviders: true));
-            }
-
-            static bool TryParseAnchorSelection(string? selection, string anchorLabel, Guid anchorGuid, out Guid id)
-            {
-                if (string.IsNullOrWhiteSpace(selection))
-                {
-                    id = IEffectProvider.NoConnectionGUID;
-                    return false;
-                }
-
-                if (selection == PPLocalizedResources.EffectBind_NoConnection)
-                {
-                    id = IEffectProvider.NoConnectionGUID;
-                    return true;
-                }
-
-                if (selection == anchorLabel)
-                {
-                    id = anchorGuid;
-                    return true;
-                }
-
-                var open = selection.LastIndexOf('(');
-                var close = selection.LastIndexOf(')');
-                if (open >= 0 && close > open)
-                {
-                    var guidText = selection.Substring(open + 1, close - open - 1);
-                    if (Guid.TryParse(guidText, out var parsed))
-                    {
-                        id = parsed;
-                        return true;
-                    }
-                }
-
-                id = IEffectProvider.NoConnectionGUID;
-                return false;
+                ppb.AddCustomChild(BuildAddEffectPanelFromSnapshot(clip, stage, snapshot, ppb, handler));
             }
 
             ppb.PropertyChanged += GuardPanelChangeAsync(async (s, e) =>
             {
                 ArgumentNullException.ThrowIfNull(clip);
-                clip.EffectProviders ??= new();
-
                 if (e.Id.StartsWith(ContinuousEffectRangePropertyPrefix, StringComparison.Ordinal))
                 {
-                    RebuildAllEffects(clip);
-                    handler?.Invoke(s, e);
+                    if (Guid.TryParse(e.Id[ContinuousEffectRangePropertyPrefix.Length..], out var rangeProvider)
+                        && e.Value is ValueTuple<bool, int, int> range)
+                    {
+                        await ApplyEffectActionAsync(clip, stage, new EffectEditAction
+                        {
+                            Kind = EffectEditKind.SetContinuousRange, ProviderId = rangeProvider,
+                            Scoped = range.Item1, Start = range.Item2, End = range.Item3
+                        }, ppb, handler);
+                    }
                     return;
                 }
 
-                if (!ppb.Equals(s)) //from another
+                if (!ppb.Equals(s))
                 {
-                    if (s is IEffectProvider eb)
-                    {
-                        bool materializing = ReferenceEquals(eb, mixturePlaceholder) && !clip.EffectProviders.ContainsKey(eb.Id);
-                        if (materializing && Equals(e.Value, e.OriginValue)) return;
-                        if (materializing && !TryMaterializeMixturePlaceholder(clip, eb))
-                        {
-                            handler?.Invoke(s, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
-                            return;
-                        }
-                        var fieldUpdate = EffectServices.GetUIProvider(eb).HandlePropertyPanelChange(eb, e);
-                        var data = fieldUpdate.newParams;
-                        var newFields = fieldUpdate.newFields;
-                        IEffectProvider? bundle = null;
-                        if (data != null || newFields != null)
-                        {
-                            if (!clip?.EffectProviders?.TryGetValue(eb.Id, out bundle) ?? false) throw new KeyNotFoundException($"Effect bundle with ID {eb.Id} not found in clip.");
-                            if (bundle is null) throw new KeyNotFoundException($"Effect bundle with ID {eb.Id} not found in clip.");
-                            if (newFields is not null)
-                            {
-                                bundle.Fields = newFields;
-                            }
-                            else if (data is { Count: > 0 })
-                            {
-                                var fields = new Dictionary<string, IEffectArgumentField>();
-                                foreach (var kvp in data)
-                                {
-                                    fields[kvp.Key] = new StaticEffectArgumentField(kvp.Value, EffectArgumentFieldType.Unknown);
-                                }
-                                bundle.Fields = fields;
-                            }
-
-                        }
-                        RebuildAllEffects(clip);
-                        handler?.Invoke(s, materializing
-                            ? new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null) : e);
-                    }
+                    if (s is IEffectProvider provider)
+                        await ApplyFieldChangesAsync(clip, stage, provider, e, ppb, handler);
+                    return;
                 }
-                else
-                {
-                    if (e.Id.StartsWith("Provider|"))
-                    {
-                        var parts = e.Id.Split('|');
-                        if (parts.Length >= 3)
-                        {
-                            Guid bundleId = new(parts[1]);
-                            string action = parts[2];
-                            if (mixturePlaceholder?.Id == bundleId && Equals(e.Value, e.OriginValue)) return;
-                            if (mixturePlaceholder is not null && mixturePlaceholder.Id == bundleId
-                                && !TryMaterializeMixturePlaceholder(clip, mixturePlaceholder))
-                            {
-                                handler?.Invoke(s, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
-                                return;
-                            }
-                            if (!clip.EffectProviders?.ContainsKey(bundleId) ?? false) return;
 
-                            switch (action)
-                            {
-                                case "Remove":
-                                    if (clip.EffectProviders is { } providersToEdit)
-                                        EffectBindingHelper.RemoveProvider(providersToEdit, bundleId);
-                                    RebuildAllEffects(clip);
-                                    handler?.Invoke(s, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
-                                    break;
-                                case "Name":
-                                    if (clip.EffectProviders.TryGetValue(bundleId, out var nameProvider))
-                                    {
-                                        var locedName = localizedProviderNames.GetValueOrDefault(nameProvider.TypeName, nameProvider.TypeName);
-                                        var newName = e.Value?.ToString();
-                                        nameProvider.Name = string.IsNullOrWhiteSpace(newName) ? locedName : newName;
-                                        if (mixturePlaceholder?.Id == bundleId) RebuildAllEffects(clip);
-                                        handler?.Invoke(s, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
-                                    }
-                                    break;
-                                case "Enabled":
-                                    if (clip.EffectProviders.TryGetValue(bundleId, out var enabledProvider))
-                                    {
-                                        if (bool.TryParse(e.Value?.ToString(), out var enabled))
-                                        {
-                                            clip.EffectProviders[bundleId].Enabled = enabled;
-                                            RebuildAllEffects(clip);
-                                            handler?.Invoke(s, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
-                                        }
-                                    }
-                                    break;
-                                case "InAnchor":
-                                    if (clip.EffectProviders.TryGetValue(bundleId, out var inProvider))
-                                    {
-                                        string? source = e.Value?.ToString() switch
-                                        {
-                                            var v when v == PPLocalizedResources.EffectBindView_BoundSource_FrameIndex => ValueProviderFrameContext.BuiltInFrameProviderId,
-                                            var v when v == PPLocalizedResources.EffectBindView_BoundSource_Progress => ValueProviderFrameContext.BuiltInProgressProviderId,
-                                            var v when v == Localized.Effect_RenderSourceAudio => ValueProviderFrameContext.ClipAudioProviderId,
-                                            var v when v == Localized.Effect_RenderSourcePosition => ValueProviderFrameContext.ClipPositionProviderId,
-                                            var v when v == Localized.Effect_ClipCurrentFrame => ValueProviderFrameContext.BuiltInClipFrameProviderId,
-                                            var v when v == Localized.Effect_ProjectProgress => ValueProviderFrameContext.BuiltInProjectProgressProviderId,
-                                            var v when v == Localized.Effect_GlobalMix => ValueProviderFrameContext.BuiltInAudioSampleProviderId,
-                                            _ => null,
-                                        };
-                                        Guid newSourceId = IEffectProvider.NoConnectionGUID;
-                                        if (inputSources.TryGetValue((bundleId, e.Value?.ToString() ?? ""), out var selectedSource)) source = selectedSource;
-                                        if (source is not null || TryParseAnchorSelection(e.Value?.ToString(), PPLocalizedResources.EffectBind_SourcePicture, IEffectProvider.InputAnchorGUID, out newSourceId))
-                                        {
-                                            int version = inputEditVersions[bundleId] = inputEditVersions.GetValueOrDefault(bundleId) + 1;
-                                            source ??= newSourceId.ToString();
-                                            if (source != IEffectProvider.NoConnectionGUID.ToString())
-                                            {
-                                                try
-                                                {
-                                                    var candidate = await EffectFieldTypeResolution.ResolveAsync(clip.EffectProviders, bindingOverrides: new Dictionary<Guid, IReadOnlyDictionary<string, string>>
-                                                    {
-                                                        [bundleId] = new Dictionary<string, string>(inProvider.AnchorsBindingState) { [EffectProviderAnchorExtensions.InputKey] = source },
-                                                    });
-                                                    if (version != inputEditVersions[bundleId] || !ReferenceEquals(clip.EffectProviders?.GetValueOrDefault(bundleId), inProvider)) return;
-                                                    if (!candidate.AreInputsCompatible(inProvider) || DynamicEffectCalculation.HasTypeErrors(candidate, clip.ExtraData))
-                                                    {
-                                                        Log($"Rejected effect input {source} for provider {bundleId} on clip {clip.Id}.", "warning");
-                                                        handler?.Invoke(s, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
-                                                        return;
-                                                    }
-                                                }
-                                                catch (Exception ex)
-                                                {
-                                                    Log(ex, $"Resolve effect input for provider {bundleId} on clip {clip.Id}", this);
-                                                    page.SetStatusText(ex.Message);
-                                                    return;
-                                                }
-                                            }
-                                            inProvider.SetMainInputSource(source);
-                                            RebuildAllEffects(clip);
-                                            handler?.Invoke(s, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
-                                        }
-                                    }
-                                    break;
-                                case "OutAnchor":
-                                    if (clip.EffectProviders.TryGetValue(bundleId, out var outProvider))
-                                    {
-                                        if (outProvider is IMultipleOutputEffectProvider multiple)
-                                        {
-                                            if (parts.Length != 4 || !multiple.OutFields.TryGetValue(Uri.UnescapeDataString(parts[3]), out var output)) break;
-                                            if (e.Value?.ToString() == PPLocalizedResources.EffectBind_FinalResult)
-                                            {
-                                                EffectBindingHelper.SetFinalOutput(clip.EffectProviders, bundleId,
-                                                    outProvider.Stage, output.Id, types);
-                                            }
-                                            else if (e.Value?.ToString() == PPLocalizedResources.EffectBind_NoConnection)
-                                            {
-                                                EffectBindingHelper.RemoveReferencesTo(clip.EffectProviders.Values,
-                                                    EffectProviderOutputExtensions.CreateOutputSourceId(bundleId, output.Id));
-                                                if (outProvider.IsFinalOutputSource() && outProvider.GetFinalOutputFieldId() == output.Id)
-                                                    outProvider.SetFinalOutputSource(false);
-                                            }
-                                            else break;
-                                            Log($"Changed output binding for clip {clip.Id}, provider {bundleId}, output {output.Id}: {e.Value}.");
-                                            RebuildAllEffects(clip);
-                                            handler?.Invoke(s, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
-                                            break;
-                                        }
-                                        if (TryParseAnchorSelection(e.Value?.ToString(), PPLocalizedResources.EffectBind_FinalResult, IEffectProvider.OutputAnchorGUID, out var newTargetId))
-                                        {
-                                            EffectBindingHelper.SetFinalOutput(clip.EffectProviders,
-                                                newTargetId == IEffectProvider.OutputAnchorGUID ? outProvider.Id : null, outProvider.Stage);
-                                            RebuildAllEffects(clip);
-                                            handler?.Invoke(s, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
-                                        }
-                                    }
-                                    break;
-                            }
-                        }
-                    }
-                    else if (e.Id == "AddProvider")
-                    {
-                        if (ppb.Properties.TryGetValue("NewProviderType", out var typeObj) && typeObj is string bundleTypeName)
+                if (!e.Id.StartsWith("Provider|")) return;
+                var parts = e.Id.Split('|');
+                if (parts.Length < 3 || !Guid.TryParse(parts[1], out var bundleId)) return;
+                var entry = snapshot.Providers.FirstOrDefault(p => p.Id == bundleId);
+                switch (parts[2])
+                {
+                    case "Remove":
+                        await ApplyEffectActionAsync(clip, stage, new EffectEditAction
                         {
-                            if (bundlesFactories.TryGetValue(bundleTypeName, out var factory))
+                            Kind = EffectEditKind.RemoveProvider, ProviderId = bundleId,
+                        }, ppb, handler);
+                        break;
+                    case "Name":
+                        await ApplyEffectActionAsync(clip, stage, new EffectEditAction
+                        {
+                            Kind = EffectEditKind.SetName, ProviderId = bundleId,
+                            Name = e.Value?.ToString() ?? "",
+                        }, ppb, handler);
+                        break;
+                    case "Enabled":
+                        if (bool.TryParse(e.Value?.ToString(), out var enabled))
+                            await ApplyEffectActionAsync(clip, stage, new EffectEditAction
                             {
-                                var previousProviders = new Dictionary<Guid, IEffectProvider>(clip.EffectProviders);
-                                var previousBindings = previousProviders.ToDictionary(p => p.Key,
-                                    p => new Dictionary<string, string>(p.Value.AnchorsBindingState));
-                                try
-                                {
-                                    var instance = factory();
-                                    instance.Stage = stage;
-                                    if ((stage == EffectStage.SourceReplacement && instance.TypeOfEffect != EffectType.SourceReplacement)
-                                        || !CanSelectEffectProvider(instance, selectionTarget, hideKeyFramedProviders: true))
-                                    {
-                                        Log($"Rejected effect provider {bundleTypeName} for clip {clip.Id} ({clip.ClipType}).", "warning");
-                                        return;
-                                    }
-                                    instance.Id = Guid.NewGuid();
-                                    instance.DisconnectMainInput();
-                                    instance.SetFinalOutputSource(false);
-                                    clip.EffectProviders[instance.Id] = instance;
-                                    EffectBindingHelper.AutoConnectProviderToOutput(clip.EffectProviders, instance, clip.GetEffectTarget());
-                                    RebuildAllEffects(clip);
-                                }
-                                catch (Exception ex)
-                                {
-                                    clip.EffectProviders = previousProviders;
-                                    foreach (var p in previousProviders) p.Value.AnchorsBindingState = previousBindings[p.Key];
-                                    Log(ex, $"Add effect provider {bundleTypeName} to clip {clip.Id}", this);
-                                    await page.DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
-                                }
-                                handler?.Invoke(s, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
-                            }
-                        }
-                    }
+                                Kind = EffectEditKind.SetEnabled, ProviderId = bundleId, Enabled = enabled,
+                            }, ppb, handler);
+                        break;
+                    case "InAnchor":
+                        if (inputSources.TryGetValue((bundleId, e.Value?.ToString() ?? ""), out var source))
+                            await ApplyEffectActionAsync(clip, stage, new EffectEditAction
+                            {
+                                Kind = EffectEditKind.SetInputAnchor, ProviderId = bundleId, SourceId = source,
+                            }, ppb, handler);
+                        break;
+                    case "OutAnchor" when entry is not null:
+                        var outputId = parts.Length >= 4 ? Uri.UnescapeDataString(parts[3])
+                            : entry.Outputs.FirstOrDefault()?.OutputId;
+                        var isFinal = e.Value?.ToString() == PPLocalizedResources.EffectBind_FinalResult;
+                        await ApplyEffectActionAsync(clip, stage, new EffectEditAction
+                        {
+                            Kind = EffectEditKind.SetOutputAnchor, ProviderId = bundleId,
+                            OutputProviderId = isFinal ? bundleId : null,
+                            OutputId = entry.Outputs.Count > 1 ? outputId : null,
+                        }, ppb, handler);
+                        break;
                 }
             });
+
             ppb.AppendWhen(SettingsManager.IsBoolSettingTrue("DeveloperMode"),
                   p => p.AddSeparator()
                         .AddButton(PPLocalizedResources.EffectTab_ShowAll, (s, e) => RunPanelAction(() =>
@@ -712,7 +426,6 @@ namespace projectFrameCut.DraftStuff
                             {
                                 RebuildAllEffects(clip, true);
                                 await page.DisplayAlertAsync(Localized._Info, SettingsManager.SettingLocalizedResources.Advanced_Success, Localized._OK);
-
                             }
                             catch (Exception ex)
                             {
@@ -730,46 +443,179 @@ namespace projectFrameCut.DraftStuff
                             await page.ShowPopupAsync(new MermaidCodeBlockRenderer().Render(graph), new PopupOptions { CanBeDismissedByTappingOutsideOfPopup = true });
                         })));
 
-            Log($"Built effect panel for {clip.Id}, stage {stage}, providers {providerSnapshot.Count}, elapsed {sw.ElapsedMilliseconds} ms.", "debug");
+            Log($"Built effect panel for {clip.Id}, stage {stage}, providers {snapshot.Providers.Count}, elapsed {sw.ElapsedMilliseconds} ms.", "debug");
             return ppb;
         }
 
-        private static Dictionary<Guid, List<string>> BuildInputCandidateSources(IReadOnlyList<IEffectProvider> targets,
-            IReadOnlyDictionary<Guid, IEffectProvider> providers, EffectFieldTypeResolution types, bool showInternal, bool forward)
+        /// <summary>Asks the editing backend for the effect panel model of the given clip and stage.</summary>
+        private async Task<EffectPanelSnapshot?> RequestEffectPanelAsync(ClipElementUI clip, EffectStage stage, EffectEditAction? action)
         {
-            var outputs = providers.Values.Where(p => showInternal || !p.Target.HasFlag(EffectTarget.IsNotVisibleInEffectEditor))
-                .SelectMany(p => types.GetContext(p.Id).State.Outputs.Keys.Select(key =>
-                {
-                    string? outputId = p is IMultipleOutputEffectProvider ? key : null;
-                    return (Provider: p, OutputId: outputId, Source: outputId is null ? p.Id.ToString() : EffectProviderOutputExtensions.CreateOutputSourceId(p.Id, outputId));
-                })).ToArray();
-            var options = new Dictionary<Guid, List<string>>();
-            foreach (var target in targets)
+            if (page.EditingClient is not { } editing) return null;
+            var providers = (clip.EffectProviders?.Values ?? Enumerable.Empty<IEffectProvider>())
+                .Select(EffectBindingHelper.SerializeProvider).ToArray();
+            var range = page.GetClipFrameRange(clip);
+            var request = new EffectPanelRequest
             {
-                if (target.TypeOfEffect is EffectType.Transform or EffectType.SpeedVarianceProvider or EffectType.MixtureProvider or EffectType.SourceReplacement
-                    || !target.InFields.ContainsKey(EffectProviderAnchorExtensions.InputKey)) continue;
-                var sources = options[target.Id] = [];
-                foreach (var output in outputs)
+                ProvidersJson = JsonSerializer.Serialize(providers, savingOpts),
+                Stage = (int)stage,
+                ClipType = (int)clip.ClipType,
+                ShowAllEffects = showAllEffect,
+                DynamicEffects = DynamicEffectCalculation.Enabled(clip.ExtraData),
+                HasBoundSoundTrack = !string.IsNullOrWhiteSpace(clip.BindedSoundTrack),
+                SupportsNativeEffects = clip.SupportsNativeEffects,
+                ClipStartFrame = (int)Math.Min(range.Start, int.MaxValue),
+                ClipDuration = (int)Math.Min(range.Duration, int.MaxValue),
+                ActionJson = action is null ? "" : JsonSerializer.Serialize(action, savingOpts),
+            };
+            try
+            {
+                var response = action is null
+                    ? await editing.GetClipEffectPanelAsync(request)
+                    : await editing.ApplyClipEffectEditAsync(request);
+                if (!string.IsNullOrEmpty(response.ErrorMessage)) page.SetStatusText(response.ErrorMessage);
+                if (string.IsNullOrWhiteSpace(response.PanelJson)) return null;
+                var snapshot = JsonSerializer.Deserialize<EffectPanelSnapshot>(response.PanelJson, EffectPanelSnapshot.JsonOptions);
+                if (snapshot is not null) AdoptProviders(clip, snapshot.ProvidersJson);
+                return snapshot;
+            }
+            catch (Exception ex)
+            {
+                Log(ex, $"Request effect panel for clip {clip.Id}", this);
+                page.SetStatusText(ex.Message);
+                return null;
+            }
+        }
+
+        private static void AdoptProviders(ClipElementUI clip, string providersJson)
+        {
+            if (string.IsNullOrWhiteSpace(providersJson)) return;
+            var structures = JsonSerializer.Deserialize<EffectProviderJSONStructure[]>(providersJson, savingOpts);
+            if (structures is null) return;
+            var restored = EffectBindingHelper.MigrateToEffectProviders(structures, null);
+            // Keep the current state when some providers cannot be restored locally (missing plugin),
+            // otherwise saving would silently drop them.
+            if (restored.Count != structures.Length) return;
+            clip.EffectProviders = restored;
+            RebuildAllEffects(clip);
+        }
+
+        private static Dictionary<Guid, IEffectProvider> MaterializePanelProviders(ClipElementUI clip, EffectPanelSnapshot snapshot)
+        {
+            var result = new Dictionary<Guid, IEffectProvider>();
+            var existing = clip.EffectProviders ?? [];
+            foreach (var entry in snapshot.Providers)
+            {
+                if (existing.TryGetValue(entry.Id, out var live))
                 {
-                    if ((!forward && output.Provider.Id == target.Id) || output.Provider.Stage != target.Stage
-                        || output.Provider is ClipArgumentProvider || output.Provider.TypeOfEffect == EffectType.Transform) continue;
-                    var candidate = types.ResolveBindingCandidate(target, EffectProviderAnchorExtensions.InputKey, output.Source, forward);
-                    if (candidate is not null && output.Provider.CanConnectContent(target, output.OutputId, candidate)
-                        && candidate.AreInputsCompatible(target)) sources.Add(output.Source);
+                    result[entry.Id] = live;
+                    continue;
                 }
-                foreach (var source in new[] { IEffectProvider.InputAnchorGUID.ToString(), ValueProviderFrameContext.BuiltInFrameProviderId,
-                    ValueProviderFrameContext.BuiltInProgressProviderId, ValueProviderFrameContext.BuiltInClipFrameProviderId,
-                    ValueProviderFrameContext.BuiltInProjectProgressProviderId, ValueProviderFrameContext.BuiltInAudioSampleProviderId,
-                    ValueProviderFrameContext.ClipAudioProviderId, ValueProviderFrameContext.ClipPositionProviderId })
+                if (string.IsNullOrWhiteSpace(entry.SerializedProviderJson)) continue;
+                var structure = JsonSerializer.Deserialize<EffectProviderJSONStructure>(entry.SerializedProviderJson, savingOpts);
+                if (structure is null) continue;
+                var restored = EffectBindingHelper.MigrateToEffectProviders([structure], null);
+                if (restored.TryGetValue(structure.Id, out var provider)) result[entry.Id] = provider;
+            }
+            return result;
+        }
+
+        /// <summary>Submits one edit action; the backend validates, mutates and returns the canonical panel.</summary>
+        private async Task ApplyEffectActionAsync(ClipElementUI clip, EffectStage stage, EffectEditAction action,
+            PropertyPanelBuilder ppb, EventHandler<PropertyPanelPropertyChangedEventArgs> handler)
+        {
+            var snapshot = await RequestEffectPanelAsync(clip, stage, action);
+            if (snapshot is not null) handler?.Invoke(ppb, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
+        }
+
+        /// <summary>
+        /// Maps a UI provider component change to effect fields and forwards the raw value to the
+        /// backend, which owns conversion, range validation and canonical state.
+        /// </summary>
+        private async Task ApplyFieldChangesAsync(ClipElementUI clip, EffectStage stage, IEffectProvider provider,
+            PropertyPanelPropertyChangedEventArgs e, PropertyPanelBuilder ppb,
+            EventHandler<PropertyPanelPropertyChangedEventArgs> handler)
+        {
+            Dictionary<string, string> before;
+            try
+            {
+                before = provider.Fields.ToDictionary(p => p.Key, p => JsonSerializer.Serialize(p.Value.GetGetter()(), savingOpts));
+            }
+            catch (Exception ex)
+            {
+                Log(ex, $"Read effect fields for {provider.Id}", this);
+                return;
+            }
+            try { EffectServices.GetUIProvider(provider).HandlePropertyPanelChange(provider, e); }
+            catch (Exception ex)
+            {
+                Log(ex, $"Apply effect field change for {provider.Id}", this);
+                return;
+            }
+
+            var changes = new List<EffectEditAction>();
+            foreach (var field in provider.Fields)
+            {
+                var value = JsonSerializer.Serialize(field.Value.GetGetter()(), savingOpts);
+                if (!before.TryGetValue(field.Key, out var previous) || previous != value)
+                    changes.Add(new EffectEditAction
+                    {
+                        Kind = EffectEditKind.SetFieldValue, ProviderId = provider.Id,
+                        FieldId = field.Key, ValueJson = value,
+                    });
+            }
+            if (changes.Count == 0) return;
+            foreach (var change in changes)
+                await ApplyEffectActionAsync(clip, stage, change, ppb, handler);
+        }
+
+        private View BuildAddEffectPanelFromSnapshot(ClipElementUI clip, EffectStage stage, EffectPanelSnapshot snapshot,
+            PropertyPanelBuilder ppb, EventHandler<PropertyPanelPropertyChangedEventArgs> handler)
+        {
+            var factories = EffectServices.GetAvailableEffectProviders();
+            var localizedNames = EffectServices.GetLocalizedEffectProviderNames(Environment.NewLine, true);
+            var cards = new List<EffectProviderCardItem>();
+            foreach (var type in snapshot.AddableProviderTypes)
+            {
+                if (!factories.TryGetValue(type.TypeName, out var factory)) continue;
+                try
                 {
-                    var candidate = types.ResolveBindingCandidate(target, EffectProviderAnchorExtensions.InputKey, source, forward);
-                    var sourceType = source == IEffectProvider.InputAnchorGUID.ToString() ? target.Stage.GetContentType()
-                        : ValueProviderFrameContext.SourceType(source);
-                    if (candidate is not null && EffectFieldTypes.AreCompatible(sourceType, candidate.GetInputType(target, EffectProviderAnchorExtensions.InputKey))
-                        && candidate.AreInputsCompatible(target)) sources.Add(source);
+                    var instance = factory();
+                    var uiProvider = EffectServices.GetUIProvider(instance);
+                    var displayItem = uiProvider.GetDisplayItem(instance);
+                    cards.Add(new EffectProviderCardItem
+                    {
+                        ProviderTypeName = type.TypeName,
+                        Title = localizedNames.GetValueOrDefault(type.TypeName, type.TypeName),
+                        Description = uiProvider.GetLocalizedEffectDescription(instance, PluginManager.CurrentLocale),
+                        Thumbnail = displayItem.Thumbnail,
+                        VideoThumbnail = displayItem.VideoThumbnail,
+                        EffectTypeName = GetEffectTypeName(instance.Target),
+                    });
+                }
+                catch
+                {
+                    cards.Add(new EffectProviderCardItem
+                    {
+                        ProviderTypeName = type.TypeName, Title = type.TypeName, Description = "",
+                        Thumbnail = null,
+                        EffectTypeName = GetEffectTypeName(Enum.TryParse<EffectTarget>(type.Target, out var target) ? target : 0),
+                    });
                 }
             }
-            return options;
+            if (cards.Count == 0)
+            {
+                return new Border
+                {
+                    StrokeShape = new RoundRectangle { CornerRadius = 12 },
+                    Stroke = new SolidColorBrush(Colors.Gray.WithAlpha(0.25f)),
+                    Background = new SolidColorBrush(Colors.Transparent),
+                    Padding = 12,
+                    Content = new Label { Text = PPLocalizedResources.Add_Effect_None, Opacity = 0.7, FontSize = 13 }
+                };
+            }
+            return BuildProviderPickerPanel(cards, page, null,
+                typeName => _ = ApplyEffectActionAsync(clip, stage,
+                    new EffectEditAction { Kind = EffectEditKind.AddProvider, TypeName = typeName }, ppb, handler));
         }
 
         #endregion
@@ -781,7 +627,7 @@ namespace projectFrameCut.DraftStuff
             clip.EffectProviders ??= new Dictionary<Guid, IEffectProvider>();
 
             var colorAdjustProviderFactories = EffectServices.GetAvailableEffectProviders().Select(c => (c, c.Value())).Where(c => c.Item2.Target == EffectTarget.ColorAdjustment && c.Item2.TypeName != "ColorAdjustment").Select(C => C.c).ToDictionary(c => c.Key, c => c.Value);
-            var localizedProviderNames = EffectServices.GetLocalizedEffectProviderNames("", false);
+            var localizedProviderNames = EffectServices.GetLocalizedEffectProviderNames(CapabilityCatalog, "", false);
             ColorAdjustmentEffectProvider bundle = null!;
             if (!clip.EffectProviders.TryGetValue(InternalColorAdjustmentProviderGuid, out var b) || b is not ColorAdjustmentEffectProvider cb)
             {
@@ -1279,7 +1125,7 @@ namespace projectFrameCut.DraftStuff
             clip.EffectProviders ??= new Dictionary<Guid, IEffectProvider>();
 
             var allProviderFactories = EffectServices.GetAvailableEffectProviders();
-            var localizedProviderNames = EffectServices.GetLocalizedEffectProviderNames("", false);
+            var localizedProviderNames = EffectServices.GetLocalizedEffectProviderNames(CapabilityCatalog, "", false);
 
             var mixtureProviderFactoryItems = allProviderFactories
                 .Where(kvp => kvp.Value().Target == EffectTarget.Mixture)

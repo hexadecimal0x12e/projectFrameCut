@@ -1,3 +1,4 @@
+using projectFrameCut.Rpc;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -5,7 +6,7 @@ using projectFrameCut.Render.Contracts;
 
 namespace projectFrameCut.Render.RPCProtocol;
 
-public sealed class GuiProjectBroker : IDisposable
+public sealed class GuiProjectBroker(EditingStateClient? editing = null) : IDisposable
 {
     private sealed class Session(string owner)
     {
@@ -18,6 +19,7 @@ public sealed class GuiProjectBroker : IDisposable
     }
 
     private readonly ConcurrentDictionary<Guid, Session> _sessions = new();
+    private readonly EditingStateClient? _editing = editing;
 
     public void Register(Guid id, string owner)
     {
@@ -182,6 +184,17 @@ public sealed class GuiProjectBroker : IDisposable
             var timeoutSeconds = restore?.TimeoutSeconds
                 ?? RenderRpcSerializer.Deserialize<ProjectHistoryRequest>(request.Payload).TimeoutSeconds;
             if (timeoutSeconds is < 1 or > 3600) throw new ArgumentException("Invalid history request timeout.");
+
+            if (request.Operation == RenderOperation.GetProjectHistory && broker._editing is { } editing)
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                deadline.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+                try
+                {
+                    return new() { RequestId = request.RequestId, Payload = RenderRpcSerializer.Serialize(await editing.GetHistoryAsync(deadline.Token).ConfigureAwait(false)) };
+                }
+                catch (RenderRpcException ex) { return new() { RequestId = request.RequestId, Error = ex.Error }; }
+            }
 
             var result = await broker.InvokeAsync(id, new GuiProjectRequest
             {

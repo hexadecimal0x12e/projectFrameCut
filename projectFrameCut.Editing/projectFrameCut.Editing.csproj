@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+		<AssemblyVersion>1.0.0.0</AssemblyVersion>
+		<FileVersion>1.0.0.0</FileVersion>
+		<Authors>hexadecimal0x12e</Authors>
+		<Product>projectFrameCut Project Server</Product>
+		<Description>projectFrameCut project state provider</Description>
+		<Copyright>Copyright (c) hexadecimal0x12e 2025-2026</Copyright>
+		<PackageProjectUrl>hexadecimal0x12e.com</PackageProjectUrl>
+		<Features>runtime-async=on</Features>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\projectFrameCut.Render.Contracts\projectFrameCut.Render.Contracts.csproj" />
+    <ProjectReference Include="..\projectFrameCut.Render.RenderAPIBase\projectFrameCut.Render.RenderAPIBase.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Folder Include="Timeline\" />
+  </ItemGroup>
+</Project>

@@ -2,8 +2,10 @@ using projectFrameCut.DraftStuff;
 using projectFrameCut.Drawing.Base;
 using projectFrameCut.Drawing.Base.Picture;
 using projectFrameCut.Render.ClipsAndTracks;
+using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.Sources;
+using projectFrameCut.Services;
 using projectFrameCut.Shared;
 using System.Collections.ObjectModel;
 using System.Windows.Input;
@@ -26,11 +28,18 @@ public partial class ProjectAddClipViewModel
         int version = ++maskLoadVersion;
         try
         {
+            var catalog = await RenderCapabilityCatalogService.GetAsync(_draftPage);
             var sources = MaskSources.GetAvailable().Where(s => s is not RemoteRpcMaskSource).ToDictionary(s => s.TypeName);
             if (version != maskLoadVersion) return;
             var cached = new Dictionary<string, MaskSourceItemViewModel>(maskItems);
-            var items = await Task.Run(() => sources.Values.Select(source => cached.GetValueOrDefault(source.TypeName)
-                ?? new MaskSourceItemViewModel(this, source)).ToArray());
+            var descriptors = catalog?.Masks;
+            MaskSourceItemViewModel[] items;
+            if (descriptors is { Count: > 0 })
+                items = await Task.Run(() => descriptors.Select(descriptor => cached.GetValueOrDefault(descriptor.TypeName)
+                    ?? new MaskSourceItemViewModel(this, descriptor, sources.GetValueOrDefault(descriptor.TypeName))).ToArray());
+            else
+                items = await Task.Run(() => sources.Values.Select(source => cached.GetValueOrDefault(source.TypeName)
+                    ?? new MaskSourceItemViewModel(this, source)).ToArray());
             if (version != maskLoadVersion) return;
             maskItems.Clear();
             MaskSourcesToAdd.Clear();
@@ -78,13 +87,26 @@ public sealed class MaskSourceItemViewModel
     public string TypeName { get; }
     public string Name { get; }
     public ImageSource? PreviewSource { get; }
+    public bool CanAdd { get; }
+    public bool IsUnavailable => !CanAdd;
+    public string UnavailableReason { get; } = "";
     public ICommand AddCommand { get; }
 
     public MaskSourceItemViewModel(ProjectAddClipViewModel parent, MaskSource source)
+        : this(parent, new MaskCapability { TypeName = source.TypeName, DisplayNameKey = "MaskSource_" + source.TypeName }, source)
     {
-        TypeName = source.TypeName;
-        Name = PluginManager.GetLocalizationItem("MaskSource_" + source.TypeName, source.TypeName);
-        AddCommand = new Command(() => parent.AddMaskSource(source.TypeName, Name));
+    }
+
+    public MaskSourceItemViewModel(ProjectAddClipViewModel parent, MaskCapability capability, MaskSource? source)
+    {
+        TypeName = capability.TypeName;
+        Name = source is null
+            ? Resolve(capability.DisplayNameKey, capability.DisplayName, capability.TypeName)
+            : PluginManager.GetLocalizationItem("MaskSource_" + source.TypeName, source.TypeName);
+        CanAdd = source is not null;
+        UnavailableReason = CanAdd ? "" : ProjectAddClipViewModel.RequiresServerPluginText;
+        AddCommand = new Command(() => parent.AddMaskSource(TypeName, Name), () => CanAdd);
+        if (source is null) return;
         try
         {
             using var sample = new Picture8bpp(160, 96);
@@ -111,5 +133,11 @@ public sealed class MaskSourceItemViewModel
         {
             Log(ex, $"Generate mask source thumbnail for {source.TypeName}", this);
         }
+    }
+
+    private static string Resolve(string key, string fallback, string terminal)
+    {
+        var value = string.IsNullOrWhiteSpace(key) ? fallback : PluginManager.GetLocalizationItem(key, fallback);
+        return string.IsNullOrWhiteSpace(value) ? terminal : value;
     }
 }

@@ -1,3 +1,4 @@
+using projectFrameCut.Editing;
 using LocalizedResources;
 using Microsoft.Maui.Dispatching;
 using Microsoft.Maui.Graphics;
@@ -834,29 +835,25 @@ public partial class HomePage : ContentPage
             };
         });
         await Task.Delay(50);
-        ProjectJSONStructure project = new();
+        ProjectJSONStructure project;
+        OpenEditingProjectResponse editingOpened;
         try
         {
-            if (File.Exists(Path.Combine(draftSourcePath, "project.pjfc")))
-            {
-                project = JsonSerializer.Deserialize<ProjectJSONStructure>(File.ReadAllText(Path.Combine(draftSourcePath, "project.pjfc")), DraftPage.DraftJSONOption) ?? new();
-            }
-            else if (File.Exists(Path.Combine(draftSourcePath, "project.json")))
-            {
-                project = JsonSerializer.Deserialize<ProjectJSONStructure>(File.ReadAllText(Path.Combine(draftSourcePath, "project.json")), DraftPage.DraftJSONOption) ?? new();
-            }
-            else
-            {
-                await Dispatcher.DispatchAsync(async () => await DisplayAlertAsync(Localized._Error, $"{Localized.HomePage_GoDraft_DraftBroken_InvaildInfo}", Localized._OK));
-                await Dispatcher.DispatchAsync(async () => Content = origContent);
-                return;
-            }
+            while (!MauiProgram.IsAppReady) await Task.Delay(500, loadCancellation.Token);
+            editingOpened = await Task.Run(() => EditingRpcBootstrap.OpenAsync(draftSourcePath, isReadonly, loadCancellation.Token), loadCancellation.Token);
+            project = JsonSerializer.Deserialize<ProjectJSONStructure>(editingOpened.State.ProjectJson, DraftPage.DraftJSONOption)!;
+        }
+        catch (OperationCanceledException) when (loadCancellation.IsCancellationRequested)
+        {
+            await Dispatcher.DispatchAsync(() => Content = origContent);
+            return;
         }
         catch (Exception ex)
         {
-            Log(ex, "get project info", this);
+            Log(ex, "Open editing project", this);
+            await Dispatcher.DispatchAsync(() => Content = origContent);
+            if (throwOnException) throw;
             await Dispatcher.DispatchAsync(async () => await DisplayAlertAsync(Localized._Error, $"{Localized.HomePage_GoDraft_DraftBroken_InvaildInfo}\r\n({ex.Message})", Localized._OK));
-            await Dispatcher.DispatchAsync(async () => Content = origContent);
             return;
         }
 
@@ -887,6 +884,7 @@ public partial class HomePage : ContentPage
 #if WINDOWS
             ClearCurrentProjectLink();
 #endif
+            await EditingRpcBootstrap.DisposeAsync(draftSourcePath);
             await Dispatcher.DispatchAsync(async () => Content = origContent);
             return;
         }
@@ -897,6 +895,7 @@ public partial class HomePage : ContentPage
 #if WINDOWS
             ClearCurrentProjectLink();
 #endif
+            await EditingRpcBootstrap.DisposeAsync(draftSourcePath);
             await Dispatcher.DispatchAsync(async () => Content = origContent);
             return;
         }
@@ -906,166 +905,34 @@ public partial class HomePage : ContentPage
             Task? startRenderRpcTask = null;
             try
             {
-                while (!MauiProgram.IsAppReady)
-                {
-                    await Task.Delay(500, loadCancellation.Token);
-                }
                 loadCancellation.Token.ThrowIfCancellationRequested();
-                if (!Directory.Exists(draftSourcePath))
+                if (editingOpened.NeedsRecoveryChoice)
                 {
-                    throw new DirectoryNotFoundException("Working path not found: " + draftSourcePath);
-                }
-                string[] filesShouldExist = [(File.Exists(Path.Combine(draftSourcePath, "project.pjfc")) ? "project.pjfc" : "project.json")];
-                if (filesShouldExist.Any((f) => !File.Exists(Path.Combine(draftSourcePath, f))))
-                {
-                    await Dispatcher.DispatchAsync(async () =>
-                    {
-                        await DisplayAlertAsync(Localized._Warn, $"{Localized.HomePage_GoDraft_DraftBroken_InvaildInfo}\r\n(These files are missing:{string.Join(", ", filesShouldExist.Where(f => !File.Exists(Path.Combine(draftSourcePath, f))))})", Localized._OK);
-                    });
-                    return;
-                }
-                if (!File.Exists(Path.Combine(draftSourcePath, "project.pjfc")) && File.Exists(Path.Combine(draftSourcePath, "project.json")))
-                {
-                    File.Move(Path.Combine(draftSourcePath, "project.json"), Path.Combine(draftSourcePath, "project.pjfc"));
-                }
-                try
-                {
-                    project.SnapshotIDMapping = ProjectJSONStructure.LoadSnapshotMapping(draftSourcePath, DraftPage.DraftJSONOption);
-                }
-                catch (Exception ex)
-                {
-                    Log(ex, "read snapshot mapping", this);
-                }
-                foreach (var entry in ProjectJSONStructure.RebuildSnapshotMappingFromSlots(draftSourcePath, DraftPage.DraftJSONOption))
-                {
-                    if (!project.SnapshotIDMapping.TryGetValue(entry.Key, out var existing) || existing is null)
-                        project.SnapshotIDMapping[entry.Key] = entry.Value;
-                    else
-                    {
-                        existing.Previous = entry.Value.Previous;
-                        existing.Next ??= [];
-                        foreach (var next in entry.Value.Next)
-                            if (!existing.Next.Contains(next)) existing.Next.Add(next);
-                    }
-                }
-                var currentRecords = DraftPage.ReadCurrentSnapshotRecords(draftSourcePath, out bool hasInvalidCurrentRecords);
-                List<AssetItem> assets;
-                DraftStructureJSON timeline;
-                string? recoveredSlotName = null;
-                ConcurrentDictionary<Guid, ClipElementUI>? recoveredClips = null;
-                int recoveredTrackCount = 0;
-                bool wasRecovered = false;
-                if (hasInvalidCurrentRecords || !project.NormallyExited || currentRecords.FirstOrDefault()?.IsDirty == true) goto recover;
-                try
-                {
-                    assets = JsonSerializer.Deserialize<List<AssetItem>>(File.ReadAllText(Path.Combine(draftSourcePath, "assets.json")), DraftPage.DraftJSONOption)
-                        ?? throw new InvalidDataException("Project assets are invalid.");
-                    timeline = JsonSerializer.Deserialize<DraftStructureJSON>(File.ReadAllText(Path.Combine(draftSourcePath, "timeline.json")), DraftPage.DraftJSONOption)
-                        ?? throw new InvalidDataException("Project timeline is invalid.");
-                    if (timeline.Clips is null || timeline.SoundTracks is null)
-                        throw new InvalidDataException("Project timeline collections are invalid.");
-                    _ = assets.ToDictionary(a => a.AssetId ?? Guid.NewGuid().ToString());
-                    (recoveredClips, recoveredTrackCount) = DraftImportAndExportHelper.ImportFromJSON(timeline, project);
-                    goto ok;
-                }
-                catch (Exception ex)
-                {
-                    Log(ex, "read draft", this);
-                    goto recover;
-                }
-
-            recover:
-                try
-                {
-                    (string Path, DraftStructureJSON Timeline, List<AssetItem> Assets, ConcurrentDictionary<Guid, ClipElementUI> Clips, int TrackCount)?
-                        ReadSnapshot(string path, Guid snapshotId = default)
-                    {
-                        try
-                        {
-                            var tml = JsonSerializer.Deserialize<DraftStructureJSON>(File.ReadAllText(Path.Combine(path, "timeline.json")), DraftPage.DraftJSONOption)
-                                ?? throw new InvalidDataException("Recovery timeline is invalid.");
-                            if (tml.Clips is null || tml.SoundTracks is null)
-                                throw new InvalidDataException("Recovery timeline collections are invalid.");
-                            if (snapshotId != Guid.Empty && tml.SnapshotID != snapshotId)
-                                throw new InvalidDataException("Recovery snapshot ID does not match.");
-                            var items = JsonSerializer.Deserialize<List<AssetItem>>(File.ReadAllText(Path.Combine(path, "assets.json")), DraftPage.DraftJSONOption)
-                                ?? throw new InvalidDataException("Recovery assets are invalid.");
-                            _ = items.ToDictionary(a => a.AssetId ?? Guid.NewGuid().ToString());
-                            var (clips, tracks) = DraftImportAndExportHelper.ImportFromJSON(tml, project);
-                            return (path, tml, items, clips, tracks);
-                        }
-                        catch (Exception ex)
-                        {
-                            Log(ex, $"open recovery snapshot from {path}", this);
-                            return null;
-                        }
-                    }
-
-                    (string Path, DraftStructureJSON Timeline, List<AssetItem> Assets, ConcurrentDictionary<Guid, ClipElementUI> Clips, int TrackCount)? recovered = null;
-                    foreach (var record in currentRecords)
-                    {
-                        recovered = ReadSnapshot(Path.Combine(draftSourcePath, "saveSlots", record.SlotName), record.SnapshotID);
-                        if (recovered is not null) break;
-                    }
-                    if (recovered is not null) goto recovered;
-
-                    var root = ReadSnapshot(draftSourcePath);
-                    var saveRoot = Path.Combine(draftSourcePath, "saveSlots");
-                    List<(string Path, DraftStructureJSON Draft)> slots = [];
-                    foreach (var dir in Directory.Exists(saveRoot) ? Directory.GetDirectories(saveRoot, "slot_*") : [])
-                    {
-                        try
-                        {
-                            var tml = JsonSerializer.Deserialize<DraftStructureJSON>(File.ReadAllText(Path.Combine(dir, "timeline.json")), DraftPage.DraftJSONOption);
-                            if (tml is not null) slots.Add((dir, tml));
-                        }
-                        catch (Exception ex)
-                        {
-                            Log(ex, "read recovery snapshot", this);
-                        }
-                    }
-                    foreach (var slot in slots.OrderByDescending(s => s.Draft.SavedAt.ToUniversalTime()))
-                    {
-                        recovered = ReadSnapshot(slot.Path, slot.Draft.SnapshotID);
-                        if (recovered is not null) break;
-                    }
-                    if (root is null && recovered is null)
-                        throw new InvalidDataException("No readable project snapshot was found.");
-
                     string Reason(DraftStructureJSON tml) => string.IsNullOrWhiteSpace(tml.ChangeReason)
                         ? string.Empty : Localized.HomePage_GoDraft_Recovery_Reason(tml.ChangeReason);
                     DateTime SavedAt(DraftStructureJSON tml) => tml.SavedAt.Kind == DateTimeKind.Utc ? tml.SavedAt.ToLocalTime() : tml.SavedAt;
-                    var rootOption = root is null ? null : Localized.HomePage_GoDraft_Recovery_LastSaved(SavedAt(root.Value.Timeline), Reason(root.Value.Timeline));
-                    var latestOption = recovered is null ? null : Localized.HomePage_GoDraft_Recovery_LatestSnapshot(SavedAt(recovered.Value.Timeline), Reason(recovered.Value.Timeline));
+                    var root = editingOpened.SavedTimeline is { } saved
+                        ? JsonSerializer.Deserialize<DraftStructureJSON>(saved.TimelineJson, DraftPage.DraftJSONOption) : null;
+                    var latest = editingOpened.LatestSnapshot is { } snapshot
+                        ? JsonSerializer.Deserialize<DraftStructureJSON>(snapshot.TimelineJson, DraftPage.DraftJSONOption) : null;
+                    var rootOption = root is null ? null : Localized.HomePage_GoDraft_Recovery_LastSaved(SavedAt(root), Reason(root));
+                    var latestOption = latest is null ? null : Localized.HomePage_GoDraft_Recovery_LatestSnapshot(SavedAt(latest), Reason(latest));
                     string? choice = null;
                     await Dispatcher.DispatchAsync(async () =>
                         choice = await DisplayActionSheetAsync(Localized.HomePage_GoDraft_Recovery_Select, Localized._Cancel, null,
                             new[] { rootOption, latestOption }.OfType<string>().ToArray()));
-                    if (choice == rootOption && rootOption is not null)
-                        recovered = root;
-                    else if (choice != latestOption || latestOption is null)
-                        return;
-
-                recovered:
-                    timeline = recovered!.Value.Timeline;
-                    assets = recovered.Value.Assets;
-                    recoveredClips = recovered.Value.Clips;
-                    recoveredTrackCount = recovered.Value.TrackCount;
-                    recoveredSlotName = recovered.Value.Path == draftSourcePath ? null : Path.GetFileName(recovered.Value.Path);
-                    wasRecovered = true;
-                    Log($"Recovered project snapshot {timeline.SnapshotID} from {recovered.Value.Path}.");
-                    goto ok;
-                }
-                catch (Exception ex3)
-                {
-                    Log(ex3, "recover draft from save slots", this);
-                    await Dispatcher.DispatchAsync(async () =>
+                    if (choice is null || (choice != rootOption && choice != latestOption)) return;
+                    editingOpened = await EditingRpcBootstrap.Client.OpenProjectAsync(new()
                     {
-                        await DisplayAlertAsync(Localized._Warn, $"{Localized.HomePage_GoDraft_DraftBroken_Fail}\r\n({ex3.Message})", Localized._OK);
-                    });
-                    return;
+                        ProjectRoot = draftSourcePath, ReadOnly = isReadonly, ConfirmRecovery = true,
+                        UseSavedTimeline = choice == rootOption, RecoverySnapshotId = latest?.SnapshotID ?? Guid.Empty
+                    }, loadCancellation.Token);
+                    project = JsonSerializer.Deserialize<ProjectJSONStructure>(editingOpened.State.ProjectJson, DraftPage.DraftJSONOption)!;
                 }
-            ok:
+
+                var timeline = JsonSerializer.Deserialize<DraftStructureJSON>(editingOpened.State.TimelineJson, DraftPage.DraftJSONOption)!;
+                var assets = JsonSerializer.Deserialize<List<AssetItem>>(editingOpened.State.AssetsJson, DraftPage.DraftJSONOption)!;
+                var (recoveredClips, recoveredTrackCount) = DraftImportAndExportHelper.ImportFromJSON(timeline, project);
                 await Task.Run(() => projectFrameCut.Render.ProjectReferences.ProjectReferenceStore.RefreshLinked(timeline, draftSourcePath, project.ProjectUniqueId));
                 foreach (var reference in timeline.Clips.Where(c => c.ClipType == ClipMode.ProjectReferenceClip))
                     if (recoveredClips!.TryGetValue(reference.Id, out var c))
@@ -1114,7 +981,7 @@ public partial class HomePage : ContentPage
                     {
                         try
                         {
-                            RenderRpcBootstrap.Initialize(draftSourcePath, false, projectName: project?.ProjectName ?? "Project", cancellationToken: startupToken);
+                            RenderRpcBootstrap.Initialize(draftSourcePath, false, projectName: project?.ProjectName ?? "Project", cancellationToken: startupToken, useEditing: true);
                             return;
                         }
                         catch (RenderWorkerExitedException ex) when (attempt < 3 && !startupToken.IsCancellationRequested)
@@ -1156,10 +1023,8 @@ public partial class HomePage : ContentPage
                                 EnableClipInfoPopup = SettingsManager.IsBoolSettingTrue("Edit_EnableClipInfoPopup"),
                                 BetterAccessibilityMode = SettingsManager.IsBoolSettingTrue("Edit_BetterAccessibility")
                             };
-                            p.InitializeCurrentSnapshot(timeline, recoveredSlotName, wasRecovered);
+                            p.InitializeEditingVersion(editingOpened.State.Version, timeline.ChangeReason);
                             await p.InitializeLoadedUiAsync(true, loadCancellation.Token);
-                            if (wasRecovered && recoveredSlotName is not null && !isReadonly)
-                                await p.WriteCurrentSnapshotAsync(timeline, recoveredSlotName, true);
                             await p.PostInit();
                             loadCancellation.Token.ThrowIfCancellationRequested();
                             bool hasAddItems = false;
@@ -1295,14 +1160,6 @@ public partial class HomePage : ContentPage
             }
             catch (OperationCanceledException) when (loadCancellation.IsCancellationRequested)
             {
-                if (startRenderRpcTask is not null)
-                {
-                    _ = startRenderRpcTask.ContinueWith(
-                        t => Log(t.Exception!, $"Initialize render RPC for cancelled project {project?.ProjectName}", this),
-                        CancellationToken.None,
-                        TaskContinuationOptions.OnlyOnFaulted,
-                        TaskScheduler.Default);
-                }
                 page = null;
                 LogDiagnostic($"Cancelled loading project {project?.ProjectName}.");
             }
@@ -1321,6 +1178,22 @@ public partial class HomePage : ContentPage
                 {
                     await DisplayAlertAsync(Localized._Warn, Localized.HomePage_GoDraft_FailByException(ex4), Localized._OK);
                 });
+            }
+            finally
+            {
+                if (page is null)
+                {
+                    if (startRenderRpcTask is not null)
+                    {
+                        try { await startRenderRpcTask; }
+                        catch (OperationCanceledException) when (loadCancellation.IsCancellationRequested) { }
+                        catch (Exception ex) { Log(ex, "Stop render startup after project load failed", this); }
+                        try { await RenderRpcBootstrap.DisposeAsync(); }
+                        catch (Exception ex) { Log(ex, "Dispose render RPC after project load failed", this); }
+                    }
+                    try { await EditingRpcBootstrap.DisposeAsync(draftSourcePath); }
+                    catch (Exception ex) { Log(ex, "Dispose editing RPC after project load failed", this); }
+                }
             }
         });
         initTimer.Stop();

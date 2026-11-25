@@ -1,6 +1,7 @@
 ﻿#if !HEADLESS
 using System.Text.Json;
 using projectFrameCut.DraftStuff;
+using projectFrameCut.Editing;
 using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Project;
@@ -9,16 +10,6 @@ using projectFrameCut.Render.Text;
 using projectFrameCut.Shared;
 
 namespace projectFrameCut.Services;
-
-public sealed class TextClipPreset
-{
-    public int Version { get; set; } = 1;
-    public Guid Id { get; set; } = Guid.NewGuid();
-    public string Name { get; set; } = "";
-    public string SampleText { get; set; } = "";
-    public TextClipStyleState Style { get; set; } = new();
-    public ClipDraftDTO Clip { get; set; } = new() { ClipType = ClipMode.TextClip, Opacity = 1 };
-}
 
 public sealed record TextStyleLibraryItem(TextClipPreset Preset, string? Error);
 
@@ -120,9 +111,31 @@ public static class TextStyleStore
             throw new FileNotFoundException($"{Localized.TextStyles_MissingFile}: {text}");
     }
 
-    public static async Task<List<TextStyleLibraryItem>> LoadAsync()
+    public static async Task<List<TextStyleLibraryItem>> LoadAsync(EditingClient? editing, CancellationToken ct = default)
     {
-        await gate.WaitAsync();
+        if (editing is not null)
+        {
+            try
+            {
+                var response = await editing.ListTextStylesAsync(ct);
+                var items = new List<TextStyleLibraryItem>();
+                foreach (var json in response.PresetJson)
+                {
+                    try
+                    {
+                        var preset = JsonSerializer.Deserialize<TextClipPreset>(json, DraftImportAndExportHelper.DraftJSONOption)
+                            ?? throw new InvalidOperationException("Empty text style file.");
+                        if (IsRemovedStyle(preset)) continue;
+                        Validate(preset);
+                        items.Add(new(preset, GetError(preset)));
+                    }
+                    catch (Exception ex) { Logger.Log(ex, "Load text style from editing server", typeof(TextStyleStore)); }
+                }
+                return items.OrderBy(p => p.Preset.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            }
+            catch (Exception ex) { Logger.Log(ex, "Load text styles from editing server", typeof(TextStyleStore)); }
+        }
+        await gate.WaitAsync(ct);
         try
         {
             return await Task.Run(() =>
@@ -142,16 +155,25 @@ public static class TextStyleStore
                     catch (Exception ex) { Logger.Log(ex, $"Load text style {path}", typeof(TextStyleStore)); }
                 }
                 return items.OrderBy(p => p.Preset.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
-            });
+            }, ct);
         }
         finally { gate.Release(); }
     }
 
-    public static async Task SaveAsync(TextClipPreset preset)
+    public static async Task SaveAsync(EditingClient? editing, TextClipPreset preset, CancellationToken ct = default)
     {
         Validate(preset);
-        await gate.WaitAsync();
-        try { await Task.Run(() => Write(preset)); }
+        if (editing is not null)
+        {
+            await editing.SaveTextStyleAsync(new SaveTextStyleRequest
+            {
+                PresetJson = JsonSerializer.Serialize(preset, DraftImportAndExportHelper.DraftJSONOption)
+            }, ct);
+            Changed?.Invoke();
+            return;
+        }
+        await gate.WaitAsync(ct);
+        try { await Task.Run(() => Write(preset), ct); }
         finally { gate.Release(); }
         Changed?.Invoke();
     }
@@ -168,28 +190,49 @@ public static class TextStyleStore
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    public static async Task DeleteAsync(Guid id)
+    public static async Task DeleteAsync(EditingClient? editing, Guid id, CancellationToken ct = default)
     {
-        await gate.WaitAsync();
-        try { await Task.Run(() => File.Delete(Path.Combine(DirectoryPath, id + ".json"))); }
+        if (editing is not null)
+        {
+            await editing.DeleteTextStyleAsync(new DeleteTextStyleRequest { Id = id }, ct);
+            Changed?.Invoke();
+            return;
+        }
+        await gate.WaitAsync(ct);
+        try { await Task.Run(() => File.Delete(Path.Combine(DirectoryPath, id + ".json")), ct); }
         finally { gate.Release(); }
         Changed?.Invoke();
     }
 
-    public static async Task ImportAsync(Page page)
+    public static async Task ImportAsync(EditingClient? editing, Page page, CancellationToken ct = default)
     {
         var file = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = Localized.TextStyles_Import });
         if (file is null) return;
         using var stream = await file.OpenReadAsync();
         using var content = new MemoryStream();
-        await stream.CopyToAsync(content);
+        await stream.CopyToAsync(content, ct);
         var preset = Parse(content.ToArray());
         preset.Id = Guid.NewGuid();
         StripText(preset);
-        var names = (await LoadAsync()).Select(i => i.Preset.Name).ToHashSet(StringComparer.CurrentCultureIgnoreCase);
+        if (editing is not null)
+        {
+            await editing.ImportTextStyleAsync(new ImportTextStyleRequest { PresetJson = JsonSerializer.Serialize(preset, DraftImportAndExportHelper.DraftJSONOption) }, ct);
+            Changed?.Invoke();
+            if (GetError(preset) is { } importedError) await page.DisplayAlertAsync(Localized._Warn, importedError, Localized._OK);
+            else
+            {
+                var missing = Restore(preset).BuildEntries().Select(e => e.FontName).Distinct()
+                    .Where(font => !TextServices.LoadedFonts.ContainsKey(font)
+                        && !projectFrameCut.Render.ClipsAndTracks.Text.TextClipFontRegistry.TryGetFont(font, out _)).ToArray();
+                if (missing.Length > 0) await page.DisplayAlertAsync(Localized._Warn,
+                    Localized.TextStyles_MissingFont + Environment.NewLine + string.Join(Environment.NewLine, missing), Localized._OK);
+            }
+            return;
+        }
+        var names = (await LoadAsync(null, ct)).Select(i => i.Preset.Name).ToHashSet(StringComparer.CurrentCultureIgnoreCase);
         string name = preset.Name;
         for (int i = 2; names.Contains(preset.Name); i++) preset.Name = $"{name} ({i})";
-        await SaveAsync(preset);
+        await SaveAsync(null, preset, ct);
         if (GetError(preset) is { } error) await page.DisplayAlertAsync(Localized._Warn, error, Localized._OK);
         else
         {

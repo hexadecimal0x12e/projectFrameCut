@@ -34,6 +34,7 @@ internal sealed class InlineValueGraph(IReadOnlyDictionary<Guid, IEffectProvider
             provider.ValidateOutputFields();
             var effects = !provider.Enabled ? Array.Empty<IEffect>()
                 : provider is CustomSpeedVarianceProvider ? [CustomSpeedVarianceProvider.CreateEffect(provider, this)]
+                : SpeedVarianceBindings.IsSpeed(provider) ? SpeedVarianceChain.BuildProviderEffects(provider, this)
                 : EffectBindingHelper.BuildProviderEffects(provider, Types);
             foreach (var effect in effects) effect.BindedEffectProvidingSystemID = provider.Id.ToString();
             try

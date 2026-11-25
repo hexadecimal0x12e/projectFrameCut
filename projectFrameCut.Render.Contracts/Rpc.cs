@@ -4,10 +4,12 @@ using System.Diagnostics;
 
 namespace projectFrameCut.Render.Contracts;
 
-public interface IRenderService
+public interface IRpcDispatcher
 {
     ValueTask<RenderResponseEnvelope> DispatchAsync(RenderRequestEnvelope request, CancellationToken cancellationToken = default);
 }
+
+public interface IRenderService : IRpcDispatcher { }
 
 public interface IRenderTransport : IAsyncDisposable
 {
@@ -78,6 +80,8 @@ public interface IRenderClient : IAsyncDisposable
     ValueTask<TimelineSnapshot> GetTimelineAsync(Guid sessionId, CancellationToken cancellationToken = default);
     ValueTask<AssetMetadata> GetAssetMetadataAsync(AssetMetadataRequest request, CancellationToken cancellationToken = default);
     ValueTask<EffectCatalog> GetAvailableEffectsAsync(Guid sessionId, CancellationToken cancellationToken = default);
+    ValueTask<ContentCatalog> GetContentCatalogAsync(CancellationToken cancellationToken = default)
+        => ValueTask.FromException<ContentCatalog>(new NotSupportedException("This render client does not support content catalogs."));
     ValueTask<RenderArtifact> RenderTimelineFrameAsync(TimelineFrameRequest request, CancellationToken cancellationToken = default);
     ValueTask<RenderArtifact> RenderTimelineSegmentAsync(TimelineSegmentRequest request, CancellationToken cancellationToken = default);
     ValueTask<RenderArtifact> RenderAudioSegmentAsync(AudioSegmentRequest request, CancellationToken cancellationToken = default);
@@ -115,9 +119,9 @@ public interface IRenderClient : IAsyncDisposable
     ValueTask TestingBackendCrashAsync(CancellationToken cancellationToken = default) => ValueTask.FromException(new NotSupportedException("This render client does not support backend crash testing."));
 }
 
-public sealed class DirectRenderTransport(IRenderService service) : IRenderNotificationTransport
+public sealed class DirectRenderTransport(IRpcDispatcher service) : IRenderNotificationTransport
 {
-    private readonly IRenderService _service = service ?? throw new ArgumentNullException(nameof(service));
+    private readonly IRpcDispatcher _service = service ?? throw new ArgumentNullException(nameof(service));
     public event Action<DynamicPreviewClock>? DynamicPreviewClockReceived;
 
     public async ValueTask<RenderResponseEnvelope> SendAsync(RenderRequestEnvelope request, CancellationToken cancellationToken = default)
@@ -211,6 +215,7 @@ public sealed class RenderClient : IRenderClient
     public ValueTask<TimelineSnapshot> GetTimelineAsync(Guid sessionId, CancellationToken ct = default) => SendAsync<SessionRequest, TimelineSnapshot>(RenderOperation.GetTimeline, new() { SessionId = sessionId }, ct);
     public ValueTask<AssetMetadata> GetAssetMetadataAsync(AssetMetadataRequest request, CancellationToken ct = default) => SendAsync<AssetMetadataRequest, AssetMetadata>(RenderOperation.GetAssetMetadata, request, ct);
     public ValueTask<EffectCatalog> GetAvailableEffectsAsync(Guid sessionId, CancellationToken ct = default) => SendAsync<EffectCatalogRequest, EffectCatalog>(RenderOperation.GetAvailableEffects, new() { SessionId = sessionId }, ct);
+    public ValueTask<ContentCatalog> GetContentCatalogAsync(CancellationToken ct = default) => SendAsync<ContentCatalogRequest, ContentCatalog>(RenderOperation.GetContentCatalog, new(), ct);
     public ValueTask<RenderArtifact> RenderTimelineFrameAsync(TimelineFrameRequest request, CancellationToken ct = default) => SendAsync<TimelineFrameRequest, RenderArtifact>(RenderOperation.RenderTimelineFrame, request, ct);
     public ValueTask<RenderArtifact> RenderTimelineSegmentAsync(TimelineSegmentRequest request, CancellationToken ct = default) => SendAsync<TimelineSegmentRequest, RenderArtifact>(RenderOperation.RenderTimelineSegment, request, ct);
     public ValueTask<RenderArtifact> RenderAudioSegmentAsync(AudioSegmentRequest request, CancellationToken ct = default) => SendAsync<AudioSegmentRequest, RenderArtifact>(RenderOperation.RenderAudioSegment, request, ct);
@@ -257,7 +262,7 @@ public sealed class RenderClient : IRenderClient
             throw new RenderRpcException(new RemoteError { Code = RenderErrorCode.BackendFailure, Message = "Render RPC response request ID mismatch." });
         if (response.Error?.Code == RenderErrorCode.Canceled)
             throw new OperationCanceledException(response.Error.Message, cancellationToken);
-        response?.Error?.ThrowAsException();
+        response.Error?.ThrowAsException();
         return RenderRpcSerializer.Deserialize<TResponse>(response.Payload);
     }
 

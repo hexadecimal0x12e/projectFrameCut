@@ -14,18 +14,21 @@ public interface IEffectStagePlan : IDisposable
 
 public static class EffectStages
 {
-    public static IReadOnlyList<EffectStage> Values { get; } = [EffectStage.Render, EffectStage.Composition, EffectStage.Text, EffectStage.VectorContent, EffectStage.SourceReplacement];
-    public static IReadOnlyList<EffectStage> Picture { get; } = [EffectStage.SourceReplacement, EffectStage.Render, EffectStage.Composition];
-    public static IReadOnlyList<EffectStage> Text { get; } = [EffectStage.Text, EffectStage.VectorContent, EffectStage.SourceReplacement, EffectStage.Render, EffectStage.Composition];
-    public static IReadOnlyList<EffectStage> Vector { get; } = [EffectStage.VectorContent, EffectStage.SourceReplacement, EffectStage.Render, EffectStage.Composition];
+    // The first entry is the default stage of providers that support every stage, so keep Render first.
+    // Clip-level stage ordering is defined by Picture/Text/Vector/Audio below.
+    public static IReadOnlyList<EffectStage> Values { get; } = [EffectStage.Render, EffectStage.Composition, EffectStage.Text, EffectStage.VectorContent, EffectStage.SourceReplacement, EffectStage.SpeedVariance];
+    public static IReadOnlyList<EffectStage> Picture { get; } = [EffectStage.SpeedVariance, EffectStage.SourceReplacement, EffectStage.Render, EffectStage.Composition];
+    public static IReadOnlyList<EffectStage> Text { get; } = [EffectStage.SpeedVariance, EffectStage.Text, EffectStage.VectorContent, EffectStage.SourceReplacement, EffectStage.Render, EffectStage.Composition];
+    public static IReadOnlyList<EffectStage> Vector { get; } = [EffectStage.SpeedVariance, EffectStage.VectorContent, EffectStage.SourceReplacement, EffectStage.Render, EffectStage.Composition];
     public static IReadOnlyList<EffectStage> VectorImage => Vector;
-    public static IReadOnlyList<EffectStage> Audio { get; } = [EffectStage.Render, EffectStage.Composition];
+    public static IReadOnlyList<EffectStage> Audio { get; } = [EffectStage.SpeedVariance, EffectStage.Render, EffectStage.Composition];
 
     public static bool HasContent(this EffectStage stage) => stage is EffectStage.Render or EffectStage.Text or EffectStage.VectorContent;
 
     public static EffectArgumentFieldType GetContentType(this EffectStage stage) => stage switch
     {
         EffectStage.Text or EffectStage.VectorContent => EffectArgumentFieldType.VectorPicture,
+        EffectStage.SpeedVariance => EffectArgumentFieldType.SpeedVariance,
         _ => EffectArgumentFieldType.IPicture,
     };
 
@@ -33,7 +36,8 @@ public static class EffectStages
     {
         EffectType.TextEffect or EffectType.ContinuousTextEffect => EffectStage.Text,
         EffectType.VectorComponentEffect or EffectType.VectorPictureEffect => EffectStage.VectorContent,
-        EffectType.SpeedVarianceProvider or EffectType.Transform or EffectType.MixtureProvider => EffectStage.Composition,
+        EffectType.SpeedVarianceProvider => EffectStage.SpeedVariance,
+        EffectType.Transform or EffectType.MixtureProvider => EffectStage.Composition,
         EffectType.SourceReplacement => EffectStage.SourceReplacement,
         _ => EffectStage.Render,
     };
@@ -41,6 +45,7 @@ public static class EffectStages
     public static bool Precedes(EffectStage source, EffectStage target, bool transformBeforeEffects = false)
         => source != target && ((source, target) switch
         {
+            (EffectStage.SpeedVariance, _) => true,
             (EffectStage.Text, _) => true,
             (EffectStage.VectorContent, EffectStage.SourceReplacement or EffectStage.Render or EffectStage.Composition) => true,
             (EffectStage.SourceReplacement, EffectStage.Render or EffectStage.Composition) => true,

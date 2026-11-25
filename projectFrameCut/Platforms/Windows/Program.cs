@@ -265,7 +265,8 @@ namespace projectFrameCut.WinUI
                     new App();
                 });
                 RenderRpcBootstrap.DetachActiveCliRender();
-                RenderRpcBootstrap.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                try { RenderRpcBootstrap.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+                finally { EditingRpcBootstrap.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
                 Helper.CrashHandler.Handler?.Kill(true);
                 _ = SettingsManager.FlushAndStopAsync();
                 Helper.HelperProgram.Cleanup();

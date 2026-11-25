@@ -72,8 +72,20 @@ namespace projectFrameCut.DraftStuff
         internal uint? TimelineStartFrame { get; set; }
         internal DraftPage? TimingPage { get; private set; }
         private bool _projectingTiming;
-        internal ISpeedVarianceProvider? SpeedProvider => ExtraData.ContainsKey(projectFrameCut.Render.RenderAPIBase.Project.ProjectReferencePart.MetadataKey)
-            ? null : Effects?.Values.OfType<ISpeedVarianceProvider>().FirstOrDefault();
+        internal ISpeedVarianceProvider? SpeedProvider
+        {
+            get
+            {
+                if (ExtraData.ContainsKey(projectFrameCut.Render.RenderAPIBase.Project.ProjectReferencePart.MetadataKey)) return null;
+                var terminal = EffectProviders?.Values.FirstOrDefault(p => p.TypeOfEffect == EffectType.SpeedVarianceProvider
+                    && p.Stage == EffectStage.SpeedVariance && p.IsFinalOutputSource());
+                if (terminal is not null && Effects is { } effects)
+                    return effects.Values.OfType<ISpeedVarianceProvider>()
+                        .FirstOrDefault(e => e.BindedEffectProvidingSystemID == terminal.Id.ToString())
+                        ?? effects.Values.OfType<ISpeedVarianceProvider>().FirstOrDefault();
+                return Effects?.Values.OfType<ISpeedVarianceProvider>().FirstOrDefault();
+            }
+        }
         internal uint? AvailableSourceLength => GetAvailableSourceLength(relativeStartFrame);
         internal uint? GetAvailableSourceLength(uint start) => !isInfiniteLength && maxFrameCount > 0
             ? ClipTiming.AvailableSourceLength(maxFrameCount, ClipType == ClipMode.VideoClip ? sourceSecondPerFrame : 0,
@@ -83,7 +95,7 @@ namespace projectFrameCut.DraftStuff
         {
             get
             {
-                if (SpeedProvider is not CustomSpeedVarianceEffect speed)
+                if (SpeedProvider is not IDirectSpeedVarianceProvider speed)
                     return ClipTiming.EffectiveDuration(lengthInFrame, SpeedProvider, AvailableSourceLength);
                 var task = speed.GetFrameMapAsync(lengthInFrame, AvailableSourceLength);
                 if (task.IsCompletedSuccessfully) return task.Result.Length;
@@ -373,7 +385,8 @@ namespace projectFrameCut.DraftStuff
         {
             EffectStage.Text => EffectTarget.Text | EffectTarget.ValueProvider,
             EffectStage.VectorContent => EffectTarget.VectorComponent | EffectTarget.VectorPicture | EffectTarget.ValueProvider,
-            EffectStage.Composition => EffectTarget.SpeedVariance | EffectTarget.Transform | EffectTarget.ValueProvider
+            EffectStage.SpeedVariance => EffectTarget.SpeedVariance | EffectTarget.ValueProvider,
+            EffectStage.Composition => EffectTarget.Transform | EffectTarget.ValueProvider
                 | (ClipType == ClipMode.AudioClip ? 0 : EffectTarget.Mixture),
             EffectStage.SourceReplacement => EffectTarget.SourceReplacement | EffectTarget.ValueProvider,
             EffectStage.Render => EffectTarget.ValueProvider | (ClipType == ClipMode.AudioClip ? EffectTarget.Audio

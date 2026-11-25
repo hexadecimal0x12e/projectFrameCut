@@ -16,7 +16,7 @@ using projectFrameCut.Render.RenderAPIBase.Plugins;
 namespace projectFrameCut.Plugin
 {
     [GeneratedCode("projectFrameCut.PluginPackageUtility", null)]
-    public partial class AppLevelPluginLoader
+    public partial class PluginLoader
     {
         public static int PluginAPIVersion => IPluginBase.CurrentPluginAPIVersion;
         public static string LocaleId = "en-US";

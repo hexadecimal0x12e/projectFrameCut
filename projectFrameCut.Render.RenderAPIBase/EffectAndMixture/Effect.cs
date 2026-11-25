@@ -155,7 +155,7 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
                 TypeName = TypeName,
                 Name = Name,
                 Description = "No description provided. Try guess it's purpose from TypeName.", // Description is not provided in IEffect, so we set it to a default string.
-                Parameters = Parameters.ToDictionary(kv => kv.Key, kv => new EffectParameterInfo { Name = kv.Key, ParameterType = kv.Value.GetType().FullName ?? "unknown", DefaultValue = null }),
+                Parameters = Parameters.ToDictionary(kv => kv.Key, kv => new EffectParameterInfo { Name = kv.Key, ParameterType = kv.Value?.GetType().FullName ?? "unknown", DefaultValue = null }),
                 EffectType = TypeOfEffect
             };
         }

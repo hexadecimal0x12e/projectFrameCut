@@ -1,4 +1,5 @@
 using projectFrameCut.Render.Compose;
+using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.Rendering;
@@ -13,6 +14,7 @@ public partial class DraftEffectBindingView
     private const string CompositionPipelineKey = "__DraftEffectBindingView_CompositionPipeline__";
     private const string CompositionPipelineTabKey = "__EffectCompositionPipelineTab__";
     private CompositionPipeline _compositionPipeline;
+    private (string Name, CompositionPipeline Pipeline)[] _compositionPipelines = [];
     private HashSet<Guid> _compositionProviderIds = [];
 
     private bool IsTransformPipeline => _stage == EffectStage.Composition && _compositionPipeline != CompositionPipeline.Mixture;
@@ -21,22 +23,134 @@ public partial class DraftEffectBindingView
     {
         if (_loadingStage || _clip is null || _stage != EffectStage.Composition
             || CompositionPipelinePicker.SelectedIndex < 0) return;
+        if (CompositionPipelinePicker.SelectedIndex >= _compositionPipelines.Length) return;
         SaveStageLayout();
-        _clip.ExtraData[CompositionPipelineTabKey] = ((CompositionPipeline)CompositionPipelinePicker.SelectedIndex).ToString();
+        _clip.ExtraData[CompositionPipelineTabKey] = _compositionPipelines[CompositionPipelinePicker.SelectedIndex].Pipeline.ToString();
         LoadStage(_clip, _page, _showIsNotVisibleInEffectEditorEffect, _stage);
     }
 
     private void LoadCompositionPipeline(ClipElementUI clip)
     {
-        _compositionPipeline = TransformProcessing.ReadEnum<CompositionPipeline>(clip.ExtraData, CompositionPipelineTabKey);
-        CompositionPipelinePicker.IsVisible = _stage == EffectStage.Composition;
-        CompositionPipelinePicker.ItemsSource = new[]
+        // 没有转场的片段不提供左/右转场管线：只为实际存在转场的边提供对应选项。
+        var transforms = clip.EffectProviders?.Values.Where(p => p.TypeOfEffect == EffectType.Transform).ToArray() ?? [];
+        bool HasTransform(TransformSide side) => transforms.Any(p => TransformProcessing.ReadEnum<TransformSide>(p.MetaData, TransformProcessing.SideKey) == side);
+        var pipelines = new List<(string, CompositionPipeline)> { (Localized.EffectType_Mixture, CompositionPipeline.Mixture) };
+        if (HasTransform(TransformSide.Left))
+            pipelines.Add(($"{Localized.Transform_Left} {Localized.Transform_Tab}", CompositionPipeline.LeftTransform));
+        if (HasTransform(TransformSide.Right))
+            pipelines.Add(($"{Localized.Transform_Right} {Localized.Transform_Tab}", CompositionPipeline.RightTransform));
+        _compositionPipelines = pipelines.ToArray();
+        var saved = TransformProcessing.ReadEnum<CompositionPipeline>(clip.ExtraData, CompositionPipelineTabKey);
+        _compositionPipeline = _compositionPipelines.Any(p => p.Pipeline == saved) ? saved : CompositionPipeline.Mixture;
+        CompositionPipelinePicker.ItemsSource = _compositionPipelines.Select(p => p.Name).ToArray();
+        CompositionPipelinePicker.IsVisible = _compositionPipelines.Length > 1 && _stage == EffectStage.Composition;
+        CompositionPipelinePicker.SelectedIndex = Array.FindIndex(_compositionPipelines, p => p.Pipeline == _compositionPipeline);
+    }
+
+    /// <summary>
+    /// 默认混合器占位符的固定 Id，与属性面板快照中的占位符保持一致。
+    /// </summary>
+    private static readonly Guid MixturePlaceholderId = new("0f0f0f0f-1111-2222-3333-444444444444");
+
+    /// <summary>
+    /// 未配置混合器时的虚拟占位符。它只存在于编辑器视图中，不会写入 <see cref="ClipElementUI.EffectProviders"/>；
+    /// 只有用户实际修改它（改参数或接线）时才实体化，避免额外的查询与渲染开销。
+    /// </summary>
+    private ClassicOverlayMixtureProvider? _mixturePlaceholder;
+
+    private bool IsMixturePlaceholder(IEffectProvider? provider) =>
+        provider is not null && ReferenceEquals(provider, _mixturePlaceholder);
+
+    /// <summary>
+    /// 按当前阶段/管线同步默认混合器占位符节点：没有混合器时显示占位符，有了混合器则移除。
+    /// </summary>
+    private void SyncMixturePlaceholder()
+    {
+        if (_clip?.EffectProviders is not { } providers) return;
+        bool needed = _stage == EffectStage.Composition
+            && _compositionPipeline == CompositionPipeline.Mixture
+            && _clip.ClipType != ClipMode.AudioClip
+            && !providers.Values.Any(p => p.TypeOfEffect == EffectType.MixtureProvider);
+        if (needed)
         {
-            Localized.EffectType_Mixture,
-            $"{Localized.Transform_Left} {Localized.Transform_Tab}",
-            $"{Localized.Transform_Right} {Localized.Transform_Tab}",
+            if (_mixturePlaceholder is null)
+            {
+                _mixturePlaceholder = CreateMixturePlaceholder(providers);
+                AddProviderNode(_mixturePlaceholder);
+                return;
+            }
+            RefreshMixturePlaceholderBindings(_mixturePlaceholder, providers);
+            if (!_nodes.ContainsKey(_mixturePlaceholder.Id)) AddProviderNode(_mixturePlaceholder);
+            return;
+        }
+        if (_mixturePlaceholder is not { } stale) return;
+        _mixturePlaceholder = null;
+        if (!_nodes.Remove(stale.Id, out var node)) return;
+        Graph.RemoveNode(node.Id);
+        if (_selectedNode == node)
+        {
+            _selectedNode = null;
+            PropertiesPanel.Children.Clear();
+            UpdateSourcesAndOutputsPanel();
+        }
+    }
+
+    /// <summary>视图中可见的 provider：真实 providers 加上尚未实体化的默认混合器占位符。</summary>
+    private IEnumerable<IEffectProvider> EnumerateDisplayProviders()
+    {
+        if (_clip?.EffectProviders is { } providers)
+            foreach (var provider in providers.Values) yield return provider;
+        if (_mixturePlaceholder is { } placeholder) yield return placeholder;
+    }
+
+    private IEffectProvider? FindDisplayProvider(Guid id) =>
+        _clip?.EffectProviders?.GetValueOrDefault(id) ?? (_mixturePlaceholder?.Id == id ? _mixturePlaceholder : null);
+
+    private static ClassicOverlayMixtureProvider CreateMixturePlaceholder(
+        IReadOnlyDictionary<Guid, IEffectProvider> providers)
+    {
+        var placeholder = new ClassicOverlayMixtureProvider
+        {
+            Id = MixturePlaceholderId,
+            Stage = EffectStage.Composition,
         };
-        CompositionPipelinePicker.SelectedIndex = (int)_compositionPipeline;
+        RefreshMixturePlaceholderBindings(placeholder, providers);
+        placeholder.SetFinalOutputSource(true);
+        EffectBindingHelper.MaterializeFields([placeholder]);
+        return placeholder;
+    }
+
+    /// <summary>
+    /// 让占位符的上/下输入跟随当前合成阶段的实际来源（默认与隐式混合行为一致）。
+    /// </summary>
+    private static void RefreshMixturePlaceholderBindings(
+        IEffectProvider placeholder, IReadOnlyDictionary<Guid, IEffectProvider> providers)
+    {
+        var upper = providers.Values.FirstOrDefault(p => p.Stage == EffectStage.Composition && p.IsFinalOutputSource())
+            ?? providers.Values.OfType<MixtureSourceProvider>().FirstOrDefault(p => !p.IsUnder);
+        var lower = providers.Values.OfType<MixtureSourceProvider>().FirstOrDefault(p => p.IsUnder);
+        void Apply(string key, string? source)
+        {
+            if (string.IsNullOrWhiteSpace(source)) return;
+            if (placeholder.TryGetFieldBinding(key, out var current) && current == source) return;
+            placeholder.SetFieldBinding(key, source);
+        }
+        Apply(MixtureProviderBase.UpperInputKey,
+            upper is null ? null : upper is MixtureSourceProvider ? upper.Id.ToString() : upper.GetFinalOutputSourceId());
+        Apply(MixtureProviderBase.LowerInputKey, lower?.Id.ToString());
+    }
+
+    /// <summary>
+    /// 把占位符实体化到 providers 中。调用方负责后续的配置变更通知。
+    /// </summary>
+    private bool MaterializeMixturePlaceholder()
+    {
+        if (_mixturePlaceholder is not { } placeholder) return false;
+        if (_clip?.EffectProviders is not { } providers) return false;
+        _mixturePlaceholder = null;
+        providers[placeholder.Id] = placeholder;
+        EffectBindingHelper.SetFinalOutput(providers, placeholder.Id, EffectStage.Composition);
+        return true;
     }
 
     private static CompositionPipeline ProviderPipeline(IEffectProvider provider) => provider.TypeOfEffect == EffectType.Transform

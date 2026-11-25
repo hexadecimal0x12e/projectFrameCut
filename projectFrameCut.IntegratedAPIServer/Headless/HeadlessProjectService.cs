@@ -10,7 +10,6 @@ using System.Text.Json;
 
 namespace projectFrameCut.IntegratedAPIServer.Headless;
 
-[UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Project JSON types and their plugin extension data are preserved by the application render runtime.")]
 public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
 {
     private readonly RenderBackendService _renderService;
@@ -47,6 +46,17 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
 
     /// <summary>Whether a startup project has already been loaded into this service.</summary>
     public bool IsInitialized => _defaultSessionId != Guid.Empty;
+
+    /// <summary>Whether the shared render backend resolves state from an editing backend.</summary>
+    public bool HasEditingState => _renderService.HasEditing;
+
+    /// <summary>
+    /// Attaches an editing state source to the shared render backend so that
+    /// render sessions opened with an editing session ID can be resolved by the
+    /// editing backend. The caller keeps ownership of the client.
+    /// </summary>
+    public void AttachEditingState(EditingStateClient editingState)
+        => _renderService.AttachEditing(editingState ?? throw new ArgumentNullException(nameof(editingState)));
 
     public async ValueTask InitializeAsync(string projectRoot, CancellationToken cancellationToken = default, IReadOnlyList<ProjectExternalSourceApproval>? allowedExternalSources = null)
     {
@@ -190,6 +200,25 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
         OpenProjectRequest request,
         CancellationToken cancellationToken)
     {
+        if (request.EditingSessionId != Guid.Empty)
+        {
+            // Combined render+editing hosting: the project state lives in the
+            // editing backend, so let the render backend resolve it through its
+            // EditingStateClient instead of applying a supplied snapshot here.
+            var editingInnerRequest = new RenderRequestEnvelope
+            {
+                RequestId = Guid.NewGuid(),
+                ClientId = "editing-render-session",
+                Operation = RenderOperation.OpenProject,
+                Payload = RenderRpcSerializer.Serialize(request),
+            };
+            RenderResponseEnvelope editingResponse = await _renderService.DispatchAsync(editingInnerRequest, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("The render backend returned no response for the editing project session.");
+            editingResponse.Error?.ThrowAsException();
+            return RenderRpcSerializer.Deserialize<RenderSession>(editingResponse.Payload)
+                ?? throw new InvalidDataException("The render backend returned an invalid render session.");
+        }
+
         ArgumentException.ThrowIfNullOrWhiteSpace(request.ProjectRoot);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.TimelineJson);
         string projectRoot = Path.GetFullPath(request.ProjectRoot);
@@ -197,6 +226,7 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
         List<AssetPathEntry> renderAssets = BuildRenderAssets(projectRoot, draft, request.Assets);
 
         request.Assets = renderAssets;
+        request.UseSuppliedState = true;
         request.CacheNamespace = ComputeSnapshotHash(
             request.CacheNamespace,
             request.ProjectJson,
@@ -447,6 +477,7 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
                 SessionId = session.Id,
                 AllowedExternalSources = session.AllowedExternalSources,
                 ProjectRoot = session.Workspace.ProjectRoot,
+                UseSuppliedState = true,
                 ProjectJson = projectJson,
                 TimelineJson = timelineJson,
                 ProxyRoot = string.Empty,
@@ -584,7 +615,8 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
         Guid artifactId,
         CancellationToken cancellationToken = default)
     {
-        _ = GetSession(sessionId);
+        // Render sessions opened through the editing backend are not tracked by
+        // this headless workspace; the shared render backend still owns them.
         (byte[] content, string path) = await Task.Run(
             () => _renderService.ReadArtifact(new ArtifactRequest { SessionId = sessionId, ArtifactId = artifactId }),
             cancellationToken).ConfigureAwait(false);

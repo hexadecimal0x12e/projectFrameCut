@@ -527,9 +527,9 @@ namespace projectFrameCut.InteractableEditor
             uint duration = page.GetClipFrameRange(clip).Duration;
             uint offset = Math.Min(page.PixelToFrame(ContentOffsetX + tileIndex * (double)_videoFrameWidth), duration > 0 ? duration - 1 : 0);
             uint sourceOffset;
-            if (clip.SpeedProvider is projectFrameCut.Render.Effect.CustomSpeedVarianceEffect custom)
+            if (clip.SpeedProvider is projectFrameCut.Render.RenderAPIBase.EffectAndMixture.IDirectSpeedVarianceProvider direct)
             {
-                var task = custom.GetFrameMapAsync(clip.lengthInFrame, clip.AvailableSourceLength);
+                var task = direct.GetFrameMapAsync(clip.lengthInFrame, clip.AvailableSourceLength);
                 sourceOffset = task.IsCompletedSuccessfully && offset < task.Result.Length ? task.Result.GetSourceFrame(offset) : 0;
             }
             else sourceOffset = ClipTiming.SourceOffset(offset, clip.lengthInFrame, clip.SpeedProvider, duration, clip.AvailableSourceLength);

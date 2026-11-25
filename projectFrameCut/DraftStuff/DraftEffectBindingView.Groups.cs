@@ -119,6 +119,7 @@ public partial class DraftEffectBindingView
         try
         {
             var selected = _groupSelection.Select(id => _nodes[id]).ToArray();
+            if (selected.Any(n => IsMixturePlaceholder(n.Provider))) throw new InvalidOperationException(Localized.EffectGroup_ForbiddenNode);
             var parents = selected.Select(n => _groups.FirstOrDefault(g => g.ProviderIds.Contains(n.Id) || g.ChildGroupIds.Contains(n.Id))?.Id).Distinct().ToArray();
             if (parents.Length != 1) throw new InvalidOperationException(Localized.EffectGroup_SameParent);
             var candidate = EffectGroupHelper.Copy(_groups);

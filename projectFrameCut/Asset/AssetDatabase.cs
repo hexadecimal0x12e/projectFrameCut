@@ -19,6 +19,7 @@ using CommunityToolkit.Maui.Alerts;
 #endif
 
 using projectFrameCut.Drawing.Base;
+using projectFrameCut.Editing;
 
 namespace projectFrameCut.Asset
 {
@@ -108,6 +109,16 @@ namespace projectFrameCut.Asset
                     }
                 }
             }
+            if (copyToLibrary != false && page is DraftPage draftPage && draftPage.EditingClient is { } editing)
+            {
+                var imported = await ImportViaEditingAsync(editing, draftPage, path, name, type);
+                if (imported is not null)
+                {
+                    if (replaceId is not null) Remove(replaceId);
+                    if (type == AssetType.Font) TextServices.LoadFonts();
+                    return imported;
+                }
+            }
             var proxyOption = SettingsManager.GetSetting("Edit_ProxyOption", "none");
             var createProxy = (type == AssetType.Video) && (proxyOption != "never") && ((proxyOption == "always") || await page.DisplayAlertAsync(Localized.DraftPage_CreateProxy(nameInput), Localized.DraftPage_CreateProxy_Info, Localized._Confirm, Localized._Cancel));
             bool ok = false;
@@ -126,6 +137,28 @@ namespace projectFrameCut.Asset
             return asset;
         }
 
+#endif
+
+#if !HEADLESS
+        private static async Task<AssetItem?> ImportViaEditingAsync(EditingClient editing, DraftPage page, string path, string name, AssetType type)
+        {
+            try
+            {
+                var request = new ImportGlobalAssetRequest { Name = name, AssetType = type.ToString() };
+                if (page.IsRemoteProject) request.Content = await File.ReadAllBytesAsync(path);
+                else request.SourcePath = path;
+                var response = await editing.ImportGlobalAssetAsync(request);
+                var asset = JsonSerializer.Deserialize<AssetItem>(response.AssetJson, DraftImportAndExportHelper.DraftJSONOption);
+                if (asset is { AssetId: not null }) Assets[asset.AssetId] = asset;
+                Log($"Imported shared asset '{path}' through the editing server.");
+                return asset;
+            }
+            catch (Exception ex)
+            {
+                Logger.Log(ex, $"Import shared asset through editing server: {path}", typeof(AssetDatabase));
+                return null;
+            }
+        }
 #endif
 
         public static bool Add(string path, string name, AssetType type, out AssetItem asset, bool proxyOption = false, bool copyToLibrary = true)

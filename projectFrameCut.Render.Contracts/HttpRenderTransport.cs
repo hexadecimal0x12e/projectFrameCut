@@ -1,7 +1,7 @@
 using System.Net.Http.Headers;
 using projectFrameCut.Render.Contracts;
 
-namespace projectFrameCut.Render.RPCProtocol;
+namespace projectFrameCut.Rpc;
 
 public sealed class HttpRenderClientTransport : IRenderTransport
 {

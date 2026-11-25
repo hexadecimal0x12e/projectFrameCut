@@ -37,7 +37,8 @@ public partial class DraftEffectBindingView
                 return;
             }
 #if WINDOWS || MACCATALYST
-            DisconnectAllFromNode(node);
+            if (IsMixturePlaceholder(node.Provider)) SelectNode(node);
+            else DisconnectAllFromNode(node);
 #else
             SelectNode(node);
 #endif
@@ -83,7 +84,7 @@ public partial class DraftEffectBindingView
 
     private void PrepareGraphNode(NodeViewModel node)
     {
-        node.CanMultiSelect = node.Kind is NodeKind.Effect or NodeKind.Group;
+        node.CanMultiSelect = (node.Kind is NodeKind.Effect or NodeKind.Group) && !IsMixturePlaceholder(node.Provider);
         node.ViewFactory = _ => CreateNodeView(node);
         node.Ports = node.InputPorts.Concat(node.OutputPorts).Concat(node.ParamPorts).Select(p => new GraphPort(
             GraphPortKey(p), (GraphPortKind)p.Kind, p.DisplayName, PortTypeHelper.GetTypeColor(p.FieldType),
@@ -128,7 +129,7 @@ public partial class DraftEffectBindingView
     {
         var id = PortProviderId(node, port);
         if (kind != PortKind.AnchorOutput
-            && TryGetPortBindingSource(_clip?.EffectProviders?.GetValueOrDefault(id), port.Key, out _)) return true;
+            && TryGetPortBindingSource(FindDisplayProvider(id), port.Key, out _)) return true;
         return ReadBindings().Any(b => kind == PortKind.AnchorOutput
             ? b.Source == id && (b.SourcePortKey ?? node.OutputPorts.FirstOrDefault()?.Key) == port.Key
             : b.Target == id && (b.Kind == UIBindingKind.Picture ? EffectProviderAnchorExtensions.InputKey : b.TargetPortKey) == port.Key);

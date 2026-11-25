@@ -1,0 +1,593 @@
+using System.Text.Json.Nodes;
+using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.RenderAPIBase.Project;
+using projectFrameCut.Shared;
+using static projectFrameCut.Editing.ProjectPersistenceService;
+
+namespace projectFrameCut.Editing;
+
+internal sealed class ProjectStateService(string? expectedRoot, AssetLibraryService? assetLibrary = null)
+{
+    internal SemaphoreSlim Gate { get; } = new(1, 1);
+
+    internal IReadOnlyList<AssetItem> Assets => _assets;
+    internal string? ProjectRoot => _storage?.Root;
+
+    private ProjectPersistenceService? _storage;
+    private ProjectHistoryService? _history;
+    private ProjectJSONStructure _project = null!;
+    private DraftStructureJSON _draft = null!;
+    private List<AssetItem> _assets = [];
+    private List<AssetPathEntry> _globalAssets = [];
+    private (ProjectJSONStructure Project, DraftStructureJSON Draft, List<AssetItem> Assets)? _preview;
+    private uint? _renderDuration;
+    private uint? _previewDuration;
+    private CurrentSnapshotRecord? _current;
+    private Guid _sessionId;
+    private long _revision;
+    private bool _readOnly;
+    private bool _dirty;
+    private int _maximum = 8;
+    private CancellationTokenSource? _scheduledSave;
+    private CancellationTokenSource? _scheduledAutoSave;
+    private EditingChange? _pendingChange;
+    private RenderProjectStateResponse? _renderState;
+    private BatchCheckpoint? _batch;
+
+    private sealed record BatchCheckpoint(Guid Id, ProjectJSONStructure Project, DraftStructureJSON Draft,
+        List<AssetItem> Assets, CurrentSnapshotRecord? Pointer, bool Dirty, uint? RenderDuration);
+
+    internal async Task<OpenEditingProjectResponse> OpenAsync(OpenEditingProjectRequest request)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.ProjectRoot);
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.ProjectRoot));
+        if (expectedRoot is not null && !string.Equals(root, expectedRoot,
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new UnauthorizedAccessException("The editing worker is bound to a different project.");
+
+        var storage = new ProjectPersistenceService(root);
+        var project = storage.ReadProject();
+        if (project.ProjectUniqueId == Guid.Empty && !request.ReadOnly)
+            project.ProjectUniqueId = _storage?.Root == root && _project.ProjectUniqueId != Guid.Empty ? _project.ProjectUniqueId : Guid.NewGuid();
+        var history = new ProjectHistoryService(storage);
+        history.Load();
+        var pointers = storage.ReadPointers(out var invalidPointers);
+        var saved = storage.TryReadTimeline(root);
+        var needsRecovery = invalidPointers || !project.NormallyExited || pointers.FirstOrDefault()?.IsDirty == true || saved is null;
+        var latest = default((DraftStructureJSON Draft, List<AssetItem> Assets)?);
+        string? recoveredPath = null;
+        bool needsChoice = false;
+
+        if (needsRecovery || request.ConfirmRecovery)
+        {
+            foreach (var pointer in pointers)
+            {
+                var path = Path.Combine(storage.SlotsRoot, pointer.SlotName);
+                latest = storage.TryReadTimeline(path, pointer.SnapshotID);
+                if (latest is null) continue;
+                recoveredPath = path;
+                break;
+            }
+            needsChoice = needsRecovery && latest is null;
+            if (latest is null)
+            {
+                foreach (var id in history.NewestFirst)
+                {
+                    var path = history.Find(id)!;
+                    latest = storage.TryReadTimeline(path, id);
+                    if (latest is null) continue;
+                    recoveredPath = path;
+                    break;
+                }
+            }
+        }
+
+        var selected = needsRecovery ? latest ?? saved : saved;
+        if (request.ConfirmRecovery)
+        {
+            if (request.UseSavedTimeline)
+            {
+                selected = saved;
+                recoveredPath = null;
+            }
+            else
+            {
+                recoveredPath = history.Find(request.RecoverySnapshotId);
+                selected = recoveredPath is null ? null : storage.ReadTimeline(recoveredPath, request.RecoverySnapshotId);
+            }
+        }
+        var (draft, assets) = selected ?? throw new InvalidDataException("No readable project timeline was found.");
+        Close();
+        _storage = storage;
+        _history = history;
+        _project = project;
+        _draft = draft;
+        _assets = assets;
+        _readOnly = request.ReadOnly;
+        _dirty = needsRecovery || request.ConfirmRecovery;
+        _sessionId = Guid.NewGuid();
+        _revision = 1;
+        var currentPath = recoveredPath ?? history.Find(draft.SnapshotID);
+        _current = currentPath is null ? null : ProjectSnapshotStore.CreateRecord(draft, Path.GetFileName(currentPath), _dirty);
+        _project.LastSnapshotID = draft.SnapshotID;
+        if (recoveredPath is not null) draft.ProjectSettings?.ApplyTo(_project);
+        if (!_readOnly && (!needsChoice || request.ConfirmRecovery))
+        {
+            storage.MigrateLegacyProjectFile();
+            if (_dirty && recoveredPath is not null)
+                _current = await storage.WritePointerAsync(draft, Path.GetFileName(recoveredPath), true).ConfigureAwait(false);
+        }
+
+        EditingProjectState? Candidate((DraftStructureJSON Draft, List<AssetItem> Assets)? value) => value is { } candidate
+            ? new() { TimelineJson = Encode(candidate.Draft), AssetsJson = Encode(candidate.Assets) } : null;
+        return new()
+        {
+            State = GetState(), SavedTimeline = needsChoice ? Candidate(saved) : null, LatestSnapshot = needsChoice ? Candidate(latest) : null,
+            NeedsRecoveryChoice = needsChoice && !request.ConfirmRecovery, Recovered = _dirty
+        };
+    }
+
+    internal void Close()
+    {
+        CancelScheduledSave();
+        _pendingChange = null;
+        _batch = null;
+        _storage = null;
+        _preview = null;
+        _renderDuration = null;
+        _globalAssets = [];
+        _history = null;
+        _renderState = null;
+        _sessionId = Guid.Empty;
+        _maximum = 8;
+    }
+
+    private void RequireProject()
+    {
+        if (_storage is null) throw new KeyNotFoundException("No editing project is open.");
+    }
+
+    private void RequireWritable()
+    {
+        RequireProject();
+        if (_readOnly) throw new UnauthorizedAccessException("The project is read-only.");
+    }
+
+    private EditingRevision Version(bool changed = false) => new()
+    {
+        SessionId = _sessionId, Revision = _revision, SnapshotId = _draft.SnapshotID, IsDirty = _dirty, Changed = changed
+    };
+
+    internal EditingRevision GetRevision()
+    {
+        RequireProject();
+        return Version();
+    }
+
+    internal EditingProjectState GetState(bool changed = false)
+    {
+        RequireProject();
+        return new() { ProjectJson = Encode(_project), TimelineJson = Encode(_draft), AssetsJson = Encode(_assets), Version = Version(changed), ProjectRoot = _storage!.Root };
+    }
+
+    internal RenderProjectStateResponse GetRenderState(RenderProjectStateRequest request)
+    {
+        RequireProject();
+        if ((!string.IsNullOrEmpty(request.ProjectRoot) && !string.Equals(_storage!.Root,
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.ProjectRoot)),
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            || request.SessionId != Guid.Empty && request.SessionId != _sessionId)
+            throw new KeyNotFoundException("The editing session has changed.");
+        if (_revision < request.MinimumRevision)
+            throw new InvalidOperationException("The requested editing revision is unavailable.");
+        if (request.KnownRevision == _revision)
+            return new() { SessionId = _sessionId, Revision = _revision };
+
+        var (project, draft, assets) = _preview ?? (_project, _draft, _assets);
+        var clips = draft.Clips.Where(c => c.ClipType != ClipMode.MarkingClip).ToArray();
+        var duration = (_preview is null ? _renderDuration : _previewDuration) ?? draft.Duration;
+        var projectPaths = assets.Where(a => !string.IsNullOrWhiteSpace(a.AssetId))
+            .ToDictionary(a => a.AssetId!, a => a.Path ?? string.Empty, StringComparer.Ordinal);
+        var globalAssets = _globalAssets;
+        if (assetLibrary is not null)
+            globalAssets = globalAssets
+                .Concat(assetLibrary.ReadGlobalAssets()
+                    .Where(a => !string.IsNullOrWhiteSpace(a.AssetId) && !string.IsNullOrWhiteSpace(a.Path))
+                    .Select(a => new AssetPathEntry { AssetId = a.AssetId!, Path = a.Path! }))
+                .DistinctBy(a => a.AssetId, StringComparer.Ordinal)
+                .ToList();
+        return _renderState ??= new()
+        {
+            SessionId = _sessionId, Revision = _revision, ProjectJson = Encode(project),
+            TimelineJson = Encode(new DraftStructureJSON
+            {
+                Clips = clips, SoundTracks = draft.SoundTracks, Duration = duration, AudioDuration = draft.AudioDuration,
+                MutedTracks = draft.MutedTracks, ProjectSettings = draft.ProjectSettings
+            }),
+            Assets = projectPaths.Select(a => new AssetPathEntry { AssetId = a.Key, Path = a.Value })
+                .Concat(globalAssets.Where(a => !projectPaths.ContainsKey(a.AssetId)))
+                .Where(a => !string.IsNullOrWhiteSpace(a.Path)).ToList()
+        };
+    }
+
+    private void Advance()
+    {
+        _revision++;
+        _renderState = null;
+    }
+
+    private (ProjectJSONStructure Project, DraftStructureJSON Draft, List<AssetItem> Assets) DecodeDraft(ApplyDraftStateRequest request, bool validateLengths)
+    {
+        var draft = Decode<DraftStructureJSON>(request.TimelineJson);
+        if (draft.Clips is null || draft.SoundTracks is null) throw new InvalidDataException("Invalid timeline collections.");
+        if (draft.Clips.Any(c => c is null) || draft.Clips.Select(c => c.Id).Distinct().Count() != draft.Clips.Length
+            || draft.SoundTracks.Any(t => t is null))
+            throw new InvalidDataException("Invalid or duplicate timeline clip.");
+        if (validateLengths)
+        {
+            var lengths = request.ClipLengths.ToDictionary(c => c.Id);
+            foreach (var clip in draft.Clips)
+            {
+                if (!lengths.ContainsKey(clip.Id) && !clip.IsInfiniteLength && clip.SourceDuration is > 0 && clip.Duration > clip.SourceDuration.Value)
+                    throw new ArgumentException($"Clip {clip.Id} has an invalid length of {clip.Duration} frames, larger than its source ({clip.SourceDuration}).");
+            }
+            foreach (var clip in lengths.Values)
+                if (clip.Maximum > 0 && clip.Length > clip.Maximum)
+                    throw new ArgumentException($"Clip {clip.Id} has an invalid length of {clip.Length} frames, larger than its source ({clip.Maximum}).");
+        }
+        var project = string.IsNullOrEmpty(request.ProjectJson) ? _project : Decode<ProjectJSONStructure>(request.ProjectJson);
+        var assets = Decode<List<AssetItem>>(request.AssetsJson);
+        _ = assets.Where(a => a.AssetId is not null).ToDictionary(a => a.AssetId!);
+        project.SnapshotIDMapping = _project.SnapshotIDMapping;
+        project.LastSnapshotID = _draft.SnapshotID;
+        project.NormallyExited = _project.NormallyExited;
+        if (_project.ProjectUniqueId != Guid.Empty && project.ProjectUniqueId == Guid.Empty)
+            project.ProjectUniqueId = _project.ProjectUniqueId;
+        if (_project.ProjectUniqueId != Guid.Empty && project.ProjectUniqueId != _project.ProjectUniqueId)
+            throw new ArgumentException("The project ID cannot change.");
+        _current?.CopyTo(draft);
+        draft.SnapshotID = _draft.SnapshotID;
+        return (project, draft, assets);
+    }
+
+    private void SetDraft(ApplyDraftStateRequest request, bool validateLengths)
+    {
+        (_project, _draft, _assets) = DecodeDraft(request, validateLengths);
+        _globalAssets = request.GlobalAssets;
+        _maximum = request.MaximumSaveSlot;
+        _renderDuration = request.RenderDuration;
+        _preview = null;
+        Advance();
+    }
+
+    internal EditingRevision Apply(ApplyDraftStateRequest request)
+    {
+        RequireProject();
+        if (_batch is not null)
+        {
+            if (request.BatchId != _batch.Id) throw new InvalidOperationException("An editing batch is being committed.");
+            return Version();
+        }
+        if (request.PreviewOnly)
+        {
+            _preview = DecodeDraft(request, validateLengths: false);
+            _previewDuration = request.RenderDuration;
+            _globalAssets = request.GlobalAssets;
+            Advance();
+            return Version(true);
+        }
+        if (!request.NoSave) RequireWritable();
+        SetDraft(request, validateLengths: !request.NoSave);
+        if (!request.NoSave)
+        {
+            _dirty = true;
+            if (!request.AutoSave) _pendingChange = request.Change;
+            ScheduleSave(request.AutoSave);
+        }
+        return Version(true);
+    }
+
+    internal void CancelPendingSave()
+    {
+        RequireProject();
+        CancelScheduledSave();
+        _pendingChange = null;
+    }
+
+    private void CancelScheduledSave()
+    {
+        Cancel(ref _scheduledSave);
+        Cancel(ref _scheduledAutoSave);
+    }
+
+    private static void Cancel(ref CancellationTokenSource? source)
+    {
+        source?.Cancel();
+        source?.Dispose();
+        source = null;
+    }
+
+    private void ScheduleSave(bool noSlot)
+    {
+        if (noSlot) Cancel(ref _scheduledAutoSave);
+        else Cancel(ref _scheduledSave);
+        var source = new CancellationTokenSource();
+        if (noSlot) _scheduledAutoSave = source;
+        else _scheduledSave = source;
+        var token = source.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(noSlot ? 3000 : 600, token).ConfigureAwait(false);
+                await Gate.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    if (!ReferenceEquals(noSlot ? _scheduledAutoSave : _scheduledSave, source)) return;
+                    if (noSlot && _scheduledSave is not null)
+                    {
+                        ScheduleSave(noSlot: true);
+                        return;
+                    }
+                    await SaveCoreAsync(noSlot).ConfigureAwait(false);
+                    if (noSlot) Cancel(ref _scheduledAutoSave);
+                    else Cancel(ref _scheduledSave);
+                    _pendingChange = null;
+                }
+                finally { Gate.Release(); }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                Logger.Log(ex, "Save editing project snapshot");
+                await Gate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    if (noSlot && ReferenceEquals(_scheduledAutoSave, source)) Cancel(ref _scheduledAutoSave);
+                    if (!noSlot && ReferenceEquals(_scheduledSave, source)) Cancel(ref _scheduledSave);
+                }
+                finally { Gate.Release(); }
+            }
+        });
+    }
+
+    internal async Task<EditingRevision> SaveAsync(SaveEditingProjectRequest request)
+    {
+        RequireWritable();
+        if (_batch is not null) throw new InvalidOperationException("An editing batch is being committed.");
+        if (request.PendingOnly && _scheduledSave is null && _pendingChange is null && _draft.SnapshotID != Guid.Empty)
+        {
+            Cancel(ref _scheduledAutoSave);
+            return Version();
+        }
+        if (request.State is { } state)
+        {
+            SetDraft(state, validateLengths: true);
+            _pendingChange ??= state.Change;
+        }
+        CancelScheduledSave();
+        await SaveCoreAsync(request.NoSlot).ConfigureAwait(false);
+        _pendingChange = null;
+        return Version(true);
+    }
+
+    private async Task SaveCoreAsync(bool noSlot, Guid requestedId = default)
+    {
+        var storage = _storage!;
+        var history = _history!;
+        var project = _project;
+        var draft = Decode<DraftStructureJSON>(Encode(_draft));
+        var previous = draft.SnapshotID;
+        var previousPath = history.Find(previous);
+        var create = !noSlot || _pendingChange is not null || previousPath is null;
+        if (create && previousPath is not null && storage.TryReadTimeline(previousPath, previous) is { } saved)
+        {
+            static JsonNode? Content(DraftStructureJSON d) => System.Text.Json.JsonSerializer.SerializeToNode(new
+            {
+                d.ProjectSettings, d.Clips, d.SoundTracks, MutedTracks = (d.MutedTracks ?? []).Order(), d.Duration, d.AudioDuration
+            }, Options);
+            create = !JsonNode.DeepEquals(Content(draft), Content(saved.Draft))
+                || !JsonNode.DeepEquals(System.Text.Json.JsonSerializer.SerializeToNode(_assets.OrderBy(a => a.AssetId), Options),
+                    System.Text.Json.JsonSerializer.SerializeToNode(saved.Assets.OrderBy(a => a.AssetId), Options));
+        }
+
+        if (create)
+        {
+            draft.PreviousSnapshot = previous;
+            draft.SnapshotID = requestedId == Guid.Empty ? Guid.NewGuid() : requestedId;
+            draft.SavedAt = DateTime.Now;
+            if (_pendingChange is { } change)
+            {
+                draft.ChangeReason = change.ChangeReason;
+                draft.DetailedChangeReason = change.Detail;
+                draft.Operator = (ClipChangeOperatorKind)change.Operator;
+                draft.OperatorDetailName = change.OperatorName;
+                draft.ChangedByUser = change.UserId;
+                draft.ChangedByUserDisplayName = change.UserName;
+            }
+            var slot = storage.SlotPath(draft.SnapshotID);
+            await storage.WriteTimelineAsync(slot, draft, _assets).ConfigureAwait(false);
+            _current = await storage.WritePointerAsync(draft, Path.GetFileName(slot), true).ConfigureAwait(false);
+            history.Add(slot, draft);
+            ProjectHistoryService.Link(project, draft);
+            _draft = draft;
+        }
+
+        project.LastSnapshotID = draft.SnapshotID;
+        project.NormallyExited = noSlot;
+        project.LastChanged = DateTime.Now;
+        if (project.ProjectUniqueId == Guid.Empty) project.ProjectUniqueId = Guid.NewGuid();
+        project.PluginUsed = draft.Clips.Select(c => c.FromPlugin)
+            .Concat(draft.Clips.SelectMany(c => c.Effects?.Select(e => e.FromPlugin) ?? []))
+            .Concat(draft.Clips.SelectMany(c => c.EffectProviders?.Select(e => e.FromPlugin) ?? []))
+            .Where(id => !string.IsNullOrEmpty(id) && !id.StartsWith("projectFrameCut.Render.", StringComparison.Ordinal))
+            .Distinct().ToList();
+        if (noSlot) await storage.WriteTimelineAsync(storage.Root, draft, _assets).ConfigureAwait(false);
+        await storage.WriteProjectAsync(project).ConfigureAwait(false);
+        if (noSlot && _current is not null)
+            _current = await storage.WritePointerAsync(draft, _current.SlotName, false).ConfigureAwait(false);
+        _dirty = !noSlot;
+        Advance();
+        if (create && requestedId == Guid.Empty) await PruneAsync().ConfigureAwait(false);
+    }
+
+    internal HistoryGraphResponse GetHistory()
+    {
+        RequireProject();
+        return _history!.GetGraph(_project, _draft.SnapshotID);
+    }
+
+    internal async Task<EditingRevision> NavigateAsync(EditingOperation operation, Guid snapshotId)
+    {
+        RequireProject();
+        if (_batch is not null) throw new InvalidOperationException("An editing batch is being committed.");
+        var history = _history!;
+        var current = _draft.SnapshotID;
+        if (operation == EditingOperation.Undo) snapshotId = history.Previous(_project, current);
+        if (operation == EditingOperation.Redo) snapshotId = history.Next(_project, current);
+        if (snapshotId == Guid.Empty && operation == EditingOperation.RestoreSnapshot)
+            throw new ArgumentException("SnapshotId is required.");
+        if (snapshotId == Guid.Empty || snapshotId == current) return Version();
+        var path = history.Find(snapshotId) ?? throw new KeyNotFoundException("Project history snapshot not found.");
+        var (draft, assets) = _storage!.ReadTimeline(path, snapshotId);
+        if (!_readOnly)
+            _current = await _storage.WritePointerAsync(draft, Path.GetFileName(path), true).ConfigureAwait(false);
+        else
+            _current = ProjectSnapshotStore.CreateRecord(draft, Path.GetFileName(path), false);
+        CancelScheduledSave();
+        _pendingChange = null;
+        draft.ProjectSettings?.ApplyTo(_project);
+        _project.LastSnapshotID = snapshotId;
+        _project.NormallyExited = false;
+        _draft = draft;
+        _assets = assets;
+        _preview = null;
+        _renderDuration = null;
+        _dirty = !_readOnly;
+        Advance();
+        return Version(true);
+    }
+
+    private HashSet<Guid> ProtectedSnapshots() =>
+        _storage!.ReadPointers(out _).Select(r => r.SnapshotID).Append(_draft.SnapshotID).ToHashSet();
+
+    internal async Task<EditingRevision> DeleteSnapshotsAsync(EditingSnapshotRequest request)
+    {
+        RequireWritable();
+        if (_batch is not null) throw new InvalidOperationException("An editing batch is being committed.");
+        var ids = request.SnapshotIds.Count == 0 ? new[] { request.SnapshotId } : request.SnapshotIds.Distinct().ToArray();
+        var mapping = _project.SnapshotIDMapping;
+        if (ids.Contains(_draft.SnapshotID)) throw new ArgumentException("The current snapshot cannot be deleted.");
+        var history = _history!;
+        var storage = _storage!;
+        foreach (var id in ids)
+        {
+            if (!mapping.TryGetValue(id, out var entry)) continue;
+            foreach (var next in entry.Next.ToArray())
+            {
+                if (!mapping.TryGetValue(next, out var child)) continue;
+                if (history.Find(next) is { } path)
+                {
+                    var draft = Read<DraftStructureJSON>(Path.Combine(path, "timeline.json"));
+                    draft.PreviousSnapshot = entry.Previous;
+                    await WriteAsync(Path.Combine(path, "timeline.json"), draft).ConfigureAwait(false);
+                    history.Add(path, draft);
+                    if (next == _draft.SnapshotID)
+                    {
+                        _draft.PreviousSnapshot = entry.Previous;
+                        if (_current is not null)
+                            _current = await storage.WritePointerAsync(_draft, _current.SlotName, _dirty).ConfigureAwait(false);
+                    }
+                }
+                mapping[next] = child with { Previous = entry.Previous };
+                if (mapping.TryGetValue(entry.Previous, out var parent) && !parent.Next.Contains(next))
+                    parent.Next.Add(next);
+            }
+            history.Delete(_project, id);
+        }
+        await storage.WriteMappingAsync(_project).ConfigureAwait(false);
+        return Version(true);
+    }
+
+    private async Task PruneAsync()
+    {
+        _history!.Prune(_project, ProtectedSnapshots(), _maximum);
+        await _storage!.WriteMappingAsync(_project).ConfigureAwait(false);
+    }
+
+    internal async Task<EditingProjectState> BeginBatchAsync(Guid id)
+    {
+        RequireWritable();
+        if (id == Guid.Empty || _batch is not null || _project.SnapshotIDMapping.ContainsKey(id) || Directory.Exists(_storage!.SlotPath(id)))
+            throw new ArgumentException("Use a new batch ID.");
+        await SaveAsync(new() { PendingOnly = true }).ConfigureAwait(false);
+        return GetState();
+    }
+
+    internal async Task PrepareBatchAsync(EditingSnapshotRequest request)
+    {
+        RequireWritable();
+        if (_history!.Find(request.SnapshotId) is not { } path) return;
+        var (draft, _) = _storage!.ReadTimeline(path, request.SnapshotId);
+        if (draft.ProjectSettings is not null || string.IsNullOrEmpty(request.ProjectSettingsJson) || request.ProjectSettingsJson == "null") return;
+        draft.ProjectSettings = Decode<ProjectSettingsSnapshot>(request.ProjectSettingsJson);
+        await WriteAsync(Path.Combine(path, "timeline.json"), draft).ConfigureAwait(false);
+    }
+
+    internal async Task<EditingRevision> CommitBatchAsync(ApplyDraftStateRequest request)
+    {
+        RequireWritable();
+        if (_batch?.Id == request.BatchId) return Version();
+        if (request.BatchId == Guid.Empty || _batch is not null || _project.SnapshotIDMapping.ContainsKey(request.BatchId))
+            throw new ArgumentException("Invalid editing batch.");
+        var oldProject = Decode<ProjectJSONStructure>(Encode(_project));
+        oldProject.SnapshotIDMapping = Decode<Dictionary<Guid, ProjectJSONStructure.SnapshotIDMappingStructure>>(Encode(_project.SnapshotIDMapping));
+        _batch = new(request.BatchId, oldProject, _draft, _assets, _current, _dirty, _renderDuration);
+        try
+        {
+            SetDraft(request, validateLengths: true);
+            _pendingChange = request.Change;
+            CancelScheduledSave();
+            await SaveCoreAsync(false, request.BatchId).ConfigureAwait(false);
+            _pendingChange = null;
+            return Version(true);
+        }
+        catch
+        {
+            await RollbackBatchAsync(request.BatchId).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    internal async Task<EditingRevision> RollbackBatchAsync(Guid id)
+    {
+        RequireWritable();
+        if (_batch is not { } batch || batch.Id != id) return Version();
+        var storage = _storage!;
+        if (batch.Pointer is { } pointer)
+            await storage.WritePointerAsync(batch.Draft, pointer.SlotName, pointer.IsDirty).ConfigureAwait(false);
+        await storage.WriteProjectAsync(batch.Project).ConfigureAwait(false);
+        _history!.Delete(_project, id);
+        ProjectPersistenceService.DeleteSlot(storage.SlotPath(id));
+        _project = batch.Project;
+        _draft = batch.Draft;
+        _assets = batch.Assets;
+        _current = batch.Pointer;
+        _dirty = batch.Dirty;
+        _renderDuration = batch.RenderDuration;
+        _preview = null;
+        _batch = null;
+        _pendingChange = null;
+        Advance();
+        return Version(true);
+    }
+
+    internal async Task<EditingRevision> FinalizeBatchAsync(Guid id)
+    {
+        RequireWritable();
+        if (_batch?.Id != id) return Version();
+        _batch = null;
+        await PruneAsync().ConfigureAwait(false);
+        return Version();
+    }
+}

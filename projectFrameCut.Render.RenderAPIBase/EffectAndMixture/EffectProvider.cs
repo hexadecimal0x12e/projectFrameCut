@@ -392,7 +392,8 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
         public static void SetFinalOutputSource(this IEffectProvider provider, bool isFinalOutput, string? outputId, EffectFieldTypeResolution? types)
         {
             if (isFinalOutput && (provider is ClipArgumentProvider or IClipValueEndpointProvider { IsExport: true }
-                || provider.TypeOfEffect is EffectType.Transform or EffectType.SpeedVarianceProvider
+                || provider.TypeOfEffect is EffectType.Transform
+                || provider.TypeOfEffect is EffectType.SpeedVarianceProvider && provider.Stage != EffectStage.SpeedVariance
                 || !provider.TryGetOutputField(outputId, out var field)
                 || !EffectFieldTypes.AreCompatible(types?.GetOutputType(provider, outputId) ?? field.FieldType, provider.Stage.GetContentType())
                     && (types is not null || !field.FieldType.HasFlag(EffectArgumentFieldType.Any))))

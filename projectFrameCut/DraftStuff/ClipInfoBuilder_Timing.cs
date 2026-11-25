@@ -215,8 +215,8 @@ namespace projectFrameCut.DraftStuff
                 uint effectiveLength;
                 try
                 {
-                    effectiveLength = speed is CustomSpeedVarianceEffect custom
-                        ? (await custom.GetFrameMapAsync(length, clip.GetAvailableSourceLength(sourceStart))).Length
+                    effectiveLength = speed is IDirectSpeedVarianceProvider direct
+                        ? (await direct.GetFrameMapAsync(length, clip.GetAvailableSourceLength(sourceStart))).Length
                         : ClipTiming.EffectiveDuration(length, speed, clip.GetAvailableSourceLength(sourceStart));
                 }
                 catch (Exception ex)
@@ -314,30 +314,11 @@ namespace projectFrameCut.DraftStuff
 
         private View BuildSpeedAndRatioTab(ClipElementUI clip, EventHandler<PropertyPanelPropertyChangedEventArgs> handler, out Action refresh)
         {
-            bool IsSpeedVarianceProvider(IEffectProvider bundle) => bundle.TypeOfEffect == EffectType.SpeedVarianceProvider && bundle.Target == EffectTarget.SpeedVariance
-                && !DynamicEffectBindings.IsSpeedOutputConsumed(bundle, clip.EffectProviders!);
+            bool IsSpeedVarianceProvider(IEffectProvider bundle) => bundle.TypeOfEffect == EffectType.SpeedVarianceProvider
+                && bundle.Stage == EffectStage.SpeedVariance;
 
-            clip.Effects ??= new Dictionary<string, IEffect>();
             clip.EffectProviders ??= new Dictionary<Guid, IEffectProvider>();
-
-            var allProviderFactories = EffectServices.GetAvailableEffectProviders();
-            var localizedProviderNames = EffectServices.GetLocalizedEffectProviderNames("", false);
-
-            var speedProviderFactoryItems = allProviderFactories
-                .Where(kvp => kvp.Value().Target == EffectTarget.SpeedVariance)
-                .Select(kvp => new
-                {
-                    TypeName = kvp.Key,
-                    Factory = kvp.Value,
-                    DisplayName = localizedProviderNames.GetValueOrDefault(kvp.Key, kvp.Key)
-                })
-                .OrderBy(x => x.DisplayName, StringComparer.Ordinal)
-                .ToList();
-
-            var speedProviders = clip.EffectProviders
-                ?.Where(kvp => IsSpeedVarianceProvider(kvp.Value))
-                ?.Select(c => c.Value)
-                ?.ToList() ?? [];
+            var speedProviders = clip.EffectProviders.Values.Where(IsSpeedVarianceProvider).ToList();
 
             var ppb = new PropertyPanelBuilder();
             float fps = page.ProjectInfo.TargetFrameRate;
@@ -350,8 +331,8 @@ namespace projectFrameCut.DraftStuff
                 var speed = clip.SpeedProvider;
                 try
                 {
-                    uint effectiveLength = speed is CustomSpeedVarianceEffect custom
-                        ? (await custom.GetFrameMapAsync(length, clip.AvailableSourceLength)).Length
+                    uint effectiveLength = speed is IDirectSpeedVarianceProvider direct
+                        ? (await direct.GetFrameMapAsync(length, clip.AvailableSourceLength)).Length
                         : ClipTiming.EffectiveDuration(length, speed, clip.AvailableSourceLength);
                     if (revision != durationHintRevision || !ReferenceEquals(speed, clip.SpeedProvider)) return;
                     durationHintLabel.Text = fps > 0 ? PPLocalizedResources.SpeedAndRatio_Duration(length / (double)fps, effectiveLength / (double)fps) : string.Empty;
@@ -364,118 +345,21 @@ namespace projectFrameCut.DraftStuff
             }
             refresh = UpdateDurationHint;
 
-            if (speedProviders.Count > 1)
+            ppb.AddText(new SingleLineLabel(speedProviders.Count == 0
+                ? PPLocalizedResources.SpeedAndRatio_None
+                : $"{Localized.Effect_Stage_SpeedVariance} × {speedProviders.Count}", 22));
+            ppb.AddButton(Localized.Effect_Stage_SpeedVariance, (s, e) =>
             {
-                ppb.AddText(new Label
+                clip.ExtraData["__EffectStageTab__"] = nameof(EffectStage.SpeedVariance);
+                _ = page.Dispatcher.DispatchAsync(async () =>
                 {
-                    Text = PPLocalizedResources.SpeedAndRatio_ErrMultiplePvd,
-                    TextColor = Colors.Orange
+                    await page.RefreshPropertyPanelAsync(clip, keepTab: false);
+                    page.SelectPropertyTab("effect");
                 });
-            }
-
-            if (speedProviders.Count == 0)
-            {
-                ppb.AddText(new SingleLineLabel(PPLocalizedResources.SpeedAndRatio_None, 20));
-            }
-            var bundle = speedProviders.FirstOrDefault();
-            if (bundle is not null)
-            {
-                var bundleId = bundle.Id;
-                string localizedName = localizedProviderNames.GetValueOrDefault(bundle.TypeName, bundle.TypeName);
-
-                ppb.AddText(new SingleLineLabel(localizedName ?? bundle.Name, 25));
-
-                try
-                {
-                    var bundlePpb = EffectServices.GetUIProvider(bundle).CreateUI(bundle);
-                    ppb.AddFromAnother(bundlePpb, bundle);
-                }
-                catch (Exception ex)
-                {
-                    Log(ex, $"loading speed variance bundle {bundle.TypeName}", this);
-                    ppb.AddText(new Label
-                    {
-                        Text = $"Error loading bundle UI: {ex.Message}",
-                        TextColor = Colors.Yellow
-                    });
-                }
-
-                ppb.AddButton(PPLocalizedResources.EffectProp_Remove, (s, e) => RunPanelAction(() =>
-                {
-                    if (clip.EffectProviders is { } providers)
-                        EffectBindingHelper.RemoveProvider(providers, bundleId);
-                    RebuildAllEffects(clip);
-                    handler?.Invoke(s, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
-                    return;
-                }));
-                ppb.AddSeparator();
-                UpdateDurationHint();
-                ppb.AddCustomChild(durationHintLabel);
-            }
-            else
-            {
-                ppb.AppendWhen(speedProviders.Count == 0 && speedProviderFactoryItems.Count > 0, c => c.AddCustomChild(BuildAddEffectPanel(EffectTarget.SpeedVariance, page, allProviderFactories, ppb, handler, false)));
-            }
-
-            ppb.PropertyChanged += GuardPanelChange((s, e) =>
-            {
-                if (s is IEffectProvider senderProvider)
-                {
-                    if (clip.EffectProviders.TryGetValue(senderProvider.Id, out var editingProvider))
-                    {
-                        var fieldUpdate = EffectServices.GetUIProvider(senderProvider).HandlePropertyPanelChange(senderProvider, e);
-                        var updated = fieldUpdate.newParams;
-                        if (fieldUpdate.newFields is not null)
-                        {
-                            editingProvider.Fields = fieldUpdate.newFields;
-                        }
-                        else if (updated is { Count: > 0 })
-                        {
-                            var fields = new Dictionary<string, IEffectArgumentField>();
-                            foreach (var kvp in updated)
-                            {
-                                fields[kvp.Key] = new StaticEffectArgumentField(kvp.Value, EffectArgumentFieldType.Unknown);
-                            }
-                            editingProvider.Fields = fields;
-                        }
-                        RebuildAllEffects(clip);
-                        clip.ApplySpeedRatio();
-                        UpdateDurationHint();
-                        handler?.Invoke(s, e);
-                    }
-                    return;
-                }
-                else if (e.Id == "AddProvider")
-                {
-                    int currentCount = clip.EffectProviders.Values.Count(IsSpeedVarianceProvider);
-                    if (currentCount >= 1)
-                    {
-                        page.Dispatcher.Dispatch(async () => await RunPanelActionAsync(async () =>
-                        {
-                            await page.DisplayAlertAsync(Localized._Info, PPLocalizedResources.SpeedAndRatio_ErrSingle, Localized._OK);
-                        }));
-                        return;
-                    }
-                    if (ppb.Properties.TryGetValue("NewProviderType", out var typeObj) && typeObj is string bundleTypeName)
-                    {
-                        if (allProviderFactories.TryGetValue(bundleTypeName, out var factory))
-                        {
-                            var instance = factory();
-                            instance.Id = Guid.NewGuid();
-                            instance.DisconnectMainInput();
-                            instance.SetFinalOutputSource(false);
-                            clip.EffectProviders ??= new Dictionary<Guid, IEffectProvider>();
-                            clip.EffectProviders[instance.Id] = instance;
-                            EffectBindingHelper.AutoConnectProviderToOutput(clip.EffectProviders, instance, clip.GetEffectTarget());
-
-                            RebuildAllEffects(clip);
-                            handler?.Invoke(s, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
-                        }
-                    }
-                }
-
-                handler?.Invoke(s, e);
             });
+            ppb.AddSeparator();
+            UpdateDurationHint();
+            ppb.AddCustomChild(durationHintLabel);
 
             return ppb.BuildWithScrollView();
         }

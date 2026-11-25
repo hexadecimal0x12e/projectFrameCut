@@ -97,7 +97,8 @@ public partial class DraftEffectBindingView
     private bool CopyNodes(NodeViewModel[] selection)
     {
         if (_clip?.EffectProviders is not { } providers || selection.Length == 0
-            || selection.Any(n => n.Kind is not (NodeKind.Effect or NodeKind.Group) || n.Provider?.TypeOfEffect == EffectType.Transform)) return false;
+            || selection.Any(n => n.Kind is not (NodeKind.Effect or NodeKind.Group) || n.Provider?.TypeOfEffect == EffectType.Transform
+                || IsMixturePlaceholder(n.Provider))) return false;
         SaveStageLayout();
         SaveGroupPositions();
         var ids = selection.Where(n => n.Provider is not null).Select(n => n.Id).ToHashSet();

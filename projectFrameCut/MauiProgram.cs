@@ -114,6 +114,8 @@ namespace projectFrameCut
                             }
                         }
                         RenderRpcBootstrap.DetachActiveCliRender();
+                        try { await RenderRpcBootstrap.DisposeAsync(); }
+                        finally { await EditingRpcBootstrap.DisposeAsync(); }
                     }
                     catch { }
                     Environment.Exit(32767);

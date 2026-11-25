@@ -1,3 +1,4 @@
+using projectFrameCut.Editing;
 using projectFrameCut.ApplicationAPIBase.Plugins;
 using projectFrameCut.ApplicationAPIBase.Project;
 using projectFrameCut.Asset;
@@ -325,7 +326,7 @@ public partial class DraftPage
         switch (operation)
         {
             case GuiProjectOperation.GetProjectHistory:
-                return GetProjectHistory();
+                return (await GetEditingHistoryGraphAsync()).History;
             case GuiProjectOperation.GetClipProperties:
             case GuiProjectOperation.SetClipProperties:
             case GuiProjectOperation.GetClipGeometry:
@@ -377,17 +378,11 @@ public partial class DraftPage
                 if (!write) return result;
                 break;
             case GuiProjectOperation.UndoProjectHistory:
-                return await ApplyProjectHistorySnapshotAsync(GetPreviousSlot()?.SnapshotID
-                    ?? throw new InvalidOperationException("No earlier project history snapshot is available."), true);
+                return await NavigateHistoryAsync(EditingOperation.Undo, throwOnFailure: true, cancellationToken: cancellationToken);
             case GuiProjectOperation.RedoProjectHistory:
-                {
-                    var next = GetNextSlots().Where(x => FindSlotDirectory(x.SnapshotID) is not null)
-                        .OrderByDescending(x => x.SavedAtUtc).FirstOrDefault()
-                        ?? throw new InvalidOperationException("No later project history snapshot is available.");
-                    return await ApplyProjectHistorySnapshotAsync(next.SnapshotID, true);
-                }
+                return await NavigateHistoryAsync(EditingOperation.Redo, throwOnFailure: true, cancellationToken: cancellationToken);
             case GuiProjectOperation.RestoreProjectHistory:
-                return await ApplyProjectHistorySnapshotAsync(G("SnapshotId"), false);
+                return await NavigateHistoryAsync(EditingOperation.RestoreSnapshot, G("SnapshotId"), true, cancellationToken);
             case GuiProjectOperation.GetInfo: return Info();
             case GuiProjectOperation.ExportFrameSequence:
                 return await ExportGuiFrameSequenceAsync(request, p, cancellationToken);
@@ -1447,7 +1442,7 @@ public partial class DraftPage
     private ClipElementUI SplitClipAtFrame(ClipElementUI clip, uint frame)
     {
         if (clip.SpeedProvider is IDirectSpeedVarianceProvider and not ReverseSpeedVarianceProvider)
-            throw new NotSupportedException("Custom speed curves cannot be split by source position. Edit the clip length or its Finished binding instead.");
+            throw new NotSupportedException("Custom speed curves cannot be split by source position. Edit the clip length or its Duration binding instead.");
         var range = GetClipFrameRange(clip);
         if (clip.ClipType == ClipMode.MarkingClip || clip.IsExtraDataOptionIsTrue("ExtendToWholeDraft") ||
             frame <= range.Start || (ulong)frame >= (ulong)range.Start + range.Duration || clip.lengthInFrame < 2)
@@ -1685,7 +1680,7 @@ public partial class DraftPage
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(request.TimeoutSeconds, 1, 3600)));
         var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: false, rebuildEffects: false);
-        await previewer.UpdateDraft(draft, timeout.Token);
+        await UpdatePreviewDraftAsync(draft, timeout.Token);
         var options = new FrameSequenceRenderOptions
         {
             MaxThreads = RenderSchedulingSettings.MaxParallelWorkers,
@@ -1751,7 +1746,7 @@ public partial class DraftPage
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(request.TimeoutSeconds, 1, 3600)));
         var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: false, rebuildEffects: false);
-        await previewer.UpdateDraft(draft, timeout.Token);
+        await UpdatePreviewDraftAsync(draft, timeout.Token);
         var path = await previewer.ExportAudioSamplesAsync(start, count, sampleRate, channels, timeout.Token);
         return new
         {

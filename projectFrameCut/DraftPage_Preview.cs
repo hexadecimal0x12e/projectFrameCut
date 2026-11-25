@@ -223,7 +223,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 foreach (var clip in snapshot.Clips) ClipEditor.ApplyInteractivePreviewLayout(clip);
                 return snapshot;
             });
-            await previewer.UpdateDraft(draft, cancellationToken);
+            await UpdatePreviewDraftAsync(draft, cancellationToken, previewOnly: true);
             DynamicPreviewProvider.SetClips(previewer.Clips);
             maskInteractivePreviewApplied = ClipEditor.IsInteractiveManipulationInProgress;
         }

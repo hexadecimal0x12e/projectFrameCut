@@ -2,6 +2,7 @@
 using Microsoft.Win32.SafeHandles;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.PluginIsolation;
+using projectFrameCut.Services;
 using projectFrameCut.Setting.SettingManager;
 using projectFrameCut.Shared;
 using System.Diagnostics;
@@ -147,6 +148,7 @@ internal sealed partial class WindowsPluginIsolationPlatform : IPluginIsolationP
         StreamIsolationControlChannel? channel = null;
         Process? process = null;
         Process? launcher = null;
+        CancellationTokenSource? timeout = null;
         var terminated = 0;
         try
         {
@@ -154,14 +156,9 @@ internal sealed partial class WindowsPluginIsolationPlatform : IPluginIsolationP
             Directory.CreateDirectory(sessionRoot);
             ApplySessionAcl(sessionRoot, appContainerSid);
             var pluginDirectory = ResolvePluginDirectory(context);
-            // LOCAL names resolve inside the container, so the host pipe uses the global pipe namespace.
-            var pipeName = $"projectFrameCut.PluginIsolation.{Guid.NewGuid():N}";
-            pendingPipe = CreatePipe(pipeName, appContainerSid);
-            Log($"Created isolation pipe '\\\\.\\pipe\\{pipeName}' for AppContainer SID '{appContainerSid.Value}'.");
             List<string> args = 
                 [
                     context.ExternalSourceManifestHash is null ? "plugin_worker" : "external_source_worker",
-                    $"--pipe={pipeName}",
                     $"--token={context.AuthenticationToken}",
                     $"--sessionRoot={sessionRoot}",
                     $"--parentPid={Environment.ProcessId}",
@@ -179,17 +176,48 @@ internal sealed partial class WindowsPluginIsolationPlatform : IPluginIsolationP
                 args.Add("--logDiagnostic");
             }
             var showConsole = SettingsManager.Settings is not null && SettingsManager.IsBoolSettingTrue("plugin_IsolationShowConsole");
-            var executable = Path.Combine(AppContext.BaseDirectory, showConsole ? "pjfc-cli.exe" : "projectFrameCut.exe");
-            launcher = StartSandyWorker(familyName, sessionRoot, executable, args, showConsole);
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(context.Transport.RequestTimeout);
-            var connection = pendingPipe.WaitForConnectionAsync(timeout.Token);
-            if (await Task.WhenAny(connection, launcher.WaitForExitAsync(timeout.Token)).ConfigureAwait(false) != connection)
+            List<string> executables = [];
+            if (CliProcessLauncher.FindWorkerAppHost(context.ExternalSourceManifestHash is null ? "plugin" : "external-source") is { } appHost)
+                executables.Add(appHost);
+            executables.Add(Path.Combine(AppContext.BaseDirectory, "pjfc-cli.exe"));
+            if (!showConsole) executables.Add(Path.Combine(AppContext.BaseDirectory, "projectFrameCut.exe"));
+
+            string executable;
+            for (var i = 0; ; i++)
             {
-                timeout.Token.ThrowIfCancellationRequested();
-                throw new InvalidOperationException($"Sandy exited before the worker connected (exit code {launcher.ExitCode}). See '{SandyRuntimeDirectory}'.");
+                cancellationToken.ThrowIfCancellationRequested();
+                executable = executables[i];
+                // LOCAL names resolve inside the container, so the host pipe uses the global pipe namespace.
+                var pipeName = $"projectFrameCut.PluginIsolation.{Guid.NewGuid():N}";
+                pendingPipe = CreatePipe(pipeName, appContainerSid);
+                Log($"Created isolation pipe '\\\\.\\pipe\\{pipeName}' for AppContainer SID '{appContainerSid.Value}'.");
+                timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                try
+                {
+                    launcher = StartSandyWorker(familyName, sessionRoot, executable, [.. args, $"--pipe={pipeName}"], showConsole);
+                    timeout.CancelAfter(context.Transport.RequestTimeout);
+                    var connection = pendingPipe.WaitForConnectionAsync(timeout.Token);
+                    if (await Task.WhenAny(connection, launcher.WaitForExitAsync(timeout.Token)).ConfigureAwait(false) != connection)
+                    {
+                        timeout.Token.ThrowIfCancellationRequested();
+                        throw new InvalidOperationException($"Sandy exited before the worker connected (exit code {launcher.ExitCode}). See '{SandyRuntimeDirectory}'.");
+                    }
+                    await connection.ConfigureAwait(false);
+                    break;
+                }
+                catch (Exception ex) when (i + 1 < executables.Count && !cancellationToken.IsCancellationRequested)
+                {
+                    Log(ex, $"Start isolated worker '{executable}'", this);
+                    timeout.Cancel();
+                    await pendingPipe.DisposeAsync().ConfigureAwait(false);
+                    pendingPipe = null;
+                    timeout.Dispose();
+                    timeout = null;
+                    await StopSandyWorkerAsync(null, launcher).ConfigureAwait(false);
+                    launcher?.Dispose();
+                    launcher = null;
+                }
             }
-            await connection.ConfigureAwait(false);
             if (!NativeMethods.GetNamedPipeClientProcessId(pendingPipe.SafePipeHandle, out var clientProcessId))
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
             var connectedProcess = Process.GetProcessById(checked((int)clientProcessId));
@@ -237,6 +265,11 @@ internal sealed partial class WindowsPluginIsolationPlatform : IPluginIsolationP
             else if (pendingPipe is not null) await pendingPipe.DisposeAsync().ConfigureAwait(false);
             await TerminateAsync("Worker startup failed.").ConfigureAwait(false);
             throw;
+        }
+        finally
+        {
+            timeout?.Cancel();
+            timeout?.Dispose();
         }
 
         async ValueTask TerminateAsync(string reason)

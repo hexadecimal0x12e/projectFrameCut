@@ -1,3 +1,4 @@
+using projectFrameCut.Editing;
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Devices;
 using Microsoft.Maui.Storage;
@@ -142,8 +143,25 @@ public partial class DraftPage : ContentPage, IDraftPage
         var token = cts.Token;
         _ = Task.Run(() => MonitorRenderBackendAsync(token));
         _ = Task.Run(() => MonitorRenderBackendExitAsync(token));
+        if (EditingRpcBootstrap.ForProject(WorkingPath)?.WorkerExitTask is { } editingExit)
+            _ = Task.Run(() => MonitorEditingWorkerExitAsync(editingExit, token));
         _ = Task.Run(() => MonitorExternalRpcRequestsAsync(token));
         _ = Task.Run(() => MonitorGuiRpcAsync(token));
+    }
+
+    private async Task MonitorEditingWorkerExitAsync(Task exited, CancellationToken ct)
+    {
+        try
+        {
+            await exited.WaitAsync(ct).ConfigureAwait(false);
+            await Dispatcher.DispatchAsync(() =>
+            {
+                if (!AlreadyDisappeared && !ct.IsCancellationRequested)
+                    SetStateFail(Localized.DraftPage_CannotSave_Exception(new IOException("The editing RPC worker has exited.")));
+            });
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) { Log(ex, "Monitor editing RPC worker", this); }
     }
 
     private void StopRenderBackendWatchdog()
@@ -367,9 +385,18 @@ public partial class DraftPage : ContentPage, IDraftPage
         throwOnFailure |= IsGuiRpcRequest || e.Operator == ClipChangeOperatorKind.ExternalRPC;
         cancellationToken.ThrowIfCancellationRequested();
         if (IsGuiBatchOverlayVisible && e.DetailInfo != "RPC batch") return;
+        if (AlreadyDisappeared) return;
         if (e.DetailInfo == "__EFFECT_BINDING_CHANGED__")
         {
-            if (!IsReadonly && !AlreadyDisappeared && !e.NoSave) ScheduleSnapshotSave(e);
+            if (!IsReadonly && !e.NoSave)
+            {
+                if (IsRemoteProject) ScheduleRemoteSave(e);
+                else
+                {
+                    try { await UpdatePreviewDraftAsync(DraftImportAndExportHelper.ExportFromDraftPage(this), cancellationToken, e, refreshRender: false); }
+                    catch (Exception ex) when (!throwOnFailure) { Log(ex, "Update effect binding draft state", this); }
+                }
+            }
             return;
         }
 #if DIAGHUB_ENABLE_TRACE_SYSTEM
@@ -392,18 +419,6 @@ public partial class DraftPage : ContentPage, IDraftPage
             SetStateFail(Localized.DraftPage_CannotSave_Readonly);
         }
 
-        foreach (var item in Clips)
-        {
-            if (!item.Value.isInfiniteLength && item.Value.lengthInFrame > item.Value.maxFrameCount)
-            {
-                SetStateFail($"Clip {item.Key} has a invalid length {item.Value.lengthInFrame} frames, larger than it's source {item.Value.maxFrameCount}.");
-            }
-        }
-        if (!IsReadonly && (!e?.NoSave ?? false))
-        {
-            ScheduleSnapshotSave(e);
-        }
-
         UpdatePlayheadHeight();
         DraftStructureJSON d = null!;
         SetStateBusy();
@@ -415,13 +430,18 @@ public partial class DraftPage : ContentPage, IDraftPage
             await Dispatcher.DispatchAsync(() =>
             {
                 if (AlreadyDisappeared) return;
-                d = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: false);
+                d = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: !IsRemoteProject);
             });
             if (AlreadyDisappeared) return;
-            if (!usePreparedRenderProject) await previewer.UpdateDraft(d, cancellationToken);
+            if (!usePreparedRenderProject && e.DetailInfo != "RPC batch")
+                await UpdatePreviewDraftAsync(d, cancellationToken, e);
+            else if (!usePreparedRenderProject && _editingVersion is { } version)
+                await SyncPreviewFromEditingAsync(version, d, cancellationToken);
+            if (IsRemoteProject && !IsReadonly && !e.NoSave)
+                ScheduleRemoteSave(e);
             cancellationToken.ThrowIfCancellationRequested();
             if (AlreadyDisappeared) return;
-            ProjectDuration = Math.Max(d.Duration, d.AudioDuration);
+            ProjectDuration = Math.Max(GetEditingRenderDuration(d), d.AudioDuration);
             TryMoveToInitialPreviewFrame(d);
             {
 #if DIAGHUB_ENABLE_TRACE_SYSTEM
@@ -476,8 +496,8 @@ public partial class DraftPage : ContentPage, IDraftPage
         if (AlreadyDisappeared) return;
         CancelDynamicPreview();
         DynamicPreviewProvider.CancelClipWarmups();
-        var d = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: false);
-        await previewer.UpdateDraft(d);
+        var d = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: !IsRemoteProject);
+        await UpdatePreviewDraftAsync(d, autoSave: !IsReadonly && !IsRemoteProject);
         DynamicPreviewProvider.SetClips(previewer.Clips);
 
         var currentX = PlayheadLine.TranslationX - TrackHeadLayout.Width + TimelineScrollView.ScrollX;
@@ -495,74 +515,128 @@ public partial class DraftPage : ContentPage, IDraftPage
             await RenderOneFrame(duration);
         }
 
-        ScheduleAutoSave();
+        if (IsRemoteProject && !IsReadonly) ScheduleRemoteSave(null);
     }
 
-    private void ScheduleAutoSave()
+    private void ScheduleRemoteSave(ClipUpdateEventArgs? change)
     {
-        _autoSaveCts?.Cancel();
-        _autoSaveCts?.Dispose();
-        _autoSaveCts = new CancellationTokenSource();
-        var cts = _autoSaveCts;
+        _remoteSaveCancellation?.Cancel();
+        var cts = _remoteSaveCancellation = new CancellationTokenSource();
+        _ = SaveLaterAsync();
 
-        _ = Task.Delay(AutoSaveDelayMs, cts.Token).ContinueWith(async _ =>
+        async Task SaveLaterAsync()
         {
-            if (cts.Token.IsCancellationRequested) return;
             try
             {
-                await Save(noSlot: true);
+                await Task.Delay(change is null ? 3000 : 600, cts.Token);
+                if (!AlreadyDisappeared) await Save(noSlot: change is null, args: change);
             }
-            catch (Exception ex)
+            catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+            catch (Exception ex) { Log(ex, "Save remote project", this); }
+            finally
             {
-                Log(ex, "auto-save failed", this);
+                if (ReferenceEquals(_remoteSaveCancellation, cts)) _remoteSaveCancellation = null;
+                cts.Dispose();
             }
-        }, TaskContinuationOptions.RunContinuationsAsynchronously);
+        }
     }
 
-    private void ScheduleSnapshotSave(ClipUpdateEventArgs e)
+    private EditingClient? ProjectEditing => IsRemoteProject
+        ? _remoteProjectSession?.Editing
+        : EditingRpcBootstrap.ForProject(WorkingPath)?.Client;
+
+    internal EditingClient? EditingClient => ProjectEditing;
+    internal projectFrameCut.Render.Contracts.IRenderClient? RenderClient => previewer.RpcClient;
+
+    internal void InitializeEditingVersion(EditingRevision version, string? reason = null)
     {
-        if (AlreadyDisappeared || IsReadonly || string.IsNullOrWhiteSpace(WorkingPath))
+        if (_editingVersion is { } current && current.SessionId == version.SessionId && current.Revision > version.Revision) return;
+        _editingVersion = version;
+        _initialEditingChangeReason = reason;
+        CurrentSnapshotID = ProjectInfo.LastSnapshotID = version.SnapshotId;
+    }
+
+    private ApplyDraftStateRequest CaptureEditingDraft(DraftStructureJSON draft, ClipUpdateEventArgs? change, bool noSave,
+        bool autoSave = false, bool previewOnly = false, Guid batchId = default) => new()
+    {
+        ProjectJson = JsonSerializer.Serialize(ProjectInfo, savingOpts),
+        TimelineJson = JsonSerializer.Serialize(draft, savingOpts),
+        AssetsJson = JsonSerializer.Serialize(Assets.Values.ToList(), savingOpts),
+        GlobalAssets = IsRemoteProject
+            ? []
+            : AssetDatabase.Assets.Select(a => new AssetPathEntry { AssetId = a.Key, Path = a.Value.Path ?? string.Empty }).ToList(),
+        ClipLengths = Clips.Values.Where(c => !c.isInfiniteLength && !c.IsGhost && !c.IsShadow)
+            .Select(c => new EditingClipLength { Id = c.Id, Length = c.lengthInFrame, Maximum = c.maxFrameCount }).ToList(),
+        NoSave = noSave, AutoSave = autoSave, PreviewOnly = previewOnly, MaximumSaveSlot = MaximumSaveSlot, BatchId = batchId,
+        RenderDuration = GetEditingRenderDuration(draft),
+        Change = change is null ? null : new EditingChange
         {
+            ChangeReason = change.ToString(), Detail = change.DetailInfo ?? string.Empty, Operator = (int)change.Operator,
+            OperatorName = change.OperatorDetailName ?? string.Empty, UserName = SettingsManager.GetSetting("UserName", "User"),
+            UserId = SettingsManager.GetSettingAs("UserID", Guid.Empty, Guid.Empty)
+        }
+    };
+
+    internal async Task UpdatePreviewDraftAsync(DraftStructureJSON draft, CancellationToken cancellationToken = default,
+        ClipUpdateEventArgs? change = null, bool autoSave = false, bool refreshRender = true, bool previewOnly = false)
+    {
+        if (ProjectEditing is not { } editing)
+        {
+            if (refreshRender) await previewer.UpdateDraft(draft, cancellationToken);
             return;
         }
+        bool noSave = IsReadonly || (change?.NoSave ?? !autoSave);
+        if (!noSave) UpdateProjectSaveMetadata();
+        var request = CaptureEditingDraft(draft, change, noSave, autoSave, previewOnly || change is null && !autoSave);
+        var version = await editing.ApplyDraftStateAsync(request, cancellationToken);
+        InitializeEditingVersion(version);
+        if (!noSave) _ = RefreshHistoryAfterSaveAsync(editing, version, autoSave ? 3000 : 600);
+        if (refreshRender) await SyncPreviewFromEditingAsync(version, draft, cancellationToken);
+    }
 
-        lock (_snapshotSaveGate)
+    private uint GetEditingRenderDuration(DraftStructureJSON draft)
+    {
+        if (!draft.Clips.Any(c => c.ClipType == ClipMode.MarkingClip)) return draft.Duration;
+        ulong duration = 0;
+        foreach (var clip in draft.Clips.Where(c => c.ClipType != ClipMode.MarkingClip))
         {
-            _pendingSnapshotSaveArgs = e;
-            _snapshotSaveCts?.Cancel();
-            _snapshotSaveCts?.Dispose();
-            _snapshotSaveCts = new CancellationTokenSource();
-            var cts = _snapshotSaveCts;
-            var token = cts.Token;
+            var range = Clips.TryGetValue(clip.Id, out var element) ? GetClipFrameRange(element)
+                : (Start: clip.StartFrame, Duration: clip.Duration);
+            ulong end = (ulong)range.Start + range.Duration;
+            duration = Math.Max(duration, end <= uint.MaxValue ? end : (ulong)range.Start + 1);
+        }
+        return (uint)Math.Min(duration, uint.MaxValue);
+    }
 
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await Task.Delay(SnapshotSaveDebounceMs, token);
-                    if (token.IsCancellationRequested || AlreadyDisappeared || IsReadonly || string.IsNullOrWhiteSpace(WorkingPath))
-                    {
-                        return;
-                    }
+    private Task SyncPreviewFromEditingAsync(EditingRevision version, DraftStructureJSON draft, CancellationToken ct)
+    {
+        var renderDraft = new DraftStructureJSON
+        {
+            Clips = draft.Clips.Where(c => c.ClipType != ClipMode.MarkingClip).ToArray(),
+            SoundTracks = draft.SoundTracks, MutedTracks = draft.MutedTracks, AudioDuration = draft.AudioDuration,
+            Duration = GetEditingRenderDuration(draft), ProjectSettings = draft.ProjectSettings
+        };
+        return previewer.SyncFromEditingAsync(version, renderDraft, ct);
+    }
 
-                    ClipUpdateEventArgs? pendingArgs;
-                    lock (_snapshotSaveGate)
-                    {
-                        pendingArgs = _pendingSnapshotSaveArgs;
-                    }
-
-                    if (pendingArgs is null) return;
-                    await SaveCoreAsync(false, pendingArgs, false, token);
-                    MarkHistoryPanelDirty();
-                }
-                catch (TaskCanceledException)
-                {
-                }
-                catch (Exception ex)
-                {
-                    Log(ex, "snapshot save failed", this);
-                }
-            }, token);
+    private async Task RefreshHistoryAfterSaveAsync(EditingClient editing, EditingRevision applied, int delay)
+    {
+        try
+        {
+            await Task.Delay(delay + 75);
+            if (AlreadyDisappeared || _editingVersion?.SessionId != applied.SessionId) return;
+            var version = await editing.GetRevisionAsync();
+            if (AlreadyDisappeared || _editingVersion is not { } current
+                || current.SessionId != version.SessionId || current.Revision > version.Revision) return;
+            var snapshotChanged = CurrentSnapshotID != version.SnapshotId || current.IsDirty != version.IsDirty;
+            if (!snapshotChanged) return;
+            InitializeEditingVersion(version);
+            if (!version.IsDirty) _workspace.GetModule<ProjectModule>().MarkClean();
+            MarkHistoryPanelDirty();
+        }
+        catch (Exception ex)
+        {
+            if (!AlreadyDisappeared) Log(ex, "Refresh editing history", this);
         }
     }
 
@@ -785,188 +859,47 @@ public partial class DraftPage : ContentPage, IDraftPage
         => SaveCoreAsync(noSlot, args, throwOnFailure);
 
     private async Task SaveCoreAsync(bool noSlot, ClipUpdateEventArgs? args, bool throwOnFailure,
-        CancellationToken snapshotSaveToken = default, Guid requestedSnapshotId = default, Guid? previousSnapshotId = null,
         DraftStructureJSON? preparedDraft = null)
     {
         throwOnFailure |= IsGuiRpcRequest || args?.Operator == ClipChangeOperatorKind.ExternalRPC;
-        if (_guiBatch is not null && requestedSnapshotId == Guid.Empty) return;
-#if DIAGHUB_ENABLE_TRACE_SYSTEM
-        using var saveMark = new UserMarkRange("Draft.Save", $"noSlot={noSlot}");
-#endif
-        if (string.IsNullOrEmpty(WorkingPath))
+        if (_guiBatch is not null) return;
+        if (string.IsNullOrEmpty(WorkingPath) || IsReadonly)
         {
-            if (throwOnFailure) throw new InvalidOperationException("Project working path is empty.");
-            Log("saving failed: working path is empty", "warn");
-            SetStateFail(Localized.DraftPage_CannotSave_NoPath);
+            var message = IsReadonly ? Localized.DraftPage_CannotSave_Readonly : Localized.DraftPage_CannotSave_NoPath;
+            if (throwOnFailure) throw new InvalidOperationException(message);
+            SetStateFail(message);
             return;
         }
-        if (IsReadonly)
-        {
-            if (throwOnFailure) throw new InvalidOperationException("Project is read-only.");
-            Log("saving failed: project is read-only", "warn");
-            SetStateFail(Localized.DraftPage_CannotSave_Readonly);
-            return;
-        }
+
         await saveLocker.WaitAsync();
         try
         {
-            if (snapshotSaveToken.IsCancellationRequested) return;
-            lock (_snapshotSaveGate)
-            {
-                args = _pendingSnapshotSaveArgs ?? args;
-                _pendingSnapshotSaveArgs = null;
-                _snapshotSaveCts?.Cancel();
-            }
+            if (noSlot && !IsRemoteProject) await Task.Run(SaveProjectThumbnailBeforeExit);
             DraftStructureJSON draft = null!;
             List<AssetItem> assets = null!;
+            ApplyDraftStateRequest? state = null;
             await Dispatcher.DispatchAsync(() =>
             {
-                draft = preparedDraft ?? DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: true);
+                UpdateProjectSaveMetadata();
+                draft = preparedDraft ?? DraftImportAndExportHelper.ExportFromDraftPage(this);
+                draft.ProjectSettings = ProjectSettingsSnapshot.Capture(ProjectInfo);
                 assets = Assets.Values.ToList();
+                if (ProjectEditing is not null) state = CaptureEditingDraft(draft, args, noSave: true);
             });
-            var timelineModule = _workspace.GetModule<TimelineModule>();
-            var assetModule = _workspace.GetModule<AssetModule>();
-            timelineModule.ResetDraft(draft);
-            assetModule.Reset(assets);
+            _workspace.GetModule<TimelineModule>().ResetDraft(draft);
+            _workspace.GetModule<AssetModule>().Reset(assets);
 
-            if (_remoteProjectSession is not null)
-            {
-                ProjectInfo.LastChanged = DateTime.Now;
-                ProjectInfo.LastOpenAPIBaseVersion = IPluginBase.CurrentPluginAPIVersion;
-                ProjectInfo.LastOpenAppVersion = Assembly.GetExecutingAssembly()?.GetName()?.Version?.ToString() ?? "0.0.0.0";
-                ProjectInfo.LastOpenAppName = MauiProgram.AssemblyName;
-                ProjectInfo.LastOpenAppIdentifier = MauiProgram.AppIdentifier;
-                ProjectInfo.ProjectName ??= ProjectName;
-                ProjectDuration = draft.Duration;
-                try
-                {
-                    await _remoteProjectSession.ApplyAndSaveAsync(
-                        ProjectInfo,
-                        draft,
-                        assets,
-                        args?.ToString() ?? (noSlot ? "Auto-save" : "Save"));
-                }
-                catch (RemoteRenderException ex) when (ex.ErrorCode == RenderErrorCode.VersionConflict)
-                {
-                    if (throwOnFailure) throw;
-                    Log("Remote project was modified by another client; local changes conflict with the server.", "warn");
-                    SetStateFail(Localized.DraftPage_RemoteProject_ModifiedOnServer);
-                    if (!noSlot)
-                    {
-                        bool sync = await DisplayAlertAsync(
-                            Localized._Info,
-                            Localized.DraftPage_RemoteProject_ModifiedOnServer,
-                            Localized.DraftPage_RemoteProject_SyncFromServer,
-                            Localized._Cancel);
-                        if (sync) await SyncRemoteProjectFromServerAsync();
-                    }
-                    return;
-                }
-                _workspace.GetModule<ProjectModule>().MarkClean();
-                SetStateOK(Localized.DraftPage_EverythingFine);
-                return;
-            }
-
-            bool createSnapshot = !noSlot || args is not null || CurrentSnapshotID == Guid.Empty || FindSlotDirectory(CurrentSnapshotID) is null;
-            if (createSnapshot && await HasSameTimelineAsync(draft, assets, previousSnapshotId ?? CurrentSnapshotID))
-            {
-                createSnapshot = false;
-                LogDiagnostic("Timeline unchanged; skipping duplicate history snapshot.");
-            }
-            if (createSnapshot)
-            {
-                var snapshotId = requestedSnapshotId == Guid.Empty ? Guid.NewGuid() : requestedSnapshotId;
-                var slot = $"slot_{snapshotId}";
-                if (args is not null)
-                {
-                    draft.ChangeReason = args.ToString();
-                    draft.DetailedChangeReason = args.DetailInfo ?? string.Empty;
-                }
-                draft.Operator = args?.Operator ?? ClipChangeOperatorKind.User;
-                draft.OperatorDetailName = args?.OperatorDetailName ?? string.Empty;
-                draft.ChangedByUserDisplayName = SettingsManager.GetSetting("UserName", "User");
-                draft.ChangedByUser = SettingsManager.GetSettingAs("UserID", Guid.Empty, Guid.Empty);
-                draft.PreviousSnapshot = previousSnapshotId ?? CurrentSnapshotID;
-                draft.SnapshotID = snapshotId;
-                await WriteSnapshotJsonAsync(Path.Combine(WorkingPath, "saveSlots", slot, "timeline.json"), draft);
-                await WriteSnapshotJsonAsync(Path.Combine(WorkingPath, "saveSlots", slot, "assets.json"), assets);
-                // Publish the pointer only after both snapshot files are durable.
-                await WriteCurrentSnapshotAsync(draft, slot, true);
-                ProjectInfo.SnapshotIDMapping[snapshotId] = new ProjectJSONStructure.SnapshotIDMappingStructure
-                {
-                    Previous = draft.PreviousSnapshot
-                };
-                if (ProjectInfo.SnapshotIDMapping.TryGetValue(draft.PreviousSnapshot, out var prevEntry)
-                    && !prevEntry.Next.Contains(snapshotId))
-                    prevEntry.Next.Add(snapshotId);
-                // A batch can still be rolled back until its commit finishes.
-                if (MaximumSaveSlot >= 0 && requestedSnapshotId == Guid.Empty) await PruneOldestSaveSlotsAsync();
-                _historyNavigatedByUndoRedo = false;
-            }
-            else
-            {
-                if (_currentSnapshot is null)
-                {
-                    var path = FindSlotDirectory(CurrentSnapshotID)!;
-                    InitializeCurrentSnapshot(JsonSerializer.Deserialize<DraftStructureJSON>(
-                        File.ReadAllText(Path.Combine(path, "timeline.json")), savingOpts)
-                        ?? throw new InvalidDataException("Current snapshot timeline is invalid."), Path.GetFileName(path));
-                }
-                _currentSnapshot.CopyTo(draft);
-            }
-
-            if (noSlot)
-            {
-                await Task.Run(SaveProjectThumbnailBeforeExit);
-                await WriteSnapshotJsonAsync(Path.Combine(WorkingPath, "timeline.json"), draft);
-                await WriteSnapshotJsonAsync(Path.Combine(WorkingPath, "assets.json"), assets);
-            }
-            ProjectInfo.NormallyExited = noSlot;
-
-            ProjectDuration = draft.Duration;
+            var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
+            var version = await editing.SaveProjectAsync(new() { State = state, NoSlot = noSlot });
+            InitializeEditingVersion(version);
+            ProjectInfo.NormallyExited = !version.IsDirty;
             ProjectInfo.LastChanged = DateTime.Now;
-            ProjectInfo.LastOpenAPIBaseVersion = IPluginBase.CurrentPluginAPIVersion;
-            ProjectInfo.LastOpenAppVersion = Assembly.GetExecutingAssembly()?.GetName()?.Version?.ToString() ?? "0.0.0.0";
-            ProjectInfo.LastOpenAppName = MauiProgram.AssemblyName;
-            ProjectInfo.LastOpenAppIdentifier = MauiProgram.AppIdentifier;
-            ProjectInfo.PluginUsed =
-                draft.Clips
-                           .Select(c => c.FromPlugin)
-                           .Concat(draft.Clips.SelectMany(c => c.Effects?.Select(eff => eff.FromPlugin) ?? []))
-                           .Concat(draft.Clips.SelectMany(c => c.EffectProviders?.Select(eff => eff.FromPlugin) ?? []))
-                           .Where(c => !c.StartsWith("projectFrameCut.Render."))
-                           .Distinct().ToList();
-
-            if (ProjectInfo.ProjectUniqueId == Guid.Empty)
-            {
-                ProjectInfo.ProjectUniqueId = Guid.NewGuid();
-            }
-
-            if (ClipEditor != null)
-            {
-                ProjectInfo.Properties["InteractableEditor_LockLayout"] = ClipEditor.LockLayout.ToString();
-                ProjectInfo.Properties["InteractableEditor_EnableSnapping"] = ClipEditor.EnableSnapping.ToString();
-                ProjectInfo.Properties["InteractableEditor_DisallowClipOutOfBounds"] = ClipEditor.DisallowClipOutOfBounds.ToString();
-                ProjectInfo.Properties["InteractableEditor_ShowReferenceLines"] = ClipEditor.ShowReferenceLines.ToString();
-                ProjectInfo.Properties["InteractableEditor_EnableKeyframeRecording"] = ClipEditor.EnableKeyframeRecording.ToString();
-            }
-
+            ProjectDuration = draft.Duration;
+            if (version.IsDirty) _workspace.GetModule<ProjectModule>().MarkDirty(args?.ToString() ?? string.Empty);
+            else _workspace.GetModule<ProjectModule>().MarkClean();
             if (!AlreadyDisappeared) _workspaceWindowHost.SaveLayout();
-            await WriteSnapshotJsonAsync(Path.Combine(WorkingPath, "project.pjfc"), ProjectInfo);
-            await WriteSnapshotJsonAsync(Path.Combine(WorkingPath, ProjectJSONStructure.SnapshotMappingFileName), ProjectInfo.SnapshotIDMapping);
-            if (noSlot)
-            {
-                bool isDirty;
-                lock (_snapshotSaveGate) isDirty = _pendingSnapshotSaveArgs is not null;
-                await WriteCurrentSnapshotAsync(draft, _currentSnapshot!.SlotName, isDirty);
-                if (isDirty)
-                    _workspace.GetModule<ProjectModule>().MarkDirty(draft.ChangeReason);
-                else
-                    _workspace.GetModule<ProjectModule>().MarkClean();
-            }
-            else
-                _workspace.GetModule<ProjectModule>().MarkDirty(draft.ChangeReason);
-            DraftImportAndExportHelper.EnsureProjectDirectoryShellIntegration(WorkingPath);
+            MarkHistoryPanelDirty();
+            if (!IsRemoteProject) DraftImportAndExportHelper.EnsureProjectDirectoryShellIntegration(WorkingPath);
         }
         catch (Exception ex)
         {
@@ -974,322 +907,44 @@ public partial class DraftPage : ContentPage, IDraftPage
             if (throwOnFailure) throw;
             SetStateFail(Localized.DraftPage_CannotSave_Exception(ex));
         }
-        finally
-        {
-            saveLocker.Release();
-        }
-
+        finally { saveLocker.Release(); }
     }
 
-    private async Task<bool> HasSameTimelineAsync(DraftStructureJSON draft, List<AssetItem> assets, Guid snapshotId)
+    private void UpdateProjectSaveMetadata()
     {
-        var path = FindSlotDirectory(snapshotId);
-        if (path is null) return false;
-        try
-        {
-            await using var stream = File.OpenRead(Path.Combine(path, "timeline.json"));
-            var previous = await JsonSerializer.DeserializeAsync<DraftStructureJSON>(stream, savingOpts);
-            if (previous is null) return false;
-
-            // Compare timeline content without history metadata.
-            if (!System.Text.Json.Nodes.JsonNode.DeepEquals(GetTimelineContent(draft), GetTimelineContent(previous))) return false;
-            await using var assetStream = File.OpenRead(Path.Combine(path, "assets.json"));
-            var previousAssets = await JsonSerializer.DeserializeAsync<List<AssetItem>>(assetStream, savingOpts);
-            return System.Text.Json.Nodes.JsonNode.DeepEquals(
-                JsonSerializer.SerializeToNode(assets.OrderBy(a => a.AssetId), savingOpts),
-                JsonSerializer.SerializeToNode(previousAssets?.OrderBy(a => a.AssetId), savingOpts));
-        }
-        catch (Exception ex)
-        {
-            Log(ex, "Compare previous timeline snapshot failed", this);
-            return false;
-        }
+        ProjectInfo.LastOpenAPIBaseVersion = IPluginBase.CurrentPluginAPIVersion;
+        ProjectInfo.LastOpenAppVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.0.0.0";
+        ProjectInfo.LastOpenAppName = MauiProgram.AssemblyName;
+        ProjectInfo.LastOpenAppIdentifier = MauiProgram.AppIdentifier;
+        if (ClipEditor is null || IsRemoteProject) return;
+        ProjectInfo.Properties["InteractableEditor_LockLayout"] = ClipEditor.LockLayout.ToString();
+        ProjectInfo.Properties["InteractableEditor_EnableSnapping"] = ClipEditor.EnableSnapping.ToString();
+        ProjectInfo.Properties["InteractableEditor_DisallowClipOutOfBounds"] = ClipEditor.DisallowClipOutOfBounds.ToString();
+        ProjectInfo.Properties["InteractableEditor_ShowReferenceLines"] = ClipEditor.ShowReferenceLines.ToString();
+        ProjectInfo.Properties["InteractableEditor_EnableKeyframeRecording"] = ClipEditor.EnableKeyframeRecording.ToString();
     }
 
-    private static System.Text.Json.Nodes.JsonNode? GetTimelineContent(DraftStructureJSON draft)
-        => JsonSerializer.SerializeToNode(new
-        {
-            draft.ProjectSettings,
-            draft.Clips,
-            draft.SoundTracks,
-            MutedTracks = (draft.MutedTracks ?? []).Order(),
-            draft.Duration,
-            draft.AudioDuration
-        }, savingOpts);
+    private Task UndoChanges() => NavigateHistoryFromUiAsync(EditingOperation.Undo);
+    private Task RedoChanges() => NavigateHistoryFromUiAsync(EditingOperation.Redo);
 
-    private List<SaveSlotMeta> GetSaveSlotsSortedByTime()
+    private async Task NavigateHistoryFromUiAsync(EditingOperation operation)
     {
-        List<SaveSlotMeta> slots = [];
-        if (string.IsNullOrWhiteSpace(WorkingPath))
-        {
-            return slots;
-        }
-
-        var saveRoot = Path.Combine(WorkingPath, "saveSlots");
-        if (!Directory.Exists(saveRoot))
-        {
-            return slots;
-        }
-
-        foreach (var dir in Directory.GetDirectories(saveRoot, "slot_*"))
-        {
-            var folderName = Path.GetFileName(dir);
-            if (string.IsNullOrWhiteSpace(folderName) || !folderName.StartsWith("slot_"))
-            {
-                continue;
-            }
-
-            var timelinePath = Path.Combine(dir, "timeline.json");
-            if (!File.Exists(timelinePath))
-            {
-                continue;
-            }
-
-            try
-            {
-                var tml = File.ReadAllText(timelinePath);
-                var draft = JsonSerializer.Deserialize<DraftStructureJSON>(tml, savingOpts);
-                if (draft is null)
-                {
-                    continue;
-                }
-
-                var snapshotId = draft.SnapshotID;
-                if (snapshotId == Guid.Empty)
-                {
-                    continue;
-                }
-
-                DateTime savedAtUtc;
-                if (draft.SavedAt == default)
-                {
-                    savedAtUtc = File.GetLastWriteTimeUtc(timelinePath);
-                }
-                else
-                {
-                    savedAtUtc = draft.SavedAt.Kind switch
-                    {
-                        DateTimeKind.Utc => draft.SavedAt,
-                        DateTimeKind.Local => draft.SavedAt.ToUniversalTime(),
-                        _ => DateTime.SpecifyKind(draft.SavedAt, DateTimeKind.Local).ToUniversalTime()
-                    };
-                }
-
-                slots.Add(new SaveSlotMeta
-                {
-                    SnapshotID = snapshotId,
-                    SavedAtUtc = savedAtUtc
-                });
-            }
-            catch
-            {
-                // Ignore broken slot data to keep undo/redo usable.
-            }
-        }
-
-        return slots
-            .OrderBy(x => x.SavedAtUtc)
-            .ThenBy(x => x.SnapshotID)
-            .ToList();
-    }
-
-    private SaveSlotMeta? GetPreviousSlot()
-    {
-        if (CurrentSnapshotID == Guid.Empty
-            || !ProjectInfo.SnapshotIDMapping.TryGetValue(CurrentSnapshotID, out var entry)
-            || entry.Previous == Guid.Empty)
-        {
-            return null;
-        }
-
-        return new SaveSlotMeta { SnapshotID = entry.Previous, SavedAtUtc = DateTime.MinValue };
-    }
-
-    private List<SaveSlotMeta> GetNextSlots()
-    {
-        if (CurrentSnapshotID == Guid.Empty
-            || !ProjectInfo.SnapshotIDMapping.TryGetValue(CurrentSnapshotID, out var entry)
-            || entry.Next.Count == 0)
-        {
-            return new List<SaveSlotMeta>();
-        }
-
-        return entry.Next.Select(id =>
-        {
-            var savedAt = GetSlotSavedAt(id);
-            return new SaveSlotMeta { SnapshotID = id, SavedAtUtc = savedAt };
-        }).ToList();
-    }
-
-    private DateTime GetSlotSavedAt(Guid snapshotId)
-    {
-        var slotPath = FindSlotDirectory(snapshotId);
-        if (slotPath is null) return DateTime.MinValue;
-        var timelinePath = Path.Combine(slotPath, "timeline.json");
-        if (!File.Exists(timelinePath)) return DateTime.MinValue;
-        try
-        {
-            using var stream = File.OpenRead(timelinePath);
-            using var json = JsonDocument.Parse(stream);
-            return json.RootElement.TryGetProperty(nameof(DraftStructureJSON.SavedAt), out var value)
-                && value.ValueKind == JsonValueKind.String && value.TryGetDateTime(out var savedAt) ? savedAt : DateTime.MinValue;
-        }
-        catch { return DateTime.MinValue; }
-    }
-
-    private void PruneNewerSaveSlotsFromCurrent()
-    {
-        if (CurrentSnapshotID == Guid.Empty
-            || !ProjectInfo.SnapshotIDMapping.TryGetValue(CurrentSnapshotID, out var curEntry))
-            return;
-
-        foreach (var nextId in curEntry.Next.ToList())
-        {
-            PruneRecursive(nextId);
-        }
-        curEntry.Next.Clear();
-        ProjectInfo.SnapshotIDMapping[CurrentSnapshotID] = curEntry;
-    }
-
-    private void PruneRecursive(Guid id)
-    {
-        if (!ProjectInfo.SnapshotIDMapping.TryGetValue(id, out var entry)) return;
-        foreach (var nextId in entry.Next.ToList())
-        {
-            PruneRecursive(nextId);
-        }
-        DeleteSlotDirectory(id);
-        ProjectInfo.SnapshotIDMapping.Remove(id);
-    }
-
-    private async Task PruneOldestSaveSlotsAsync()
-    {
-        var protectedSnapshots = ReadCurrentSnapshotRecords(WorkingPath).Select(r => r.SnapshotID).ToHashSet();
-        protectedSnapshots.Add(CurrentSnapshotID);
-        while (ProjectInfo.SnapshotIDMapping.Count > MaximumSaveSlot && MaximumSaveSlot >= 0)
-        {
-            var candidates = ProjectInfo.SnapshotIDMapping
-                .Where(kv => kv.Value.Next.Count == 0 && !protectedSnapshots.Contains(kv.Key))
-                .Select(kv => kv.Key).ToArray();
-            var leafToRemove = await Task.Run(() => candidates.Select(id => new { Key = id, SavedAt = GetSlotSavedAt(id) })
-                .OrderBy(x => x.SavedAt).FirstOrDefault());
-
-            if (leafToRemove is null || leafToRemove.Key == Guid.Empty) break;
-
-            if (ProjectInfo.SnapshotIDMapping.TryGetValue(leafToRemove.Key, out var leafEntry)
-                && leafEntry.Previous != Guid.Empty
-                && ProjectInfo.SnapshotIDMapping.TryGetValue(leafEntry.Previous, out var prevEntry))
-            {
-                prevEntry.Next.Remove(leafToRemove.Key);
-            }
-
-            await Task.Run(() => DeleteSlotDirectory(leafToRemove.Key));
-            ProjectInfo.SnapshotIDMapping.Remove(leafToRemove.Key);
-        }
-    }
-
-    private void DeleteSlotDirectory(Guid snapshotId)
-    {
-        try
-        {
-            var slotPath = Path.Combine(WorkingPath, "saveSlots", $"slot_{snapshotId}");
-            if (Directory.Exists(slotPath))
-            {
-                Directory.Delete(slotPath, true);
-                LogDiagnostic($"Pruned save slot: slot_{snapshotId}");
-            }
-        }
-        catch (Exception ex)
-        {
-            Log(ex, $"prune save slot slot_{snapshotId}", this);
-        }
-    }
-
-    private async Task RedoChanges()
-    {
-        var nextSlots = GetNextSlots();
-        if (nextSlots is null || nextSlots.Count == 0)
-        {
-            SetStateOK(Localized.DraftPage_RedoAndUndo_NoMoreSlots);
-            return;
-        }
         if (IsSyncCooldown()) return;
         SetSyncCooldown();
-        var oldSlot = CurrentSnapshotID;
-        // If multiple next slots exist (branch), pick the most recently saved one
-        var nextSlot = nextSlots.Count == 1
-            ? nextSlots[0]
-            : nextSlots.OrderByDescending(s => s.SavedAtUtc).First();
-        await ApplySlot(nextSlot.SnapshotID);
-        if (CurrentSnapshotID != oldSlot)
-        {
-            _historyNavigatedByUndoRedo = true;
-        }
+        await NavigateHistoryAsync(operation);
     }
 
-    private async Task UndoChanges()
+    internal async Task<HistoryGraphResponse> GetEditingHistoryGraphAsync()
     {
-        var nextSlot = GetPreviousSlot();
-        if (nextSlot is null)
-        {
-            SetStateOK(Localized.DraftPage_RedoAndUndo_NoMoreSlots);
-            return;
-        }
-        if (IsSyncCooldown()) return;
-        SetSyncCooldown();
-        var oldSlot = CurrentSnapshotID;
-        await ApplySlot(nextSlot.SnapshotID);
-        if (CurrentSnapshotID != oldSlot)
-        {
-            _historyNavigatedByUndoRedo = true;
-        }
+        if (ProjectEditing is not { } editing) return new();
+        return await editing.GetHistoryGraphAsync().ConfigureAwait(false);
     }
 
-    private ProjectHistoryState GetProjectHistoryState()
+    internal async Task DeleteEditingSnapshotsAsync(IEnumerable<Guid> ids)
     {
-        var previous = GetPreviousSlot();
-        return new()
-        {
-            CurrentSnapshotId = CurrentSnapshotID,
-            CanUndo = previous is not null && FindSlotDirectory(previous.SnapshotID) is not null,
-            CanRedo = GetNextSlots().Any(x => FindSlotDirectory(x.SnapshotID) is not null),
-        };
-    }
-
-    private ProjectHistory GetProjectHistory()
-    {
-        var (nodes, _) = HistoryGraphDataBuilder.BuildFromDraftPage(this);
-        return new()
-        {
-            State = GetProjectHistoryState(),
-            Nodes = nodes.Select(x => new ProjectHistoryNode
-            {
-                SnapshotId = x.SnapshotID,
-                PreviousSnapshotId = x.PreviousSnapshotID,
-                NextSnapshotIds = x.NextSnapshotIDs.ToList(),
-                SavedAtUtc = x.SavedAt == default ? DateTime.MinValue : x.SavedAt.Kind switch
-                {
-                    DateTimeKind.Utc => x.SavedAt,
-                    DateTimeKind.Local => x.SavedAt.ToUniversalTime(),
-                    _ => DateTime.SpecifyKind(x.SavedAt, DateTimeKind.Local).ToUniversalTime(),
-                },
-                ChangeReason = x.ChangeReason,
-                ChangedBy = x.ChangedByUserDisplayName,
-                ChangedByUserId = x.ChangedByUser,
-                IsCurrentSnapshot = x.IsCurrentSnapshot,
-            }).ToList(),
-        };
-    }
-
-    private async Task<ProjectHistoryState> ApplyProjectHistorySnapshotAsync(Guid snapshotId, bool navigatedByUndoRedo)
-    {
-        if (snapshotId == Guid.Empty) throw new ArgumentException("SnapshotId is required.");
-        if (snapshotId == CurrentSnapshotID) return GetProjectHistoryState();
-        if (FindSlotDirectory(snapshotId) is null) throw new KeyNotFoundException("Project history snapshot not found.");
-        await ApplySlotAsync(snapshotId, throwOnFailure: true);
-        if (CurrentSnapshotID != snapshotId) throw new InvalidOperationException("Project history snapshot could not be restored.");
-        if (navigatedByUndoRedo) _historyNavigatedByUndoRedo = true;
-        return GetProjectHistoryState();
+        var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
+        InitializeEditingVersion(await editing.DeleteSnapshotsAsync(ids));
+        MarkHistoryPanelDirty();
     }
 
     /// <summary>
@@ -1302,38 +957,38 @@ public partial class DraftPage : ContentPage, IDraftPage
         _activeHistoryProvider = provider;
     }
 
-    public Task ApplySlot(Guid snapshotId) => ApplySlotAsync(snapshotId, IsGuiRpcRequest);
+    public async Task ApplySlot(Guid snapshotId)
+        => await NavigateHistoryAsync(EditingOperation.RestoreSnapshot, snapshotId, IsGuiRpcRequest);
 
-    private async Task ApplySlotAsync(Guid snapshotId, bool throwOnFailure)
+    internal async Task<ProjectHistoryState> NavigateHistoryAsync(EditingOperation operation, Guid snapshotId = default,
+        bool throwOnFailure = false, CancellationToken cancellationToken = default)
     {
-        await saveLocker.WaitAsync();
+        await saveLocker.WaitAsync(cancellationToken);
         try
         {
-            lock (_snapshotSaveGate)
+            if (ProjectEditing is not { } editing) throw new InvalidOperationException("Editing history is unavailable.");
+            var version = operation switch
             {
-                _snapshotSaveCts?.Cancel();
-                _pendingSnapshotSaveArgs = null;
-            }
-            LogDiagnostic($"Switching slot from {CurrentSnapshotID} to {snapshotId}...");
-            var slotPath = FindSlotDirectory(snapshotId);
-            if (slotPath is null)
+                EditingOperation.Undo => await editing.UndoAsync(cancellationToken),
+                EditingOperation.Redo => await editing.RedoAsync(cancellationToken),
+                _ => await editing.RestoreSnapshotAsync(snapshotId, cancellationToken)
+            };
+            if (!version.Changed)
             {
-                SetStateOK(Localized.DraftPage_RedoAndUndo_Failed);
-                return;
+                if (throwOnFailure && operation != EditingOperation.RestoreSnapshot)
+                    throw new InvalidOperationException(operation == EditingOperation.Undo
+                        ? "No earlier project history snapshot is available." : "No later project history snapshot is available.");
+                SetStateOK(Localized.DraftPage_RedoAndUndo_NoMoreSlots);
+                return (await editing.GetProjectHistoryAsync(cancellationToken)).State;
             }
 
-            var tml = File.ReadAllText(Path.Combine(slotPath, "timeline.json"));
-            var assets = JsonSerializer.Deserialize<List<AssetItem>>(File.ReadAllText(Path.Combine(slotPath, "assets.json")), savingOpts)
-                ?? throw new InvalidDataException("Snapshot assets are invalid.");
-            var draftJson = JsonSerializer.Deserialize<DraftStructureJSON>(tml, savingOpts);
-            if (draftJson is null || draftJson.SnapshotID != snapshotId)
-            {
-                SetStateOK(Localized.DraftPage_RedoAndUndo_Failed);
-                return;
-            }
+            var state = await editing.GetProjectStateAsync(cancellationToken);
+            var draftJson = JsonSerializer.Deserialize<DraftStructureJSON>(state.TimelineJson, savingOpts)!;
+            var assets = JsonSerializer.Deserialize<List<AssetItem>>(state.AssetsJson, savingOpts)!;
             draftJson.ProjectSettings?.ApplyTo(ProjectInfo);
+            InitializeEditingVersion(state.Version, draftJson.ChangeReason);
             previewer.ProjectJson = JsonSerializer.Serialize(ProjectInfo, savingOpts);
-            (var clips, var tracks) = DraftImportAndExportHelper.ImportFromJSON(draftJson, ProjectInfo);
+            (var clips, _) = DraftImportAndExportHelper.ImportFromJSON(draftJson, ProjectInfo);
             Clips = new ConcurrentDictionary<Guid, ClipElementUI>(clips);
             Assets = new ConcurrentDictionary<string, AssetItem>(assets.ToDictionary((a) => a.AssetId ?? $"unknown+{Random.Shared.Next()}", (a) => a));
             ClipEditor.SetAssets(Assets);
@@ -1364,69 +1019,21 @@ public partial class DraftPage : ContentPage, IDraftPage
             UpdateTimelineWidth();
             await ClipEditor.UpdateClips(Clips);
             await RefreshRestoredSelectionAsync();
-            if (!IsReadonly && !IsRemoteProject)
-                await WriteCurrentSnapshotAsync(draftJson, Path.GetFileName(slotPath), true);
-            else
-                InitializeCurrentSnapshot(draftJson, Path.GetFileName(slotPath));
+            _workspace.GetModule<AssetModule>().Reset(assets);
             _workspace.GetModule<ProjectModule>().MarkDirty("Sync changes");
             _activeHistoryProvider?.NotifyExternalSnapshotChanged();
             RefreshHistorySubWindowContent();
-            await DraftChangedAsync(this, new() { DetailInfo = "Sync changes", NoSave = true }, throwOnFailure);
+            await DraftChangedAsync(this, new() { DetailInfo = "Sync changes", NoSave = true }, throwOnFailure, cancellationToken);
             SetStateOK(Localized.DraftPage_RedoAndUndo_Success(draftJson.SavedAt));
-
+            return (await editing.GetProjectHistoryAsync(cancellationToken)).State;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!throwOnFailure)
         {
-            Log(ex, "apply changes", this);
-            if (throwOnFailure) throw;
+            Log(ex, "Apply editing history snapshot", this);
             SetStateOK(Localized.DraftPage_RedoAndUndo_Failed);
+            return new() { CurrentSnapshotId = CurrentSnapshotID };
         }
-        finally
-        {
-            saveLocker.Release();
-        }
-    }
-
-    private string? FindSlotDirectory(Guid snapshotId)
-    {
-        var saveRoot = Path.Combine(WorkingPath, "saveSlots");
-        if (!Directory.Exists(saveRoot))
-        {
-            return null;
-        }
-
-        // Try new format first: slot_<guid>
-        var directPath = Path.Combine(saveRoot, $"slot_{snapshotId}");
-        if (Directory.Exists(directPath) && File.Exists(Path.Combine(directPath, "timeline.json")))
-        {
-            return directPath;
-        }
-
-        // Fallback: scan directories for matching SnapshotID in timeline.json
-        foreach (var dir in Directory.GetDirectories(saveRoot, "slot_*"))
-        {
-            var timelinePath = Path.Combine(dir, "timeline.json");
-            if (!File.Exists(timelinePath))
-            {
-                continue;
-            }
-
-            try
-            {
-                var tml = File.ReadAllText(timelinePath);
-                var draft = JsonSerializer.Deserialize<DraftStructureJSON>(tml, savingOpts);
-                if (draft?.SnapshotID == snapshotId)
-                {
-                    return dir;
-                }
-            }
-            catch
-            {
-                // Skip unreadable slots
-            }
-        }
-
-        return null;
+        finally { saveLocker.Release(); }
     }
 
     private bool IsSyncCooldown() => DateTime.Now - lastSyncTime < SyncCooldown;

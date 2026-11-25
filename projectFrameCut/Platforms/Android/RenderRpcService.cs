@@ -1,3 +1,5 @@
+using projectFrameCut.Editing;
+using projectFrameCut.Rpc;
 #if ANDROID
 using Android.App;
 using Android.Content;
@@ -97,10 +99,14 @@ public sealed class RenderRpcService : Service
         var ffmpegRoot = intent.GetStringExtra(AndroidRenderWorkerController.ExtraFfmpegRoot) ?? string.Empty;
         var processIdPath = intent.GetStringExtra(AndroidRenderWorkerController.ExtraProcessIdPath);
         WriteProcessId(processIdPath);
-        _ = ReplaceWorkerAsync(socketPath, token, dataRoot, ffmpegRoot);
+        var editingPath = intent.GetStringExtra(AndroidRenderWorkerController.ExtraEditingPipe);
+        var editingToken = intent.GetStringExtra(AndroidRenderWorkerController.ExtraEditingToken);
+        var editing = string.IsNullOrEmpty(editingPath) || string.IsNullOrEmpty(editingToken)
+            ? null : new EditingPipeEndpoint(editingPath, editingToken, UnixSocket: true);
+        _ = ReplaceWorkerAsync(socketPath, token, dataRoot, ffmpegRoot, editing);
     }
 
-    private async Task ReplaceWorkerAsync(string socketPath, string token, string dataRoot, string ffmpegRoot)
+    private async Task ReplaceWorkerAsync(string socketPath, string token, string dataRoot, string ffmpegRoot, EditingPipeEndpoint? editing)
     {
         await _lifecycleGate.WaitAsync().ConfigureAwait(false);
         try
@@ -113,7 +119,7 @@ public sealed class RenderRpcService : Service
             _workerCancellation = cancellation;
             _socketPath = socketPath;
             _workerTask = Task.Run(
-                () => RunWorkerAsync(socketPath, token, dataRoot, ffmpegRoot, cancellation.Token),
+                () => RunWorkerAsync(socketPath, token, dataRoot, ffmpegRoot, editing, cancellation.Token),
                 CancellationToken.None);
         }
         catch (Exception ex)
@@ -131,16 +137,18 @@ public sealed class RenderRpcService : Service
         string token,
         string dataRoot,
         string ffmpegRoot,
+        EditingPipeEndpoint? editing,
         CancellationToken cancellationToken)
     {
         try
         {
             CLIProgram.InitializeRenderRuntime(dataRoot, ffmpegRoot);
+            await using var editingState = editing is null ? null : new EditingStateClient(EditingClient.Connect(editing, "projectFrameCut-render"));
             await using var backend = new RenderBackendService(
                 stateRoot: dataRoot,
                 completionSink: RenderCompletionNotifier.Notify,
                 progressSink: RenderCompletionNotifier.NotifyProgress,
-                previewAudioSinkFactory: PreviewAudioSinkFactory.Instance);
+                previewAudioSinkFactory: PreviewAudioSinkFactory.Instance, editing: editingState);
             await new UnixSocketRenderServer(new EditorRpcService(backend))
                 .RunAsync(socketPath, token, cancellationToken)
                 .ConfigureAwait(false);

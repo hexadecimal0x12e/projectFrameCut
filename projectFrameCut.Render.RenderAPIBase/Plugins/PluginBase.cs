@@ -112,6 +112,12 @@ namespace projectFrameCut.Render.RenderAPIBase.Plugins
         /// </summary>
         public virtual Dictionary<string, Func<ITextClipStyleProvider>> TextClipStyleProvider => new();
 
+        /// <summary>
+        /// Declares the vector component types provided by the plugin.
+        /// The render backend uses this to publish the authoritative content catalog.
+        /// </summary>
+        public virtual IReadOnlyList<VectorComponentCapability> VectorComponentCapabilities => Array.Empty<VectorComponentCapability>();
+
         public virtual IReadOnlyDictionary<EffectImplementationKey, Func<IEffect>> EffectImplementationProvider
             => new Dictionary<EffectImplementationKey, Func<IEffect>>();
 

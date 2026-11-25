@@ -77,15 +77,16 @@ public sealed partial class RenderBackendService
                 var clip = ClipArgumentBinding.InitializeFrame(owner, frame);
                 if (owner.ClipType != ClipMode.AudioClip && ClipArgumentBinding.ShouldRender(clip)) RenderPicture(clip);
                 CaptureTerminals(clip);
-                if ((EffectStage)request.Stage == EffectStage.Composition && clip.SpeedVarianceProviderInstance is CustomSpeedVarianceEffect speed)
+                if ((EffectStage)request.Stage is EffectStage.Composition or EffectStage.SpeedVariance
+                    && clip.SpeedVarianceProviderInstance is CustomSpeedVarianceEffect speed)
                 {
                     uint local = frame - clip.StartFrame;
-                    speed.InspectFrame(local, clip.Duration, clip.GetAvailableSourceLength(), (finished, sourceFrame) =>
+                    speed.InspectFrame(local, clip.Duration, clip.GetAvailableSourceLength(), (sourceFrame, length) =>
                     {
                         Capture(speed, new Dictionary<string, object?>
                         {
-                            [CustomSpeedVarianceProvider.FinishedKey] = finished,
-                            [CustomSpeedVarianceProvider.SourceFrameKey] = sourceFrame,
+                            [CustomSpeedVarianceProvider.FrameKey] = sourceFrame,
+                            [SpeedVarianceToCustomProvider.LengthKey] = length,
                         });
                         foreach (var source in request.BuiltInSources.Where(ValueProviderFrameContext.IsSpeedSource))
                             result.Sources[source] = Snapshot(ValueProviderFrameContext.Get(source), false);

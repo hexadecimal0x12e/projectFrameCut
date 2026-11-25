@@ -366,8 +366,18 @@ namespace projectFrameCut.ApplicationPluginBase.Effect
             };
         }
 
-        private static string ColorHex(Microsoft.Maui.Graphics.Color color) =>
-            color.Alpha == 1f ? "#" + color.ToArgbHex()[3..] : color.ToArgbHex();
+        /// <summary>
+        /// Formats a color as "#AARRGGBB". Do not rely on <c>ToArgbHex()</c> here: its default alpha
+        /// handling differs between MAUI versions, which used to produce malformed values such as "#FFFF".
+        /// </summary>
+        private static string ColorHex(Microsoft.Maui.Graphics.Color color)
+        {
+            var a = (int)Math.Round(color.Alpha * 255);
+            var r = (int)Math.Round(color.Red * 255);
+            var g = (int)Math.Round(color.Green * 255);
+            var b = (int)Math.Round(color.Blue * 255);
+            return $"#{a:X2}{r:X2}{g:X2}{b:X2}";
+        }
 
         private static bool GetBool(IEffectArgumentField field) => field is StaticEffectArgumentField { Value: true };
 

@@ -1,8 +1,9 @@
 using System.Collections.Concurrent;
 using System.Net.Sockets;
 using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.RPCProtocol;
 
-namespace projectFrameCut.Render.RPCProtocol;
+namespace projectFrameCut.Rpc;
 
 /// <summary>
 /// Render RPC transport over a filesystem-backed Unix domain socket. The wire
@@ -155,9 +156,9 @@ public sealed class UnixSocketRenderClientTransport : IRenderNotificationTranspo
     }
 }
 
-public sealed class UnixSocketRenderServer(IRenderService service)
+public sealed class UnixSocketRenderServer(IRpcDispatcher service)
 {
-    private readonly IRenderService _service = service ?? throw new ArgumentNullException(nameof(service));
+    private readonly IRpcDispatcher _service = service ?? throw new ArgumentNullException(nameof(service));
 
     public async Task RunAsync(string socketPath, string token, CancellationToken cancellationToken = default)
     {

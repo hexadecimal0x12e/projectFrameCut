@@ -8,30 +8,31 @@ namespace projectFrameCut.Render.Effect;
 public class CustomSpeedVarianceProvider : EffectProviderBase
 {
     public const string ProviderTypeName = "CustomSpeedVariance";
-    public const string SourceFrameKey = "SourceFrame";
-    public const string FinishedKey = "Finished";
-    public const string ScanLimitKey = "ScanLimit";
+    public const string FrameKey = "Frame";
+    public const string DurationKey = "Duration";
+    public const string UpstreamKey = "Upstream";
     public override string TypeName => ProviderTypeName;
     public override string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public override EffectType TypeOfEffect => EffectType.SpeedVarianceProvider;
     public override EffectTarget Target => EffectTarget.SpeedVariance;
-    public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.Composition];
+    public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.SpeedVariance];
     public override bool IsDeterministic => true;
 
     public CustomSpeedVarianceProvider()
     {
         Name = "Custom Speed";
-        AnchorsBindingState[SourceFrameKey] = ValueProviderFrameContext.SpeedFrameProviderId;
-        AnchorsBindingState[FinishedKey] = ValueProviderFrameContext.SpeedFinishedProviderId;
+        AnchorsBindingState[FrameKey] = ValueProviderFrameContext.SpeedFrameProviderId;
+        AnchorsBindingState[DurationKey] = ValueProviderFrameContext.SpeedClipLengthProviderId;
     }
 
-    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() => new Dictionary<string, EffectArgumentFieldDescriptor>();
-    protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields() =>
-    [
-        Field(SourceFrameKey, EffectArgumentFieldType.Numeric, "0"),
-        Field(FinishedKey, EffectArgumentFieldType.Boolean, "false"),
-        Field(ScanLimitKey, EffectArgumentFieldType.Integer | EffectArgumentFieldType.CannotBeDynamic, "1000000", min: "1", max: "2147483646"),
-    ];
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() => new Dictionary<string, EffectArgumentFieldDescriptor>
+    {
+        [FrameKey] = Field(FrameKey, EffectArgumentFieldType.Numeric | EffectArgumentFieldType.NotVisibleInEffectPanel, "0"),
+        [DurationKey] = Field(DurationKey, EffectArgumentFieldType.UnsignedInteger | EffectArgumentFieldType.NotVisibleInEffectPanel, "0", min: "0", max: "2147483647"),
+        [UpstreamKey] = Field(UpstreamKey, EffectArgumentFieldType.SpeedVariance | EffectArgumentFieldType.NotVisibleInEffectPanel, ""),
+    };
+
+    protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields() => [];
 
     internal static CustomSpeedVarianceEffect BuildGraph(IEffectProvider provider, IReadOnlyDictionary<Guid, IEffectProvider> providers)
     {
@@ -41,7 +42,9 @@ public class CustomSpeedVarianceProvider : EffectProviderBase
         try
         {
             foreach (var (_, binding) in provider.EnumerateFieldBindings())
-                if (EffectProviderOutputExtensions.TryParseOutputSourceId(binding, out var id, out _)) graph.GetEffects(id);
+                if (EffectProviderOutputExtensions.TryParseOutputSourceId(binding, out var id, out _)
+                    && id != IEffectProvider.InputAnchorGUID)
+                    graph.GetEffects(id);
             var effect = CreateEffect(provider, graph);
             effect.ReleaseGraph = () => graph.ReleaseWhenIdle(() =>
             {
@@ -62,11 +65,17 @@ public class CustomSpeedVarianceProvider : EffectProviderBase
     internal static CustomSpeedVarianceEffect CreateEffect(IEffectProvider provider, InlineValueGraph graph)
     {
         var state = EffectProviderTypeState.Capture(provider);
-        var parameters = state.Parameters.ToDictionary(p => p.Key, p => p.Value!);
+        // Unbound inputs (e.g. Upstream) capture as null; a null parameter breaks IEffect.GetInfo.
+        var parameters = state.Parameters.Where(p => p.Value is not null).ToDictionary(p => p.Key, p => p.Value!);
         foreach (var (key, binding) in provider.EnumerateFieldBindings())
         {
-            if (key is not (SourceFrameKey or FinishedKey) || binding == IEffectProvider.NoConnectionGUID.ToString()) continue;
-            // Each scan evaluates the expression with its own speed frame and lengths.
+            if (key is not (FrameKey or DurationKey or UpstreamKey)) continue;
+            if (binding == IEffectProvider.NoConnectionGUID.ToString())
+            {
+                parameters.Remove(key);
+                continue;
+            }
+            // Each evaluation resolves the expression with the current speed frame and lengths.
             parameters[key] = (Func<object>)(() => graph.GetValue(binding)!);
         }
         return new CustomSpeedVarianceEffect { TypeName = provider.TypeName, Parameters = parameters, BindedEffectProvidingSystemID = provider.Id.ToString() };
@@ -87,6 +96,7 @@ public class CustomSpeedVarianceProvider : EffectProviderBase
             foreach (var (_, binding) in provider.AnchorsBindingState.Where(p => !EffectProviderAnchorExtensions.IsOutputBindingKey(p.Key)))
             {
                 if (binding == IEffectProvider.NoConnectionGUID.ToString()) continue;
+                if (binding == IEffectProvider.InputAnchorGUID.ToString()) continue;
                 if (ValueProviderFrameContext.IsSpeedSource(binding)) continue;
                 if (ValueProviderFrameContext.IsBuiltInSource(binding))
                     throw new InvalidOperationException("Custom speed graphs must use speed frame and length sources instead of render context sources.");
@@ -115,7 +125,7 @@ public sealed class CustomSpeedVarianceEffect : IDirectSpeedVarianceProvider, ID
     private readonly Lock gate = new();
     private readonly CancellationTokenSource lifetime = new();
     private readonly Dictionary<(uint Length, uint? SourceLength), Task<SpeedVarianceFrameMap>> maps = new();
-    private readonly List<Task<SpeedVarianceFrameMap>> workers = new();
+    private readonly List<Task> workers = new();
     private readonly List<CancellationTokenSource> cancellations = new();
     private readonly Lock scanGate = new();
     private bool disposed;
@@ -123,6 +133,8 @@ public sealed class CustomSpeedVarianceEffect : IDirectSpeedVarianceProvider, ID
     public void Initialize() { }
     public IEffect WithParameters(Dictionary<string, object> parameters) => new CustomSpeedVarianceEffect { TypeName = TypeName, Parameters = parameters };
     public uint GetTargetFrame(uint sourceFrame) => throw new NotSupportedException("Custom speed maps timeline frames directly to source frames.");
+    public uint GetTargetFrame(uint sourceFrame, uint length, uint? sourceLength)
+        => GetFrameMap(length, sourceLength).GetSourceFrame(sourceFrame);
     public uint GetEffectiveLength(uint length) => GetFrameMap(length, null).Length;
     public uint GetEffectiveLength(uint length, uint? sourceLength) => GetFrameMap(length, sourceLength).Length;
 
@@ -139,7 +151,7 @@ public sealed class CustomSpeedVarianceEffect : IDirectSpeedVarianceProvider, ID
             {
                 var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, token);
                 cancellations.Add(cancellation);
-                task = Task.Run(() => { lock (scanGate) return Scan(length, sourceLength, cancellation.Token); });
+                task = Task.Run(() => BuildMap(length, sourceLength, cancellation.Token, lifetime.Token));
                 maps[(length, sourceLength)] = task;
                 workers.RemoveAll(t => t.IsCompleted);
                 workers.Add(task);
@@ -153,23 +165,42 @@ public sealed class CustomSpeedVarianceEffect : IDirectSpeedVarianceProvider, ID
         return token.CanBeCanceled ? task.WaitAsync(token) : task;
     }
 
-    private SpeedVarianceFrameMap Scan(uint length, uint? sourceLength, CancellationToken token)
+    private SpeedVarianceFrameMap BuildMap(uint length, uint? sourceLength, CancellationToken buildToken, CancellationToken lifetimeToken)
     {
         try
         {
-            int limit = Parameters.TryGetValue(CustomSpeedVarianceProvider.ScanLimitKey, out var raw)
-                ? Convert.ToInt32(raw) : 1_000_000;
-            if (limit < 1 || limit == int.MaxValue) throw new ArgumentOutOfRangeException(CustomSpeedVarianceProvider.ScanLimitKey);
-            var frames = new List<uint>();
-            for (uint frame = 0; frame <= (uint)limit; frame++)
+            buildToken.ThrowIfCancellationRequested();
+            uint duration;
+            lock (scanGate)
             {
-                token.ThrowIfCancellationRequested();
-                using var scope = ValueProviderFrameContext.PushSpeedFrame(frame, length, sourceLength, token);
-                if (ReadFinished(frame, length)) return new(frames.ToArray());
-                if (frame == limit) throw new InvalidOperationException($"Custom speed did not finish within {limit} frames.");
-                frames.Add(ReadSourceFrame(frame, sourceLength));
+                using var scope = ValueProviderFrameContext.PushSpeedFrame(0, length, sourceLength, buildToken);
+                duration = ReadDuration(length);
             }
-            throw new InvalidOperationException("Custom speed scan limit exceeded.");
+
+            var local = new SpeedVarianceFrameMap(duration, frame =>
+            {
+                lock (scanGate)
+                {
+                    lifetimeToken.ThrowIfCancellationRequested();
+                    using var scope = ValueProviderFrameContext.PushSpeedFrame(frame, length, sourceLength, lifetimeToken);
+                    return ReadSourceFrame(frame, sourceLength);
+                }
+            });
+
+            var upstream = ReadUpstream();
+            if (upstream is null) return local;
+
+            uint last = duration == 0 ? 0 : duration - 1;
+            if (upstream is IDirectSpeedVarianceProvider direct)
+            {
+                var up = direct.GetFrameMap(duration, sourceLength);
+                return new SpeedVarianceFrameMap(up.Length, frame =>
+                    local.GetSourceFrame(Math.Clamp(up.GetSourceFrame(frame), 0u, last)));
+            }
+
+            var upLength = ClipTiming.EffectiveDuration(duration, upstream, sourceLength);
+            return new SpeedVarianceFrameMap(upLength, frame => local.GetSourceFrame(
+                Math.Clamp(ClipTiming.SourceOffset(frame, duration, upstream, upLength, sourceLength), 0u, last)));
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -179,32 +210,36 @@ public sealed class CustomSpeedVarianceEffect : IDirectSpeedVarianceProvider, ID
         }
     }
 
-    internal void InspectFrame(uint frame, uint length, uint? sourceLength, Action<bool, uint?> inspect, CancellationToken token)
+    internal void InspectFrame(uint frame, uint length, uint? sourceLength, Action<uint, uint> inspect, CancellationToken token)
     {
-        lock (scanGate)
-        {
-            token.ThrowIfCancellationRequested();
-            using var scope = ValueProviderFrameContext.PushSpeedFrame(frame, length, sourceLength, token);
-            bool finished = ReadFinished(frame, length);
-            inspect(finished, finished ? null : ReadSourceFrame(frame, sourceLength));
-        }
+        token.ThrowIfCancellationRequested();
+        var map = GetFrameMapAsync(length, sourceLength, token).GetAwaiter().GetResult();
+        uint source = frame >= map.Length ? 0 : map.GetSourceFrame(frame);
+        inspect(source, map.Length);
     }
 
-    internal bool ReadFinished(uint frame, uint length)
+    internal uint ReadDuration(uint length)
     {
-        if (!Parameters.TryGetValue(CustomSpeedVarianceProvider.FinishedKey, out var value)) return frame >= length;
-        return Read(value) is bool finished ? finished : throw new InvalidOperationException("Custom speed Finished must be boolean.");
+        double value = Parameters.TryGetValue(CustomSpeedVarianceProvider.DurationKey, out var raw)
+            ? Convert.ToDouble(Read(raw)) : length;
+        if (double.IsNaN(value) || double.IsInfinity(value) || value < 0d || value > int.MaxValue)
+            throw new InvalidOperationException("Custom speed Duration must be a finite, non-negative frame count.");
+        return ClipTiming.RoundFrame(value);
     }
 
     internal uint ReadSourceFrame(uint frame, uint? sourceLength)
     {
-        double value = Parameters.TryGetValue(CustomSpeedVarianceProvider.SourceFrameKey, out var source)
-            ? Convert.ToDouble(Read(source) ?? throw new InvalidOperationException("Custom speed SourceFrame is missing.")) : frame;
+        double value = Parameters.TryGetValue(CustomSpeedVarianceProvider.FrameKey, out var source)
+            ? Convert.ToDouble(Read(source) ?? throw new InvalidOperationException("Custom speed Frame is missing.")) : frame;
         uint mapped = ClipTiming.RoundFrame(value);
         if (sourceLength.HasValue && mapped >= sourceLength.Value)
             throw new InvalidOperationException($"Custom speed source frame {mapped} at timeline frame {frame} exceeds available source length {sourceLength}.");
         return mapped;
     }
+
+    internal ISpeedVarianceProvider? ReadUpstream()
+        => Parameters.TryGetValue(CustomSpeedVarianceProvider.UpstreamKey, out var raw)
+            ? Read(raw) as ISpeedVarianceProvider : null;
 
     private static object? Read(object value) => value is Func<object> getter ? getter() : value;
 

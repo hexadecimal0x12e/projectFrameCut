@@ -64,7 +64,7 @@ internal static class RenderRpcBootstrap
     /// project owns a dedicated render process that is stopped when the project
     /// closes (see <see cref="DisposeAsync"/>).
     /// </summary>
-    public static void Initialize(string? projectRoot = null, bool independentWorker = false, string? projectName = null, CancellationToken cancellationToken = default)
+    public static void Initialize(string? projectRoot = null, bool independentWorker = false, string? projectName = null, CancellationToken cancellationToken = default, bool useEditing = false)
     {
         lock (Gate)
         {
@@ -72,7 +72,7 @@ internal static class RenderRpcBootstrap
             if (_manager is not null)
             {
                 if (SameProjectRoot(_manager.ProjectRoot, projectRoot)
-                    && _manager.IsIndependentWorker == independentWorker) return;
+                    && _manager.IsIndependentWorker == independentWorker && _manager.UsesEditing == useEditing) return;
                 // 项目根变化：结束旧后端，避免旧项目资源长期驻留在渲染进程中。
                 var old = _manager;
                 _manager = null;
@@ -88,7 +88,7 @@ internal static class RenderRpcBootstrap
             var manager = new RenderServerProcessManager("projectFrameCut-integrated-editor");
             try
             {
-                manager.Start(projectRoot, independentWorker, projectName, cancellationToken);
+                manager.Start(projectRoot, independentWorker, projectName, cancellationToken, useEditing);
                 cancellationToken.ThrowIfCancellationRequested();
                 _manager = manager;
             }
@@ -131,7 +131,7 @@ internal static class RenderRpcBootstrap
             var manager = new RenderServerProcessManager("projectFrameCut-integrated-editor");
             try
             {
-                manager.Start(projectRoot, projectName: projectName, cancellationToken: cancellationToken);
+                manager.Start(projectRoot, projectName: projectName, cancellationToken: cancellationToken, useEditing: old?.UsesEditing ?? (EditingRpcBootstrap.ForProject(projectRoot) is not null));
                 cancellationToken.ThrowIfCancellationRequested();
                 _manager = manager;
                 return true;

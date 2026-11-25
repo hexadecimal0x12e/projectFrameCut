@@ -1,3 +1,4 @@
+using projectFrameCut.Editing;
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Devices;
 using Microsoft.Maui.Storage;
@@ -221,71 +222,11 @@ public partial class DraftPage : ContentPage, IDraftPage
     private DateTime _lastDynamicPreviewUIUpdate = DateTime.MinValue;
 
     readonly SemaphoreSlim saveLocker = new(1, 1);
-    private CurrentSnapshotRecord? _currentSnapshot;
-
-    internal void InitializeCurrentSnapshot(DraftStructureJSON draft, string? slotName = null, bool isDirty = false)
-    {
-        _currentSnapshot = CreateCurrentSnapshotRecord(draft, slotName ?? $"slot_{draft.SnapshotID}");
-        _currentSnapshot.IsDirty = isDirty;
-        CurrentSnapshotID = PreviousSnapshotID = ProjectInfo.LastSnapshotID = draft.SnapshotID;
-    }
-
-    internal static CurrentSnapshotRecord CreateCurrentSnapshotRecord(DraftStructureJSON draft, string slotName)
-        => new()
-        {
-            SnapshotID = draft.SnapshotID,
-            PreviousSnapshot = draft.PreviousSnapshot,
-            SlotName = slotName,
-            SavedAt = draft.SavedAt,
-            ChangeReason = draft.ChangeReason,
-            DetailedChangeReason = draft.DetailedChangeReason,
-            ChangedByUser = draft.ChangedByUser,
-            ChangedByUserDisplayName = draft.ChangedByUserDisplayName,
-            Operator = draft.Operator,
-            OperatorDetailName = draft.OperatorDetailName
-        };
-
-    internal static List<CurrentSnapshotRecord> ReadCurrentSnapshotRecords(string projectPath)
-        => ReadCurrentSnapshotRecords(projectPath, out _);
-
-    internal static List<CurrentSnapshotRecord> ReadCurrentSnapshotRecords(string projectPath, out bool hasInvalidRecords)
-        => ProjectSnapshotStore.ReadCurrentRecords(projectPath, savingOpts, out hasInvalidRecords);
-
-    private static async Task WriteSnapshotJsonAsync<T>(string path, T data)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temp = path + ".tmp";
-        await using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None,
-            4096, FileOptions.Asynchronous | FileOptions.WriteThrough))
-        {
-            await JsonSerializer.SerializeAsync(stream, data, savingOpts);
-            await stream.FlushAsync();
-            stream.Flush(true);
-        }
-        File.Move(temp, path, true);
-    }
-
-    internal async Task WriteCurrentSnapshotAsync(DraftStructureJSON draft, string slotName, bool isDirty)
-    {
-        long sequence = Math.Max(_currentSnapshot?.Sequence ?? 0,
-            ReadCurrentSnapshotRecords(WorkingPath).FirstOrDefault()?.Sequence ?? 0) + 1;
-        var record = CreateCurrentSnapshotRecord(draft, slotName);
-        record.Sequence = sequence;
-        record.UpdatedAtUtc = DateTime.UtcNow;
-        record.IsDirty = isDirty;
-        await WriteSnapshotJsonAsync(Path.Combine(WorkingPath, "saveSlots", $"current-{(sequence - 1) % ProjectSnapshotStore.CurrentSnapshotSlotCount}.json"), record);
-        _currentSnapshot = record;
-        CurrentSnapshotID = PreviousSnapshotID = ProjectInfo.LastSnapshotID = draft.SnapshotID;
-        ProjectInfo.NormallyExited = !isDirty;
-    }
-
-    private CancellationTokenSource? _autoSaveCts;
-    private const int AutoSaveDelayMs = 3000;
-    private const int SnapshotSaveDebounceMs = 600;
-    private readonly object _snapshotSaveGate = new();
-    private CancellationTokenSource? _snapshotSaveCts;
+    private EditingRevision? _editingVersion;
+    private string? _initialEditingChangeReason;
     private CancellationTokenSource? _generatedSoundTrackSyncCts;
-    private ClipUpdateEventArgs? _pendingSnapshotSaveArgs;
+    private CancellationTokenSource? _remoteSaveCancellation;
+
     private bool _historyPanelDirty = true;
     private int _renderProjectPrepared;
 
@@ -298,7 +239,6 @@ public partial class DraftPage : ContentPage, IDraftPage
     private readonly Dictionary<Guid, OnClipUIPreview> _activeClipPreviews = new();
     internal const int ThumbTargetWidth = 320;
 
-    private bool _historyNavigatedByUndoRedo = false;
     private bool _hasResolvedInitialPreviewFrame = false;
 
     private IHistoryGraphProvider? _activeHistoryProvider;
@@ -323,7 +263,6 @@ public partial class DraftPage : ContentPage, IDraftPage
 
 
     DateTime lastSyncTime = DateTime.MinValue;
-    Guid PreviousSnapshotID = Guid.Empty;
 
     #endregion
 
@@ -584,25 +523,8 @@ public partial class DraftPage : ContentPage, IDraftPage
         ProjectInfo = info;
         ProjectInfo.NormallyExited = false;
         ProjectInfo.UserDefinedProperties ??= new();
-        if (ProjectInfo.SnapshotIDMapping.Count == 0)
-        {
-            try
-            {
-                ProjectInfo.SnapshotIDMapping = ProjectJSONStructure.LoadSnapshotMapping(workingDir, savingOpts);
-            }
-            catch (Exception ex)
-            {
-                Log(ex, "read snapshot mapping", this);
-            }
-            if (ProjectInfo.SnapshotIDMapping.Count == 0)
-                ProjectInfo.SnapshotIDMapping = ProjectJSONStructure.RebuildSnapshotMappingFromSlots(workingDir, savingOpts);
-        }
         SecondsPerFrame = ProjectInfo.TargetFrameRate > 0 ? 1d / ProjectInfo.TargetFrameRate : 1d / 30d;
-        if (ProjectInfo.LastSnapshotID != Guid.Empty)
-        {
-            CurrentSnapshotID = ProjectInfo.LastSnapshotID;
-            PreviousSnapshotID = ProjectInfo.LastSnapshotID;
-        }
+        CurrentSnapshotID = ProjectInfo.LastSnapshotID;
         if (Directory.Exists(workingDir)) Environment.CurrentDirectory = workingDir;
         RegisterCommands();
         InitializeComponent();
@@ -915,8 +837,8 @@ public partial class DraftPage : ContentPage, IDraftPage
             projectFrameCut.Render.HwAccelEngine.AcceleratorsManager.UseExternalBackend = true;
 #endif
         await _workspace.StartAsync();
-        if (!IsRemoteProject && _currentSnapshot?.IsDirty == true)
-            _workspace.GetModule<ProjectModule>().MarkDirty(_currentSnapshot.ChangeReason);
+        if (_editingVersion?.IsDirty == true)
+            _workspace.GetModule<ProjectModule>().MarkDirty(_initialEditingChangeReason);
         OnClipChanged += ForwardClipChangeToWorkspace;
         SelectedClipChanged += ForwardSelectionToWorkspace;
 
@@ -1050,8 +972,8 @@ public partial class DraftPage : ContentPage, IDraftPage
             {
                 await Dispatcher.DispatchAsync(async () =>
                 {
-                    var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: false);
-                    await previewer.UpdateDraft(draft, cancellationToken).WaitAsync(cancellationToken);
+                    var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: !IsRemoteProject);
+                    await UpdatePreviewDraftAsync(draft, cancellationToken, new() { NoSave = true }).WaitAsync(cancellationToken);
                     DynamicPreviewProvider.SetClips(previewer.Clips);
                 });
                 cancellationToken.ThrowIfCancellationRequested();
@@ -5023,7 +4945,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                     this,
                     includeUiOnlyClips: false,
                     rebuildEffects: false);
-                await previewer.UpdateDraft(d);
+                await UpdatePreviewDraftAsync(d);
                 DynamicPreviewProvider.SetClips(previewer.Clips);
                 await RefreshPreviewAfterPropertyChangeAsync();
                 StartClipPreviewWarmup(changedClip.Id);
@@ -5043,7 +4965,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             try
             {
                 var d = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: false);
-                await previewer.UpdateDraft(d);
+                await UpdatePreviewDraftAsync(d);
                 DynamicPreviewProvider.SetClips(previewer.Clips);
                 await RefreshPreviewAfterPropertyChangeAsync();
                 StartClipPreviewWarmup(clip.Id);
@@ -5112,7 +5034,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         if ((e.Id is "TextEntries" or SubtitleData.MetadataKey) && UseDynamicPreview)
         {
             var d = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: false);
-            await previewer.UpdateDraft(d);
+            await UpdatePreviewDraftAsync(d);
             DynamicPreviewProvider.SetClips(previewer.Clips);
             _ = RefreshPreviewAfterPropertyChangeAsync();
             StartClipPreviewWarmup(clip.Id);
@@ -5199,6 +5121,12 @@ public partial class DraftPage : ContentPage, IDraftPage
         });
     }
 
+    internal void SelectPropertyTab(string tag)
+    {
+        if (RightContentBorder.Content is ScrollView s && s.Content is TabbedView tv) tv.SelectByTag(tag);
+        else if (RightContentBorder.Content is TabbedView tv2) tv2.SelectByTag(tag);
+    }
+
     private static readonly List<WeakReference<DraftPage>> calculationPages = [];
 
     internal static async Task RefreshCalculationSettingsAsync()
@@ -5211,7 +5139,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             {
                 foreach (var clip in page.Clips.Values) ClipInfoBuilder.RebuildAllEffects(clip);
                 page.ClearClipPreviews();
-                await page.previewer.UpdateDraft(DraftImportAndExportHelper.ExportFromDraftPage(page,
+                await page.UpdatePreviewDraftAsync(DraftImportAndExportHelper.ExportFromDraftPage(page,
                     includeUiOnlyClips: false, rebuildEffects: false));
                 page.DynamicPreviewProvider.SetClips(page.previewer.Clips);
                 await page.RefreshPreviewAfterPropertyChangeAsync();
@@ -5438,7 +5366,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 }
                 finally
                 {
-                    await previewer.UpdateDraft(DraftImportAndExportHelper.ExportFromDraftPage(this, rebuildEffects: false));
+                    await UpdatePreviewDraftAsync(DraftImportAndExportHelper.ExportFromDraftPage(this, rebuildEffects: false));
                     DynamicPreviewProvider.SetClips(previewer.Clips);
                     await RefreshPreviewFromCurrentProviderAsync(CancellationToken.None, throwOnFailure: true);
                 }
@@ -5497,7 +5425,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 _workspace.GetModule<AssetModule>().Reset(Assets.Values);
                 var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, rebuildEffects: false);
                 long startedAt = timer.ElapsedMilliseconds;
-                await previewer.UpdateDraft(draft);
+                await UpdatePreviewDraftAsync(draft);
                 backendMs = timer.ElapsedMilliseconds - startedAt;
                 ProjectDuration = Math.Max(draft.Duration, draft.AudioDuration);
                 DynamicPreviewProvider.SetClips(previewer.Clips);
@@ -7296,8 +7224,12 @@ public partial class DraftPage : ContentPage, IDraftPage
             bestSlots = slots;
             panelWidth = w;
             cardHeight = Math.Clamp(available, 1, QuickAddCardHeight);
+            double contentHeight = rows * cardHeight + (rows - 1) * QuickAddCardSpacing;
+            // 还有卡片没显示完时，面板底部少显示半行：让下边裁在卡片中间形成“还有内容”的提示。
+            // 面板高度仍限制在锚点一侧，避免把弹框顶出可用空间后偏离长按位置。
+            double peekOffset = count > slots ? cardHeight * 0.5 : 0;
             panelHeight = Math.Min(height,
-                chrome + Math.Max(minContentHeight, rows * cardHeight + (rows - 1) * QuickAddCardSpacing));
+                chrome + Math.Max(minContentHeight, contentHeight - peekOffset));
         }
 
         _quickAddSource.ResizeCards?.Invoke(columns,
@@ -8352,12 +8284,10 @@ public partial class DraftPage : ContentPage, IDraftPage
             deferLoadedUiInitialization: false,
             mutedTracks: draft.MutedTracks);
         page._remoteProjectSession = session;
+        page.InitializeEditingVersion(session.Revision);
         page.previewer.RpcClient = session.Client;
-        page.previewer.RenderSessionId = session.Snapshot.RenderSession.SessionId == Guid.Empty
-            ? session.Snapshot.SessionId
-            : session.Snapshot.RenderSession.SessionId;
+        page.previewer.RenderSessionId = Guid.NewGuid();
         page.previewer.RenderProjectRoot = session.ProjectRoot;
-        page.previewer.RenderProxyRoot = Path.Combine(string.IsNullOrWhiteSpace(session.Snapshot.RenderSession.CacheRoot) ? session.ProjectRoot : session.Snapshot.RenderSession.CacheRoot, "proxy");
         page.previewer.RemoteAssets = session.Assets
             .Where(static asset => !string.IsNullOrWhiteSpace(asset.AssetId) && !string.IsNullOrWhiteSpace(asset.Path))
             .Select(static asset => new AssetPathEntry { AssetId = asset.AssetId!, Path = asset.Path! })
@@ -8406,10 +8336,10 @@ public partial class DraftPage : ContentPage, IDraftPage
                 await Task.Delay(RemoteProjectSyncIntervalMs, cancellationToken).ConfigureAwait(false);
                 if (AlreadyDisappeared || !ReferenceEquals(_remoteProjectSession, session)) return;
 
-                HeadlessProjectSnapshot latest;
+                EditingRevision latest;
                 try
                 {
-                    latest = await session.ReadLatestSnapshotAsync(cancellationToken).ConfigureAwait(false);
+                    latest = await session.Editing.GetRevisionAsync(cancellationToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -8421,7 +8351,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                     continue;
                 }
 
-                if (session.MatchesSnapshot(latest)) continue;
+                if (_editingVersion is { } current && current.SessionId == latest.SessionId && current.Revision >= latest.Revision) continue;
                 await Dispatcher.DispatchAsync(() => HandleRemoteProjectChangeAsync(session, latest));
             }
         }
@@ -8436,18 +8366,20 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private async Task HandleRemoteProjectChangeAsync(
         RemoteProjectSession session,
-        HeadlessProjectSnapshot latest)
+        EditingRevision latest)
     {
-        if (AlreadyDisappeared || !ReferenceEquals(_remoteProjectSession, session) || session.MatchesSnapshot(latest)) return;
+        if (AlreadyDisappeared || !ReferenceEquals(_remoteProjectSession, session)) return;
+        if (_editingVersion is { } current && current.SessionId == latest.SessionId && current.Revision >= latest.Revision) return;
         if (saveLocker.CurrentCount == 0) return;
 
         if (_workspace.GetModule<ProjectModule>().IsDirty)
         {
+            string hash = latest.SnapshotId.ToString("N");
             if (_remoteChangePromptedRevision == latest.Revision &&
-                string.Equals(_remoteChangePromptedHash, latest.SnapshotHash, StringComparison.Ordinal)) return;
+                string.Equals(_remoteChangePromptedHash, hash, StringComparison.Ordinal)) return;
 
             _remoteChangePromptedRevision = latest.Revision;
-            _remoteChangePromptedHash = latest.SnapshotHash;
+            _remoteChangePromptedHash = hash;
             bool sync = await DisplayAlertAsync(
                 Localized._Info,
                 Localized.DraftPage_RemoteProject_ModifiedOnServer,
@@ -8456,7 +8388,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             if (!sync) return;
         }
 
-        await SyncRemoteProjectFromServerAsync(latest);
+        await SyncRemoteProjectFromServerAsync();
     }
 
     /// <summary>
@@ -8464,17 +8396,16 @@ public partial class DraftPage : ContentPage, IDraftPage
     /// server-side snapshot, keeping the same remote session alive. The current
     /// page is replaced in the navigation stack by a freshly built one.
     /// </summary>
-    private async Task SyncRemoteProjectFromServerAsync(HeadlessProjectSnapshot? latest = null)
+    private async Task SyncRemoteProjectFromServerAsync()
     {
         var session = _remoteProjectSession;
         if (session is null) return;
         SetStateBusy();
         try
         {
-            if (latest is null)
-                await session.SyncFromServerAsync();
-            else
-                session.AdoptSnapshot(latest);
+            await session.ReloadAsync();
+            try { await session.Client.CloseProjectAsync(previewer.RenderSessionId); }
+            catch (Exception ex) { Log(ex, "Close stale remote render session", this); }
             var replacement = CreateFromRemoteSession(session);
             string? title = App.Current?.Windows?[0]?.Title;
 
@@ -9053,16 +8984,15 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private async void OnExportedClick(object sender, EventArgs e)
     {
-        await Save(true);
         DraftStructureJSON draft;
         List<AssetItem> assets;
         try
         {
-            if (IsRemoteProject && _remoteProjectSession!.LastSavedRevision != _remoteProjectSession.Snapshot.Revision)
-                throw new InvalidOperationException("The remote project was not saved before rendering.");
-            (draft, assets) = IsRemoteProject
-                ? (_remoteProjectSession!.Draft, _remoteProjectSession.Assets)
-                : ProjectSnapshotStore.ReadForRender(WorkingPath, ProjectInfo, savingOpts);
+            if (!IsReadonly) await Save(noSlot: true, throwOnFailure: true);
+            var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
+            var state = await editing.GetProjectStateAsync();
+            draft = JsonSerializer.Deserialize<DraftStructureJSON>(state.TimelineJson, savingOpts)!;
+            assets = JsonSerializer.Deserialize<List<AssetItem>>(state.AssetsJson, savingOpts)!;
         }
         catch (Exception ex)
         {
@@ -9532,6 +9462,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             //the window maybe closed; just ignore any exception here
         }
         AlreadyDisappeared = true;
+        _remoteSaveCancellation?.Cancel();
         ScriptTemplateRunner.Cancel(this);
         if (PendingScriptTemplate is { } pendingScript) await pendingScript.DisposeAsync();
         StopAdaptiveFormMonitoring();
@@ -9543,7 +9474,16 @@ public partial class DraftPage : ContentPage, IDraftPage
         await _renderBackendRestartLock.WaitAsync();
         _renderBackendRestartLock.Release();
         if (isPlaying || previewer.HasDynamicPreview) await PauseLivePreview(refreshPreview: false);
-        if (leavingProject && !ExitNoSave)
+        if (leavingProject && ExitNoSave && ProjectEditing is { } editing)
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await editing.CancelPendingSaveAsync(timeout.Token);
+            }
+            catch (Exception ex) { Log(ex, "Cancel pending editing project saves", this); }
+        }
+        else if (leavingProject && !ExitNoSave && IsRemoteProject)
             SaveProjectThumbnailBeforeExit();
         _frameExportCts?.Cancel();
         CancelVectorHandleDrags();
@@ -9598,6 +9538,8 @@ public partial class DraftPage : ContentPage, IDraftPage
             if (leavingProject && !ExitNoSave) await Save(true);
             if (leavingProject && _remoteProjectSession is not null)
             {
+                try { await _remoteProjectSession.Client.CloseProjectAsync(previewer.RenderSessionId); }
+                catch (Exception ex) { Log(ex, "Close remote render project session", this); }
                 await _remoteProjectSession.CloseAsync();
             }
             else if (leavingProject && !_remoteSessionDetached)
@@ -9617,6 +9559,11 @@ public partial class DraftPage : ContentPage, IDraftPage
                 previewer.CleanupMaterializedPreviews();
                 try { await RenderRpcBootstrap.DisposeAsync(); }
                 catch (Exception ex) { Log(ex, "Dispose render RPC backend", this); }
+                if (!IsRemoteProject)
+                {
+                    try { await EditingRpcBootstrap.DisposeAsync(WorkingPath); }
+                    catch (Exception ex) { Log(ex, "Dispose editing RPC backend", this); }
+                }
                 ProjectCachePaths.Forget(previewer.ProjectRoot);
                 try
                 {
@@ -10176,12 +10123,6 @@ public partial class DraftPage : ContentPage, IDraftPage
         public double tr { get; set; }
         public double bl { get; set; }
         public double br { get; set; }
-    }
-
-    private sealed class SaveSlotMeta
-    {
-        public Guid SnapshotID { get; init; }
-        public DateTime SavedAtUtc { get; init; }
     }
 
     private sealed class TimelineClipboardItem

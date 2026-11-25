@@ -75,4 +75,17 @@ public sealed class ClipTimingTests
             Assert.AreEqual(clip.Duration, ClipTiming.SourceOffset(clip.GetEffectiveDuration(), clip.Duration, speed));
         }
     }
+
+    [TestMethod]
+    public void ChainedSpeedVarianceComposesMappingAndLength()
+    {
+        var identity = new ClassicSpeedVarianceProvider { Ratio = 1f };
+        var doubleSpeed = new ClassicSpeedVarianceProvider { Ratio = 2f };
+        var chained = new ChainedSpeedVarianceEffect(identity, () => doubleSpeed);
+        var map = chained.GetFrameMap(100, null);
+        Assert.AreEqual(200u, map.Length);
+        Assert.AreEqual(0u, map.GetSourceFrame(0));
+        Assert.AreEqual(25u, map.GetSourceFrame(50));
+        Assert.AreEqual(99u, map.GetSourceFrame(199));
+    }
 }

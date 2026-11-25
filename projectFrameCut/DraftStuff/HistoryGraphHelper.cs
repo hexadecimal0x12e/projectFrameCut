@@ -1,8 +1,5 @@
 ﻿using LocalizedResources;
-using projectFrameCut.Render.RenderAPIBase.Project;
-using projectFrameCut.Shared;
-using System.Runtime.CompilerServices;
-using System.Text.Json;
+using projectFrameCut.Editing;
 using System.Text.Json.Serialization;
 using Color = Microsoft.Maui.Graphics.Color;
 
@@ -184,257 +181,28 @@ public interface IHistoryGraphProvider
 #endregion
 
 #region data builder
-/// <summary>
-/// Static utility for building <see cref="HistoryGraphNode"/> and <see cref="HistoryGraphEdge"/>
-/// collections from various data sources.
-/// </summary>
-public static class HistoryGraphDataBuilder
+internal static class HistoryGraphDataBuilder
 {
-    private const string SaveSlotDirectoryName = "saveSlots";
-    private static readonly ConditionalWeakTable<DraftPage, SlotHistoryCache> SlotHistoryCaches = new();
-
-    private sealed class SlotHistoryCache
-    {
-        public readonly Dictionary<string, (long Length, DateTime Modified, SaveSlotHistoryItem Item)> Items = new();
-    }
-
-    private sealed class SnapshotMetadata
-    {
-        public Guid SnapshotID { get; set; }
-        public Guid PreviousSnapshot { get; set; }
-        public DateTime SavedAt { get; set; }
-        public string ChangeReason { get; set; } = string.Empty;
-        public string ChangedByUserDisplayName { get; set; } = string.Empty;
-        public Guid ChangedByUser { get; set; }
-    }
-
-    public static Task<(List<HistoryGraphNode> Nodes, List<HistoryGraphEdge> Edges)> BuildFromDraftPageAsync(DraftPage page)
-    {
-        // Capture mutable editor state before leaving the UI thread.
-        var mapping = (page.ProjectInfo.SnapshotIDMapping ?? new()).ToDictionary(kv => kv.Key,
-            kv => kv.Value with { Next = [.. kv.Value.Next] });
-        var currentId = page.CurrentSnapshotID;
-        var workingPath = page.WorkingPath;
-        var cache = SlotHistoryCaches.GetValue(page, _ => new SlotHistoryCache());
-        return Task.Run(() =>
+    internal static (List<HistoryGraphNode> Nodes, List<HistoryGraphEdge> Edges) FromResponse(HistoryGraphResponse response)
+        => (response.History.Nodes.Select(n => new HistoryGraphNode
         {
-            if (mapping.Count == 0)
-                return (new List<HistoryGraphNode>(), new List<HistoryGraphEdge>());
-            lock (cache)
-                return BuildFromSnapshotMapping(mapping, currentId, ReadSaveSlotHistoryFromPath(workingPath, cache));
-        });
-    }
-
-    /// <summary>
-    /// Build graph data from a DraftPage's snapshot mapping and on-disk save slots.
-    /// </summary>
-    public static (List<HistoryGraphNode> Nodes, List<HistoryGraphEdge> Edges) BuildFromDraftPage(
-        DraftPage page)
-    {
-        var mapping = page.ProjectInfo.SnapshotIDMapping;
-        if (mapping is null || mapping.Count == 0)
-            return (new(), new());
-
-        var historyItems = ReadSaveSlotHistoryFromPath(page.WorkingPath);
-        return BuildFromSnapshotMapping(mapping, page.CurrentSnapshotID, historyItems);
-    }
-
-    /// <summary>
-    /// Build graph data from a standalone project path.
-    /// </summary>
-    public static (List<HistoryGraphNode> Nodes, List<HistoryGraphEdge> Edges) BuildStandalone(
-        string standaloneProjectPath)
-    {
-        if (string.IsNullOrWhiteSpace(standaloneProjectPath))
-            return (new(), new());
-
-        if (!TryLoadStandaloneProjectInfo(standaloneProjectPath, out var projectInfo, out _))
-            return (new(), new());
-
-        var history = ReadSaveSlotHistoryFromPath(standaloneProjectPath);
-        var mapping = ProjectJSONStructure.LoadSnapshotMapping(standaloneProjectPath, DraftPage.DraftJSONOption);
-        if (mapping.Count == 0)
+            SnapshotID = n.SnapshotId, PreviousSnapshotID = n.PreviousSnapshotId, NextSnapshotIDs = n.NextSnapshotIds,
+            SavedAt = n.SavedAtUtc == default ? default : n.SavedAtUtc.ToLocalTime(), ChangeReason = n.ChangeReason, ChangedByUserDisplayName = n.ChangedBy,
+            ChangedByUser = n.ChangedByUserId, IsCurrentSnapshot = n.IsCurrentSnapshot, IsHead = n.NextSnapshotIds.Count == 0
+        }).ToList(), response.Edges.Select(e => new HistoryGraphEdge
         {
-            foreach (var item in history)
-                mapping.TryAdd(item.SnapshotID, new() { Previous = item.PreviousSnapshot });
-            foreach (var kv in mapping)
-                if (mapping.TryGetValue(kv.Value.Previous, out var previous))
-                    previous.Next.Add(kv.Key);
-        }
-        return BuildFromSnapshotMapping(mapping, projectInfo.LastSnapshotID, history);
-    }
+            FromSnapshotID = e.From, ToSnapshotID = e.To, IsCurrentPath = e.IsCurrentPath
+        }).ToList());
 
-    /// <summary>
-    /// Core builder from raw mapping + slot metadata. Used by both DraftPage and standalone paths.
-    /// </summary>
-    public static (List<HistoryGraphNode> Nodes, List<HistoryGraphEdge> Edges) BuildFromSnapshotMapping(
-        Dictionary<Guid, ProjectJSONStructure.SnapshotIDMappingStructure> mapping,
-        Guid currentSnapshotId,
-        List<SaveSlotHistoryItem> slotHistory)
-    {
-        var nodes = new List<HistoryGraphNode>();
-        var edges = new List<HistoryGraphEdge>();
+    internal static (List<HistoryGraphNode> Nodes, List<HistoryGraphEdge> Edges) BuildStandalone(string root)
+        => FromResponse(ProjectHistoryReader.Read(root));
 
-        if (mapping is null || mapping.Count == 0)
-            return (nodes, edges);
-
-        var historyById = new Dictionary<Guid, SaveSlotHistoryItem>();
-        foreach (var item in slotHistory ?? [])
-            historyById.TryAdd(item.SnapshotID, item);
-
-        foreach (var kv in mapping)
+    internal static List<SaveSlotHistoryItem> SlotHistory(HistoryGraphResponse response)
+        => response.History.Nodes.Select(n => new SaveSlotHistoryItem
         {
-            historyById.TryGetValue(kv.Key, out var item);
-            nodes.Add(new HistoryGraphNode
-            {
-                SnapshotID = kv.Key,
-                PreviousSnapshotID = kv.Value.Previous,
-                NextSnapshotIDs = kv.Value.Next,
-                SavedAt = item?.SavedAt ?? DateTime.MinValue,
-                ChangeReason = item?.ChangeReason ?? string.Empty,
-                ChangedByUserDisplayName = item?.ChangedBy ?? "Anonymous",
-                ChangedByUser = item?.ChangedByUserID ?? Guid.Empty,
-                IsCurrentSnapshot = kv.Key == currentSnapshotId,
-                IsHead = kv.Value.Next.Count == 0
-            });
-        }
-
-        var currentPath = new HashSet<Guid>();
-        var cursor = currentSnapshotId;
-        while (cursor != Guid.Empty && currentPath.Add(cursor) && mapping.TryGetValue(cursor, out var entry))
-            cursor = entry.Previous;
-
-        foreach (var node in nodes)
-        {
-            foreach (var nextId in node.NextSnapshotIDs)
-            {
-                edges.Add(new HistoryGraphEdge
-                {
-                    FromSnapshotID = node.SnapshotID,
-                    ToSnapshotID = nextId,
-                    IsCurrentPath = currentPath.Contains(node.SnapshotID) && currentPath.Contains(nextId)
-                });
-            }
-        }
-
-        nodes = nodes.OrderByDescending(n => n.SavedAt == DateTime.MinValue ? DateTime.MaxValue.Ticks : n.SavedAt.Ticks)
-                     .ThenByDescending(n => n.SnapshotID.ToString())
-                     .ToList();
-
-        return (nodes, edges);
-    }
-
-    /// <summary>
-    /// Trace back from currentId through previous links to check whether snapshotId is on the current path.
-    /// </summary>
-    public static bool IsSnapshotOnCurrentPath(Guid snapshotId, Guid currentId,
-        Dictionary<Guid, ProjectJSONStructure.SnapshotIDMappingStructure> mapping)
-    {
-        if (snapshotId == currentId) return true;
-        var visited = new HashSet<Guid>();
-        var cursor = currentId;
-        while (cursor != Guid.Empty && visited.Add(cursor))
-        {
-            if (cursor == snapshotId) return true;
-            if (!mapping.TryGetValue(cursor, out var entry)) break;
-            cursor = entry.Previous;
-        }
-        return false;
-    }
-
-    internal static List<SaveSlotHistoryItem> ReadSaveSlotHistoryFromPath(string? workingPath)
-        => ReadSaveSlotHistoryFromPath(workingPath, null);
-
-    private static List<SaveSlotHistoryItem> ReadSaveSlotHistoryFromPath(string? workingPath, SlotHistoryCache? cache)
-    {
-        if (string.IsNullOrWhiteSpace(workingPath))
-            return [];
-
-        string saveSlotsPath = System.IO.Path.Combine(workingPath, SaveSlotDirectoryName);
-        if (!System.IO.Directory.Exists(saveSlotsPath))
-            return [];
-
-        var result = new List<SaveSlotHistoryItem>();
-        var paths = new HashSet<string>();
-        foreach (var slotPath in System.IO.Directory.EnumerateDirectories(saveSlotsPath, "slot_*"))
-        {
-            string timelinePath = System.IO.Path.Combine(slotPath, "timeline.json");
-            try
-            {
-                var file = new FileInfo(timelinePath);
-                if (!file.Exists) continue;
-                paths.Add(timelinePath);
-                if (cache is not null && cache.Items.TryGetValue(timelinePath, out var cached)
-                    && cached.Length == file.Length && cached.Modified == file.LastWriteTimeUtc)
-                {
-                    result.Add(cached.Item);
-                    continue;
-                }
-
-                using var stream = file.OpenRead();
-                var draft = JsonSerializer.Deserialize<SnapshotMetadata>(stream, DraftPage.DraftJSONOption);
-                if (draft is null || draft.SnapshotID == Guid.Empty)
-                    continue;
-
-                var item = new SaveSlotHistoryItem
-                {
-                    SnapshotID = draft.SnapshotID,
-                    PreviousSnapshot = draft.PreviousSnapshot,
-                    SavedAt = draft.SavedAt,
-                    ChangeReason = draft.ChangeReason,
-                    ChangedBy = string.IsNullOrWhiteSpace(draft.ChangedByUserDisplayName) ? "Anonymous" : draft.ChangedByUserDisplayName,
-                    ChangedByUserID = draft.ChangedByUser
-                };
-                result.Add(item);
-                if (cache is not null)
-                    cache.Items[timelinePath] = (file.Length, file.LastWriteTimeUtc, item);
-            }
-            catch (Exception ex)
-            {
-                cache?.Items.Remove(timelinePath);
-                Logger.Log(ex, $"Read history metadata: {timelinePath}", nameof(HistoryGraphDataBuilder));
-            }
-        }
-
-        if (cache is not null)
-            foreach (var path in cache.Items.Keys.Where(p => !paths.Contains(p)).ToArray())
-                cache.Items.Remove(path);
-
-        return result
-            .OrderByDescending(i => i.SavedAt)
-            .ThenByDescending(i => i.SnapshotID)
-            .ToList();
-    }
-
-    private static bool TryLoadStandaloneProjectInfo(string projectPath, out ProjectJSONStructure projectInfo, out string error)
-    {
-        projectInfo = null!;
-        error = "";
-
-        string projectFile = System.IO.Path.Combine(projectPath, "project.pjfc");
-        if (!System.IO.File.Exists(projectFile))
-        {
-            error = "Project file not found.";
-            return false;
-        }
-
-        try
-        {
-            string json = System.IO.File.ReadAllText(projectFile);
-            projectInfo = System.Text.Json.JsonSerializer.Deserialize<ProjectJSONStructure>(json, DraftPage.DraftJSONOption) ?? null!;
-            if (projectInfo is null)
-            {
-                error = "Failed to deserialize project info.";
-                return false;
-            }
-            return true;
-        }
-        catch (Exception ex)
-        {
-            error = ex.Message;
-            return false;
-        }
-    }
+            SnapshotID = n.SnapshotId, PreviousSnapshot = n.PreviousSnapshotId, SavedAt = n.SavedAtUtc == default ? default : n.SavedAtUtc.ToLocalTime(),
+            ChangeReason = n.ChangeReason, ChangedBy = n.ChangedBy, ChangedByUserID = n.ChangedByUserId
+        }).ToList();
 }
 
 #endregion
@@ -459,12 +227,10 @@ public sealed class DraftHistoryGraphProvider : IHistoryGraphProvider
     public event EventHandler<EventArgs>? CurrentSnapshotChanged;
 
     public (List<HistoryGraphNode> Nodes, List<HistoryGraphEdge> Edges) BuildGraphData()
-    {
-        return HistoryGraphDataBuilder.BuildFromDraftPage(_page);
-    }
+        => BuildGraphDataAsync().GetAwaiter().GetResult();
 
-    public Task<(List<HistoryGraphNode> Nodes, List<HistoryGraphEdge> Edges)> BuildGraphDataAsync()
-        => HistoryGraphDataBuilder.BuildFromDraftPageAsync(_page);
+    public async Task<(List<HistoryGraphNode> Nodes, List<HistoryGraphEdge> Edges)> BuildGraphDataAsync()
+        => HistoryGraphDataBuilder.FromResponse(await _page.GetEditingHistoryGraphAsync().ConfigureAwait(false));
 
     public void NotifyExternalSnapshotChanged()
     {
@@ -476,7 +242,7 @@ public sealed class DraftHistoryGraphProvider : IHistoryGraphProvider
         try
         {
             _page.SetStateBusy();
-            await _page.ApplySlot(snapshotId);
+            await _page.NavigateHistoryAsync(EditingOperation.RestoreSnapshot, snapshotId, throwOnFailure: true);
             return true;
         }
         catch (Exception ex)

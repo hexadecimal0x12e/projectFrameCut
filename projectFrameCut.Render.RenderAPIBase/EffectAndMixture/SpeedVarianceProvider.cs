@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿﻿﻿﻿﻿using System;
 using System.Collections.Generic;
 using System.Text;
 using projectFrameCut.Shared;
@@ -89,7 +89,6 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
 
             return (uint)Math.Round(effective, MidpointRounding.AwayFromZero);
         }
-
 
         public void Initialize()
         {

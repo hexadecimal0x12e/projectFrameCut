@@ -39,8 +39,17 @@ internal static class FullDynamicEffectPipelineBuilder
                     owned.Add(speed);
                     continue;
                 }
+                if (SpeedVarianceBindings.IsSpeed(provider))
+                {
+                    if (!provider.Enabled) continue;
+                    var speed = SpeedVarianceChain.BuildTerminal(provider, providers);
+                    speed.BindedEffectProvidingSystemID = provider.Id.ToString();
+                    result[$"{provider.Id}_0"] = speed;
+                    if (speed is IDisposable disposableSpeed) owned.Add(disposableSpeed);
+                    continue;
+                }
                 var state = EffectProviderTypeState.Capture(provider);
-                bool scheduled = provider.TypeOfEffect != EffectType.SpeedVarianceProvider && (provider.Target.HasFlag(EffectTarget.ValueProvider)
+                bool scheduled = provider.Stage != EffectStage.SpeedVariance && provider.TypeOfEffect != EffectType.SpeedVarianceProvider && (provider.Target.HasFlag(EffectTarget.ValueProvider)
                     || provider.Stage is EffectStage.Render or EffectStage.VectorContent or EffectStage.Composition
                         && provider.TypeOfEffect != EffectType.Transform);
                 var parameters = state.Parameters.ToDictionary(p => p.Key, p => p.Value!);

@@ -6,7 +6,7 @@ namespace projectFrameCut.Services;
 
 internal static class CliProcessLauncher
 {
-    public static IReadOnlyList<string> GetExecutableCandidates()
+    public static IReadOnlyList<string> GetExecutableCandidates(string? worker = null)
     {
 #if HEADLESS
         if (string.IsNullOrWhiteSpace(Environment.ProcessPath)) return [];
@@ -14,11 +14,14 @@ internal static class CliProcessLauncher
             ? [Assembly.GetExecutingAssembly().Location]
             : [Environment.ProcessPath];
 #elif WINDOWS
-        return
+        string[] candidates =
         [
             Path.Combine(AppContext.BaseDirectory, "pjfc-cli.exe"),
             $"projectFrameCutCompatible_{AppInfo.PackageName}_{Assembly.GetExecutingAssembly().GetName().Version}.exe",
         ];
+        return worker is not null && FindWorkerAppHost(worker) is { } appHost
+            ? [appHost, .. candidates]
+            : candidates;
 #elif MACOS
         return [Path.Combine(Foundation.NSBundle.MainBundle.BundlePath, "Contents", "MacOS", "projectFrameCut_cli")];
 #elif LINUX
@@ -27,6 +30,14 @@ internal static class CliProcessLauncher
         return [];
 #endif
     }
+
+#if WINDOWS
+    internal static string? FindWorkerAppHost(string worker)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "workers", $"pjfc-{worker}-worker.exe");
+        return File.Exists(path) ? path : null;
+    }
+#endif
 
     public static ProcessStartInfo CreateStartInfo(string executablePath, bool noConsole)
     {
@@ -38,13 +49,13 @@ internal static class CliProcessLauncher
             RedirectStandardOutput = noConsole,
         };
         info.Environment[ProjectCachePaths.EnvironmentKey] = ProjectCachePaths.RedirectRoot;
-#if HEADLESS
         if (Path.GetExtension(executablePath).Equals(".dll", StringComparison.OrdinalIgnoreCase))
         {
-            info.FileName = Environment.ProcessPath ?? "dotnet";
+            var processPath = Environment.ProcessPath;
+            info.FileName = string.Equals(Path.GetFileNameWithoutExtension(processPath), "dotnet", StringComparison.OrdinalIgnoreCase)
+                ? processPath! : "dotnet";
             info.ArgumentList.Add(executablePath);
         }
-#endif
         return info;
     }
 }

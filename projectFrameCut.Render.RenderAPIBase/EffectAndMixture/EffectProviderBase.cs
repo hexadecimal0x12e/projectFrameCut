@@ -456,6 +456,8 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
                     var value = _fieldValues.TryGetValue(desc.Id, out var raw) && raw is not null
                         ? raw
                         : ParseDefault(desc);
+                    // Unconnected picture/audio/speed input ports have no static value; omit them instead of emitting null.
+                    if (value is null) continue;
                     result[desc.Id] = desc.TypeContract is null ? value : EffectFieldTypes.ConvertInput(desc.FieldType, value)!;
                 }
             }

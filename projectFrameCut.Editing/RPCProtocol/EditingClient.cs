@@ -1,0 +1,105 @@
+using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.RPCProtocol;
+using projectFrameCut.Rpc;
+
+namespace projectFrameCut.Editing;
+
+public sealed class EditingClient(IRenderTransport transport, string clientId) : IAsyncDisposable
+{
+    private readonly SemaphoreSlim _requests = new(1, 1);
+
+    public static EditingClient Connect(EditingPipeEndpoint endpoint, string clientId) => new(
+        endpoint.UnixSocket
+            ? new UnixSocketRenderClientTransport(endpoint.PipeName, endpoint.Token, clientId)
+            : new NamedPipeRenderClientTransport(endpoint.PipeName, endpoint.Token, clientId),
+        clientId);
+
+    public ValueTask<RenderCapabilities> GetCapabilitiesAsync(CancellationToken ct = default)
+        => SendAsync<RenderCapabilities>(EditingOperation.GetCapabilities, ct);
+    public ValueTask<OpenEditingProjectResponse> OpenProjectAsync(OpenEditingProjectRequest request, CancellationToken ct = default)
+        => SendAsync<OpenEditingProjectRequest, OpenEditingProjectResponse>(EditingOperation.OpenProject, request, ct);
+    public ValueTask<EmptyResponse> CloseProjectAsync(CancellationToken ct = default)
+        => SendAsync<EmptyResponse>(EditingOperation.CloseProject, ct);
+    public ValueTask<EmptyResponse> CancelPendingSaveAsync(CancellationToken ct = default)
+        => SendAsync<EmptyResponse>(EditingOperation.CancelPendingSave, ct);
+    public ValueTask<EditingRevision> GetRevisionAsync(CancellationToken ct = default)
+        => SendAsync<EditingRevision>(EditingOperation.GetRevision, ct);
+    public ValueTask<EditingProjectState> GetProjectStateAsync(CancellationToken ct = default)
+        => SendAsync<EditingProjectState>(EditingOperation.GetProjectState, ct);
+    public ValueTask<EditingRevision> ApplyDraftStateAsync(ApplyDraftStateRequest request, CancellationToken ct = default)
+        => SendAsync<ApplyDraftStateRequest, EditingRevision>(EditingOperation.ApplyDraftState, request, ct);
+    public ValueTask<EditingRevision> SaveProjectAsync(SaveEditingProjectRequest request, CancellationToken ct = default)
+        => SendAsync<SaveEditingProjectRequest, EditingRevision>(EditingOperation.SaveProject, request, ct);
+    public ValueTask<RenderProjectStateResponse> GetRenderProjectStateAsync(RenderProjectStateRequest request, CancellationToken ct = default)
+        => SendAsync<RenderProjectStateRequest, RenderProjectStateResponse>(EditingOperation.GetRenderProjectState, request, ct);
+    public ValueTask<ProjectHistory> GetProjectHistoryAsync(CancellationToken ct = default)
+        => SendAsync<ProjectHistory>(EditingOperation.GetProjectHistory, ct);
+    public ValueTask<HistoryGraphResponse> GetHistoryGraphAsync(CancellationToken ct = default)
+        => SendAsync<HistoryGraphResponse>(EditingOperation.GetHistoryGraph, ct);
+    public ValueTask<EditingRevision> UndoAsync(CancellationToken ct = default)
+        => SnapshotAsync(EditingOperation.Undo, Guid.Empty, ct);
+    public ValueTask<EditingRevision> RedoAsync(CancellationToken ct = default)
+        => SnapshotAsync(EditingOperation.Redo, Guid.Empty, ct);
+    public ValueTask<EditingRevision> RestoreSnapshotAsync(Guid id, CancellationToken ct = default)
+        => SnapshotAsync(EditingOperation.RestoreSnapshot, id, ct);
+    public ValueTask<EditingRevision> DeleteSnapshotsAsync(IEnumerable<Guid> ids, CancellationToken ct = default)
+        => SendAsync<EditingSnapshotRequest, EditingRevision>(EditingOperation.DeleteSnapshot, new() { SnapshotIds = ids.ToList() }, ct);
+    public ValueTask<EditingProjectState> BeginBatchAsync(Guid id, CancellationToken ct = default)
+        => SendAsync<EditingSnapshotRequest, EditingProjectState>(EditingOperation.BeginBatch, new() { SnapshotId = id }, ct);
+    public ValueTask<EmptyResponse> PrepareBatchAsync(Guid snapshotId, string settingsJson, CancellationToken ct = default)
+        => SendAsync<EditingSnapshotRequest, EmptyResponse>(EditingOperation.PrepareBatch, new() { SnapshotId = snapshotId, ProjectSettingsJson = settingsJson }, ct);
+    public ValueTask<EditingRevision> CommitBatchAsync(ApplyDraftStateRequest request, CancellationToken ct = default)
+        => SendAsync<ApplyDraftStateRequest, EditingRevision>(EditingOperation.CommitBatch, request, ct);
+    public ValueTask<EditingRevision> RollbackBatchAsync(Guid id, CancellationToken ct = default)
+        => SnapshotAsync(EditingOperation.RollbackBatch, id, ct);
+    public ValueTask<EditingRevision> FinalizeBatchAsync(Guid id, CancellationToken ct = default)
+        => SnapshotAsync(EditingOperation.FinalizeBatch, id, ct);
+    public ValueTask<AssetLibrariesResponse> GetAssetLibrariesAsync(CancellationToken ct = default)
+        => SendAsync<AssetLibrariesResponse>(EditingOperation.GetAssetLibraries, ct);
+    public ValueTask<AssetEntryResponse> ImportGlobalAssetAsync(ImportGlobalAssetRequest request, CancellationToken ct = default)
+        => SendAsync<ImportGlobalAssetRequest, AssetEntryResponse>(EditingOperation.ImportGlobalAsset, request, ct);
+    public ValueTask<EmptyResponse> DeleteGlobalAssetAsync(DeleteGlobalAssetRequest request, CancellationToken ct = default)
+        => SendAsync<DeleteGlobalAssetRequest, EmptyResponse>(EditingOperation.DeleteGlobalAsset, request, ct);
+    public ValueTask<TemplateCatalogResponse> ListTemplatesAsync(CancellationToken ct = default)
+        => SendAsync<TemplateCatalogResponse>(EditingOperation.ListTemplates, ct);
+    public ValueTask<TemplatePackageResponse> GetTemplateAsync(GetTemplateRequest request, CancellationToken ct = default)
+        => SendAsync<GetTemplateRequest, TemplatePackageResponse>(EditingOperation.GetTemplate, request, ct);
+    public ValueTask<TextStyleCatalogResponse> ListTextStylesAsync(CancellationToken ct = default)
+        => SendAsync<TextStyleCatalogResponse>(EditingOperation.ListTextStyles, ct);
+    public ValueTask<EmptyResponse> SaveTextStyleAsync(SaveTextStyleRequest request, CancellationToken ct = default)
+        => SendAsync<SaveTextStyleRequest, EmptyResponse>(EditingOperation.SaveTextStyle, request, ct);
+    public ValueTask<EmptyResponse> DeleteTextStyleAsync(DeleteTextStyleRequest request, CancellationToken ct = default)
+        => SendAsync<DeleteTextStyleRequest, EmptyResponse>(EditingOperation.DeleteTextStyle, request, ct);
+    public ValueTask<EmptyResponse> ImportTextStyleAsync(ImportTextStyleRequest request, CancellationToken ct = default)
+        => SendAsync<ImportTextStyleRequest, EmptyResponse>(EditingOperation.ImportTextStyle, request, ct);
+    public ValueTask<EffectPanelResponse> GetClipEffectPanelAsync(EffectPanelRequest request, CancellationToken ct = default)
+        => SendAsync<EffectPanelRequest, EffectPanelResponse>(EditingOperation.GetClipEffectPanel, request, ct);
+    public ValueTask<EffectPanelResponse> ApplyClipEffectEditAsync(EffectPanelRequest request, CancellationToken ct = default)
+        => SendAsync<EffectPanelRequest, EffectPanelResponse>(EditingOperation.ApplyClipEffectEdit, request, ct);
+
+    private ValueTask<EditingRevision> SnapshotAsync(EditingOperation operation, Guid id, CancellationToken ct)
+        => SendAsync<EditingSnapshotRequest, EditingRevision>(operation, new() { SnapshotId = id }, ct);
+
+    private ValueTask<T> SendAsync<T>(EditingOperation operation, CancellationToken ct)
+        => SendAsync<EmptyRequest, T>(operation, new(), ct);
+
+    private async ValueTask<TResponse> SendAsync<TRequest, TResponse>(EditingOperation operation, TRequest payload, CancellationToken ct)
+    {
+        await _requests.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var requestId = Guid.NewGuid();
+            var response = await transport.SendAsync(new()
+            {
+                RequestId = requestId, ProtocolVersion = RenderProtocol.CurrentVersion, ClientId = clientId,
+                OperationCode = (int)operation, Payload = RenderRpcSerializer.Serialize(payload)
+            }, ct).ConfigureAwait(false);
+            if (response.RequestId != requestId) throw new RenderPipeException("Editing RPC response request ID mismatch.");
+            if (response.Error is { } error) throw new RenderRpcException(error);
+            return RenderRpcSerializer.Deserialize<TResponse>(response.Payload);
+        }
+        finally { _requests.Release(); }
+    }
+
+    public ValueTask DisposeAsync() => transport.DisposeAsync();
+}

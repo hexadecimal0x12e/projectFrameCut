@@ -1,40 +1,48 @@
+using projectFrameCut.Editing;
+using projectFrameCut.Rpc;
 using System.Text.Json;
 using System.Security.Cryptography;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RenderAPIBase.Project;
-using projectFrameCut.Render.RPCProtocol;
 using projectFrameCut.Setting.SettingManager;
 
 namespace projectFrameCut.Services;
 
 /// <summary>
-/// Owns a headless project session on a remote projectFrameCut device.
-/// The UI edits its normal in-memory model and commits a complete snapshot when
-/// the page is saved, while the server provides optimistic concurrency checks.
+/// Owns a remote projectFrameCut session. Project state (open/save/history)
+/// travels through the editing RPC endpoint, while previews and renders use the
+/// render RPC endpoint.
 /// </summary>
 internal sealed class RemoteProjectSession : IAsyncDisposable
 {
-    private readonly IRenderClient _client;
+    private readonly EditingClient _editing;
+    private readonly IRenderClient _render;
+    private readonly HttpRenderClientTransport _renderTransport;
     private readonly Func<RenderArtifact, string, CancellationToken, Task<string>> _artifactResolver;
     private bool _closed;
 
     private RemoteProjectSession(
-        IRenderClient client,
-        HeadlessProjectSnapshot snapshot,
+        EditingClient editing,
+        IRenderClient render,
+        HttpRenderClientTransport renderTransport,
+        EditingProjectState state,
         Func<RenderArtifact, string, CancellationToken, Task<string>> artifactResolver)
     {
-        _client = client;
-        Snapshot = snapshot;
+        _editing = editing;
+        _render = render;
+        _renderTransport = renderTransport;
         _artifactResolver = artifactResolver;
+        State = state;
     }
 
-    public IRenderClient Client => _client;
-    public HeadlessProjectSnapshot Snapshot { get; private set; }
-    public long LastSavedRevision { get; private set; } = -1;
-    public string ProjectRoot => Snapshot.ProjectRoot;
-    public ProjectJSONStructure Project => Deserialize<ProjectJSONStructure>(Snapshot.ProjectJson);
-    public DraftStructureJSON Draft => Deserialize<DraftStructureJSON>(Snapshot.TimelineJson);
-    public List<AssetItem> Assets => Deserialize<List<AssetItem>>(Snapshot.AssetsJson);
+    public EditingClient Editing => _editing;
+    public IRenderClient Client => _render;
+    public EditingProjectState State { get; private set; }
+    public EditingRevision Revision => State.Version;
+    public string ProjectRoot => State.ProjectRoot;
+    public ProjectJSONStructure Project => Deserialize<ProjectJSONStructure>(State.ProjectJson);
+    public DraftStructureJSON Draft => Deserialize<DraftStructureJSON>(State.TimelineJson);
+    public List<AssetItem> Assets => Deserialize<List<AssetItem>>(State.AssetsJson);
 
     public static async Task<RemoteProjectSession> OpenAsync(
         Uri serverUri,
@@ -42,40 +50,45 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
         string? clientId = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(serverUri);
         string effectiveClientId = string.IsNullOrWhiteSpace(clientId) ? $"remote-editor-{Guid.NewGuid():N}" : clientId;
-        var transport = new HttpRenderClientTransport(serverUri, token, effectiveClientId);
-        var client = new RenderClient(transport, effectiveClientId);
+        string baseUri = serverUri.AbsoluteUri.TrimEnd('/');
+        var editingTransport = new HttpRenderClientTransport(new Uri(baseUri + "/editing"), token, effectiveClientId);
+        var editing = new EditingClient(editingTransport, effectiveClientId);
+        var renderTransport = new HttpRenderClientTransport(new Uri(baseUri + "/render"), token, effectiveClientId);
+        var render = new RenderClient(renderTransport, effectiveClientId);
         try
         {
-            // The headless server owns the project lifecycle. An empty session ID
-            // asks it for the project loaded during RPC server startup.
-            HeadlessProjectSnapshot snapshot;
+            EditingProjectState state;
             try
             {
-                snapshot = await client.GetHeadlessProjectSnapshotAsync(
-                    Guid.Empty, cancellationToken).ConfigureAwait(false);
+                state = await editing.GetProjectStateAsync(cancellationToken).ConfigureAwait(false);
             }
-            catch (RemoteRenderException ex) when (ex.ErrorCode == RenderErrorCode.SessionNotFound)
+            catch (RenderRpcException ex) when (ex.Error.Code is RenderErrorCode.SessionNotFound or RenderErrorCode.ProjectNotFound)
             {
-                // The server may have started without a preloaded project (for
-                // example when the GUI launches rpc_server with --http but no
-                // --projectRoot). The caller needs to open one explicitly first.
                 string? message = null;
                 try { message = SettingsManager.SettingLocalizedResources.Remote_RpcServer_NoDefaultProject; } catch { }
                 throw new InvalidOperationException(
                     message ?? "The remote RPC server has no project loaded. Open a project on the remote device first (or start it with --projectRoot), then try again.",
                     ex);
             }
-            return new RemoteProjectSession(
-                client,
-                snapshot,
-                (artifact, localProjectRoot, ct) => DownloadArtifactAsync(transport, artifact, localProjectRoot, ct));
+            return new RemoteProjectSession(editing, render, renderTransport, state,
+                (artifact, localProjectRoot, ct) => DownloadArtifactAsync(renderTransport, artifact, localProjectRoot, ct));
         }
         catch
         {
-            await client.DisposeAsync().ConfigureAwait(false);
+            await render.DisposeAsync().ConfigureAwait(false);
+            await editing.DisposeAsync().ConfigureAwait(false);
             throw;
         }
+    }
+
+    /// <summary>Pulls the latest editing state and adopts it.</summary>
+    public async Task<EditingProjectState> ReloadAsync(CancellationToken cancellationToken = default)
+    {
+        ThrowIfClosed();
+        State = await _editing.GetProjectStateAsync(cancellationToken).ConfigureAwait(false);
+        return State;
     }
 
     public async Task<string> MaterializeArtifactAsync(
@@ -123,90 +136,20 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
         return localPath;
     }
 
-    public async Task ApplyAndSaveAsync(
-        ProjectJSONStructure project,
-        DraftStructureJSON draft,
-        IEnumerable<AssetItem> assets,
-        string changeReason,
-        CancellationToken cancellationToken = default)
-    {
-        ThrowIfClosed();
-        var precondition = CreatePrecondition();
-        Snapshot = await _client.ApplyHeadlessProjectSnapshotAsync(new ApplyHeadlessProjectSnapshotRequest
-        {
-            Precondition = precondition,
-            ProjectJson = Serialize(project),
-            TimelineJson = Serialize(draft),
-            AssetsJson = Serialize(assets.ToList()),
-        }, cancellationToken).ConfigureAwait(false);
-
-        Snapshot = await _client.SaveHeadlessProjectAsync(new HeadlessSaveProjectRequest
-        {
-            Precondition = CreatePrecondition(),
-            ChangeReason = changeReason ?? string.Empty,
-        }, cancellationToken).ConfigureAwait(false);
-        LastSavedRevision = Snapshot.Revision;
-    }
-
-    /// <summary>
-    /// Pulls the latest project snapshot from the server and replaces the cached
-    /// one. Returns true when the server-side project was modified by someone
-    /// else since the last snapshot this session saw.
-    /// </summary>
-    public async Task<bool> SyncFromServerAsync(CancellationToken cancellationToken = default)
-    {
-        HeadlessProjectSnapshot latest = await ReadLatestSnapshotAsync(cancellationToken).ConfigureAwait(false);
-        bool changed = !MatchesSnapshot(latest);
-        AdoptSnapshot(latest);
-        return changed;
-    }
-
-    public async Task<HeadlessProjectSnapshot> ReadLatestSnapshotAsync(CancellationToken cancellationToken = default)
-    {
-        ThrowIfClosed();
-        return await _client.GetHeadlessProjectSnapshotAsync(
-            Snapshot.SessionId, cancellationToken).ConfigureAwait(false);
-    }
-
-    public bool MatchesSnapshot(HeadlessProjectSnapshot snapshot)
-    {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        return snapshot.SessionId == Snapshot.SessionId &&
-            snapshot.Revision == Snapshot.Revision &&
-            string.Equals(snapshot.SnapshotHash, Snapshot.SnapshotHash, StringComparison.Ordinal);
-    }
-
-    public void AdoptSnapshot(HeadlessProjectSnapshot snapshot)
-    {
-        ThrowIfClosed();
-        ArgumentNullException.ThrowIfNull(snapshot);
-        if (snapshot.SessionId != Snapshot.SessionId)
-            throw new InvalidOperationException("Cannot adopt a snapshot from another remote project session.");
-        Snapshot = snapshot;
-    }
-
     public async Task CloseAsync(CancellationToken cancellationToken = default)
     {
         if (_closed) return;
         _closed = true;
-        try
-        {
-            await _client.CloseProjectAsync(Snapshot.SessionId, cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            await _client.DisposeAsync().ConfigureAwait(false);
-        }
+        // The project on the server is owned by the server process (it may have
+        // been preloaded with --projectRoot and be shared by later clients), so
+        // detaching a remote client must not unload it. The render session is
+        // closed by the page before this method runs.
+        await _render.DisposeAsync().ConfigureAwait(false);
+        await _editing.DisposeAsync().ConfigureAwait(false);
+        _ = cancellationToken;
     }
 
     public async ValueTask DisposeAsync() => await CloseAsync().ConfigureAwait(false);
-
-    private HeadlessMutationPrecondition CreatePrecondition() => new()
-    {
-        SessionId = Snapshot.SessionId,
-        BaseRevision = Snapshot.Revision,
-        BaseSnapshotHash = Snapshot.SnapshotHash,
-    };
 
     private void ThrowIfClosed()
     {
@@ -228,6 +171,4 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
     private static T Deserialize<T>(string json)
         => JsonSerializer.Deserialize<T>(json, DraftPage.DraftJSONOption)
             ?? throw new InvalidDataException($"Remote project returned invalid {typeof(T).Name} JSON.");
-
-    private static string Serialize<T>(T value) => JsonSerializer.Serialize(value, DraftPage.DraftJSONOption);
 }

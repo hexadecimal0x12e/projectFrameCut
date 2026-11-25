@@ -1,3 +1,4 @@
+using projectFrameCut.Editing;
 using Android.Content;
 using Android.OS;
 using projectFrameCut.Services;
@@ -13,6 +14,8 @@ internal sealed class AndroidRenderWorkerController : Java.Lang.Object, IService
     internal const string ActionForceStopWorker = "com.hexadecimal0x12e.projectframecut.action.FORCE_STOP_RENDER_WORKER";
     internal const string ExtraSocketPath = "socketPath";
     internal const string ExtraToken = "token";
+    internal const string ExtraEditingPipe = "editingPipe";
+    internal const string ExtraEditingToken = "editingToken";
     internal const string ExtraDataRoot = "dataRoot";
     internal const string ExtraProjectRoot = "projectRoot";
     internal const string ExtraFfmpegRoot = "ffmpegRoot";
@@ -53,12 +56,17 @@ internal sealed class AndroidRenderWorkerController : Java.Lang.Object, IService
         string dataRoot,
         string? projectRoot,
         string projectName,
-        string ffmpegRoot)
+        string ffmpegRoot, EditingPipeEndpoint? editing)
     {
         var context = global::Android.App.Application.Context;
         var processIdPath = $"{socketPath}.pid";
         var controller = new AndroidRenderWorkerController(context, typeof(RenderRpcService), socketPath, processIdPath, stopOnDispose: true);
         var intent = CreateIntent(context, typeof(RenderRpcService), socketPath, token, dataRoot, projectRoot, ffmpegRoot, independent: false, projectName, options: null, locale: Localized._LocaleId_, processIdPath);
+        if (editing is not null)
+        {
+            intent.PutExtra(ExtraEditingPipe, editing.PipeName);
+            intent.PutExtra(ExtraEditingToken, editing.Token);
+        }
         context.StartForegroundService(intent);
         controller._bound = context.BindService(intent, controller, Bind.AutoCreate);
         if (!controller._bound)

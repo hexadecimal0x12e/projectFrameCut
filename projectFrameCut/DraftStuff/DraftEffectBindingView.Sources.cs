@@ -27,16 +27,19 @@ public partial class DraftEffectBindingView
     ];
 
     private bool IsAvailableBuiltIn(BuiltInSource source) =>
-        (!ValueProviderFrameContext.IsSpeedSource(source.Source) || _stage == EffectStage.Composition && !IsTransformPipeline)
+        (!ValueProviderFrameContext.IsSpeedSource(source.Source)
+            || _stage is EffectStage.Composition or EffectStage.SpeedVariance && !IsTransformPipeline)
         && (source.Source != ValueProviderFrameContext.BuiltInAudioSampleProviderId || ValueProviderFrameContext.SupportsAudioSample(_stage));
 
-    private bool HasContentStage => _clip?.ClipType != ClipMode.AudioClip && !IsTransformPipeline
-        && _stage is EffectStage.Render or EffectStage.Text or EffectStage.VectorContent or EffectStage.Composition;
+    private bool HasContentStage => !IsTransformPipeline
+        && (_clip?.ClipType != ClipMode.AudioClip || _stage == EffectStage.SpeedVariance)
+        && _stage is EffectStage.Render or EffectStage.Text or EffectStage.VectorContent or EffectStage.Composition or EffectStage.SpeedVariance;
 
     private string ContentSourceName => _stage switch
     {
         EffectStage.Text => Localized.Effect_TextSource,
         EffectStage.VectorContent => EffectStageUI.Name(_stage),
+        EffectStage.SpeedVariance => $"{Localized.Effect_Stage_SpeedVariance}{Localized.EffectGroup_Input}",
         _ => PPLocalizedResources.EffectBind_SourcePicture,
     };
 
@@ -45,6 +48,7 @@ public partial class DraftEffectBindingView
         EffectStage.Text => Localized.Effect_TextOutput,
         EffectStage.Composition => Localized.Effect_PictureOutput,
         EffectStage.VectorContent => EffectStageUI.Name(_stage),
+        EffectStage.SpeedVariance => $"{Localized.Effect_Stage_SpeedVariance}{Localized.EffectGroup_Output}",
         _ => PPLocalizedResources.EffectBind_FinalResult,
     };
 

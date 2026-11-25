@@ -1,0 +1,47 @@
+<Project DefaultTargets="CreateWorkerAppHosts">
+  <Import Project="Sdk.BundledVersions.props" Sdk="Microsoft.NET.Sdk" />
+  <Import Project="../targets/Microsoft.NET.Sdk.Common.targets" Sdk="Microsoft.NET.Sdk" />
+
+  <UsingTask TaskName="CreateAppHost" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" />
+  <UsingTask TaskName="SetAppHostDescription" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task>
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)SetAppHostDescription.cs" />
+    </Task>
+  </UsingTask>
+
+  <PropertyGroup>
+    <AppHostSourcePath Condition="'$(AppHostSourcePath)' == '' and '$(RuntimeIdentifier)' != ''">$(NetCoreTargetingPackRoot)/Microsoft.NETCore.App.Host.$(RuntimeIdentifier)/$(BundledNETCoreAppPackageVersion)/runtimes/$(RuntimeIdentifier)/native/apphost.exe</AppHostSourcePath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <WorkerAppHost Include="pjfc-render-worker" Description="projectFrameCut Render Worker" />
+    <WorkerAppHost Include="pjfc-editing-worker" Description="projectFrameCut Editing Worker" />
+    <WorkerAppHost Include="pjfc-plugin-worker" Description="projectFrameCut Plugin Worker" />
+    <WorkerAppHost Include="pjfc-external-source-worker" Description="projectFrameCut External Source Worker" />
+  </ItemGroup>
+
+  <Target Name="CreateWorkerAppHosts">
+    <Error Condition="!$([MSBuild]::IsOSPlatform('Windows'))" Text="Worker apphosts must be generated on Windows." />
+    <Error Condition="'$(AppDirectory)' == ''" Text="Set AppDirectory to the Windows app output directory." />
+    <Error Condition="'$(RuntimeIdentifier)' != 'win-x64' and '$(RuntimeIdentifier)' != 'win-arm64'"
+           Text="Set RuntimeIdentifier to win-x64 or win-arm64 to match the app." />
+
+    <PropertyGroup>
+      <_AppDirectory>$([MSBuild]::NormalizePath('$(MSBuildStartupDirectory)', '$(AppDirectory)'))</_AppDirectory>
+      <_AppAssembly>$(_AppDirectory)/projectFrameCut.dll</_AppAssembly>
+      <_WorkersDirectory>$(MSBuildThisFileDirectory)WorkerAppHosts/$(RuntimeIdentifier)</_WorkersDirectory>
+      <_AppHostSource>$([MSBuild]::NormalizePath('$(MSBuildStartupDirectory)', '$(AppHostSourcePath)'))</_AppHostSource>
+    </PropertyGroup>
+
+    <Error Condition="!Exists('$(_AppAssembly)')" Text="Application assembly not found: $(_AppAssembly)" />
+    <Error Condition="!Exists('$(_AppHostSource)')" Text="Apphost template not found: $(_AppHostSource). Install the matching host pack or set AppHostSourcePath to an unmodified apphost.exe." />
+
+    <MakeDir Directories="$(_WorkersDirectory)" />
+    <CreateAppHost AppHostSourcePath="$(_AppHostSource)"
+                   AppHostDestinationPath="$(_WorkersDirectory)/%(WorkerAppHost.Identity).exe"
+                   AppBinaryName="../projectFrameCut.dll"
+                   IntermediateAssembly="$(_AppAssembly)" />
+    <SetAppHostDescription AppHostPath="$(_WorkersDirectory)/%(WorkerAppHost.Identity).exe"
+                           Description="%(WorkerAppHost.Description)" />
+  </Target>
+</Project>

@@ -31,6 +31,7 @@ internal static class EffectStageUI
         EffectStage.Text => Localized.Effect_Stage_Text,
         EffectStage.VectorContent => Localized.Effect_Stage_VectorContent,
         EffectStage.SourceReplacement => Localized.Effect_Stage_SourceReplacement,
+        EffectStage.SpeedVariance => Localized.Effect_Stage_SpeedVariance,
         _ => stage.ToString(),
     };
 }

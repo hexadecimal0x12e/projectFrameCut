@@ -69,7 +69,7 @@ public static class ClipTiming
     public static uint SourceDuration(uint effective, uint maximum, ISpeedVarianceProvider? provider, uint? sourceLength = null)
     {
         if (provider is IDirectSpeedVarianceProvider and not ReverseSpeedVarianceProvider)
-            throw new NotSupportedException("Custom speed curves cannot be inverted to resize a clip. Edit the clip length or its Finished binding instead.");
+            throw new NotSupportedException("Custom speed curves cannot be inverted to resize a clip. Edit the clip length or its Duration binding instead.");
         if (maximum == 0) return 0;
         if (provider is null or ReverseSpeedVarianceProvider) return Math.Clamp(effective, 1u, maximum);
         uint left = 1, right = maximum;

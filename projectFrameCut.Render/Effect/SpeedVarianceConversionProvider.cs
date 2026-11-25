@@ -21,49 +21,36 @@ public sealed class SpeedVarianceToCustomProvider : EffectProviderBase, IMultipl
     public const string SpeedKey = "Speed";
     public const string FrameKey = "Frame";
     public const string LengthKey = "Length";
-    public const string SourceLengthKey = "SourceLength";
-    public const string HasSourceLengthKey = "HasSourceLength";
-    public const string OutputLengthKey = "OutputLength";
     public override string TypeName => ProviderTypeName;
     public override string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public override EffectType TypeOfEffect => EffectType.NonIPictureOutputValueProvider;
     public override EffectTarget Target => EffectTarget.ValueProvider;
-    public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.Composition];
+    public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.SpeedVariance];
     public override bool IsDeterministic => true;
 
-    public SpeedVarianceToCustomProvider()
-    {
-        Name = "Speed Provider to Custom";
-        AnchorsBindingState[FrameKey] = ValueProviderFrameContext.SpeedFrameProviderId;
-        AnchorsBindingState[LengthKey] = ValueProviderFrameContext.SpeedClipLengthProviderId;
-        AnchorsBindingState[SourceLengthKey] = ValueProviderFrameContext.SpeedSourceLengthProviderId;
-        AnchorsBindingState[HasSourceLengthKey] = ValueProviderFrameContext.SpeedHasSourceLengthProviderId;
-    }
+    public SpeedVarianceToCustomProvider() => Name = "Speed Provider to Custom";
 
-    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() => new Dictionary<string, EffectArgumentFieldDescriptor>();
-    protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields() =>
-    [
-        Field(SpeedKey, EffectArgumentFieldType.SpeedVariance | EffectArgumentFieldType.Mandatory | EffectArgumentFieldType.CanNotBeStatic, ""),
-        Field(FrameKey, EffectArgumentFieldType.UnsignedInteger, "0"),
-        Field(LengthKey, EffectArgumentFieldType.UnsignedInteger, "0"),
-        Field(SourceLengthKey, EffectArgumentFieldType.UnsignedInteger, "0"),
-        Field(HasSourceLengthKey, EffectArgumentFieldType.Boolean, "false"),
-    ];
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() => new Dictionary<string, EffectArgumentFieldDescriptor>
+    {
+        [SpeedKey] = Field(SpeedKey, EffectArgumentFieldType.SpeedVariance | EffectArgumentFieldType.Mandatory
+            | EffectArgumentFieldType.CanNotBeStatic | EffectArgumentFieldType.NotVisibleInEffectPanel, ""),
+    };
+    protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields() => [];
     public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields => new Dictionary<string, EffectArgumentFieldDescriptor>
     {
-        [CustomSpeedVarianceProvider.SourceFrameKey] = Field(CustomSpeedVarianceProvider.SourceFrameKey, EffectArgumentFieldType.UnsignedInteger, "0"),
-        [CustomSpeedVarianceProvider.FinishedKey] = Field(CustomSpeedVarianceProvider.FinishedKey, EffectArgumentFieldType.Boolean, "false"),
-        [OutputLengthKey] = Field(OutputLengthKey, EffectArgumentFieldType.UnsignedInteger, "0"),
+        [FrameKey] = Field(FrameKey, EffectArgumentFieldType.UnsignedInteger, "0"),
+        [LengthKey] = Field(LengthKey, EffectArgumentFieldType.UnsignedInteger, "0"),
     };
-    protected override EffectArgumentFieldDescriptor DefineOutField() => OutFields[CustomSpeedVarianceProvider.SourceFrameKey];
+    protected override EffectArgumentFieldDescriptor DefineOutField() => OutFields[FrameKey];
 
     internal static IReadOnlyDictionary<string, object?> Evaluate(Func<string, object?> read)
     {
         var speed = read(SpeedKey) as ISpeedVarianceProvider ?? throw new InvalidOperationException("A speed provider must be connected.");
-        uint length = ClipTiming.RoundFrame(Convert.ToDouble(read(LengthKey)));
-        uint? sourceLength = read(HasSourceLengthKey) is true ? ClipTiming.RoundFrame(Convert.ToDouble(read(SourceLengthKey))) : null;
-        uint frame = ClipTiming.RoundFrame(Convert.ToDouble(read(FrameKey)));
         ValueProviderFrameContext.CancellationToken.ThrowIfCancellationRequested();
+        uint frame = ReadSpeedUInt(ValueProviderFrameContext.SpeedFrameProviderId);
+        uint length = ReadSpeedUInt(ValueProviderFrameContext.SpeedClipLengthProviderId);
+        uint? sourceLength = ValueProviderFrameContext.Get(ValueProviderFrameContext.SpeedHasSourceLengthProviderId) is true
+            ? ReadSpeedUInt(ValueProviderFrameContext.SpeedSourceLengthProviderId) : null;
         uint outputLength = ClipTiming.EffectiveDuration(length, speed, sourceLength);
         bool finished = frame >= outputLength;
         uint source = finished ? 0 : ClipTiming.SourceOffset(frame, length, speed, outputLength, sourceLength);
@@ -71,11 +58,13 @@ public sealed class SpeedVarianceToCustomProvider : EffectProviderBase, IMultipl
             throw new InvalidOperationException($"Speed source frame {source} exceeds available source length {sourceLength}.");
         return new Dictionary<string, object?>
         {
-            [CustomSpeedVarianceProvider.SourceFrameKey] = source,
-            [CustomSpeedVarianceProvider.FinishedKey] = finished,
-            [OutputLengthKey] = outputLength,
+            [FrameKey] = source,
+            [LengthKey] = outputLength,
         };
     }
+
+    private static uint ReadSpeedUInt(string key)
+        => ClipTiming.RoundFrame(Convert.ToDouble(ValueProviderFrameContext.Get(key) ?? 0d));
 }
 
 public sealed class SpeedVarianceToCustomEffect : IMultipleOutputEffect

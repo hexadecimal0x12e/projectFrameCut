@@ -1,4 +1,5 @@
-﻿using Microsoft.Maui.Controls.PlatformConfiguration;
+﻿using projectFrameCut.Editing;
+using Microsoft.Maui.Controls.PlatformConfiguration;
 using projectFrameCut.Asset;
 using projectFrameCut.DraftStuff;
 using projectFrameCut.Drawing.Base;
@@ -266,9 +267,15 @@ namespace projectFrameCut.LivePreview
             }
         }
 
-        public Task UpdateDraft(DraftStructureJSON json) => UpdateDraft(json, CancellationToken.None);
+        private EditingRevision? _editingVersion;
 
-        public async Task UpdateDraft(DraftStructureJSON json, CancellationToken cancellationToken)
+        public Task UpdateDraft(DraftStructureJSON json, CancellationToken cancellationToken = default)
+            => UpdateDraftAsync(json, null, cancellationToken);
+
+        internal Task SyncFromEditingAsync(EditingRevision version, DraftStructureJSON localDraft, CancellationToken cancellationToken = default)
+            => UpdateDraftAsync(localDraft, version, cancellationToken);
+
+        private async Task UpdateDraftAsync(DraftStructureJSON json, EditingRevision? version, CancellationToken cancellationToken)
         {
 #if DIAGHUB_ENABLE_TRACE_SYSTEM
             using var updateMark = new UserMarkRange("Preview.Reconfigure");
@@ -277,7 +284,10 @@ namespace projectFrameCut.LivePreview
             await _updateDraftGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await Task.Run(() => UpdateDraftCoreAsync(json, cancellationToken)).ConfigureAwait(false);
+                if (version is not null && _editingVersion is { } previous && previous.SessionId == version.SessionId && previous.Revision > version.Revision)
+                    return;
+                _editingVersion = version;
+                await Task.Run(() => UpdateDraftCoreAsync(json, version, cancellationToken)).ConfigureAwait(false);
             }
             finally
             {
@@ -295,13 +305,13 @@ namespace projectFrameCut.LivePreview
                 RenderSessionId = Guid.NewGuid();
                 var draft = await getDraft().ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
-                await Task.Run(() => UpdateDraftCoreAsync(draft, cancellationToken)).ConfigureAwait(false);
+                await Task.Run(() => UpdateDraftCoreAsync(draft, _editingVersion, cancellationToken)).ConfigureAwait(false);
                 await (RpcClient ?? RenderRpcBootstrap.Client).CloseProjectAsync(previousSessionId, cancellationToken).ConfigureAwait(false);
             }
             finally { _updateDraftGate.Release(); }
         }
 
-        private async Task UpdateDraftCoreAsync(DraftStructureJSON json, CancellationToken cancellationToken = default)
+        private async Task UpdateDraftCoreAsync(DraftStructureJSON json, EditingRevision? editing, CancellationToken cancellationToken)
         {
             await StopDynamicPreviewAsync().ConfigureAwait(false);
 #if DIAGHUB_ENABLE_TRACE_SYSTEM
@@ -434,13 +444,15 @@ namespace projectFrameCut.LivePreview
                 ProjectRoot = RenderProjectRoot ?? ProjectRoot,
                 CacheRoot = RpcClient is null ? ProjectCachePaths.GetRoot(ProjectRoot) : string.Empty,
                 AllowedExternalSources = ProjectExternalSourceService.GetApprovals(RenderProjectRoot ?? ProjectRoot),
-                ProjectJson = ProjectJson,
-                TimelineJson = JsonSerializer.Serialize(json),
+                EditingSessionId = editing?.SessionId ?? Guid.Empty,
+                EditingRevision = editing?.Revision ?? 0,
+                ProjectJson = editing is null ? ProjectJson : string.Empty,
+                TimelineJson = editing is null ? JsonSerializer.Serialize(json) : string.Empty,
                 ProxyRoot = string.Empty,
                 ProjectWidth = Math.Max(1, ProjectRelativeWidth),
                 ProjectHeight = Math.Max(1, ProjectRelativeHeight),
                 FrameRate = Math.Max(1, targetFrameRate),
-                Assets = RemoteAssets?.ToList() ?? (projectAssets is null
+                Assets = editing is not null ? [] : RemoteAssets?.ToList() ?? (projectAssets is null
                     ? AssetDatabase.Assets.Select(static item => new AssetPathEntry
                     {
                         AssetId = item.Key,
@@ -456,7 +468,7 @@ namespace projectFrameCut.LivePreview
             // This keeps application startup and the home page independent from the
             // Windows CLI RPC process. The project root is passed so each open
             // project gets a dedicated backend bound to it.
-            if (RpcClient is null) RenderRpcBootstrap.Initialize(request.ProjectRoot, projectName: ProjectName, cancellationToken: cancellationToken);
+            if (RpcClient is null) RenderRpcBootstrap.Initialize(request.ProjectRoot, projectName: ProjectName, cancellationToken: cancellationToken, useEditing: editing is not null);
             var session = await (RpcClient ?? RenderRpcBootstrap.Client).OpenProjectAsync(request, cancellationToken).ConfigureAwait(false);
             if (RpcClient is null && !string.IsNullOrWhiteSpace(session.CacheRoot))
                 ProjectCachePaths.Bind(ProjectRoot, session.CacheRoot, ProjectName);

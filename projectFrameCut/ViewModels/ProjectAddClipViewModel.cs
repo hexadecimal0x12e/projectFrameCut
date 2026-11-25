@@ -10,6 +10,7 @@ using projectFrameCut.ApplicationAPIBase.Views.Pickers;
 using projectFrameCut.Asset;
 using projectFrameCut.DraftStuff;
 using projectFrameCut.Drawing.Base;
+using projectFrameCut.Editing;
 using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.EncodeAndDecode;
@@ -289,10 +290,48 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
         RegisterCommands();
         await LoadAssets();
         await LoadRpcVideoSources();
-        LoadTemplates();
+        await LoadTemplatesAsync();
         await InitializeTextStyles();
         await FilterAssets();
         OnPropertyChanged(nameof(IsDraftSelectedAnyClip));
+    }
+
+    public async Task LoadTemplatesAsync()
+    {
+        if (!MainThread.IsMainThread)
+        {
+            await MainThread.InvokeOnMainThreadAsync(LoadTemplatesAsync);
+            return;
+        }
+        if (_draftPage.EditingClient is not { } editing)
+        {
+            LoadTemplates();
+            return;
+        }
+        try
+        {
+            var response = await editing.ListTemplatesAsync();
+            var templates = new List<ITemplateStructure>();
+            foreach (var json in response.ListingJson)
+            {
+                try { templates.Add(TemplatePackageIO.LoadListingTemplate(json)); }
+                catch (Exception ex) { Log(ex, "Load template listing from editing server", this); }
+            }
+            if (templates.Count == 0)
+            {
+                LoadTemplates();
+                return;
+            }
+            _filterVersion++;
+            AvailableTemplates.Clear();
+            foreach (var template in templates)
+                AvailableTemplates.Add(CreateTemplateItem(template.TemplateID, template));
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "Load templates from editing server", this);
+            LoadTemplates();
+        }
     }
 
     public void LoadTemplates()
@@ -307,38 +346,42 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
 
         foreach (var kv in TemplateStore.Templates)
         {
-            var template = kv.Value;
-            var item = new TemplateItemViewModel(this)
-            {
-                TemplateId = kv.Key,
-                Name = string.IsNullOrWhiteSpace(template.TemplateName) ? kv.Key.ToString() : template.TemplateName,
-                TemplateType = template.TemplateType.ToString(),
-                Scope = template.Scope.ToString(),
-                Template = template
-            };
-
-            if (template is JSONBasedTemplateStructure jsonTemplate)
-            {
-                // 从 Draft 取实际片段数（完整模板）；列表模板用元数据中预存的值
-                item.ClipCount = jsonTemplate.Draft.Clips?.Length > 0
-                    ? jsonTemplate.Draft.Clips.Length
-                    : jsonTemplate.ClipCount;
-                item.TrackCount = jsonTemplate.Draft.SoundTracks?.Length > 0
-                    ? jsonTemplate.Draft.SoundTracks.Length
-                    : jsonTemplate.TrackCount;
-            }
-            else if (template is ScriptBasedTemplateStructure scriptTemplate)
-            {
-                item.ClipCount = scriptTemplate.Draft.Clips?.Length > 0
-                    ? scriptTemplate.Draft.Clips.Length
-                    : scriptTemplate.ClipCount;
-                item.TrackCount = scriptTemplate.Draft.SoundTracks?.Length > 0
-                    ? scriptTemplate.Draft.SoundTracks.Length
-                    : scriptTemplate.TrackCount;
-            }
-
-            AvailableTemplates.Add(item);
+            AvailableTemplates.Add(CreateTemplateItem(kv.Key, kv.Value));
         }
+    }
+
+    private TemplateItemViewModel CreateTemplateItem(Guid templateId, ITemplateStructure template)
+    {
+        var item = new TemplateItemViewModel(this)
+        {
+            TemplateId = templateId,
+            Name = string.IsNullOrWhiteSpace(template.TemplateName) ? templateId.ToString() : template.TemplateName,
+            TemplateType = template.TemplateType.ToString(),
+            Scope = template.Scope.ToString(),
+            Template = template
+        };
+
+        if (template is JSONBasedTemplateStructure jsonTemplate)
+        {
+            // 从 Draft 取实际片段数（完整模板）；列表模板用元数据中预存的值
+            item.ClipCount = jsonTemplate.Draft.Clips?.Length > 0
+                ? jsonTemplate.Draft.Clips.Length
+                : jsonTemplate.ClipCount;
+            item.TrackCount = jsonTemplate.Draft.SoundTracks?.Length > 0
+                ? jsonTemplate.Draft.SoundTracks.Length
+                : jsonTemplate.TrackCount;
+        }
+        else if (template is ScriptBasedTemplateStructure scriptTemplate)
+        {
+            item.ClipCount = scriptTemplate.Draft.Clips?.Length > 0
+                ? scriptTemplate.Draft.Clips.Length
+                : scriptTemplate.ClipCount;
+            item.TrackCount = scriptTemplate.Draft.SoundTracks?.Length > 0
+                ? scriptTemplate.Draft.SoundTracks.Length
+                : scriptTemplate.TrackCount;
+        }
+
+        return item;
     }
 
     private static bool ShouldShowTemplateByScope(TemplateItemViewModel template, bool showAllTemplates)
@@ -362,7 +405,26 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
         SharedAssets.Clear();
         ReuseableAssets.Clear();
 
-        foreach (var asset in _draftPage.Assets.Values.Where(c => c.AssetType != AssetType.Font).OrderBy(a => a.Name))
+        List<AssetItem>? projectAssets = null;
+        List<AssetItem>? globalAssets = null;
+        if (_draftPage.EditingClient is { } editing)
+        {
+            try
+            {
+                var libraries = await editing.GetAssetLibrariesAsync();
+                projectAssets = JsonSerializer.Deserialize<List<AssetItem>>(libraries.ProjectAssetsJson, DraftPage.DraftJSONOption);
+                var global = JsonSerializer.Deserialize<Dictionary<string, AssetItem>>(libraries.GlobalAssetsJson, DraftPage.DraftJSONOption);
+                globalAssets = global?.Values.ToList();
+            }
+            catch (Exception ex) { Log(ex, "Load asset libraries from editing server", this); }
+        }
+        var projectSource = projectAssets ?? _draftPage.Assets.Values.ToList();
+        var globalSource = globalAssets ?? AssetDatabase.Assets.Values.ToList();
+        if (globalAssets is { Count: > 0 })
+            AssetDatabase.Assets = new System.Collections.Concurrent.ConcurrentDictionary<string, AssetItem>(
+                globalAssets.Where(a => !string.IsNullOrWhiteSpace(a.AssetId)).ToDictionary(a => a.AssetId));
+
+        foreach (var asset in projectSource.Where(c => c.AssetType != AssetType.Font).OrderBy(a => a.Name))
         {
             LocalAssets.Add(new AssetItemViewModel(this)
             {
@@ -377,7 +439,7 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
             });
         }
 
-        foreach (var asset in AssetDatabase.Assets.Values.Where(c => c.AssetType != AssetType.Font).OrderBy(a => a.Name))
+        foreach (var asset in globalSource.Where(c => c.AssetType != AssetType.Font).OrderBy(a => a.Name))
         {
             SharedAssets.Add(new AssetItemViewModel(this)
             {
@@ -590,9 +652,20 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
         {
             _draftPage.CancelPendingClipPlacement();
             var template = templateViewModel.Template;
-            var package = Path.Combine(MauiProgram.DataPath, "My Templates", $"{template.TemplateID:N}.pjfcTemplate");
-            if (File.Exists(package))
-                (template, temp) = await TemplatePackageIO.ExtractStoredTemplateAsync(template.TemplateID, DraftPage.DraftJSONOption);
+            if (_draftPage.EditingClient is { } editing)
+            {
+                var response = await editing.GetTemplateAsync(new GetTemplateRequest { TemplateId = template.TemplateID });
+                if (response.PackageContent.Length > 0)
+                    (template, temp) = await TemplatePackageIO.ExtractTemplatePackageAsync(response.PackageContent, DraftPage.DraftJSONOption);
+                else if (!string.IsNullOrWhiteSpace(response.Error))
+                    throw new FileNotFoundException(response.Error);
+            }
+            else
+            {
+                var package = Path.Combine(MauiProgram.DataPath, "My Templates", $"{template.TemplateID:N}.pjfcTemplate");
+                if (File.Exists(package))
+                    (template, temp) = await TemplatePackageIO.ExtractStoredTemplateAsync(template.TemplateID, DraftPage.DraftJSONOption);
+            }
             if (template is ScriptBasedTemplateStructure && (_draftPage.IsReadonly || _draftPage.IsRemoteProject || _draftPage.IsClosed))
                 throw new InvalidOperationException("Script templates require an open, writable local project.");
             var values = await PromptTemplateValuesWithViewAsync(template, templateViewModel.Name);

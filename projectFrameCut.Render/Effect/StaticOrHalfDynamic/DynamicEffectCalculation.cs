@@ -21,7 +21,7 @@ public static class DynamicEffectCalculation
     public static bool HasTypeErrors(EffectFieldTypeResolution types, IReadOnlyDictionary<string, object>? data) =>
         types.Diagnostics.Any(d => d.Code != "BindingCycle" || !Enabled(data));
     public static int MaxSteps => int.TryParse(Setting(StepsSetting), out int steps) && steps > 0 ? steps : 10000;
-    internal static bool Supports(EffectStage stage) => stage is EffectStage.Render or EffectStage.VectorContent or EffectStage.Composition;
+    internal static bool Supports(EffectStage stage) => stage is EffectStage.Render or EffectStage.VectorContent or EffectStage.Composition or EffectStage.SpeedVariance;
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IClip, object> budgetKeys = new();
     private sealed record BudgetKey(Guid Clip, uint Frame);
     private sealed class Budget { public long Steps; }

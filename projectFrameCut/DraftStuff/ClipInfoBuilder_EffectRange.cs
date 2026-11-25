@@ -99,19 +99,10 @@ public partial class ClipInfoBuilder
             int end = old.End;
             if (scoped && !TryReadRange(out start, out end)) return;
             if (old == (scoped, start, end)) return;
-            var values = provider.Fields;
-            SetValue(nameof(IContinuousEffect.IsScoped), scoped);
-            SetValue(nameof(IContinuousEffect.StartPoint), start);
-            SetValue(nameof(IContinuousEffect.EndPoint), end);
-            provider.Fields = values;
-            Log($"Updated continuous effect {provider.TypeName} ({provider.Id}) range on clip {clip.Id}: {old} -> {(scoped, start, end)}.");
+            // The editing backend owns the range conversion and clamping; this only reports the
+            // requested range and refreshes the panel from the canonical result.
+            Log($"Requested continuous effect {provider.TypeName} ({provider.Id}) range on clip {clip.Id}: {old} -> {(scoped, start, end)}.");
             PropertyPanelPropertyChangedEventArgs.CreateAndInvoke(panel, ContinuousEffectRangePropertyPrefix + provider.Id, (scoped, start, end));
-
-            void SetValue(string id, object value)
-            {
-                if (values[id] is StaticEffectArgumentField field) field.Value = value;
-                else values[id] = new StaticEffectArgumentField { Id = id, FieldType = values[id].FieldType, Value = value };
-            }
         }
 
         void SyncFields(int start, int end)

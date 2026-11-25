@@ -175,7 +175,7 @@ public sealed class AddProjectClipEffectProviderCommand : ProjectWriteCmdlet
     [Parameter] public Hashtable? Fields { get; set; }
     [Parameter(ValueFromPipelineByPropertyName = true)] public Guid? InputProviderId { get; set; }
     [Parameter] public bool? IsFinalOutput { get; set; }
-    [Parameter][ValidateSet("Render", "Composition", "Text", "VectorContent", "SourceReplacement")] public string? Stage { get; set; }
+    [Parameter][ValidateSet("Render", "Composition", "Text", "VectorContent", "SourceReplacement", "SpeedVariance")] public string? Stage { get; set; }
     [Parameter] public SwitchParameter NoAutoConnect { get; set; }
     [Parameter] public Hashtable? Metadata { get; set; }
 }
@@ -192,7 +192,7 @@ public sealed class SetProjectClipEffectProviderCommand : ProjectWriteCmdlet
     [Parameter] public SwitchParameter ResetToDefaults { get; set; }
     [Parameter(ValueFromPipelineByPropertyName = true)] public Guid? InputProviderId { get; set; }
     [Parameter] public bool? IsFinalOutput { get; set; }
-    [Parameter][ValidateSet("Render", "Composition", "Text", "VectorContent", "SourceReplacement")] public string? Stage { get; set; }
+    [Parameter][ValidateSet("Render", "Composition", "Text", "VectorContent", "SourceReplacement", "SpeedVariance")] public string? Stage { get; set; }
     [Parameter] public Hashtable? Metadata { get; set; }
 }
 

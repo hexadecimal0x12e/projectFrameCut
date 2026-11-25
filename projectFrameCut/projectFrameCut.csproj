@@ -89,6 +89,8 @@
 		<WindowsAppSdkDeploymentManagerInitialize>false</WindowsAppSdkDeploymentManagerInitialize>
 		<SandyArchitecture>x64</SandyArchitecture>
 		<SandyArchitecture Condition="'$(RuntimeIdentifier)' == 'win-arm64' or '$(Platform)' == 'ARM64'">arm64</SandyArchitecture>
+		<_WorkerAppHostRid>$(RuntimeIdentifier)</_WorkerAppHostRid>
+		<_WorkerAppHostRid Condition="'$(_WorkerAppHostRid)' == ''">win-$(SandyArchitecture)</_WorkerAppHostRid>
 		<SelectedPackageManifest>Platforms\Windows\Package.$(PackageFlavor).appxmanifest</SelectedPackageManifest>
 		<IntermediateOutputPath Condition="'$(PackageFlavor)' != ''">$(BaseIntermediateOutputPath)$(PackageFlavor)\$(Platform)\$(Configuration)\</IntermediateOutputPath>
 	</PropertyGroup>
@@ -195,6 +197,7 @@
 	<ItemGroup>
 		<ProjectReference Include="..\projectFrameCut.ApplicationAPIBase\projectFrameCut.ApplicationAPIBase.csproj" />
 		<ProjectReference Include="..\projectFrameCut.IntegratedAPIServer\projectFrameCut.IntegratedAPIServer.csproj" />
+		<ProjectReference Include="..\projectFrameCut.Editing\projectFrameCut.Editing.csproj" />
 		<ProjectReference Include="..\projectFrameCut.Render.Contracts\projectFrameCut.Render.Contracts.csproj" />
 		<ProjectReference Include="..\projectFrameCut.Render.HwAccelEngine\projectFrameCut.Render.HwAccelEngine.csproj" />
 		<ProjectReference Include="..\projectFrameCut.Render\projectFrameCut.Render.csproj" />
@@ -212,6 +215,8 @@
 		<ProjectReference Include="..\projectFrameCut.Helper\projectFrameCut.Helper.csproj" />
 		<MauiAsset Include="..\..\playground\FFmpeg\windows\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
 		<MauiAsset Include="Platforms\Windows\pjfc-cli.exe" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
+		<Content Include="..\tools\WorkerAppHosts\$(_WorkerAppHostRid)\pjfc-*-worker.exe"
+		         Link="workers\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
 		<MauiAsset Include="Platforms\Windows\Sandy\win-$(SandyArchitecture)\sandy.exe" LogicalName="sandy.exe" />
 		<MauiAsset Include="Platforms\Windows\Sandy\LICENSE.txt" LogicalName="Licenses\Sandy\LICENSE.txt" />
 		<MauiAsset Include="Platforms\Windows\Sandy\toml11-LICENSE.txt" LogicalName="Licenses\Sandy\toml11.LICENSE.txt" />

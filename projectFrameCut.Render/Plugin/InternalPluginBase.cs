@@ -6,6 +6,7 @@ using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Plugins;
 using projectFrameCut.Render.RenderAPIBase.Sources;
+using projectFrameCut.Render.RenderAPIBase.VectorContent;
 using projectFrameCut.Shared;
 using System;
 using System.Collections.Generic;
@@ -66,6 +67,20 @@ public class InternalPluginBase : IPluginBase
         ["Basic"] = () => new BasicTextStyleProvider(),
         ["Title"] = () => new TitleTextStyleProvider(),
         ["Pinyin"] = () => new PinyinTextStyleProvider(),
+    };
+
+    public IReadOnlyList<VectorComponentCapability> VectorComponentCapabilities => new VectorComponentCapability[]
+    {
+        new("Rectangle", "", "\ueb54", "", "VectorContentHandler_Rectangle_DisplayName"),
+        new("RoundedRectangle", "", "\ue3c6", "", "VectorContentHandler_RoundedRectangle_DisplayName"),
+        new("Ellipse", "", "\ue836", "", "VectorContentHandler_Ellipse_DisplayName"),
+        new("Line", "", "\uf108", "", "VectorContentHandler_Line_DisplayName"),
+        new("CubicBezier", "", "\ue6e1", "", "VectorContentHandler_CubicBezier_DisplayName"),
+        new("QuadraticBezier", "", "\ue922", "", "VectorContentHandler_QuadraticBezier_DisplayName"),
+        new("Arc", "", "\ue155", "", "VectorContentHandler_Arc_DisplayName"),
+        new("Polygon", "", "\ueb39", "", "VectorContentHandler_Polygon_DisplayName"),
+        new("Polyline", "", "\uebbb", "", "VectorContentHandler_Polyline_DisplayName"),
+        new("Text", "", "\ue262", "", "VectorContentHandler_Text_DisplayName"),
     };
 
     public Dictionary<string, Func<IEffectProvider>> EffectProviderProvider => new Dictionary<string, Func<IEffectProvider>>

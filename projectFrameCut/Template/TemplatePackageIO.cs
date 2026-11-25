@@ -636,6 +636,32 @@ internal static class TemplatePackageIO
         if (!File.Exists(pjfcPath))
             throw new FileNotFoundException(Localized.TemplateExtractPage_FileNotFound, pjfcPath);
 
+        return await ExtractTemplatePackageAsync(pjfcPath, jsonOptions, ct);
+    }
+
+    /// <summary>
+    /// 解压内存中的模板包（例如从编辑服务器获取的 .pjfcTemplate 字节）。
+    /// </summary>
+    public static async Task<(ITemplateStructure Template, string TempDir)> ExtractTemplatePackageAsync(
+        byte[] content,
+        JsonSerializerOptions jsonOptions,
+        CancellationToken ct = default)
+    {
+        var pjfcPath = Path.Combine(MauiProgram.CachePath, $"template_fetch_{Guid.NewGuid():N}{PjfcTemplateExtension}");
+        try
+        {
+            Directory.CreateDirectory(MauiProgram.CachePath);
+            await File.WriteAllBytesAsync(pjfcPath, content, ct);
+            return await ExtractTemplatePackageAsync(pjfcPath, jsonOptions, ct);
+        }
+        finally { try { if (File.Exists(pjfcPath)) File.Delete(pjfcPath); } catch { } }
+    }
+
+    private static async Task<(ITemplateStructure Template, string TempDir)> ExtractTemplatePackageAsync(
+        string pjfcPath,
+        JsonSerializerOptions jsonOptions,
+        CancellationToken ct)
+    {
         var extractDir = Path.Combine(MauiProgram.CachePath, $"template_use_{Guid.NewGuid():N}");
         Directory.CreateDirectory(extractDir);
 

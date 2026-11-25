@@ -22,14 +22,19 @@ namespace projectFrameCut.DraftStuff
         private readonly IEffectProvider _provider;
         private readonly DraftPage? _page;
         private readonly Action? _onChanged;
+        // Invoked before a binding change is applied, so virtual providers (e.g. the default
+        // mixture placeholder) can be materialized before type resolution reads the provider set.
+        private readonly Action? _beforeChange;
         private readonly Dictionary<string, int> _bindingVersions = new();
 
-        public ClipBindingHost(ClipElementUI clip, IEffectProvider provider, DraftPage? page = null, Action? onChanged = null)
+        public ClipBindingHost(ClipElementUI clip, IEffectProvider provider, DraftPage? page = null, Action? onChanged = null,
+            Action? beforeChange = null)
         {
             _clip = clip;
             _provider = provider;
             _page = page;
             _onChanged = onChanged;
+            _beforeChange = beforeChange;
         }
 
         public bool CanOpenExternalEditor(string fieldId) => CustomEffectPortEditorService.IsAvailable(_page, _clip, _provider, fieldId);
@@ -120,6 +125,7 @@ namespace projectFrameCut.DraftStuff
         public void ApplyBinding(string fieldId, string sourceId)
         {
             if (!_provider.Fields.ContainsKey(fieldId) && !_provider.InFields.ContainsKey(fieldId)) return;
+            _beforeChange?.Invoke();
             _bindingVersions[fieldId] = _bindingVersions.GetValueOrDefault(fieldId) + 1;
             ApplyBindingCore(fieldId, sourceId, _clip.EffectProviders is { } providers
                 ? new EffectFieldTypeResolution(providers, BindingOverride(fieldId, sourceId)) : null);
@@ -155,6 +161,7 @@ namespace projectFrameCut.DraftStuff
             int version = _bindingVersions[fieldId] = _bindingVersions.GetValueOrDefault(fieldId) + 1;
             try
             {
+                _beforeChange?.Invoke();
                 EffectFieldTypeResolution? types = null;
                 if (_clip.EffectProviders is { } providers)
                 {

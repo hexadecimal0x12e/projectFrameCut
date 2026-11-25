@@ -4,6 +4,13 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 public interface IDirectSpeedVarianceProvider : ISpeedVarianceProvider
 {
     SpeedVarianceFrameMap GetFrameMap(uint length, uint? sourceLength);
+
+    /// <summary>
+    /// Gets the frame map without blocking the caller when the implementation evaluates custom expressions asynchronously.
+    /// </summary>
+    public System.Threading.Tasks.Task<SpeedVarianceFrameMap> GetFrameMapAsync(
+        uint length, uint? sourceLength, System.Threading.CancellationToken token = default)
+        => System.Threading.Tasks.Task.FromResult(GetFrameMap(length, sourceLength));
 }
 
 public sealed class SpeedVarianceFrameMap
