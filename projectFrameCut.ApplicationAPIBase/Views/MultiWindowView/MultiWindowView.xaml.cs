@@ -841,6 +841,7 @@ namespace projectFrameCut.ApplicationAPIBase.Views.MultiWindowView
                 if (_activeWindow is not null && MultiWindowItem.ReferenceEquals(_activeWindow, item))
                 {
                     _activeWindow = Windows.LastOrDefault();
+                    OnPropertyChanged(nameof(ActiveWindow));
                 }
 
                 WindowClosed?.Invoke(this, item);
@@ -863,7 +864,11 @@ namespace projectFrameCut.ApplicationAPIBase.Views.MultiWindowView
             }
 
             item.ZIndex = maxZ + 1;
-            _activeWindow = item;
+            if (!ReferenceEquals(_activeWindow, item))
+            {
+                _activeWindow = item;
+                OnPropertyChanged(nameof(ActiveWindow));
+            }
 
             if (SnapPreviewOverlay != null)
             {

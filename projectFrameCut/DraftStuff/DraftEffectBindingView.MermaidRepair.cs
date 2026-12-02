@@ -1,4 +1,5 @@
 using projectFrameCut.ApplicationAPIBase.Interaction;
+using projectFrameCut.Editing;
 using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Services;
@@ -43,26 +44,12 @@ public partial class DraftEffectBindingView
         {
             string source = _mermaidRepairSources.FirstOrDefault(p => p.Value == c.Source.NodeId).Key
                 ?? EffectProviderOutputExtensions.CreateOutputSourceId(c.Source.NodeId, c.Source.Key);
-            t.Providers.Single(p => p.Id == c.Target.NodeId).AnchorsBindingState[c.Target.Key] = source;
-            foreach (var group in t.Groups)
-            {
-                var members = EffectGroupHelper.Members(group, t.Groups);
-                bool from = members.Contains(c.Source.NodeId), to = members.Contains(c.Target.NodeId);
-                if (from && to)
-                    group.Ports.RemoveAll(p => p.IsInput && p.ProviderId == c.Target.NodeId && p.FieldId == c.Target.Key);
-                if (from == to) continue;
-                var port = new EffectGroupPort
-                {
-                    ProviderId = to ? c.Target.NodeId : c.Source.NodeId, FieldId = to ? c.Target.Key : c.Source.Key,
-                    IsInput = to, Name = to ? c.Target.Key : c.Source.Key,
-                };
-                if (!group.Ports.Any(p => EffectGroupHelper.SamePort(p, port))) group.Ports.Add(port);
-            }
+            EffectGraphDocument.Connect(t, c.Source.NodeId, c.Source.Key, c.Target.NodeId, c.Target.Key, source);
         }));
         MermaidRepairGraph.DisconnectAsync = port => Task.FromResult(EditMermaidRepair(t =>
         {
             foreach (var connection in MermaidRepairGraph.Connections.Where(c => c.Source == port || c.Target == port))
-                t.Providers.Single(p => p.Id == connection.Target.NodeId).AnchorsBindingState.Remove(connection.Target.Key);
+                EffectGraphDocument.Disconnect(t, connection.Target.NodeId, connection.Target.Key);
         }));
         MermaidRepairGraph.ConnectionRejected += () =>
         {
@@ -130,9 +117,12 @@ public partial class DraftEffectBindingView
             _mermaidRepairTypes.GetInputContract(to, target.Key));
     }
 
-    private void RefreshMermaidRepair(EffectGroupTemplate template)
+    private void RefreshMermaidRepair(EffectGroupTemplate template, EffectPanelDiagnostic[]? serverDiagnostics = null)
     {
         var providers = EffectGroupStore.InspectForEditing(template, out var diagnostics);
+        if (serverDiagnostics is { Length: > 0 })
+            diagnostics = diagnostics.Concat(serverDiagnostics.Select(p => new EffectBindingHelper.BindingDiagnostic(p.ProviderId, p.Code,
+                p.Code == "ForbiddenGroupNode" ? Localized.EffectGroup_ForbiddenNode : p.Message) { FieldId = p.FieldId })).Distinct().ToArray();
         if (_mermaidRepairTemplate is null) _mermaidRepairFitPending = true;
         var selected = MermaidRepairGraph.ActiveNodeId;
         var positions = _mermaidRepairNodes.ToDictionary(p => p.Key, p => new Point(p.Value.X, p.Value.Y));
@@ -261,7 +251,7 @@ public partial class DraftEffectBindingView
                 FontSize = 11, TextColor = c.Color,
             };
             disconnect.Clicked += (_, _) => EditMermaidRepair(t =>
-                t.Providers.Single(p => p.Id == c.Target.NodeId).AnchorsBindingState.Remove(c.Target.Key));
+                EffectGraphDocument.Disconnect(t, c.Target.NodeId, c.Target.Key));
             MermaidRepairBindings.Children.Add(disconnect);
         }
         foreach (var port in _mermaidRepairTemplate.Groups.SelectMany(g => g.Ports).Where(p => p.ProviderId == id)
@@ -274,16 +264,10 @@ public partial class DraftEffectBindingView
             picker.SelectedIndexChanged += (_, _) =>
             {
                 if (picker.SelectedItem is not string field) return;
-                EditMermaidRepair(t =>
-                {
-                    foreach (var p in t.Groups.SelectMany(g => g.Ports).Where(p => EffectGroupHelper.SamePort(p, port))) p.FieldId = field;
-                });
+                EditMermaidRepair(t => EffectGraphDocument.SetPublicPort(t, port, field));
             };
             var remove = new Button { Text = $"{Localized.DraftPage_ContextMenu_Delete} · {port.Name}", FontSize = 11 };
-            remove.Clicked += (_, _) => EditMermaidRepair(t =>
-            {
-                foreach (var group in t.Groups) group.Ports.RemoveAll(p => EffectGroupHelper.SamePort(p, port));
-            });
+            remove.Clicked += (_, _) => EditMermaidRepair(t => EffectGraphDocument.SetPublicPort(t, port, null));
             var row = new Grid { ColumnDefinitions = new ColumnDefinitionCollection { new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 6 };
             row.Add(picker);
             row.Add(remove, 1, 0);

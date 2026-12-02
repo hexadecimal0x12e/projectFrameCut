@@ -97,3 +97,18 @@ protobuf contracts from `projectFrameCut.Render.Contracts` directly.
 The v3 canonical manifest inserts `backendKind` after `pluginId` and omits
 `pluginHash` for external backends. Version 2 canonical manifests and their required
 encrypted assembly files remain unchanged.
+
+### Hosting a managed plugin with Headless
+
+Set the platform `EntryPoint` to the published Headless executable, such as
+`headless/projectFrameCut.exe` on Windows. Keep the Headless publish files in that
+directory. Place `<PluginID>.dll` at the package root and retain the plugin's
+dependency layout, including its `.deps.json` if present. The assembly must expose
+the render plugin `PluginLoader` and match the signed metadata and capability
+declaration. The host's standard `plugin_worker` activation selects the external
+backend mode and supplies the pipe and session arguments.
+
+A custom launcher can use `pjfc external_plugin_backend --pluginAssembly=<path>`
+with the standard worker options. The assembly path can be absolute or relative to
+`--pluginRoot`. The managed loader receives the host's locale and plugin root, and
+the RPC session applies the host's configuration before calling `OnLoaded`.

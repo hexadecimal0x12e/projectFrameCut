@@ -179,7 +179,15 @@ namespace projectFrameCut
                 case "render":
                     StartLog(args[0].ToLowerInvariant());
                     return RunRender(args.Skip(1).ToArray());
+#if HEADLESS
+                case "external_plugin_backend":
+                    return RunExternalPluginBackend(args[1..]);
+#endif
                 case "plugin_worker":
+#if HEADLESS
+                    if (GetOption(args, "instancePackageName", required: false)?.StartsWith(ExternalPluginBackendPlatform.InstanceNamePrefix, StringComparison.Ordinal) == true)
+                        return RunExternalPluginBackend(args[1..]);
+#endif
                     return RunPluginWorker(args.Skip(1).ToArray());
                 case "external_source_worker":
                     return RunPluginWorker(args.Skip(1).ToArray(), externalSource: true);
@@ -268,6 +276,14 @@ namespace projectFrameCut
                 WriteBackendHelp();
                 return SuccessExitCode;
             }
+
+#if HEADLESS
+            if (command.Equals("external_plugin_backend", StringComparison.OrdinalIgnoreCase))
+            {
+                WriteExternalPluginBackendHelp();
+                return SuccessExitCode;
+            }
+#endif
 
             if (command.Equals("gui", StringComparison.OrdinalIgnoreCase))
             {
@@ -707,6 +723,46 @@ namespace projectFrameCut
                 return 1;
             }
         }
+
+#if HEADLESS
+        private static int RunExternalPluginBackend(string[] args)
+        {
+            if (args.Any(IsHelpOption))
+            {
+                WriteExternalPluginBackendHelp();
+                return SuccessExitCode;
+            }
+
+            StartLog("external_plugin_backend");
+            using var cancellation = new CancellationTokenSource();
+            ConsoleCancelEventHandler cancel = (_, e) =>
+            {
+                e.Cancel = true;
+                cancellation.Cancel();
+            };
+            Console.CancelKeyPress += cancel;
+            try
+            {
+                Platforms.Headless.HeadlessExternalPluginBackend.RunAsync(args, GetOption(args, "pluginAssembly", required: false), cancellation.Token)
+                    .GetAwaiter().GetResult();
+                return SuccessExitCode;
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            {
+                return SuccessExitCode;
+            }
+            catch (Exception ex)
+            {
+                Log(ex, "run the external plugin backend");
+                Console.Error.WriteLine($"External plugin backend failed: {ex.Message}");
+                return 1;
+            }
+            finally
+            {
+                Console.CancelKeyPress -= cancel;
+            }
+        }
+#endif
 
         #endregion
 
@@ -1721,7 +1777,7 @@ namespace projectFrameCut
 
         #region misc
 
-        internal static void InitializeRenderRuntime(string dataRoot, string ffmpegRoot = "")
+        internal static void InitializeRenderRuntime(string dataRoot, string ffmpegRoot = "", bool loadRenderPlugins = true)
         {
             projectFrameCut.Render.Text.TextStylePronunciation.DictionaryDirectory = Path.Combine(dataRoot, "JapaneseDictionary");
             SettingsManager.InitializeReadOnly(dataRoot);
@@ -1878,7 +1934,7 @@ namespace projectFrameCut
                 }
 
             }
-            if (initializePlugins) PluginService.LoadRenderPlugins();
+            if (initializePlugins && loadRenderPlugins) PluginService.LoadRenderPlugins();
         }
 
         private static string ResolveDataRoot(string? dataRoot)
@@ -2047,6 +2103,7 @@ Usage:
 Commands:
   render_server  Start the headless backend as same as projectFrameCut client. Advanced usage, not recommended for normal usage.
   edit_server    Start the headless editor backend as same as projectFrameCut client. Advanced usage, not recommended for normal usage.
+  external_plugin_backend  Serve a managed plugin over the external backend RPC protocol.
   headless    Start the headless backend for remote access and automation.
   help        Show general help or detailed help for a command.
   about       Show version and build information.
@@ -2079,6 +2136,21 @@ Help options:
 ");
 #endif
         }
+
+#if HEADLESS
+        private static void WriteExternalPluginBackendHelp()
+        {
+            Console.WriteLine(
+"""
+Usage: pjfc external_plugin_backend [--pluginAssembly=<path>] --pipe=<name> --token=<token>
+       --sessionRoot=<path> --parentPid=<pid> --pluginId=<id> --pluginRoot=<path> --instancePackageName=<name>
+
+Connects to the host pipe and serves the managed render plugin after authorization.
+--pluginAssembly defaults to <pluginId>.dll. Relative paths are resolved from --pluginRoot.
+An external backend host can also start this mode using its standard plugin_worker arguments.
+""");
+        }
+#endif
 
         private static void WriteBackendHelp()
         {

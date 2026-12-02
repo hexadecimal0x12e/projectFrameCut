@@ -437,6 +437,8 @@ namespace projectFrameCut.ApplicationPluginBase.Effect
         internal static string FieldName(IEffectProvider provider, string id, bool isInput, string? fallback = null)
         {
             var name = FieldInfo(provider, id).name;
+            if (!isInput && provider.TryGetOutputField(id, out var output) && output.LocalizedNameKey is { } key)
+                name = PluginManager.GetLocalizationItem(key, name);
             return name == id ? fallback ?? name : name;
         }
 

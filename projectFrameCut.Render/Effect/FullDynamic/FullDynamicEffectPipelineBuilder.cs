@@ -18,40 +18,24 @@ internal static class FullDynamicEffectPipelineBuilder
         {
             Rendering.TransformProcessing.ValidateProviders(providers);
             foreach (var provider in providers.Values) provider.ValidateOutputFields();
-            foreach (var provider in providers.Values.Where(p => p.Enabled && (SpeedVarianceBindings.IsConversion(p) || SpeedVarianceBindings.IsSpeed(p))))
-                CustomSpeedVarianceProvider.ValidateGraph(provider, providers);
             var types = new EffectFieldTypeResolution(providers, inputDataFormat: inputDataFormat);
             var errors = types.Diagnostics.Where(d => d.Code != "BindingCycle").ToArray();
             if (errors.Length > 0) throw new InvalidOperationException(string.Join(" ", errors.Select(e => e.Message)));
+            var speedProviders = providers.Where(p => p.Value.Stage == EffectStage.SpeedVariance).ToDictionary();
+            if (speedProviders.Count > 0
+                && DynamicEffectBindings.Validate(speedProviders, types, forward: true) is { Count: > 0 } speedErrors)
+                throw new InvalidOperationException(string.Join(" ", speedErrors.Select(e => e.Message)));
             var pipelines = new Dictionary<EffectStage, FullDynamicEffectPipeline>();
             var nodes = new Dictionary<Guid, FullDynamicEffectNode>();
             int index = 0;
             foreach (var provider in providers.Values.OrderBy(p => p.Id))
             {
-                if (provider is RenderOutputProvider or ClipArgumentProvider
-                    || SpeedVarianceBindings.IsConversion(provider) || SpeedVarianceBindings.IsConsumed(provider, providers)) continue;
-                if (provider is CustomSpeedVarianceProvider)
-                {
-                    if (!provider.Enabled) continue;
-                    var speed = CustomSpeedVarianceProvider.BuildGraph(provider, providers);
-                    speed.BindedEffectProvidingSystemID = provider.Id.ToString();
-                    result[$"{provider.Id}_0"] = speed;
-                    owned.Add(speed);
-                    continue;
-                }
-                if (SpeedVarianceBindings.IsSpeed(provider))
-                {
-                    if (!provider.Enabled) continue;
-                    var speed = SpeedVarianceChain.BuildTerminal(provider, providers);
-                    speed.BindedEffectProvidingSystemID = provider.Id.ToString();
-                    result[$"{provider.Id}_0"] = speed;
-                    if (speed is IDisposable disposableSpeed) owned.Add(disposableSpeed);
-                    continue;
-                }
+                if (provider is RenderOutputProvider or ClipArgumentProvider) continue;
                 var state = EffectProviderTypeState.Capture(provider);
-                bool scheduled = provider.Stage != EffectStage.SpeedVariance && provider.TypeOfEffect != EffectType.SpeedVarianceProvider && (provider.Target.HasFlag(EffectTarget.ValueProvider)
+                bool scheduled = provider.Stage == EffectStage.SpeedVariance || (provider.TypeOfEffect != EffectType.SpeedVarianceProvider
+                    && (provider.Target.HasFlag(EffectTarget.ValueProvider)
                     || provider.Stage is EffectStage.Render or EffectStage.VectorContent or EffectStage.Composition
-                        && provider.TypeOfEffect != EffectType.Transform);
+                        && provider.TypeOfEffect != EffectType.Transform));
                 var parameters = state.Parameters.ToDictionary(p => p.Key, p => p.Value!);
                 foreach (var pair in state.Metadata.Where(p => p.Key == IEffectProvider.IsContinuousEffectParameterKey)) parameters[pair.Key] = pair.Value;
                 foreach (var field in state.Bindings.Where(p => state.Fields.ContainsKey(p.Key)
@@ -91,6 +75,13 @@ internal static class FullDynamicEffectPipelineBuilder
                     throw new InvalidOperationException($"Multiple final outputs in {stage}.");
                 var pipeline = new FullDynamicEffectPipeline(providers, nodes.Where(p => p.Value.Provider.Stage == stage).ToDictionary(), types, stage);
                 owned.Add(pipeline);
+                if (stage == EffectStage.SpeedVariance)
+                {
+                    var speed = SpeedVarianceStage.Create(speedProviders.Values, pipeline.NodeEffects, types, pipeline, pipeline.EvaluateSpeed);
+                    if (speed is IDisposable disposable) owned.Add(disposable);
+                    if (speed is not null) result[SpeedVarianceStage.EffectKey] = speed;
+                    continue;
+                }
                 pipelines[stage] = pipeline;
                 if (!DynamicEffectCalculation.Supports(stage)) continue;
                 IEffect host = stage switch
@@ -102,7 +93,8 @@ internal static class FullDynamicEffectPipelineBuilder
                 result[host.TypeName] = host;
             }
             if (previous is not null)
-                foreach (var pair in previous.Where(p => string.IsNullOrWhiteSpace(p.Value.BindedEffectProvidingSystemID))) result.TryAdd(pair.Key, pair.Value);
+                foreach (var pair in previous.Where(p => string.IsNullOrWhiteSpace(p.Value.BindedEffectProvidingSystemID)
+                    && !(speedProviders.Count > 0 && p.Value is ISpeedVarianceProvider))) result.TryAdd(pair.Key, pair.Value);
             if (clip is not null)
             {
                 var plan = new FullDynamicEffectStagePlan(clip, pipelines);

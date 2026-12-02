@@ -35,16 +35,22 @@ public sealed partial class RenderBackendService
             using var gpuEntry = gpuScope.Enter();
             var draft = JsonSerializer.Deserialize<DraftStructureJSON>(request.TimelineJson, _jsonOptions)
                 ?? throw new ArgumentException("Timeline JSON is invalid.");
+            bool speedStage = (EffectStage)request.Stage == EffectStage.SpeedVariance;
+            if (speedStage) draft.Clips = draft.Clips.Where(c => c.Id == request.ClipId).ToArray();
             IClip[] clips = [];
             ISoundTrack[] tracks = [];
             try
             {
                 clips = CreateClips(draft, session.Assets, "", session.ProjectRoot, token, null, new Dictionary<Guid, string>());
-                tracks = CreateSoundTracks(draft, clips, session.Assets, session.ProjectRoot, token, null, new Dictionary<string, string>());
+                if (!speedStage)
+                    tracks = CreateSoundTracks(draft, clips, session.Assets, session.ProjectRoot, session.FrameRate, token, null, new Dictionary<string, string>());
                 var clip = clips.FirstOrDefault(c => c.Id == request.ClipId)
                     ?? throw new ArgumentException($"Clip '{request.ClipId}' was not found in the preview snapshot.");
                 if (clip.ClipType == ClipMode.AudioClip) clip.ReInit(IPicture.PicturePixelMode.Float16Picture);
-                var audio = new AudioSampleSource(clips, tracks, session.FrameRate) { TotalProjectFrames = ResolveDuration(draft) };
+                var audio = new AudioSampleSource(clips, tracks, session.FrameRate)
+                {
+                    TotalProjectFrames = speedStage ? session.Duration : ResolveDuration(draft, clips, tracks, token),
+                };
                 using var audioScope = EffectProcessing.OpenAudioFrame(audio);
                 return new EffectBindingPreviewCapture(request, clip, clips, audio, token).Run();
             }
@@ -59,8 +65,7 @@ public sealed partial class RenderBackendService
         private readonly Dictionary<Guid, EffectBindingPreviewStep> steps = [];
         private readonly Dictionary<string, EffectBindingPreviewValue> values = [];
         private readonly Dictionary<Guid, IEffectProvider> providers = (owner.EffectProvidersInstances ?? []).ToDictionary(p => p.Id);
-        private readonly uint frame = (uint)Math.Clamp((double)request.FrameIndex, owner.StartFrame,
-            (double)owner.StartFrame + Math.Max(1u, owner.GetEffectiveDuration()) - 1);
+        private uint frame;
         private int Width => request.Width;
         private int Height => request.Height;
         private int ProjectWidth => Math.Max(1, request.ProjectWidth);
@@ -72,33 +77,25 @@ public sealed partial class RenderBackendService
             {
                 using var project = ValueProviderFrameContext.PushProject(audio.TotalProjectFrames ?? 0);
                 using var observer = ValueProviderFrameContext.ObserveNodes(Capture);
+                if ((EffectStage)request.Stage == EffectStage.SpeedVariance)
+                {
+                    CaptureSpeed();
+                    return result;
+                }
+                frame = (uint)Math.Clamp((double)request.FrameIndex, owner.StartFrame,
+                    (double)owner.StartFrame + Math.Max(1u, owner.GetEffectiveDuration()) - 1);
                 using var endpoints = ClipValuePassThrough.Open(clips, frame, Width, Height,
                     ProjectWidth, ProjectHeight, IPicture.PicturePixelMode.Float16Picture, token);
                 var clip = ClipArgumentBinding.InitializeFrame(owner, frame);
                 if (owner.ClipType != ClipMode.AudioClip && ClipArgumentBinding.ShouldRender(clip)) RenderPicture(clip);
                 CaptureTerminals(clip);
-                if ((EffectStage)request.Stage is EffectStage.Composition or EffectStage.SpeedVariance
-                    && clip.SpeedVarianceProviderInstance is CustomSpeedVarianceEffect speed)
-                {
-                    uint local = frame - clip.StartFrame;
-                    speed.InspectFrame(local, clip.Duration, clip.GetAvailableSourceLength(), (sourceFrame, length) =>
-                    {
-                        Capture(speed, new Dictionary<string, object?>
-                        {
-                            [CustomSpeedVarianceProvider.FrameKey] = sourceFrame,
-                            [SpeedVarianceToCustomProvider.LengthKey] = length,
-                        });
-                        foreach (var source in request.BuiltInSources.Where(ValueProviderFrameContext.IsSpeedSource))
-                            result.Sources[source] = Snapshot(ValueProviderFrameContext.Get(source), false);
-                    }, token);
-                }
                 using var clipScope = ValueProviderFrameContext.PushClip(clip);
                 using var frameScope = ValueProviderFrameContext.PushFrame(frame,
                     Math.Clamp(((float)frame - clip.StartFrame) / Math.Max(1u, clip.GetEffectiveDuration()), 0, 1), false, token);
                 result.Sources["position"] = Snapshot(clip.PositionTuple, false);
                 result.Sources["audio"] = Snapshot((EffectStage)request.Stage == EffectStage.Render
                     ? audio.ReadClipFrame(clip, frame, token) : audio.ReadFrame(frame, token), false);
-                foreach (var source in request.BuiltInSources.Where(s => ValueProviderFrameContext.IsBuiltInSource(s) && !ValueProviderFrameContext.IsSpeedSource(s)))
+                foreach (var source in request.BuiltInSources.Where(ValueProviderFrameContext.IsBuiltInSource))
                     result.Sources[source] = Snapshot(ValueProviderFrameContext.Get(source), false);
             }
             catch (OperationCanceledException) { throw; }
@@ -108,6 +105,27 @@ public sealed partial class RenderBackendService
                 ReportError(ex);
             }
             return result;
+        }
+
+        private void CaptureSpeed()
+        {
+            if (owner.SpeedVarianceProviderInstance is null && ClipInitializationFailure.IsMarked(owner)
+                && owner.EffectProviders?.Any(p => p.Stage == EffectStage.SpeedVariance && p.Enabled) == true)
+                throw new InvalidOperationException(owner.ExtraData.GetValueOrDefault(ClipInitializationFailure.MessageKey)?.ToString());
+            uint length = owner.Duration;
+            uint? available = owner.GetAvailableSourceLength();
+            result.Sources["input"] = Snapshot(length, false);
+            using var scope = ValueProviderFrameContext.PushSpeedFrame(0, length, available, token);
+            var speed = owner.SpeedVarianceProviderInstance;
+            var map = speed is SpeedVarianceStage stage
+                ? stage.EvaluateMap(length, available, token) : SpeedVarianceStage.GetMap(speed, length, available);
+            uint query = request.FrameIndex > owner.StartFrame ? request.FrameIndex - owner.StartFrame : 0;
+            query = Math.Min(query, Math.Max(1u, map.Length) - 1);
+            using var frameScope = ValueProviderFrameContext.PushSpeedFrame(query, length, available, token);
+            result.Sources["speed-query-frame"] = Snapshot(query, false);
+            result.Sources["speed-output-length"] = Snapshot(map.Length, false);
+            result.Sources["output"] = Snapshot(map.Length > 0 ? map.GetSourceFrame(query) : null, false);
+            if (speed is not null and not SpeedVarianceStage) Capture(speed, speed);
         }
 
         private void RenderPicture(IClip clip)
@@ -193,16 +211,18 @@ public sealed partial class RenderBackendService
         {
             token.ThrowIfCancellationRequested();
             if (!Guid.TryParse(effect.BindedEffectProvidingSystemID, out var id)
-                || !providers.TryGetValue(id, out var provider) || provider is RenderOutputProvider or ClipArgumentProvider) return;
+                || !providers.TryGetValue(id, out var provider) || provider is RenderOutputProvider or ClipArgumentProvider
+                || (provider.Stage == EffectStage.SpeedVariance) != ((EffectStage)request.Stage == EffectStage.SpeedVariance)) return;
             try
             {
                 if (!steps.TryGetValue(id, out var step))
                 {
                     step = new() { ProviderId = id };
-                    if (request.RecordSteps) CaptureInputs(step, provider);
                     steps.Add(id, step);
                     result.Steps.Add(step);
+                    if (request.RecordSteps && provider.Stage != EffectStage.SpeedVariance) CaptureInputs(step, provider);
                 }
+                if (request.RecordSteps && provider.Stage == EffectStage.SpeedVariance) CaptureInputs(step, provider);
                 if (value is IReadOnlyDictionary<string, object?> outputs)
                     foreach (var (field, output) in outputs) AddOutput(step, field, output);
                 else AddOutput(step, provider.GetOutputFields().Keys.FirstOrDefault() ?? "", value);
@@ -277,6 +297,7 @@ public sealed partial class RenderBackendService
                     IPicture p => $"{p.Width}×{p.Height}",
                     VectorPicture => "Vector",
                     IAudioSamples a => $"{a.SampleCount} / {a.SamplePerSecond} Hz / {a.channelCount} ch",
+                    ISpeedVarianceProvider speed => speed.Name,
                     float f => f.ToString("0.####", CultureInfo.InvariantCulture),
                     double d => d.ToString("0.####", CultureInfo.InvariantCulture),
                     bool b => b ? "true" : "false",

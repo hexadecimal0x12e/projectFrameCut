@@ -1,3 +1,4 @@
+using projectFrameCut.Editing;
 using projectFrameCut.ApplicationAPIBase.Project;
 using projectFrameCut.ApplicationAPIBase.Workspace.Modules;
 using projectFrameCut.DraftStuff;
@@ -48,7 +49,7 @@ public partial class ProjectAssetView : ContentView
         {
             var assets = workingDraft.Assets.ToArray();
             var draft = DraftImportAndExportHelper.ExportFromDraftPage(workingDraft, rebuildEffects: false);
-            var files = await Task.Run(() => ProjectAssetFile.Collect(draft, assets.Select(a => a.Value), workingDraft.WorkingPath));
+            var files = await Task.Run(() => ProjectAssetFile.Collect(draft, assets.Select(a => a.Value), workingDraft.WorkingPath, AssetDatabase.Assets));
             if (version != _loadVersion) return;
             _viewModel.LocalAssets.Clear();
             foreach (var asset in assets)
@@ -122,9 +123,7 @@ public partial class ProjectAssetView : ContentView
             var selected = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = Localized.DraftSettingPage_AssetFiles_Relink });
             if (selected is null) return;
             workingDraft.SetStateBusy(Localized.DraftPage_ApplyingChanges);
-            var replacement = await Task.Run(() => file.ReadReplacement(selected.FullPath));
-            await workingDraft.RelinkAssetFileAsync(file, replacement);
-            Log($"Relinked project asset file '{file.Path}' to '{replacement.Path}' ({file.ReferenceCount} references).");
+            await workingDraft.RelinkAssetFileAsync(file, selected.FullPath);
         });
     }
 

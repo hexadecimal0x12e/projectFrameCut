@@ -1,9 +1,11 @@
+using projectFrameCut.Editing;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using projectFrameCut.ApplicationAPIBase.Helpers;
 using projectFrameCut.ApplicationAPIBase.Plugins;
+using projectFrameCut.ApplicationAPIBase.Project;
 using projectFrameCut.ApplicationAPIBase.Workspace.Modules;
 using projectFrameCut.Asset;
 using projectFrameCut.DraftStuff;
@@ -40,68 +42,14 @@ public partial class DraftPage
         public required Dictionary<Guid, ClipDraftDTO> Clips { get; init; }
         public required Dictionary<string, AssetItem> Assets { get; init; }
         public required HashSet<int> Tracks { get; init; }
-        public required ProjectJSONStructure OriginalProject { get; init; }
-        public required Dictionary<string, AssetItem> OriginalAssets { get; init; }
-        public required HashSet<int> OriginalTracks { get; init; }
         public required HashSet<uint> MutedTracks { get; set; }
-        public bool OriginalProjectDirty { get; init; }
-        public int OperationCount { get; set; }
-        public bool Applied { get; set; }
-        public bool Saved { get; set; }
-        public bool Notified { get; set; }
-        public Dictionary<string, string> PendingFiles { get; } = new();
-        public HashSet<string> CopiedFiles { get; } = new();
-        private readonly Dictionary<Guid, ClipDraftDTO?> _originals = new();
-        private HashSet<int>? _tracks;
-        private Dictionary<string, AssetItem>? _assets;
-        private Dictionary<string, string>? _files;
-        private ProjectJSONStructure? _project;
-
-        public void BeginRequest(GuiProjectOperation operation)
-        {
-            if (operation is GuiProjectOperation.AddTrack or GuiProjectOperation.AddSubTrack or GuiProjectOperation.RemoveTrack
-                or GuiProjectOperation.SplitClipGroup or GuiProjectOperation.SetClipProperties)
-                _tracks = new(Tracks);
-            if (operation is GuiProjectOperation.AddAsset or GuiProjectOperation.RemoveAsset) _assets = new(Assets);
-            if (operation is GuiProjectOperation.AddAsset or GuiProjectOperation.SetSettings) _files = new(PendingFiles);
-            if (operation == GuiProjectOperation.SetSettings) _project = Project;
-        }
+        public required Dictionary<string, string> PendingFiles { get; init; }
+        public long StageRevision { get; init; }
 
         public ClipDraftDTO Read(Guid id) => Clips.GetValueOrDefault(id) ?? throw new KeyNotFoundException("Clip not found.");
-        public ClipDraftDTO Edit(Guid id)
-        {
-            if (!_originals.ContainsKey(id))
-            {
-                _originals[id] = Read(id);
-                Clips[id] = CloneGuiData(Read(id));
-            }
-            return Read(id);
-        }
-        public void Put(ClipDraftDTO clip)
-        {
-            _originals.TryAdd(clip.Id, Clips.GetValueOrDefault(clip.Id));
-            Clips[clip.Id] = clip;
-        }
-        public void Remove(Guid id)
-        {
-            _originals.TryAdd(id, Read(id));
-            Clips.Remove(id);
-        }
-        public void FinishRequest(bool rollback)
-        {
-            if (rollback)
-            {
-                foreach (var (id, clip) in _originals)
-                    if (clip is null) Clips.Remove(id);
-                    else Clips[id] = clip;
-                if (_tracks is not null) { Tracks.Clear(); Tracks.UnionWith(_tracks); }
-                if (_assets is not null) { Assets.Clear(); foreach (var item in _assets) Assets.Add(item.Key, item.Value); }
-                if (_files is not null) { PendingFiles.Clear(); foreach (var item in _files) PendingFiles.Add(item.Key, item.Value); }
-                if (_project is not null) Project = _project;
-            }
-            _originals.Clear();
-            _tracks = null; _assets = null; _files = null; _project = null;
-        }
+        public ClipDraftDTO Edit(Guid id) => Read(id);
+        public void Put(ClipDraftDTO clip) => Clips[clip.Id] = clip;
+        public void Remove(Guid id) => Clips.Remove(id);
     }
 
     private GuiBatchState? _guiBatch;
@@ -194,34 +142,32 @@ public partial class DraftPage
 
     private async Task DiscardGuiBatchAsync()
     {
-        if (_guiBatch is not { } batch)
+        if (_guiBatch is { } batch)
         {
-            await SetGuiBatchOverlayAsync(false);
-            return;
+            var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
+            var result = await editing.CancelProjectEditBatchAsync(new() { Id = batch.Id, Owner = batch.Owner });
+            if (result.Saved) await PresentGuiBatchAsync(result, new() { DetailInfo = "RPC batch", NoSave = true }, CancellationToken.None);
+            _lastGuiBatchId = batch.Id;
+            _lastGuiBatchOwner = batch.Owner;
+            _lastGuiBatchResult = result.Saved
+                ? new { BatchId = batch.Id, result.OperationCount, CurrentSnapshotId = result.State.Version.SnapshotId } : null;
+            Log($"GUI RPC batch {batch.Id} closed ({result.OperationCount} operations, saved={result.Saved}).");
+            _guiBatch = null;
         }
-        if (batch.Applied)
-        {
-            if (ProjectEditing is { } editing)
-                InitializeEditingVersion(await editing.RollbackBatchAsync(batch.Id));
-            await ApplyGuiBatchDataToUiAsync(batch.Draft, batch.OriginalProject, batch.OriginalAssets, batch.OriginalTracks);
-            if (batch.OriginalProjectDirty) _workspace.GetModule<ProjectModule>().MarkDirty();
-            else _workspace.GetModule<ProjectModule>().MarkClean();
-            ProjectInfo.LastChanged = batch.OriginalProject.LastChanged;
-            ProjectInfo.PluginUsed = batch.OriginalProject.PluginUsed;
-            ProjectInfo.NormallyExited = batch.OriginalProject.NormallyExited;
-            await DraftChangedAsync(this, new() { NoSave = true, DetailInfo = "RPC batch" }, throwOnFailure: true);
-            ForwardClipChangeToWorkspace(this, new() { NoSave = true, DetailInfo = "RPC batch" });
-            RefreshHistorySubWindowContent();
-            _activeHistoryProvider?.NotifyExternalSnapshotChanged();
-        }
-        foreach (string path in batch.CopiedFiles) File.Delete(path);
-        batch.Saved = false;
-        Log($"GUI RPC batch {batch.Id} cancelled ({batch.OperationCount} operations).");
-        _lastGuiBatchId = batch.Id;
-        _lastGuiBatchOwner = batch.Owner;
-        _lastGuiBatchResult = null;
-        _guiBatch = null;
         await SetGuiBatchOverlayAsync(false);
+    }
+
+    private GuiBatchState ReadGuiBatch(ProjectEditResponse result, Guid id, Guid owner)
+    {
+        var draft = JsonSerializer.Deserialize<DraftStructureJSON>(result.State.TimelineJson, savingOpts)!;
+        return new()
+        {
+            Id = id, Owner = owner, Draft = draft, Project = JsonSerializer.Deserialize<ProjectJSONStructure>(result.State.ProjectJson, savingOpts)!,
+            Clips = draft.Clips.ToDictionary(c => c.Id), MutedTracks = new(draft.MutedTracks ?? []),
+            Assets = JsonSerializer.Deserialize<List<AssetItem>>(result.State.AssetsJson, savingOpts)!
+                .Where(a => a.AssetId is not null).ToDictionary(a => a.AssetId!),
+            Tracks = new(result.Tracks), PendingFiles = result.PendingFiles, StageRevision = result.StageRevision
+        };
     }
 
     private async Task<object?> ExecuteGuiRequestAsync(GuiProjectRequest request, Guid connectionId, CancellationToken ct)
@@ -231,104 +177,132 @@ public partial class DraftPage
         _guiRpcRequest.Value = true;
         try
         {
-            if (request.Operation == GuiProjectOperation.StartBatch)
+            var batchRequest = new ProjectEditBatchRequest { Id = request.BatchId, Owner = connectionId };
+            var operation = request.Operation;
+            if (operation == GuiProjectOperation.StartBatch)
             {
                 if (IsReadonly || IsRemoteProject) throw new InvalidOperationException("Batch editing requires a writable local GUI project.");
-                if (connectionId == Guid.Empty || request.BatchId == Guid.Empty) throw new ArgumentException("Batch and connection IDs are required.");
-                if (request.BatchId == _lastGuiBatchId)
-                    throw new ArgumentException("Use a new batch ID.");
-                if (IsGuiBatchOverlayVisible)
-                    throw new InvalidOperationException("A project batch is already active.");
+                if (IsGuiBatchOverlayVisible) throw new InvalidOperationException("A project batch is already active.");
+                var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
                 _guiBatchCancellation = new();
                 using var batchCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _guiBatchCancellation.Token);
-                ct = batchCts.Token;
                 try
                 {
                     await SetGuiBatchOverlayAsync(true);
-                    ct.ThrowIfCancellationRequested();
+                    batchCts.Token.ThrowIfCancellationRequested();
                     if (isPlaying || previewer.HasDynamicPreview) await PauseLivePreview(refreshPreview: false);
                     CancelDynamicPreview();
                     DynamicPreviewProvider.CancelClipWarmups();
                     _renderOneFrameCts?.Cancel();
                     foreach (var cts in _perClipThumbCts.Values) cts.Cancel();
                     CancelGeneratedSoundTrackSync();
-                    await saveLocker.WaitAsync(ct);
+                    await saveLocker.WaitAsync(batchCts.Token);
                     saveLocker.Release();
-                    var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
-                    var editingState = await editing.BeginBatchAsync(request.BatchId, ct);
-                    InitializeEditingVersion(editingState.Version);
-                    var draft = new DraftStructureJSON
+                    var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, wrapSoundtrackAsClip: true, rebuildEffects: false);
+                    batchRequest.Draft = CaptureEditingDraft(draft, null, noSave: true);
+                    batchRequest.Tracks = Tracks.Keys.ToList();
+                    // Allow a dispatched start to return its batch ID even if the caller is cancelling.
+                    batchCts.Token.ThrowIfCancellationRequested();
+                    var started = await editing.StartProjectEditBatchAsync(batchRequest);
+                    InitializeEditingVersion(started.State.Version);
+                    _guiBatch = ReadGuiBatch(started, request.BatchId, connectionId);
+                    if (batchCts.IsCancellationRequested)
                     {
-                        Clips = Clips.Values.Where(c => !c.IsGhost && !c.IsShadow)
-                            .Select(c => CloneGuiData(DraftImportAndExportHelper.ExportClipElementFromDraftPage(this, c, true, false))).ToArray(),
-                        Duration = ProjectDuration,
-                        MutedTracks = new(MutedTracks),
-                        ProjectSettings = ProjectSettingsSnapshot.Capture(ProjectInfo),
-                    };
-                    draft.SnapshotID = editingState.Version.SnapshotId;
-                    var originalProject = CloneGuiData(ProjectInfo);
-                    _guiBatch = new()
-                    {
-                        Id = request.BatchId, Owner = connectionId, Project = CloneGuiData(ProjectInfo), Draft = draft,
-                        Clips = draft.Clips.ToDictionary(c => c.Id),
-                        Assets = CloneGuiData(Assets.Values.ToList()).ToDictionary(a => a.AssetId!), Tracks = Tracks.Keys.ToHashSet(),
-                        OriginalProject = originalProject, OriginalAssets = Assets.ToDictionary(a => a.Key, a => a.Value), OriginalTracks = Tracks.Keys.ToHashSet(),
-                        MutedTracks = new(draft.MutedTracks),
-                        OriginalProjectDirty = _workspace.GetModule<ProjectModule>().IsDirty,
-                    };
+                        await DiscardGuiBatchAsync();
+                        batchCts.Token.ThrowIfCancellationRequested();
+                    }
                     Log($"GUI RPC batch {request.BatchId} started.");
                     return new { BatchId = request.BatchId, OperationCount = 0 };
                 }
-                catch { await SetGuiBatchOverlayAsync(false); throw; }
+                catch
+                {
+                    if (_guiBatch is not null) await DiscardGuiBatchAsync();
+                    else await SetGuiBatchOverlayAsync(false);
+                    throw;
+                }
             }
-            if (request.Operation == GuiProjectOperation.CompleteBatch && _guiBatch is null
-                && request.BatchId == _lastGuiBatchId && connectionId == _lastGuiBatchOwner && _lastGuiBatchResult is not null)
-                return _lastGuiBatchResult;
-            if (request.Operation == GuiProjectOperation.StopBatch && _guiBatch is null
-                && request.BatchId != Guid.Empty && request.BatchId == _lastGuiBatchId
-                && connectionId == _lastGuiBatchOwner && _lastGuiBatchResult is null)
-                return new { BatchId = request.BatchId, Cancelled = true, Saved = false };
             if (_guiBatch is not { } batch)
             {
-                if (request.BatchId != Guid.Empty || request.Operation is GuiProjectOperation.CompleteBatch or GuiProjectOperation.StopBatch)
+                if (request.BatchId != Guid.Empty && request.BatchId == _lastGuiBatchId && connectionId == _lastGuiBatchOwner)
+                {
+                    if (operation == GuiProjectOperation.CompleteBatch && _lastGuiBatchResult is not null) return _lastGuiBatchResult;
+                    if (operation == GuiProjectOperation.StopBatch && _lastGuiBatchResult is null)
+                        return new { BatchId = request.BatchId, Cancelled = true, Saved = false };
+                }
+                if (request.BatchId != Guid.Empty || operation is GuiProjectOperation.CompleteBatch or GuiProjectOperation.StopBatch)
                     throw new InvalidOperationException("No matching project batch is active.");
                 return await ExecuteGuiProjectAsync(request, ct);
             }
-            if (request.Operation is GuiProjectOperation.ExportFrameSequence or GuiProjectOperation.ExportAudioSamples
+            if (operation is GuiProjectOperation.ExportFrameSequence or GuiProjectOperation.ExportAudioSamples
                 or GuiProjectOperation.GetFramePreview or GuiProjectOperation.GetClipFramePreview or GuiProjectOperation.GetClipTransformPreview)
                 throw new InvalidOperationException("Complete or cancel the batch before requesting a preview.");
             if (connectionId != batch.Owner)
             {
-                if (!request.Operation.ToString().StartsWith("Get", StringComparison.Ordinal))
+                if (!operation.ToString().StartsWith("Get", StringComparison.Ordinal))
                     throw new InvalidOperationException("Another RPC connection owns the active project batch.");
                 return await ExecuteGuiProjectAsync(request, ct);
             }
             if (request.BatchId != batch.Id) throw new InvalidOperationException("The request does not identify the active project batch.");
-            if (request.Operation == GuiProjectOperation.StopBatch)
+            if (operation == GuiProjectOperation.StopBatch)
             {
                 await DiscardGuiBatchAsync();
-                return new { BatchId = batch.Id, Cancelled = !batch.Saved, batch.Saved };
+                return new { BatchId = batch.Id, Cancelled = _lastGuiBatchResult is null, Saved = _lastGuiBatchResult is not null };
             }
             using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _guiBatchCancellation!.Token);
             ct = requestCts.Token;
             ct.ThrowIfCancellationRequested();
-            if (request.Operation == GuiProjectOperation.CompleteBatch) return await CompleteGuiBatchAsync(request, batch, ct);
-            if (batch.Applied) throw new InvalidOperationException("The batch is being committed. Retry Complete-ProjectBatch.");
-            if (request.Operation is GuiProjectOperation.Save or GuiProjectOperation.UndoProjectHistory or GuiProjectOperation.RedoProjectHistory
-                or GuiProjectOperation.RestoreProjectHistory or GuiProjectOperation.GetFramePreview or GuiProjectOperation.GetClipFramePreview
-                or GuiProjectOperation.GetClipTransformPreview or GuiProjectOperation.SaveClipEffectGroup
+            var client = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
+            if (operation == GuiProjectOperation.CompleteBatch)
+            {
+                using var parameters = JsonDocument.Parse(request.ParametersJson);
+                batchRequest.AsClipGroup = new GuiEditArgs(parameters.RootElement).Bool("AsClipGroup");
+                var change = CreateGuiProjectChange(request);
+                batchRequest.Change = CaptureEditingChange(change);
+                var completed = await client.CompleteProjectEditBatchAsync(batchRequest, ct);
+                foreach (var item in _guiBatchPages) item.Page.DisableCancellation();
+                if (completed.Saved) await PresentGuiBatchAsync(completed, change, ct);
+                _lastGuiBatchId = batch.Id;
+                _lastGuiBatchOwner = batch.Owner;
+                _lastGuiBatchResult = new { BatchId = batch.Id, completed.OperationCount, CurrentSnapshotId = completed.State.Version.SnapshotId };
+                _guiBatch = null;
+                await SetGuiBatchOverlayAsync(false);
+                Log($"GUI RPC batch {batch.Id} committed ({completed.OperationCount} operations).");
+                return _lastGuiBatchResult;
+            }
+            if (operation is GuiProjectOperation.Save or GuiProjectOperation.UndoProjectHistory or GuiProjectOperation.RedoProjectHistory
+                or GuiProjectOperation.RestoreProjectHistory or GuiProjectOperation.SaveClipEffectGroup
                 or GuiProjectOperation.AddExternalSource or GuiProjectOperation.SetExternalSource or GuiProjectOperation.RemoveExternalSource)
                 throw new InvalidOperationException("Complete or cancel the batch before running this operation.");
-            try
+
+            if (GetProjectEditKind(operation) is { } kind)
             {
-                batch.BeginRequest(request.Operation);
-                var result = await ExecuteGuiBatchDataAsync(request, batch, ct);
-                ct.ThrowIfCancellationRequested();
-                batch.FinishRequest(false);
-                if (!request.Operation.ToString().StartsWith("Get", StringComparison.Ordinal)) batch.OperationCount++;
-                return result;
+                var updated = await client.ExecuteProjectEditAsync(new()
+                {
+                    Kind = kind, ParametersJson = request.ParametersJson, BatchId = batch.Id, Owner = batch.Owner
+                }, ct);
+                _guiBatch = batch = ReadGuiBatch(updated, batch.Id, batch.Owner);
+                return GetGuiProjectEditResult(kind, updated, id => GuiClipSnapshot(batch.Read(id)));
             }
-            catch { batch.FinishRequest(true); throw; }
+
+            _guiBatch = batch = ReadGuiBatch(await client.ReadProjectEditBatchAsync(batchRequest, ct), batch.Id, batch.Owner);
+            var result = await ExecuteGuiBatchDataAsync(request, batch, ct);
+            ct.ThrowIfCancellationRequested();
+            if (!operation.ToString().StartsWith("Get", StringComparison.Ordinal))
+            {
+                batch.Draft.Clips = batch.Clips.Values.ToArray();
+                batch.Draft.MutedTracks = batch.MutedTracks;
+                batchRequest.Draft = new()
+                {
+                    ProjectJson = JsonSerializer.Serialize(batch.Project, savingOpts),
+                    TimelineJson = JsonSerializer.Serialize(batch.Draft, savingOpts),
+                    AssetsJson = JsonSerializer.Serialize(batch.Assets.Values.ToList(), savingOpts)
+                };
+                batchRequest.PendingFiles = batch.PendingFiles;
+                batchRequest.Tracks = batch.Tracks.ToList();
+                batchRequest.StageRevision = batch.StageRevision;
+                _guiBatch = ReadGuiBatch(await client.StageProjectEditBatchAsync(batchRequest, ct), batch.Id, batch.Owner);
+            }
+            return result;
         }
         finally
         {
@@ -337,98 +311,102 @@ public partial class DraftPage
         }
     }
 
-    private async Task<object> CompleteGuiBatchAsync(GuiProjectRequest request, GuiBatchState batch, CancellationToken ct)
+    private async Task PresentGuiBatchAsync(ProjectEditResponse result, ClipUpdateEventArgs change, CancellationToken ct)
     {
-        if (batch.OperationCount > 0)
+        change.DetailInfo = "RPC batch";
+        change.NoSave = true;
+        await ApplyProjectEditResultAsync(result, change, ct);
+    }
+
+    private static ProjectEditKind? GetProjectEditKind(GuiProjectOperation operation) => operation switch
+    {
+        GuiProjectOperation.SetClip => ProjectEditKind.PatchClip,
+        GuiProjectOperation.RemoveClip => ProjectEditKind.RemoveClip,
+        GuiProjectOperation.SplitClip => ProjectEditKind.SplitClip,
+        GuiProjectOperation.JoinClip => ProjectEditKind.JoinClips,
+        GuiProjectOperation.SplitClipGroup => ProjectEditKind.UngroupClips,
+        GuiProjectOperation.RemoveTrack => ProjectEditKind.RemoveTrack,
+        GuiProjectOperation.SetSettings => ProjectEditKind.SetSettings,
+        _ => null
+    };
+
+    private static object? GetGuiProjectEditResult(ProjectEditKind kind, ProjectEditResponse result, Func<Guid, object> snapshot)
+        => kind switch
         {
-            if (!batch.Applied)
-            {
-                var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
-                await editing.PrepareBatchAsync(batch.Draft.SnapshotID, JsonSerializer.Serialize(batch.Draft.ProjectSettings, savingOpts), ct);
-                var files = batch.Assets.Values.Select(a => a.Path).Append(batch.Project.ThumbPath).ToHashSet();
-                foreach (var (destination, source) in batch.PendingFiles.Where(p => files.Contains(p.Key)))
-                {
-                    ct.ThrowIfCancellationRequested();
-                    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                    bool overwrite = batch.CopiedFiles.Contains(destination);
-                    await using var input = File.OpenRead(source);
-                    await using var output = new FileStream(destination, overwrite ? FileMode.Create : FileMode.CreateNew,
-                        FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous);
-                    batch.CopiedFiles.Add(destination);
-                    await input.CopyToAsync(output, ct);
-                }
-                ct.ThrowIfCancellationRequested();
-                try
-                {
-                    batch.BeginRequest(GuiProjectOperation.JoinClip);
-                    using var parameters = JsonDocument.Parse(request.ParametersJson);
-                    if (new GuiEditArgs(parameters.RootElement).Bool("AsClipGroup"))
-                    {
-                        var originalIds = batch.Draft.Clips.Select(c => c.Id).ToHashSet();
-                        var ids = batch.Clips.Values.Where(c => c.ShouldDisplayInUI && !originalIds.Contains(c.Id)).Select(c => c.Id).ToArray();
-                        if (ids.Length >= 2)
-                            ExecuteGuiBatchTimeline(GuiProjectOperation.JoinClip,
-                                new GuiEditArgs(JsonSerializer.SerializeToElement(new { ClipIds = ids })), batch);
-                    }
-                    var draft = CloneGuiData(batch.Draft);
-                    draft.Clips = batch.Clips.Values.ToArray();
-                    draft.MutedTracks = batch.MutedTracks;
-                    batch.Applied = true;
-                    await ApplyGuiBatchDataToUiAsync(draft, batch.Project, batch.Assets, batch.Tracks);
-                    batch.FinishRequest(false);
-                }
-                catch
-                {
-                    batch.FinishRequest(true);
-                    await ApplyGuiBatchDataToUiAsync(batch.Draft, batch.OriginalProject, batch.OriginalAssets, batch.OriginalTracks);
-                    batch.Applied = false;
-                    throw;
-                }
-            }
-            ct.ThrowIfCancellationRequested();
-            if (!batch.Saved)
-            {
-                var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
-                UpdateProjectSaveMetadata();
-                var draft = DraftImportAndExportHelper.ExportFromDraftPage(this);
-                var state = CaptureEditingDraft(draft, CreateGuiProjectChange(request), noSave: false, batchId: batch.Id);
-                InitializeEditingVersion(await editing.CommitBatchAsync(state, ct));
-                _workspace.GetModule<TimelineModule>().ResetDraft(draft);
-                _workspace.GetModule<AssetModule>().Reset(Assets.Values);
-                _workspace.GetModule<ProjectModule>().MarkDirty(state.Change?.ChangeReason);
-                batch.Saved = true;
-            }
-            ct.ThrowIfCancellationRequested();
-            await DraftChangedAsync(this, new() { NoSave = true, DetailInfo = "RPC batch" }, throwOnFailure: true, cancellationToken: ct);
-            ct.ThrowIfCancellationRequested();
-            if (!batch.Notified)
-            {
-                var change = CreateGuiProjectChange(request);
-                change.DetailInfo = "RPC batch";
-                ForwardClipChangeToWorkspace(this, change);
-                batch.Notified = true;
-            }
-            RefreshHistorySubWindowContent();
-            _activeHistoryProvider?.NotifyExternalSnapshotChanged();
-        }
-        var result = new { BatchId = batch.Id, batch.OperationCount, CurrentSnapshotId = CurrentSnapshotID };
-        _lastGuiBatchId = batch.Id;
-        _lastGuiBatchOwner = batch.Owner;
-        _lastGuiBatchResult = result;
-        Log($"GUI RPC batch {batch.Id} committed ({batch.OperationCount} operations).");
-        foreach (var item in _guiBatchPages) item.Page.DisableCancellation();
-        if (batch.Saved)
+            ProjectEditKind.SplitClip or ProjectEditKind.UngroupClips =>
+                JsonSerializer.Deserialize<Guid[]>(result.ResultJson)!.Select(snapshot).ToArray(),
+            ProjectEditKind.PatchClip or ProjectEditKind.JoinClips => snapshot(JsonSerializer.Deserialize<Guid>(result.ResultJson)),
+            ProjectEditKind.RemoveClip => null,
+            _ => JsonSerializer.Deserialize<JsonElement>(result.ResultJson)
+        };
+
+    private async Task<ProjectEditResponse> ExecutePageEditAsync(ProjectEditKind kind, string parameters,
+        ClipUpdateEventArgs change, CancellationToken ct = default, bool refreshContent = true)
+    {
+        var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
+        var result = await editing.ExecuteProjectEditAsync(new()
         {
-            try
-            {
-                if (ProjectEditing is { } editing)
-                    InitializeEditingVersion(await editing.FinalizeBatchAsync(batch.Id));
-            }
-            catch (Exception ex) { Log(ex, "Prune GUI RPC batch history", this); }
-        }
-        _guiBatch = null;
-        await SetGuiBatchOverlayAsync(false);
+            Kind = kind, ParametersJson = parameters, Tracks = Tracks.Keys.ToList(),
+            Change = CaptureEditingChange(change),
+            SessionId = _editingVersion?.SessionId ?? Guid.Empty
+        }, ct);
+        await ApplyProjectEditResultAsync(result, change, ct, refreshContent);
+        _ = RefreshHistoryAfterSaveAsync(editing, result.State.Version, 600);
         return result;
+    }
+
+    private async Task<ProjectEditResponse> ExecuteUserEditAsync(ProjectEditKind kind, object parameters,
+        ClipUpdateEventArgs change, bool refreshContent = true)
+    {
+        await _guiEditGate.WaitAsync();
+        try { return await ExecutePageEditAsync(kind, JsonSerializer.Serialize(parameters, savingOpts), change, refreshContent: refreshContent); }
+        finally { _guiEditGate.Release(); }
+    }
+
+    internal Task ApplyProjectSettingsAsync(JsonElement patch)
+    {
+        if (ProjectEditing is not null)
+            return ExecuteUserEditAsync(ProjectEditKind.SetSettings, patch, new() { Reason = ClipUpdateReason.PropertyChanged },
+                refreshContent: false);
+        ProjectSettingsEditing.Apply(ProjectInfo, WorkingPath, patch);
+        return Task.CompletedTask;
+    }
+
+    private async Task SelectAfterUngroupAsync(string clipIdsJson)
+    {
+        ClearSelectionInternal();
+        foreach (var id in JsonSerializer.Deserialize<Guid[]>(clipIdsJson) ?? [])
+            if (Clips.TryGetValue(id, out var clip)) AddClipToSelection(clip);
+        await RefreshSelectionUiAsync();
+    }
+
+    private async Task ApplyProjectEditResultAsync(ProjectEditResponse result, ClipUpdateEventArgs change, CancellationToken ct,
+        bool refreshContent = true)
+    {
+        var state = result.State;
+        var draft = JsonSerializer.Deserialize<DraftStructureJSON>(state.TimelineJson, savingOpts)!;
+        var project = JsonSerializer.Deserialize<ProjectJSONStructure>(state.ProjectJson, savingOpts)!;
+        var assets = JsonSerializer.Deserialize<List<AssetItem>>(state.AssetsJson, savingOpts)!;
+        InitializeEditingVersion(state.Version, change.ToString());
+        ProjectInfo.LastChanged = project.LastChanged;
+        ProjectInfo.NormallyExited = project.NormallyExited;
+        ProjectInfo.PluginUsed = project.PluginUsed;
+        bool frameRateChanged = project.TargetFrameRate != ProjectInfo.TargetFrameRate;
+        if (frameRateChanged) SecondsPerFrame = 1d / Math.Max(1, project.TargetFrameRate);
+        if (refreshContent || frameRateChanged)
+            await ApplyGuiBatchDataToUiAsync(draft, project, assets.Where(a => a.AssetId is not null).ToDictionary(a => a.AssetId!),
+                new(result.Tracks));
+        else
+        {
+            draft.ProjectSettings?.ApplyTo(ProjectInfo);
+            RestoreMutedTracks(draft);
+            previewer.ProjectJson = state.ProjectJson;
+        }
+        _workspace.GetModule<TimelineModule>().ResetDraft(draft);
+        _workspace.GetModule<ProjectModule>().MarkDirty(change.ToString());
+        await DraftChangedAsync(this, change, throwOnFailure: true, cancellationToken: ct, committedDraft: draft);
+        RefreshHistorySubWindowContent();
+        _activeHistoryProvider?.NotifyExternalSnapshotChanged();
     }
 
     private async Task ApplyGuiBatchDataToUiAsync(DraftStructureJSON draft, ProjectJSONStructure project,
@@ -519,17 +497,9 @@ public partial class DraftPage
 
     private static ClipDraftDTO ApplyGuiBatchParameters(GuiBatchState batch, ClipDraftDTO dto, JsonElement parameters)
     {
-        var node = JsonSerializer.SerializeToNode(dto, savingOpts)!;
-        foreach (var (source, target) in new[] { ("Name", "Name"), ("TrackId", "LayerIndex"), ("StartFrame", "StartFrame"),
-            ("DurationFrames", "Duration"), ("SourceStartFrame", "RelativeStartFrame"), ("WidthPixels", "TargetWidth"),
-            ("HeightPixels", "TargetHeight"), ("XPixels", "TargetX"), ("YPixels", "TargetY"), ("FilePath", "FilePath") })
-            if (parameters.TryGetProperty(source, out var value)) node[target] = JsonNode.Parse(value.GetRawText());
-        dto = node.Deserialize<ClipDraftDTO>(savingOpts)!;
-        if (dto.Duration == 0 || dto.LayerIndex > int.MaxValue || !batch.Tracks.Contains((int)dto.LayerIndex)
-            || (ulong)dto.StartFrame + dto.Duration > int.MaxValue || dto.RelativeStartFrame > int.MaxValue)
-            throw new ArgumentException("Invalid clip track or timing.");
-        foreach (string key in new[] { "WidthPixels", "HeightPixels" })
-            if (parameters.TryGetProperty(key, out var value) && value.GetInt32() <= 0) throw new ArgumentException($"Invalid {key}.");
+        dto = TimelineEditing.Patch(dto, parameters, batch.Tracks);
+        if ((ulong)dto.StartFrame + dto.Duration > int.MaxValue || dto.RelativeStartFrame > int.MaxValue)
+            throw new ArgumentException("Clip exceeds the timeline range.");
         return dto;
     }
 
@@ -546,7 +516,7 @@ public partial class DraftPage
                 {
                     SessionId = _guiSessionId, Name = batch.Project.ProjectName, WidthPixels = batch.Project.RelativeWidth,
                     HeightPixels = batch.Project.RelativeHeight, FrameRate = batch.Project.TargetFrameRate,
-                    DurationFrames = batch.Clips.Values.Select(c => checked(c.StartFrame + GuiBatchDuration(c))).DefaultIfEmpty().Max(),
+                    DurationFrames = batch.Clips.Values.Select(c => checked(c.StartFrame + GuiBatchDuration(c, batch.Project.TargetFrameRate))).DefaultIfEmpty().Max(),
                     ClipCount = batch.Clips.Count, TrackCount = batch.Tracks.Count, AssetCount = batch.Assets.Count,
                     WorkingPath, CurrentFrame, CurrentSnapshotId = CurrentSnapshotID, BatchId = batch.Id,
                 };
@@ -595,13 +565,6 @@ public partial class DraftPage
                     SyncGuiBatchAudio(batch, clip);
                     return GuiClipSnapshot(clip);
                 }
-            case GuiProjectOperation.SetClip:
-                {
-                    var clip = ApplyGuiBatchParameters(batch, batch.Read(a.Guid("ClipId")), a.Json);
-                    batch.Put(clip);
-                    SyncGuiBatchAudio(batch, clip);
-                    return GuiClipSnapshot(clip);
-                }
             case GuiProjectOperation.CopyClip:
                 {
                     var clip = CloneGuiData(batch.Read(a.Guid("ClipId")));
@@ -618,9 +581,6 @@ public partial class DraftPage
                     SyncGuiBatchAudio(batch, clip);
                     return GuiClipSnapshot(clip);
                 }
-            case GuiProjectOperation.RemoveClip:
-                RemoveGuiBatchClip(batch, a.Guid("ClipId"));
-                return null;
             case GuiProjectOperation.GetTrack:
                 return batch.Tracks.Order().Where(t => !a.Has("TrackId") || t == a.Int("TrackId"))
                     .Select(t => new { TrackId = t, ClipCount = batch.Clips.Values.Count(c => c.LayerIndex == t) }).ToArray();
@@ -632,25 +592,6 @@ public partial class DraftPage
                     if (id < 0 || (id >= SubTrackOffset) != sub || batch.Tracks.Contains(id)) throw new ArgumentException("Invalid or duplicate track ID.");
                     for (int i = sub ? SubTrackOffset : 0; i <= id; i++) batch.Tracks.Add(i);
                     return new { TrackId = id };
-                }
-            case GuiProjectOperation.RemoveTrack:
-                {
-                    int id = a.Int("TrackId");
-                    if (!batch.Tracks.Contains(id)) throw new KeyNotFoundException("Track not found.");
-                    var removed = batch.Clips.Values.Where(c => c.LayerIndex == id).Select(c => c.Id).ToArray();
-                    foreach (var clipId in removed) if (batch.Clips.ContainsKey(clipId)) RemoveGuiBatchClip(batch, clipId);
-                    foreach (var clip in batch.Clips.Values.Where(c => c.LayerIndex > id && (c.LayerIndex >= SubTrackOffset) == (id >= SubTrackOffset)).ToArray())
-                    {
-                        var shifted = batch.Edit(clip.Id);
-                        shifted.LayerIndex--;
-                        if (shifted.SubLayerIndex > id && (shifted.SubLayerIndex >= SubTrackOffset) == (id >= SubTrackOffset)) shifted.SubLayerIndex--;
-                    }
-                    var tracks = batch.Tracks.Where(t => t != id).Select(t => t > id && (t >= SubTrackOffset) == (id >= SubTrackOffset) ? t - 1 : t).ToArray();
-                    batch.Tracks.Clear();
-                    batch.Tracks.UnionWith(tracks);
-                    batch.MutedTracks = batch.MutedTracks.Where(t => t != id)
-                        .Select(t => t > id && (t >= SubTrackOffset) == (id >= SubTrackOffset) ? t - 1 : t).ToHashSet();
-                    return new { TrackId = id, RemovedClipIds = removed, Tracks = batch.Tracks.Order().ToArray() };
                 }
             case GuiProjectOperation.GetAsset:
                 return batch.Assets.Values.Where(v => (!a.Has("AssetId") || v.AssetId == a.String("AssetId"))
@@ -697,8 +638,7 @@ public partial class DraftPage
             case GuiProjectOperation.GetSubtitleClip: case GuiProjectOperation.AddSubtitleClip: case GuiProjectOperation.SetSubtitleClip:
             case GuiProjectOperation.GetSubtitleCue: case GuiProjectOperation.AddSubtitleCue: case GuiProjectOperation.SetSubtitleCue: case GuiProjectOperation.RemoveSubtitleCue:
                 return ExecuteGuiBatchSubtitle(operation, a, batch);
-            case GuiProjectOperation.GetSettings: case GuiProjectOperation.SetSettings:
-                return ExecuteGuiBatchSettings(operation, a, batch);
+            case GuiProjectOperation.GetSettings: return ProjectSettingsEditing.Describe(batch.Project);
             case GuiProjectOperation.GetClipProperties: case GuiProjectOperation.SetClipProperties:
             case GuiProjectOperation.GetClipGeometry: case GuiProjectOperation.SetClipGeometry:
                 return ExecuteGuiBatchProperties(operation, a, batch);
@@ -712,8 +652,6 @@ public partial class DraftPage
                     .Select(p => GuiProvider(p, a.Guid("ClipId"))).ToArray();
             case GuiProjectOperation.GetClipTransform: case GuiProjectOperation.SetClipTransform: case GuiProjectOperation.RemoveClipTransform:
                 return ExecuteGuiBatchTransform(operation, a, batch);
-            case GuiProjectOperation.SplitClip: case GuiProjectOperation.JoinClip: case GuiProjectOperation.SplitClipGroup:
-                return ExecuteGuiBatchTimeline(operation, a, batch);
             case GuiProjectOperation.GetEffectProviderType: case GuiProjectOperation.GetEffectProviderField:
             case GuiProjectOperation.GetTextStyle: case GuiProjectOperation.GetTextStyleField: case GuiProjectOperation.GetVectorComponentType:
             case GuiProjectOperation.GetMaskSourceType: case GuiProjectOperation.GetTransformType: case GuiProjectOperation.GetEffectGroupTemplate:
@@ -742,21 +680,6 @@ public partial class DraftPage
             asset.Duration = source.Duration; asset.SecondPerFrame = 1;
         }
         return asset;
-    }
-
-    private static void RemoveGuiBatchClip(GuiBatchState batch, Guid id)
-    {
-        var clip = batch.Read(id);
-        if (clip.ClipType == ClipMode.AudioClip && SoundTrackMetadata.ReadSourceClipId(clip.MetaData) is { } source && batch.Clips.ContainsKey(source))
-        {
-            var video = batch.Edit(source);
-            video.BindedSoundTrack = "";
-            (video.MetaData ??= new())[SoundTrackMetadata.DetachedKey] = true;
-        }
-        if (Guid.TryParse(clip.BindedSoundTrack, out var audio) && batch.Clips.ContainsKey(audio)) batch.Remove(audio);
-        batch.Remove(id);
-        foreach (var current in batch.Clips.Values.Where(c => c.EffectProviders?.Any(p => TransformProcessing.ReadNextClip(p.MetaData) == id) == true).ToArray())
-            batch.Edit(current.Id).EffectProviders = current.EffectProviders!.Where(p => TransformProcessing.ReadNextClip(p.MetaData) != id).ToArray();
     }
 
     #endregion
@@ -879,16 +802,6 @@ public partial class DraftPage
     private static double GuiBatchNumber(Dictionary<string, object>? data, string key, double fallback = 0)
         => data?.TryGetValue(key, out var value) == true && double.TryParse(value?.ToString(), NumberStyles.Float,
             CultureInfo.InvariantCulture, out double number) && double.IsFinite(number) ? number : fallback;
-
-    private static object GuiBatchSettingsSnapshot(ProjectJSONStructure project)
-    {
-        uint Number(string key, uint fallback) => project.Properties.TryGetValue(key, out var value) && uint.TryParse(value, out var n) ? n : fallback;
-        bool Flag(string key) => project.Properties.TryGetValue(key, out var value) && bool.TryParse(value, out var b) && b;
-        return new { FrameRate = project.TargetFrameRate, WidthPixels = project.RelativeWidth, HeightPixels = project.RelativeHeight,
-            EnableHDR = Flag("EnableHDR"), HdrMaximumBrightness = Number("HdrMaximumBrightness", 1000),
-            SdrClipBrightness = Number("SdrClipBrightness", Number("sdrClipBrightness", 203)), CoverFilePath = project.ThumbPath,
-            WriteCoverAsFirstFrame = Flag("WriteCoverAsFirstFrame"), project.UserDefinedProperties };
-    }
 
     private object AddGuiBatchSourceClip(GuiProjectOperation operation, GuiEditArgs a, GuiBatchState batch)
     {
@@ -1151,77 +1064,16 @@ public partial class DraftPage
         batch.Put(updated);
         return edited is not null ? GuiSubtitleCue(clip.Id, edited) : GuiSubtitleSnapshot(clip);
     }
-    private object ExecuteGuiBatchSettings(GuiProjectOperation operation, GuiEditArgs a, GuiBatchState batch)
-    {
-        var project = CloneGuiData(batch.Project);
-        if (operation == GuiProjectOperation.GetSettings) return GuiBatchSettingsSnapshot(batch.Project);
-        uint fps = a.UInt("FrameRate", project.TargetFrameRate);
-        int width = a.Int("WidthPixels", project.RelativeWidth), height = a.Int("HeightPixels", project.RelativeHeight);
-        if (fps == 0 || fps > int.MaxValue || width <= 0 || height <= 0) throw new ArgumentException("Invalid project frame rate or resolution.");
-        if (a.Has("FrameRate"))
-            foreach (var clip in batch.Clips.Values.Where(c => c.ClipType == ClipMode.SubtitleClip))
-                foreach (var cue in GuiSubtitleData(clip).Cues) _ = SubtitleData.FrameAt(cue.EndMilliseconds, fps);
-        if (a.Has("CoverFilePath") && a.Bool("ClearCover")) throw new ArgumentException("Choose CoverFilePath or ClearCover.");
-        string? coverPath = a.Bool("ClearCover") ? null : a.String("CoverFilePath", project.ThumbPath);
-        bool CoverExists() => coverPath is not null && File.Exists(batch.PendingFiles.GetValueOrDefault(coverPath, coverPath));
-        if (a.Has("CoverFilePath") && !CoverExists()) throw new FileNotFoundException("Project cover not found.", coverPath);
-        var properties = new Dictionary<string, string>(project.Properties);
-        foreach (string key in new[] { "EnableHDR", "WriteCoverAsFirstFrame" })
-            if (a.Has(key)) properties[key] = a.Bool(key).ToString();
-        foreach (string key in new[] { "HdrMaximumBrightness", "SdrClipBrightness" })
-        {
-            if (!a.Has(key)) continue;
-            uint value = a.UInt(key);
-            if (value > int.MaxValue || key == "HdrMaximumBrightness" && value == 0) throw new ArgumentException($"Invalid {key}.");
-            properties[key] = value.ToString(CultureInfo.InvariantCulture);
-        }
-        if (a.Bool("ClearCover")) properties["WriteCoverAsFirstFrame"] = bool.FalseString;
-        if (a.Bool("WriteCoverAsFirstFrame") && !CoverExists()) throw new ArgumentException("Writing a cover as the first frame requires a cover file.");
-        var custom = new Dictionary<string, string>(project.UserDefinedProperties);
-        if (a.Has("UserDefinedProperties"))
-            foreach (var item in a.Json.GetProperty("UserDefinedProperties").EnumerateObject())
-            {
-                ArgumentException.ThrowIfNullOrWhiteSpace(item.Name);
-                if (item.Value.ValueKind == JsonValueKind.Null) custom.Remove(item.Name);
-                else custom[item.Name] = item.Value.ValueKind == JsonValueKind.String ? item.Value.GetString()! : item.Value.ToString();
-            }
-        if (a.Has("CoverFilePath"))
-        {
-            string directory = Path.Combine(WorkingPath, "assets", "covers");
-            string destination = Path.Combine(directory, Guid.NewGuid().ToString("N") + Path.GetExtension(coverPath));
-            batch.PendingFiles[destination] = coverPath!;
-            coverPath = destination;
-        }
-        project.TargetFrameRate = fps;
-        project.RelativeWidth = width;
-        project.RelativeHeight = height;
-        project.Properties = properties;
-        project.UserDefinedProperties = custom;
-        project.ThumbPath = coverPath;
-        batch.Project = project;
-        return GuiBatchSettingsSnapshot(batch.Project);
-    }
-
     #endregion
 
     #region Timeline and transforms
 
-    private static ISpeedVarianceProvider? GuiBatchSpeed(ClipDraftDTO clip)
-    {
-        if (clip.ClipType == ClipMode.ProjectReferenceClip || clip.MetaData?.ContainsKey(ProjectReferencePart.MetadataKey) == true) return null;
-        if (clip.EffectProviders?.Any(p => p.Stage == EffectStage.SpeedVariance) != true) return null;
-        var providers = EffectBindingHelper.MigrateToEffectProviders(clip.EffectProviders, null);
-        var effects = EffectBindingHelper.RebuildAllEffects(providers, null, extraData: clip.MetaData);
-        var speed = effects?.Values.OfType<ISpeedVarianceProvider>().ToList() ?? new List<ISpeedVarianceProvider>();
-        var terminal = providers.Values.FirstOrDefault(p => p.Stage == EffectStage.SpeedVariance
-            && p.TypeOfEffect == EffectType.SpeedVarianceProvider && p.IsFinalOutputSource());
-        return terminal is null ? speed.FirstOrDefault()
-            : speed.FirstOrDefault(e => e.BindedEffectProvidingSystemID == terminal.Id.ToString()) ?? speed.FirstOrDefault();
-    }
-    private static uint GuiBatchDuration(ClipDraftDTO clip) => ClipTiming.EffectiveDuration(clip.Duration, GuiBatchSpeed(clip));
+    private static uint GuiBatchDuration(ClipDraftDTO clip, uint fps)
+        => TimelineEditing.EffectiveDuration(clip, fps, projectFrameCut.Render.RPCProtocol.EditingEffectRuntime.Instance);
     private static TransformClipInfo[] GuiBatchTransformInfos(GuiBatchState batch, bool audio) => batch.Clips.Values
         .Where(c => audio ? c.ClipType == ClipMode.AudioClip : c.ClipType is not (ClipMode.AudioClip or ClipMode.MarkingClip or ClipMode.TransformClip))
-        .Select(c => new TransformClipInfo(c.Id, c.StartFrame, GuiBatchDuration(c), c.LayerIndex, c.SubLayerIndex, c.EffectProviders ?? [])).ToArray();
+        .Select(c => new TransformClipInfo(c.Id, c.StartFrame, GuiBatchDuration(c, batch.Project.TargetFrameRate),
+            c.LayerIndex, c.SubLayerIndex, c.EffectProviders ?? [])).ToArray();
 
     private static object? GuiBatchTransformSnapshot(GuiBatchState batch, ClipDraftDTO clip, TransformSide side)
     {
@@ -1291,210 +1143,6 @@ public partial class DraftPage
             batch.Edit(info.Id).EffectProviders = info.Providers.Where(p => !replaced.Contains(p.Id))
                 .Concat(info.Id == ownerId ? new[] { EffectBindingHelper.SerializeProvider(provider) } : []).ToArray();
         return GuiBatchTransformSnapshot(batch, clip, side);
-    }
-
-    private object? ExecuteGuiBatchTimeline(GuiProjectOperation operation, GuiEditArgs a, GuiBatchState batch)
-    {
-        if (operation == GuiProjectOperation.SplitClip)
-        {
-            var left = batch.Edit(a.Guid("ClipId"));
-            if (left.EffectProviders?.Any(p => p.TypeName == CustomSpeedVarianceProvider.ProviderTypeName && p.Enabled) == true)
-                throw new NotSupportedException("Custom speed curves cannot be split by source position.");
-            uint frame = a.UInt("FrameIndex"), duration = GuiBatchDuration(left);
-            if (left.ClipType == ClipMode.MarkingClip || SoundTrackMetadata.ReadBool(left.MetaData, "ExtendToWholeDraft")
-                || frame <= left.StartFrame || (ulong)frame >= (ulong)left.StartFrame + duration || left.Duration < 2)
-                throw new ArgumentException("Split frame must be inside a non-group clip with at least two source frames.");
-            bool reverse = GuiBatchSpeed(left) is ReverseSpeedVarianceProvider;
-            uint consumed = reverse ? frame - left.StartFrame
-                : Math.Clamp(ClipTiming.SourceOffset(frame - left.StartFrame, left.Duration, GuiBatchSpeed(left)), 1u, left.Duration - 1);
-            var node = JsonSerializer.SerializeToNode(left, savingOpts)!;
-            node["Id"] = Guid.NewGuid(); node["Name"] = left.Name + " (2)";
-            node["StartFrame"] = checked(left.StartFrame + ClipTiming.EffectiveDuration(consumed, GuiBatchSpeed(left)));
-            node["RelativeStartFrame"] = reverse ? left.RelativeStartFrame : checked(left.RelativeStartFrame + consumed); node["Duration"] = left.Duration - consumed;
-            node["BindedSoundTrack"] = "";
-            var right = node.Deserialize<ClipDraftDTO>(savingOpts)!;
-            if (reverse) left.RelativeStartFrame = checked(left.RelativeStartFrame + left.Duration - consumed);
-            left.Duration = consumed;
-            right.EffectProviders = right.EffectProviders?.Where(p => p.MetaData?.ContainsKey(TransformProcessing.SideKey) != true
-                || TransformProcessing.ReadEnum<TransformSide>(p.MetaData, TransformProcessing.SideKey) == TransformSide.Right).ToArray();
-            left.EffectProviders = left.EffectProviders?.Where(p => p.MetaData?.ContainsKey(TransformProcessing.SideKey) != true
-                || TransformProcessing.ReadEnum<TransformSide>(p.MetaData, TransformProcessing.SideKey) == TransformSide.Left).ToArray();
-            batch.Put(right);
-            SyncGuiBatchAudio(batch, left);
-            SyncGuiBatchAudio(batch, right);
-            return new[] { GuiClipSnapshot(left), GuiClipSnapshot(right) };
-        }
-        if (operation == GuiProjectOperation.JoinClip)
-        {
-            var children = a.Json.GetProperty("ClipIds").Deserialize<Guid[]>()!.Distinct().Select(batch.Read).ToArray();
-            if (children.Length < 2 || children.Any(c => !c.ShouldDisplayInUI || c.ClipType == ClipMode.MarkingClip)
-                || children.Any(c => c.LayerIndex < SubTrackOffset) && children.Any(c => c.LayerIndex >= SubTrackOffset))
-                throw new ArgumentException("Select at least two visible clips on compatible tracks.");
-            uint start = children.Min(c => c.StartFrame), end = checked((uint)children.Max(c => (ulong)c.StartFrame + GuiBatchDuration(c)));
-            bool vector = children.All(c => c.ClipType == ClipMode.VectorComponentClip);
-            var group = NewGuiBatchClip(batch, new GuiEditArgs(JsonSerializer.SerializeToElement(new
-            { TrackId = vector ? children.Max(c => c.LayerIndex) : children.Min(c => c.LayerIndex), StartFrame = start, DurationFrames = end - start,
-                Name = a.String("Name", "Group") })), vector ? ClipMode.VectorComponentClip : ClipMode.MarkingClip, "Group");
-            if (vector)
-            {
-                var copies = children.OrderBy(c => c.LayerIndex).ThenBy(c => c.SubLayerIndex).Select(CloneGuiData).ToArray();
-                foreach (var child in copies) child.StartFrame -= start;
-                group.MetaData![VectorComponentClip.ChildrenKey] = JsonSerializer.Serialize(copies, savingOpts);
-                int x = children.Min(c => c.TargetX), y = children.Min(c => c.TargetY);
-                int width = Math.Max(1, children.Max(c => c.TargetX + c.TargetWidth) - x), height = Math.Max(1, children.Max(c => c.TargetY + c.TargetHeight) - y);
-                group.TargetX = x; group.TargetY = y; group.TargetWidth = width; group.TargetHeight = height;
-                group.MetaData[VectorClipServices.ViewportKey] = new[] { x, y, width, height };
-                group.MetaData[VectorClipServices.CanvasWidthKey] = batch.Project.RelativeWidth;
-                group.MetaData[VectorClipServices.CanvasHeightKey] = batch.Project.RelativeHeight;
-                group.MetaData[VectorComponentClip.SourceLengthKey] = end - start;
-                var component = new ComponentGroup { Name = group.Name };
-                component.SetInitialBounds((x + width / 2f) / batch.Project.RelativeWidth, (y + height / 2f) / batch.Project.RelativeHeight,
-                    width / (float)batch.Project.RelativeWidth, height / (float)batch.Project.RelativeHeight);
-                component.Parameters["RelativeX"] = component.InitialRelativeX; component.Parameters["RelativeY"] = component.InitialRelativeY;
-                component.Parameters["Width"] = component.InitialWidth; component.Parameters["Height"] = component.InitialHeight;
-                VectorClipServices.SetDefinition(batch.Project, group, [component], false);
-                foreach (var child in children) batch.Remove(child.Id);
-            }
-            else
-            {
-                group.MetaData!["GroupedClipIds"] = children.Select(c => c.Id).ToArray();
-                foreach (var child in children)
-                {
-                    var hidden = batch.Edit(child.Id); hidden.SubLayerIndex = hidden.LayerIndex; hidden.LayerIndex = group.LayerIndex; hidden.ShouldDisplayInUI = false;
-                    SyncGuiBatchAudio(batch, hidden);
-                }
-            }
-            batch.Put(group);
-            return GuiClipSnapshot(group);
-        }
-        var parent = batch.Read(a.Guid("ClipId"));
-        if (parent.ClipType == ClipMode.ProjectReferenceClip)
-        {
-            var detached = projectFrameCut.Render.ProjectReferences.ProjectReferenceEditing.Detach(parent, batch.Project, WorkingPath);
-            var children = detached.Clips.ToList();
-            foreach (var track in detached.SoundTracks)
-            {
-                var node = JsonSerializer.SerializeToNode(track, savingOpts)!;
-                node["ClipType"] = (int)ClipMode.AudioClip;
-                node["TypeName"] = nameof(SoundTrackToClipWrapper);
-                node["SourceDuration"] = (ulong)track.RelativeStartFrame + track.Duration;
-                node["BindedSoundTrack"] = track.Id;
-                children.Add(node.Deserialize<ClipDraftDTO>(savingOpts)!);
-            }
-            if (children.Any(c => batch.Clips.ContainsKey(c.Id))) throw new InvalidOperationException("Detached clip ID collision.");
-            foreach (var child in children) { batch.Put(child); batch.Tracks.Add((int)child.LayerIndex); }
-            batch.Remove(parent.Id);
-            return children.Select(GuiClipSnapshot).ToArray();
-        }
-        if (parent.ClipType == ClipMode.MarkingClip && parent.MetaData?.GetValueOrDefault("GroupedClipIds") is { } ids)
-        {
-            var children = JsonSerializer.Deserialize<Guid[]>(JsonSerializer.Serialize(ids))!.Where(batch.Clips.ContainsKey).Select(batch.Edit).ToArray();
-            foreach (var child in children)
-            { child.LayerIndex = batch.Tracks.Contains((int)child.SubLayerIndex) ? child.SubLayerIndex : parent.LayerIndex; child.ShouldDisplayInUI = true; }
-            batch.Remove(parent.Id);
-            return children.Select(GuiClipSnapshot).ToArray();
-        }
-        return UngroupGuiBatchVector(parent, batch);
-    }
-
-    #endregion
-
-    #region Vector groups
-
-    private static object UngroupGuiBatchVector(ClipDraftDTO parent, GuiBatchState batch)
-    {
-        if (parent.ClipType != projectFrameCut.Shared.ClipMode.VectorComponentClip) throw new ArgumentException("Clip is not a vector group.");
-        var group = VectorComponentSerializer.Read(parent.MetaData!).OfType<ComponentGroup>().FirstOrDefault();
-        if (group is null) throw new ArgumentException("Clip is not a vector group.");
-        List<ClipDraftDTO> children = [];
-        bool timedGroup = parent.MetaData!.TryGetValue(VectorComponentClip.ChildrenKey, out var raw);
-        if (timedGroup)
-            children = JsonSerializer.Deserialize<List<ClipDraftDTO>>(raw!.ToString()!) ?? [];
-        if (timedGroup && (parent.RelativeStartFrame > 0 || parent.Duration < VectorComponentClip.ReadNumber(parent.MetaData!, VectorComponentClip.SourceLengthKey, parent.Duration)))
-        {
-            var visible = new List<ClipDraftDTO>();
-            foreach (var child in children)
-            {
-                uint first = Math.Max(child.StartFrame, parent.RelativeStartFrame);
-                uint end = checked((uint)Math.Min((ulong)child.StartFrame + GuiBatchDuration(child), (ulong)parent.RelativeStartFrame + parent.Duration));
-                if (end <= first) continue;
-                if (child.EffectProviders?.Any(p => p.TypeName == CustomSpeedVarianceProvider.ProviderTypeName && p.Enabled) == true)
-                    throw new NotSupportedException("Custom speed curves cannot be trimmed by source position when ungrouping.");
-                uint sourceStart = checked(child.RelativeStartFrame + ClipTiming.SourceOffset(first - child.StartFrame, child.Duration, GuiBatchSpeed(child)));
-                uint sourceEnd = (checked(child.RelativeStartFrame + ClipTiming.SourceOffset(end - 1 - child.StartFrame, child.Duration, GuiBatchSpeed(child)))) + 1;
-                if (GuiBatchSpeed(child) is ReverseSpeedVarianceProvider) (sourceStart, sourceEnd) = (sourceEnd - 1, checked(sourceStart + 1));
-                var node = JsonSerializer.SerializeToNode(child)!;
-                node["StartFrame"] = first - parent.RelativeStartFrame;
-                node["RelativeStartFrame"] = sourceStart;
-                node["Duration"] = Math.Max(1u, sourceEnd - sourceStart);
-                visible.Add(node.Deserialize<ClipDraftDTO>()!);
-            }
-            children = visible;
-        }
-        var viewport = parent.MetaData!.TryGetValue(VectorClipServices.ViewportKey, out var bounds)
-            ? JsonSerializer.Deserialize<int[]>(JsonSerializer.Serialize(bounds))! : new[] { 0, 0, batch.Project.RelativeWidth, batch.Project.RelativeHeight };
-        float sx = parent.TargetWidth / (float)Math.Max(1, viewport[2]);
-        float sy = parent.TargetHeight / (float)Math.Max(1, viewport[3]);
-        if (!timedGroup)
-        {
-            foreach (var child in group.Children)
-            {
-                var source = VectorComponentSerializer.Clone(child);
-                var wrapper = new VectorComponentWrapperClip(source) { ParentCanvasWidth = batch.Project.RelativeWidth, ParentCanvasHeight = batch.Project.RelativeHeight };
-                wrapper.SyncFromDefinition();
-                children.Add(new ClipDraftDTO
-                {
-                    Id = Guid.NewGuid(), FromPlugin = parent.FromPlugin, ClipType = ClipMode.VectorComponentClip,
-                    TypeName = nameof(VectorComponentClip), Name = source.Name, LayerIndex = parent.LayerIndex,
-                    RelativeStartFrame = parent.RelativeStartFrame, Duration = parent.Duration, FrameTime = parent.FrameTime,
-                    TargetX = wrapper.TargetX, TargetY = wrapper.TargetY, TargetWidth = wrapper.TargetWidth, TargetHeight = wrapper.TargetHeight,
-                    MetaData = new Dictionary<string, object>
-                    {
-                        [VectorComponentSerializer.ComponentsKey] = VectorComponentSerializer.Serialize([source]),
-                        [VectorClipServices.ViewportKey] = new[] { wrapper.TargetX, wrapper.TargetY, wrapper.TargetWidth, wrapper.TargetHeight },
-                        [VectorClipServices.CanvasWidthKey] = batch.Project.RelativeWidth,
-                        [VectorClipServices.CanvasHeightKey] = batch.Project.RelativeHeight,
-                        [VectorComponentClip.SourceLengthKey] = parent.MetaData!.GetValueOrDefault(VectorComponentClip.SourceLengthKey, parent.Duration)
-                    }
-                });
-            }
-        }
-        if (!timedGroup)
-        {
-            var transform = (ComponentGroup)VectorComponentSerializer.Clone(group);
-            transform.SetChildren([]);
-            foreach (var child in children)
-            {
-                var data = child.MetaData!;
-                var transforms = data.TryGetValue(VectorComponentClip.TransformsKey, out var existing)
-                    ? VectorComponentSerializer.Read(new Dictionary<string, object> { [VectorComponentSerializer.ComponentsKey] = existing }) : [];
-                transforms.Add(transform);
-                data[VectorComponentClip.TransformsKey] = VectorComponentSerializer.Serialize(transforms);
-                VectorClipServices.SetDefinition(batch.Project, child, VectorComponentSerializer.Read(data), true);
-            }
-        }
-        foreach (var child in children)
-        {
-            child.StartFrame = checked(parent.StartFrame + child.StartFrame);
-            float x = (child.TargetX + child.TargetWidth / 2f - viewport[0] - viewport[2] / 2f) * sx;
-            float y = (child.TargetY + child.TargetHeight / 2f - viewport[1] - viewport[3] / 2f) * sy;
-            float rotation = timedGroup ? group.Parameters.GetFloat("Rotation", 0) + VectorComponentClip.ReadNumber(parent.MetaData!, VectorComponentClip.RotationKey, 0) : VectorComponentClip.ReadNumber(parent.MetaData!, VectorComponentClip.RotationKey, 0);
-            child.TargetWidth = Math.Max(1, (int)Math.Round(child.TargetWidth * sx));
-            child.TargetHeight = Math.Max(1, (int)Math.Round(child.TargetHeight * sy));
-            child.TargetX = (int)Math.Round(parent.TargetX + parent.TargetWidth / 2f + x * MathF.Cos(rotation) - y * MathF.Sin(rotation) - child.TargetWidth / 2f);
-            child.TargetY = (int)Math.Round(parent.TargetY + parent.TargetHeight / 2f + x * MathF.Sin(rotation) + y * MathF.Cos(rotation) - child.TargetHeight / 2f);
-            child.MetaData ??= new();
-            if (rotation != 0) child.MetaData[VectorComponentClip.RotationKey] = VectorComponentClip.ReadNumber(child.MetaData, VectorComponentClip.RotationKey, 0) + rotation;
-        }
-        if (children.Count == 0) throw new InvalidOperationException("Vector group has no visible children.");
-        foreach (var child in children)
-        {
-            if (batch.Clips.ContainsKey(child.Id)) child.Id = Guid.NewGuid();
-            batch.Tracks.Add((int)child.LayerIndex);
-            batch.Put(child);
-        }
-        batch.Remove(parent.Id);
-        return children.Select(GuiClipSnapshot).ToArray();
     }
 
     #endregion

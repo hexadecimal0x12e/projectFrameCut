@@ -1,4 +1,5 @@
-﻿using System.Globalization;
+using projectFrameCut.Editing;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using projectFrameCut.DraftStuff;
@@ -354,101 +355,10 @@ public partial class DraftPage
     }
 
     private static string GuiBindingSource(JsonElement parameters, IReadOnlyDictionary<Guid, IEffectProvider> providers)
-    {
-        string source;
-        if (parameters.TryGetProperty("BuiltIn", out var builtin))
-        {
-            switch (builtin.GetString()?.ToLowerInvariant())
-            {
-                case "frame":
-                    source = ValueProviderFrameContext.BuiltInFrameProviderId;
-                    break;
-                case "progress":
-                    source = ValueProviderFrameContext.BuiltInProgressProviderId;
-                    break;
-                default:
-                    throw new ArgumentException("Unknown built-in binding source.");
-            }
-        }
-        else if (parameters.TryGetProperty("ClipInput", out var input) && input.GetBoolean())
-        {
-            source = IEffectProvider.InputAnchorGUID.ToString();
-        }
-        else if (parameters.TryGetProperty("SourceProviderId", out var provider))
-        {
-            if (parameters.TryGetProperty("SourceOutputFieldId", out var output))
-            {
-                source = EffectProviderOutputExtensions.CreateOutputSourceId(provider.GetGuid(), output.GetString()!);
-            }
-            else
-            {
-                source = provider.GetGuid().ToString();
-            }
-        }
-        else
-        {
-            if (!parameters.TryGetProperty("SourceId", out var id))
-            {
-                throw new ArgumentException("A binding source is required.");
-            }
-            source = id.GetString()!;
-        }
-
-        if (ValueProviderFrameContext.IsBuiltInSource(source))
-        {
-            return source;
-        }
-        if (!EffectProviderOutputExtensions.TryParseOutputSourceId(source, out var sourceId, out var outputId))
-        {
-            throw new ArgumentException($"Invalid binding source '{source}'.");
-        }
-        if (sourceId == IEffectProvider.InputAnchorGUID && outputId is null)
-        {
-            return sourceId.ToString();
-        }
-        if (!providers.TryGetValue(sourceId, out var from) || !DynamicEffectBindings.CanBindOutput(from)
-            || !from.TryGetOutputField(outputId, out _))
-        {
-            throw new ArgumentException("Select an available provider output port.");
-        }
-        return outputId is null ? sourceId.ToString() : EffectProviderOutputExtensions.CreateOutputSourceId(sourceId, outputId);
-    }
+        => EffectGraphDocument.ResolveSource(parameters, providers, DynamicEffectBindings.CanBindOutput);
 
     private static void SetGuiBinding(IEffectProvider provider, string fieldId, string? source)
-    {
-        if (string.IsNullOrWhiteSpace(fieldId) || EffectProviderAnchorExtensions.IsOutputBindingKey(fieldId))
-        {
-            throw new ArgumentException("Select an input field.");
-        }
-        bool declared = DynamicEffectBindings.InputFields(provider).TryGetValue(fieldId, out var field);
-        if (!declared && (source is not null || !provider.AnchorsBindingState.ContainsKey(fieldId)))
-        {
-            throw new ArgumentException($"Unknown input field '{fieldId}'.");
-        }
-        if (source is not null && field!.FieldType.HasFlag(EffectArgumentFieldType.CannotBeDynamic))
-        {
-            throw new ArgumentException($"Field '{fieldId}' cannot be bound.");
-        }
-        if (fieldId == EffectProviderAnchorExtensions.InputKey)
-        {
-            if (source is null)
-            {
-                provider.DisconnectMainInput();
-            }
-            else
-            {
-                provider.SetMainInputSource(source);
-            }
-        }
-        else if (source is null)
-        {
-            provider.ClearFieldBinding(fieldId);
-        }
-        else
-        {
-            provider.SetFieldBinding(fieldId, source);
-        }
-    }
+        => EffectGraphDocument.SetBinding(provider, fieldId, source, DynamicEffectBindings.InputFields(provider));
 
     private static void PruneGuiEffectGroups(List<EffectGroup> groups, IReadOnlyDictionary<Guid, IEffectProvider> providers)
     {
@@ -1345,8 +1255,10 @@ public partial class DraftPage
             (ValueProviderFrameContext.BuiltInProgressProviderId, null, null, "Progress", EffectArgumentFieldType.Numeric, stage),
             (ValueProviderFrameContext.BuiltInClipFrameProviderId, null, null, "Clip frame", EffectArgumentFieldType.Numeric, stage),
             (ValueProviderFrameContext.BuiltInProjectProgressProviderId, null, null, "Project progress", EffectArgumentFieldType.Numeric, stage),
-            (IEffectProvider.InputAnchorGUID.ToString(), IEffectProvider.InputAnchorGUID, null, "Clip input", inputStage.GetContentType(), inputStage),
+            (IEffectProvider.InputAnchorGUID.ToString(), IEffectProvider.InputAnchorGUID, null,
+                inputStage == EffectStage.SpeedVariance ? "Speed input" : "Clip input", inputStage.GetContentType(), inputStage),
         };
+        if (inputStage == EffectStage.SpeedVariance) sources.RemoveAll(s => s.ProviderId is null);
         if (inputStage == EffectStage.Render)
         {
             sources.Add((ValueProviderFrameContext.ClipPositionProviderId, null, null, "Clip position", EffectArgumentFieldType.SizeAndPosition, inputStage));

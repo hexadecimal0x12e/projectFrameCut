@@ -115,7 +115,8 @@ internal sealed class FrameHashAnalysis(IReadOnlyList<IClip> clips, Cancellation
     }
 
     private object DescribeBoundEffect(IClip clip, IEffect effect, bool layout)
-        => (clip.EffectProvidersInstances ?? []).FirstOrDefault(p => p.Id.ToString() == effect.BindedEffectProvidingSystemID) is { } provider
+        => effect is SpeedVarianceStage { IsDeterministic: false } ? throw new UnhashableInputException()
+            : (clip.EffectProvidersInstances ?? []).FirstOrDefault(p => p.Id.ToString() == effect.BindedEffectProvidingSystemID) is { } provider
             ? DescribeProvider(clip, provider, layout) : DescribeDeterministicEffect(effect);
 
     internal object? DescribeSpeed(IClip clip) => clip.SpeedVarianceProviderInstance is { } speed
@@ -208,20 +209,21 @@ internal sealed class FrameHashAnalysis(IReadOnlyList<IClip> clips, Cancellation
     private static object? DescribeFallback(object? value) => IsMutableInput(value)
         ? throw new UnhashableInputException() : value;
 
-    private object DescribeStageInput(IClip clip, EffectStage stage, bool layout) => stage == EffectStage.Composition
-        ? new { clip.StartFrame, clip.Duration, clip.FrameTime }
-        : Read(("stage", clip.Id, stage, layout), () => new
+    private object DescribeStageInput(IClip clip, EffectStage stage, bool layout) => stage switch
+    {
+        EffectStage.SpeedVariance => new { clip.Duration, SourceLength = clip.GetAvailableSourceLength() },
+        EffectStage.Composition => new { clip.StartFrame, clip.Duration, clip.FrameTime },
+        _ => Read(("stage", clip.Id, stage, layout), () => new
         {
             Source = stage == EffectStage.Text ? null : DescribeSource(clip),
             Providers = (clip.EffectProvidersInstances ?? []).Where(p => p.Enabled && EffectStages.Precedes(p.Stage, stage) && (p.IsFinalOutputSource()
                         || !DynamicEffectBindings.IsGraphProvider(p) && !p.Target.HasFlag(EffectTarget.ValueProvider)))
                 .OrderBy(p => p.Stage).ThenBy(p => p.Id).Select(p => DescribeProvider(clip, p, layout)).ToArray(),
-        });
+        }),
+    };
 
     private object DescribeBinding(IClip clip, string? binding, bool layout)
     {
-        if (ValueProviderFrameContext.IsSpeedSource(binding))
-            return new { BuiltIn = binding, clip.Duration, SourceLength = clip.GetAvailableSourceLength() };
         if (binding == IEffectProvider.InputAnchorGUID.ToString()) return DescribeSource(clip);
         if (binding is ValueProviderFrameContext.BuiltInFrameProviderId or ValueProviderFrameContext.BuiltInProgressProviderId
             or ValueProviderFrameContext.BuiltInClipFrameProviderId)

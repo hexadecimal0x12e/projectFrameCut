@@ -1,3 +1,5 @@
+using projectFrameCut.Editing;
+using projectFrameCut.Render.RPCProtocol;
 using projectFrameCut.Shared;
 using projectFrameCut.ApplicationAPIBase.VectorComponentHandler;
 using projectFrameCut.Asset;
@@ -48,63 +50,8 @@ public static partial class VectorClipServices
     }
 
     internal static void SetDefinition(ProjectJSONStructure project, ClipDraftDTO clip, IEnumerable<IVectorComponent> components, bool updateBounds)
-    {
-        clip.MetaData ??= new();
-        var list = components.ToList();
-        clip.MetaData![VectorComponentSerializer.ComponentsKey] = VectorComponentSerializer.Serialize(list);
-        if (!updateBounds || list.Count == 0) return;
-        int canvasWidth = Math.Max(1, (int)VectorComponentClip.ReadNumber(clip.MetaData!, CanvasWidthKey, project.RelativeWidth));
-        int canvasHeight = Math.Max(1, (int)VectorComponentClip.ReadNumber(clip.MetaData!, CanvasHeightKey, project.RelativeHeight));
-        int[]? oldViewport = clip.MetaData!.ContainsKey(ViewportKey)
-            ? VectorComponentClip.ReadViewport(clip.MetaData!, clip.TargetWidth, clip.TargetHeight) : null;
-        float scaleX = oldViewport is null ? 1 : clip.TargetWidth / (float)Math.Max(1, oldViewport[2]);
-        float scaleY = oldViewport is null ? 1 : clip.TargetHeight / (float)Math.Max(1, oldViewport[3]);
-        using var grouped = clip.MetaData!.ContainsKey(VectorComponentClip.ChildrenKey)
-            ? PluginManager.CreateClip(JsonSerializer.SerializeToElement(clip)) as VectorComponentClip : null;
-        grouped?.ReInit(8);
-        IVectorComponent At(float progress)
-        {
-            if (grouped is null)
-            {
-                var component = list.Count == 1 ? list[0] : new EvaluatedVectorComponent(list.SelectMany(c => c.ComputeAll()));
-                return clip.MetaData!.ContainsKey(VectorComponentClip.TransformsKey)
-                    ? new EvaluatedVectorComponent(VectorComponentClip.ApplyInheritedTransforms(clip.MetaData!, component.ComputeAll())) : component;
-            }
-            var viewport = grouped.ReadViewport();
-            uint frame = (uint)Math.Round(progress * Math.Max(0, VectorComponentClip.ReadNumber(clip.MetaData!, VectorComponentClip.SourceLengthKey, clip.Duration) - 1));
-            return new EvaluatedVectorComponent(grouped.GetVectorPictureRelativeToStartPointOfSource(frame, viewport[2], viewport[3]).Elements
-                .Select(e => (VectorCanvasElement)new VectorViewportElement(e, viewport[2], viewport[3], -viewport[0], -viewport[1], canvasWidth, canvasHeight)));
-        }
-        var wrapper = new VectorComponentWrapperClip(At(0), canvasWidth, canvasHeight);
-        int x = wrapper.TargetX, y = wrapper.TargetY, width = wrapper.TargetWidth, height = wrapper.TargetHeight;
-        uint length = Math.Max(1, (uint)VectorComponentClip.ReadNumber(clip.MetaData!, VectorComponentClip.SourceLengthKey, clip.Duration));
-        var times = Enumerable.Range(1, grouped is null ? 0 : 32).Select(i => i / 32f);
-        if (grouped is not null)
-            times = times.Concat(grouped.Children.SelectMany(c => new[] { c.StartFrame / (float)length, Math.Min(1, (c.StartFrame + c.Duration - 1) / (float)length) }));
-        foreach (var time in times)
-        {
-            ClipPositionTuple rect;
-            if (grouped is not null || clip.MetaData!.ContainsKey(VectorComponentClip.TransformsKey))
-            {
-                var animated = new VectorComponentWrapperClip(At(time), canvasWidth, canvasHeight);
-                rect = new ClipPositionTuple(animated.TargetX, animated.TargetY, animated.TargetWidth, animated.TargetHeight, false);
-            }
-            else if (!wrapper.TryComputeFrameBounds(out rect)) continue;
-            int right = Math.Max(x + width, rect.TargetX + rect.TargetWidth), bottom = Math.Max(y + height, rect.TargetY + rect.TargetHeight);
-            x = Math.Min(x, rect.TargetX); y = Math.Min(y, rect.TargetY);
-            width = right - x; height = bottom - y;
-        }
-        float rotation = VectorComponentClip.ReadNumber(clip.MetaData!, VectorComponentClip.RotationKey, 0);
-        float dx = oldViewport is null ? 0 : x + width / 2f - oldViewport[0] - oldViewport[2] / 2f;
-        float dy = oldViewport is null ? 0 : y + height / 2f - oldViewport[1] - oldViewport[3] / 2f;
-        clip.TargetX = oldViewport is null ? x : clip.TargetX + (int)Math.Round((dx * MathF.Cos(rotation) - dy * MathF.Sin(rotation) + (oldViewport[2] - width) / 2f) * scaleX);
-        clip.TargetY = oldViewport is null ? y : clip.TargetY + (int)Math.Round((dx * MathF.Sin(rotation) + dy * MathF.Cos(rotation) + (oldViewport[3] - height) / 2f) * scaleY);
-        clip.TargetWidth = Math.Max(1, (int)Math.Round(width * scaleX));
-        clip.TargetHeight = Math.Max(1, (int)Math.Round(height * scaleY));
-        clip.MetaData![ViewportKey] = new[] { x, y, width, height };
-        clip.MetaData![CanvasWidthKey] = canvasWidth;
-        clip.MetaData![CanvasHeightKey] = canvasHeight;
-    }
+        => VectorClipEditing.SetDefinition(project, clip, components as IReadOnlyList<IVectorComponent> ?? components.ToArray(),
+            updateBounds, EditingEffectRuntime.Instance);
 
     public static ClipElementUI CreateClip(DraftPage page, IVectorComponent component, int track, double start, uint duration)
     {

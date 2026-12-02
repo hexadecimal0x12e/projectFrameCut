@@ -121,7 +121,8 @@ internal sealed class FullDynamicEffectExecution : IDisposable
     private FullDynamicValue Resolve(string? binding, Scope scope)
     {
         frame.CancellationToken.ThrowIfCancellationRequested();
-        if (binding == IEffectProvider.InputAnchorGUID.ToString()) return Value(ReadPicture());
+        if (binding == IEffectProvider.InputAnchorGUID.ToString())
+            return Value(pipeline.Stage == EffectStage.SpeedVariance ? source : ReadPicture());
         if (binding == ValueProviderFrameContext.ClipPositionProviderId) return Value(initialPosition);
         if (binding == ValueProviderFrameContext.ClipAudioProviderId) return Value(ReadAudio());
         if (binding is not null && ValueProviderFrameContext.IsBuiltInSource(binding)) return Value(ValueProviderFrameContext.Get(binding));
@@ -241,6 +242,12 @@ internal sealed class FullDynamicEffectExecution : IDisposable
             return node.State.Outputs.Count == 1 && node.State.Fields.ContainsKey(EffectProviderAnchorExtensions.InputKey)
                 ? ReadInput(node, EffectProviderAnchorExtensions.InputKey, scope)
                 : Value(null) with { State = FullDynamicInputState.Inactive };
+        if (pipeline.Stage == EffectStage.SpeedVariance && node.Effects is [ISpeedVarianceProvider speed])
+        {
+            pipeline.Types.ValidateValue(node.Provider, port, false, node.State.Outputs[port], speed, frame.FrameIndex);
+            if (speed is not CustomToSpeedVarianceEffect) observer?.Invoke(speed, speed);
+            return Value(speed);
+        }
         if (node.Provider is Compose.MixtureSourceProvider mixtureSource)
             return mixtureSource.IsUnder
                 ? new(FullDynamicInputState.Available, underPicture ?? throw new InvalidOperationException("Underlying picture unavailable."),

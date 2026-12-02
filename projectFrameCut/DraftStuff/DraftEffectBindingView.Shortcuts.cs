@@ -1,3 +1,9 @@
+#if WINDOWS
+using Microsoft.UI.Xaml.Input;
+using projectFrameCut.ApplicationAPIBase.Views.MultiWindowView;
+using Windows.System;
+using KeyboardAccelerator = Microsoft.UI.Xaml.Input.KeyboardAccelerator;
+#endif
 using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Shared;
@@ -19,63 +25,152 @@ public partial class DraftEffectBindingView
     private int _editHistoryIndex = -1;
     private bool _suspendEditHistory;
 
-    private void OnEditCommandRequested(object? sender, DraftEditCommandEventArgs e)
-    {
-        if (e.Handled || _closing || _page is null || _clip is null || !IsLoaded || !IsVisible) return;
-        if (_page.IsPopupShowing)
-        {
-            if (!ReferenceEquals(_page.Popup.Content, this)) return;
-        }
-        else if (_page.MainMultiWindowView.Windows.Count == 0
-            || _page.MainMultiWindowView.ActiveWindow is not { IsMinimized: false, IsInStandaloneWindowMode: false } window
-            || !ReferenceEquals(window.Content, this)) return;
-
-        e.Handled = true;
-        if (MermaidImportOverlay.IsVisible || GroupGraphOverlay.IsVisible) return;
-        if (_isDraggingNodeOrPort || !_providerAddTask.IsCompleted) return;
 #if WINDOWS
-        if (Handler?.PlatformView is Microsoft.UI.Xaml.FrameworkElement element
-            && element.XamlRoot is { } root && Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) is
-                Microsoft.UI.Xaml.Controls.TextBox or Microsoft.UI.Xaml.Controls.RichEditBox or Microsoft.UI.Xaml.Controls.PasswordBox) return;
-#endif
+    private enum EditCommand { Delete, Copy, Cut, Paste, Undo, Redo }
+
+    private Microsoft.UI.Xaml.UIElement? _shortcutRoot;
+    private readonly List<KeyboardAccelerator> _shortcuts = [];
+    private MultiWindowItem? _shortcutWindow;
+    private Border? _shortcutPopup;
+    private bool _draftShortcutsPaused;
+
+    private void AttachShortcuts()
+    {
+        if (_shortcutRoot is not null || _page is null
+            || Handler?.PlatformView is not Microsoft.UI.Xaml.FrameworkElement element
+            || element.XamlRoot?.Content is not { } root) return;
+
+        _shortcutRoot = root;
+        PropertyChanged += OnShortcutHostChanged;
+        _shortcutPopup = _page.Popup;
+        _shortcutPopup.PropertyChanged += OnShortcutHostChanged;
+        _page.MainMultiWindowView.PropertyChanged += OnShortcutHostChanged;
+
+        AddShortcut(VirtualKey.Delete, EditCommand.Delete, VirtualKeyModifiers.None);
+        AddShortcut(VirtualKey.C, EditCommand.Copy);
+        AddShortcut(VirtualKey.X, EditCommand.Cut);
+        AddShortcut(VirtualKey.V, EditCommand.Paste);
+        AddShortcut(VirtualKey.Z, EditCommand.Undo);
+        AddShortcut(VirtualKey.Y, EditCommand.Redo);
+        RefreshShortcutState();
+    }
+
+    private void AddShortcut(VirtualKey key, EditCommand command, VirtualKeyModifiers modifiers = VirtualKeyModifiers.Control)
+    {
+        var shortcut = new KeyboardAccelerator { Key = key, Modifiers = modifiers, IsEnabled = false };
+        shortcut.Invoked += (_, e) =>
+        {
+            if (!_closing && _clip is not null && IsVisible
+                && _shortcutRoot?.XamlRoot is { } root
+                && FocusManager.GetFocusedElement(root) is not (Microsoft.UI.Xaml.Controls.TextBox
+                    or Microsoft.UI.Xaml.Controls.RichEditBox or Microsoft.UI.Xaml.Controls.PasswordBox))
+            {
+                e.Handled = true;
+                RunEditShortcut(command);
+            }
+        };
+        _shortcuts.Add(shortcut);
+        _shortcutRoot!.KeyboardAccelerators.Add(shortcut);
+    }
+
+    private void OnShortcutHostChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MultiWindowView.ActiveWindow) or nameof(MultiWindowItem.IsMinimized)
+            or nameof(MultiWindowItem.IsInStandaloneWindowMode) or nameof(IsVisible) or nameof(Border.Content))
+            RefreshShortcutState();
+    }
+
+    private void RefreshShortcutState()
+    {
+        if (_page is null || _shortcutRoot is null) return;
+        var workspace = _page.MainMultiWindowView;
+        var window = workspace.Windows.Count == 0 ? null : workspace.ActiveWindow;
+        if (!ReferenceEquals(_shortcutWindow, window))
+        {
+            if (_shortcutWindow is not null) _shortcutWindow.PropertyChanged -= OnShortcutHostChanged;
+            _shortcutWindow = window;
+            if (window is not null) window.PropertyChanged += OnShortcutHostChanged;
+        }
+
+        var pageRoot = (_page.Handler?.PlatformView as Microsoft.UI.Xaml.FrameworkElement)?.XamlRoot;
+        bool embedded = ReferenceEquals(_shortcutRoot.XamlRoot, pageRoot);
+        bool popupActive = _page.Popup.IsVisible && ReferenceEquals(_page.Popup.Content, this);
+        bool active = !_closing && IsVisible && (!embedded || popupActive
+            || window is { IsMinimized: false, IsInStandaloneWindowMode: false }
+                && ReferenceEquals(window.Content, this));
+        foreach (var shortcut in _shortcuts)
+            shortcut.IsEnabled = active;
+        SetDraftShortcutsPaused(active && embedded);
+    }
+
+    private void SetDraftShortcutsPaused(bool paused)
+    {
+        if (_page is null || _draftShortcutsPaused == paused) return;
+        _draftShortcutsPaused = paused;
+        if (paused) _page.PauseDraftShortcuts();
+        else _page.ResumeDraftShortcuts();
+    }
+
+    private void DetachShortcuts()
+    {
+        if (_shortcutRoot is null) return;
+        foreach (var shortcut in _shortcuts)
+            _shortcutRoot.KeyboardAccelerators.Remove(shortcut);
+        _shortcuts.Clear();
+        _shortcutRoot = null;
+        PropertyChanged -= OnShortcutHostChanged;
+        _page!.MainMultiWindowView.PropertyChanged -= OnShortcutHostChanged;
+        if (_shortcutPopup is not null) _shortcutPopup.PropertyChanged -= OnShortcutHostChanged;
+        if (_shortcutWindow is not null) _shortcutWindow.PropertyChanged -= OnShortcutHostChanged;
+        _shortcutPopup = null;
+        _shortcutWindow = null;
+        SetDraftShortcutsPaused(false);
+    }
+
+    private void RunEditShortcut(EditCommand command)
+    {
+        if (MermaidImportOverlay.IsVisible || GroupGraphOverlay.IsVisible
+            || _isDraggingNodeOrPort || !_providerAddTask.IsCompleted) return;
         try
         {
-            if (e.Command is DraftEditCommand.Undo or DraftEditCommand.Redo)
+            if (command is EditCommand.Undo or EditCommand.Redo)
             {
-                RestoreEditHistory(e.Command == DraftEditCommand.Undo ? -1 : 1);
+                RestoreEditHistory(command == EditCommand.Undo ? -1 : 1);
                 return;
             }
             var selection = GetShortcutSelection();
-            if (e.Command == DraftEditCommand.Copy)
+            if (command == EditCommand.Copy)
             {
                 CopyNodes(selection);
                 return;
             }
             _suspendEditHistory = true;
-            switch (e.Command)
+            switch (command)
             {
-                case DraftEditCommand.Delete:
+                case EditCommand.Delete:
                     DeleteNodes(selection);
                     break;
-                case DraftEditCommand.Cut:
+                case EditCommand.Cut:
                     if (CopyNodes(selection)) DeleteNodes(selection);
                     break;
-                case DraftEditCommand.Paste:
+                case EditCommand.Paste:
                     PasteNodes();
                     break;
             }
         }
         catch (Exception ex)
         {
-            Logger.Log(ex, $"Effect editor command {e.Command}", this);
+            Logger.Log(ex, $"Effect editor command {command}", this);
             SetStatusText(ex.Message);
         }
         finally
         {
             _suspendEditHistory = false;
-            if (e.Command is DraftEditCommand.Delete or DraftEditCommand.Cut or DraftEditCommand.Paste) RecordEditHistory();
+            if (command is EditCommand.Delete or EditCommand.Cut or EditCommand.Paste) RecordEditHistory();
         }
     }
+
+#endif
 
     private NodeViewModel[] GetShortcutSelection() => _groupMultiSelect
         ? _groupSelection.Where(_nodes.ContainsKey).Select(id => _nodes[id]).ToArray()

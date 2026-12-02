@@ -16,7 +16,7 @@ internal sealed class ClipEffectStagePlan : IEffectStagePlan
         Owner = owner;
         this.values = values;
         exports = providers.Values.OfType<IClipValueEndpointProvider>()
-            .Where(p => p.IsExport && p.Enabled && p.Stage is not (EffectStage.Render or EffectStage.VectorContent or EffectStage.Composition))
+            .Where(p => p.IsExport && p.Enabled && !DynamicEffectCalculation.Supports(p.Stage))
             .GroupBy(p => p.Stage).ToDictionary(g => g.Key,
                 g => g.Where(p => p.GetMainInputSource() != IEffectProvider.NoConnectionGUID.ToString())
                     .Select(p => (p.Id, p.GetMainInputSource())).ToArray());

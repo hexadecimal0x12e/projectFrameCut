@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
+using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Shared;
 
 namespace projectFrameCut.Editing;
@@ -11,8 +12,9 @@ namespace projectFrameCut.Editing;
 /// validated, and how provider add/remove/rename/enable and anchor changes are applied.
 /// The frontend only renders the returned <see cref="EffectPanelSnapshot"/> and submits actions.
 /// </summary>
-internal sealed class EffectEditingService(IEffectEditingRuntime runtime)
+internal sealed partial class EffectEditingService(IEffectEditingRuntime runtime)
 {
+    private readonly IEffectEditingRuntime _runtime = runtime;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -45,22 +47,23 @@ internal sealed class EffectEditingService(IEffectEditingRuntime runtime)
         {
             Stage = stage.ToString(),
             ClipType = clipType.ToString(),
-            Available = runtime.IsAvailable,
-            UnavailableReason = runtime.UnavailableReason,
+            Available = _runtime.IsAvailable,
+            UnavailableReason = _runtime.UnavailableReason,
         };
-        if (!runtime.IsAvailable)
+        if (!_runtime.IsAvailable)
         {
             snapshot.ProvidersJson = request.ProvidersJson ?? "";
             snapshot.Diagnostics.Add(new EffectPanelDiagnostic
             {
                 Code = "EffectRuntimeUnavailable",
-                Message = runtime.UnavailableReason ?? "The effect provider runtime is not available in this editing process.",
+                Message = _runtime.UnavailableReason ?? "The effect provider runtime is not available in this editing process.",
             });
             return snapshot;
         }
 
         var structures = ParseProviders(request.ProvidersJson);
-        var providers = runtime.RestoreProviders(structures, out var restoreDiagnostics);
+        var providers = _runtime.RestoreProviders(structures, out var restoreDiagnostics);
+        var unavailable = structures?.Where(p => !providers.ContainsKey(p.Id)).ToArray();
         snapshot.Diagnostics.AddRange(restoreDiagnostics);
 
         var selectionTarget = GetSelectionTarget(stage, clipType, request.HasBoundSoundTrack);
@@ -68,7 +71,7 @@ internal sealed class EffectEditingService(IEffectEditingRuntime runtime)
         IEffectProvider? placeholder = null;
         if (stage == EffectStage.Composition && clipType != ClipMode.AudioClip
             && !providers.Values.Any(p => p.TypeOfEffect == EffectType.MixtureProvider)
-            && runtime.CreateMixturePlaceholder() is { } created)
+            && _runtime.CreateMixturePlaceholder() is { } created)
         {
             placeholder = created;
             placeholder.Id = PlaceholderProviderId;
@@ -91,7 +94,7 @@ internal sealed class EffectEditingService(IEffectEditingRuntime runtime)
             }
         }
 
-        snapshot.ProvidersJson = SerializeProviders(providers, structures);
+        snapshot.ProvidersJson = SerializeProviders(providers, unavailable);
         if (providers.Values.Any(p => p.TypeOfEffect == EffectType.MixtureProvider)) placeholder = null;
         var allProviders = new Dictionary<Guid, IEffectProvider>(providers);
         if (placeholder is not null) allProviders[placeholder.Id] = placeholder;
@@ -106,7 +109,7 @@ internal sealed class EffectEditingService(IEffectEditingRuntime runtime)
         if (placeholder is not null && action.ProviderId == placeholder.Id)
         {
             providers[placeholder.Id] = placeholder;
-            runtime.AutoConnectProviderToOutput(providers, placeholder, effectTarget);
+            _runtime.AutoConnectProviderToOutput(providers, placeholder, effectTarget);
             placeholder = null;
         }
 
@@ -115,7 +118,7 @@ internal sealed class EffectEditingService(IEffectEditingRuntime runtime)
             case EffectEditKind.AddProvider:
                 {
                     var typeName = action.TypeName ?? throw new ArgumentException("A provider type name is required.");
-                    if (!runtime.Factories.TryGetValue(typeName, out var factory))
+                    if (!_runtime.Factories.TryGetValue(typeName, out var factory))
                         throw new ArgumentException($"Effect provider type '{typeName}' is unavailable.");
                     var instance = factory();
                     instance.Stage = stage;
@@ -127,11 +130,11 @@ internal sealed class EffectEditingService(IEffectEditingRuntime runtime)
                     instance.DisconnectMainInput();
                     instance.SetFinalOutputSource(false);
                     providers[instance.Id] = instance;
-                    runtime.AutoConnectProviderToOutput(providers, instance, effectTarget);
+                    _runtime.AutoConnectProviderToOutput(providers, instance, effectTarget);
                     return true;
                 }
             case EffectEditKind.RemoveProvider:
-                return runtime.RemoveProvider(providers, action.ProviderId);
+                return _runtime.RemoveProvider(providers, action.ProviderId);
             case EffectEditKind.SetEnabled:
                 GetProvider(providers, action.ProviderId).Enabled = action.Enabled ?? true;
                 return true;
@@ -168,7 +171,7 @@ internal sealed class EffectEditingService(IEffectEditingRuntime runtime)
         {
             var types = EffectFieldTypeResolution.ResolveAsync(providers).GetAwaiter().GetResult();
             var candidate = types.ResolveBindingCandidate(target, EffectProviderAnchorExtensions.InputKey, sourceId);
-            if (candidate is null || !candidate.AreInputsCompatible(target) || runtime.HasTypeErrors(candidate, dynamicEffects))
+            if (candidate is null || !candidate.AreInputsCompatible(target) || _runtime.HasTypeErrors(candidate, dynamicEffects))
                 throw new ArgumentException($"Source '{sourceId}' cannot feed the primary input of '{target.Name}'.");
         }
         target.SetMainInputSource(sourceId);
@@ -184,14 +187,14 @@ internal sealed class EffectEditingService(IEffectEditingRuntime runtime)
             {
                 if (!multiple.OutFields.ContainsKey(outputId))
                     throw new ArgumentException($"Output port '{outputId}' was not found on provider '{target.Name}'.");
-                runtime.RemoveReferencesTo(providers.Values, EffectProviderOutputExtensions.CreateOutputSourceId(target.Id, outputId));
+                _runtime.RemoveReferencesTo(providers.Values, EffectProviderOutputExtensions.CreateOutputSourceId(target.Id, outputId));
                 if (target.IsFinalOutputSource() && target.GetFinalOutputFieldId() == outputId) target.SetFinalOutputSource(false);
                 return;
             }
-            runtime.SetFinalOutput(providers, null, target.Stage);
+            _runtime.SetFinalOutput(providers, null, target.Stage);
             return;
         }
-        runtime.SetFinalOutput(providers, action.OutputProviderId, target.Stage, outputId);
+        _runtime.SetFinalOutput(providers, action.OutputProviderId, target.Stage, outputId);
     }
 
     private static void SetFieldValue(IEffectProvider provider, string? fieldId, string? valueJson)
@@ -252,7 +255,7 @@ internal sealed class EffectEditingService(IEffectEditingRuntime runtime)
         bool showAllEffects, bool dynamicEffects, int clipStartFrame, int clipDuration)
     {
         var types = providers.Count > 0 ? new EffectFieldTypeResolution(providers) : null;
-        foreach (var diagnostic in runtime.ValidateBindings(providers, types ?? new EffectFieldTypeResolution(providers), dynamicEffects))
+        foreach (var diagnostic in _runtime.ValidateBindings(providers, types ?? new EffectFieldTypeResolution(providers), dynamicEffects))
             snapshot.Diagnostics.Add(diagnostic);
 
         var haveManySpeedVariance = providers.Values.Count(p => p.TypeOfEffect.HasFlag(EffectType.SpeedVarianceProvider)) >= 2;
@@ -313,7 +316,7 @@ internal sealed class EffectEditingService(IEffectEditingRuntime runtime)
                 CanRemove = stage != EffectStage.Composition || provider.TypeOfEffect is not (EffectType.Transform or EffectType.MixtureProvider),
                 HasMainInputAnchor = provider.InFields.ContainsKey(EffectProviderAnchorExtensions.InputKey),
                 HasMainPictureInput = provider.HasMainPictureInput(),
-                SerializedProviderJson = JsonSerializer.Serialize(runtime.SerializeProvider(provider), JsonOptions),
+                SerializedProviderJson = JsonSerializer.Serialize(_runtime.SerializeProvider(provider), JsonOptions),
                 CurrentInputSource = provider.GetMainInputSource(),
                 Diagnostics = diagnosticsByProvider[provider.Id].ToList(),
             };
@@ -344,7 +347,7 @@ internal sealed class EffectEditingService(IEffectEditingRuntime runtime)
             snapshot.Providers.Add(item);
         }
 
-        foreach (var (typeName, factory) in runtime.Factories.OrderBy(p => p.Key, StringComparer.Ordinal))
+        foreach (var (typeName, factory) in _runtime.Factories.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
             try
             {
@@ -417,6 +420,7 @@ internal sealed class EffectEditingService(IEffectEditingRuntime runtime)
             }
             foreach (var source in BuiltInInputSources)
             {
+                if (target.Stage == EffectStage.SpeedVariance && source != IEffectProvider.InputAnchorGUID.ToString()) continue;
                 var candidate = types.ResolveBindingCandidate(target, EffectProviderAnchorExtensions.InputKey, source);
                 var sourceType = source == IEffectProvider.InputAnchorGUID.ToString()
                     ? target.Stage.GetContentType() : ValueProviderFrameContext.SourceType(source);
@@ -515,7 +519,7 @@ internal sealed class EffectEditingService(IEffectEditingRuntime runtime)
     private string SerializeProviders(IReadOnlyDictionary<Guid, IEffectProvider> providers, EffectProviderJSONStructure[]? original)
     {
         var result = new List<EffectProviderJSONStructure>();
-        foreach (var provider in providers.Values) result.Add(runtime.SerializeProvider(provider));
+        foreach (var provider in providers.Values) result.Add(_runtime.SerializeProvider(provider));
         if (original is not null)
         {
             foreach (var structure in original)

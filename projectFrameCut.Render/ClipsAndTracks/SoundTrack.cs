@@ -111,6 +111,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
                 Name = track.Name, LayerIndex = track.LayerIndex, SubLayerIndex = track.SubLayerIndex,
                 StartFrame = track.StartFrame, Duration = track.Duration, RelativeStartFrame = track.RelativeStartFrame,
                 ExtraData = track.ExtraData,
+                SoundTrack = track,
                 Effects = track.Effects,
                 EffectProviders = track.EffectProviders
             };
@@ -122,8 +123,13 @@ namespace projectFrameCut.Render.ClipsAndTracks
         internal static bool IsSourceUnavailable(Dictionary<string, object>? data)
             => ClipInitializationFailure.GetStage(data) is "SourceNotFound" or "SourceReading" or "SourceNotMatch" or "ExternalSourceUnavailable";
 
+        internal static IClip? FindOwner(ISoundTrack track, IEnumerable<IClip> clips)
+            => clips.FirstOrDefault(c => c.BindedSoundTrack == track.Id || c.Id.ToString() == track.Id)
+                ?? clips.FirstOrDefault(c => c.Id == ReadSourceClipId(track.ExtraData) && !ReadBool(c.ExtraData, DetachedKey));
+
         public static void ReleaseEffects(ISoundTrack track)
         {
+            (track.EffectStagePlan?.Owner.SpeedVarianceProviderInstance as IDisposable)?.Dispose();
             track.EffectStagePlan?.Dispose();
             track.EffectStagePlan = null;
             foreach (var effect in (track.EffectsInstances ?? []).OfType<IDisposable>().Distinct(ReferenceEqualityComparer.Instance))

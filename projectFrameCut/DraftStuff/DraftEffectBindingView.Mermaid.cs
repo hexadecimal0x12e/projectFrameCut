@@ -1,9 +1,11 @@
 ﻿using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
+using projectFrameCut.Editing;
 using projectFrameCut.Services;
 using projectFrameCut.Shared;
 using System.IO;
 using System.Text;
+using System.Text.Json;
 
 namespace projectFrameCut.DraftStuff;
 
@@ -94,22 +96,34 @@ public partial class DraftEffectBindingView
         var stage = _stage;
         var pipeline = _compositionPipeline;
         var text = MermaidImportEditor.Text ?? "";
-        var template = _mermaidRepairTemplate ?? await Task.Run(() => EffectGroupMermaid.Parse(text, validateTemplate: false));
+        var imported = _mermaidRepairTemplate is { } repaired
+            ? (Template: repaired, Diagnostics: Array.Empty<EffectPanelDiagnostic>()) : await ParseMermaidForEditingAsync(text);
         if (version != _mermaidImportVersion || !MermaidImportOverlay.IsVisible) return;
         if (!ReferenceEquals(_clip, clip) || _stage != stage || _compositionPipeline != pipeline || _closing)
             throw new InvalidOperationException(Localized.Effect_IncompatiblePipeline);
-        RefreshMermaidRepair(template);
+        RefreshMermaidRepair(imported.Template, imported.Diagnostics);
         if (_mermaidRepairDiagnostics.Count != 0) return;
-        AddGroupTemplate(template);
+        AddGroupTemplate(imported.Template);
         CloseMermaidImport();
     });
 
     private async void OnPreviewMermaidClicked(object sender, EventArgs e) => await RunMermaidActionAsync(async version =>
     {
         var text = MermaidImportEditor.Text ?? "";
-        var template = _mermaidRepairTemplate ?? await Task.Run(() => EffectGroupMermaid.Parse(text, validateTemplate: false));
-        if (version == _mermaidImportVersion && !_closing) RefreshMermaidRepair(template);
+        var imported = _mermaidRepairTemplate is { } repaired
+            ? (Template: repaired, Diagnostics: Array.Empty<EffectPanelDiagnostic>()) : await ParseMermaidForEditingAsync(text);
+        if (version == _mermaidImportVersion && !_closing) RefreshMermaidRepair(imported.Template, imported.Diagnostics);
     });
+
+    private async Task<(EffectGroupTemplate Template, EffectPanelDiagnostic[] Diagnostics)> ParseMermaidForEditingAsync(string text)
+    {
+        if (_page?.EditingClient is not { } editing)
+            return (await Task.Run(() => EffectGroupMermaid.Parse(text, validateTemplate: false)), []);
+        var result = await editing.ValidateEffectGraphAsync(new() { MermaidText = text });
+        var template = JsonSerializer.Deserialize<EffectGroupTemplate>(result.TemplateJson)
+            ?? throw new InvalidDataException("Invalid effect graph template.");
+        return (template, JsonSerializer.Deserialize<EffectPanelDiagnostic[]>(result.DiagnosticsJson) ?? []);
+    }
 
     private void OnMermaidTextChanged(object sender, TextChangedEventArgs e)
     {

@@ -367,11 +367,18 @@ public partial class DraftSettingPage
         ppb.AddText(new PropertyPanelItemLabel(BuildCoverPicker()));
         ppb.AddCheckbox("writeCoverAsFirstFrame", Localized.DraftSettingPage_General_Cover_WriteAsFirstFrame, writeCoverAsFirstFrame, c => c.IsEnabled = hasCover);
         ppb.AppendWhen(!string.IsNullOrWhiteSpace(parent.ProjectInfo.ThumbPath), c =>
-            c.AddButton(Localized.DraftSettingPage_General_Cover_Clear, (_, _) =>
+            c.AddButton(Localized.DraftSettingPage_General_Cover_Clear, async (_, _) =>
             {
-                Logger.LogDiagnostic($"Cleared custom project cover: {parent.ProjectInfo.ThumbPath}");
-                parent.ProjectInfo.ThumbPath = null;
-                tabView.SelectedItem.Content = BuildGeneralTab();
+                try
+                {
+                    await parent.ApplyProjectSettingsAsync(JsonSerializer.SerializeToElement(new { ClearCover = true }));
+                    tabView.SelectedItem.Content = BuildGeneralTab();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log(ex, "Clear project cover", this);
+                    await ShowInfoAsync(ex.Message);
+                }
             }));
         return ppb.ListenToChanges(OnPropertiesChanged).BuildWithScrollView(null);
     }
@@ -429,7 +436,7 @@ public partial class DraftSettingPage
             });
             if (file is null || string.IsNullOrWhiteSpace(file.FullPath)) return;
 
-            parent.ProjectInfo.ThumbPath = file.FullPath;
+            await parent.ApplyProjectSettingsAsync(JsonSerializer.SerializeToElement(new { CoverFilePath = file.FullPath }));
             Logger.LogDiagnostic($"Selected custom project cover: {file.FullPath}");
             tabView.SelectedItem.Content = BuildGeneralTab();
         }
@@ -1323,7 +1330,7 @@ public partial class DraftSettingPage
             return new ScrollView { Content = errorLayout };
         }
 
-        var missingFiles = ProjectAssetFile.Collect(draft, assets, projectRoot).Where(f => f.IsMissing).ToArray();
+        var missingFiles = ProjectAssetFile.Collect(draft, assets, projectRoot, AssetDatabase.Assets).Where(f => f.IsMissing).ToArray();
         var clips = GetEditableClipDtos(draft)
             .Where(c => IsRealClipId(c.Id))
             .OrderByDescending(c => missingFiles.Any(f => f.Matches(c.FilePath
@@ -1971,7 +1978,7 @@ public partial class DraftSettingPage
             try
             {
                 var (draft, assets) = ReadAssetFileData();
-                var files = await Task.Run(() => ProjectAssetFile.Collect(draft, assets, ResolveJsonProjectRoot()));
+                var files = await Task.Run(() => ProjectAssetFile.Collect(draft, assets, ResolveJsonProjectRoot(), AssetDatabase.Assets));
                 status.Text = Localized.DraftSettingPage_AssetFiles_Summary(files.Count, files.Count(f => f.IsMissing));
                 foreach (var file in files.Where(f => !missingOnly.IsChecked || f.IsMissing))
                 {
@@ -2029,17 +2036,15 @@ public partial class DraftSettingPage
                 var selected = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = Localized.DraftSettingPage_AssetFiles_Relink });
                 if (selected is null) return;
                 status.Text = Localized.DraftPage_ApplyingChanges;
-                var timer = Stopwatch.StartNew();
-                var replacement = await Task.Run(() => file.ReadReplacement(selected.FullPath));
-                LogDiagnostic($"[AssetRelink] Validate '{selected.FullPath}': {timer.ElapsedMilliseconds}ms.");
                 if (IsStandaloneJsonMode)
                 {
+                    var replacement = await Task.Run(() => projectFrameCut.Render.RPCProtocol.EditingEffectRuntime.Instance.ProbeReplacement(file, selected.FullPath));
                     var (draft, assets) = ReadAssetFileData();
-                    file.Remap(draft, assets, replacement, ResolveJsonProjectRoot());
-                    await SaveStandaloneAssetFilesAsync(draft, assets);
+                    file.Remap(draft, assets, replacement, ResolveJsonProjectRoot(), AssetDatabase.Assets);
+                    await StandaloneProjectEditing.SaveRelinkAsync(ResolveJsonProjectRoot(), ResolveStandaloneProjectFilePath(), draft, assets, Localized.DraftSettingPage_AssetFiles_Relink, DraftPage.DraftJSONOption);
+                    Log($"Relinked project asset file '{file.Path}' to '{replacement.Path}' ({file.ReferenceCount} references).");
                 }
-                else await parent.RelinkAssetFileAsync(file, replacement);
-                Log($"Relinked project asset file '{file.Path}' to '{replacement.Path}' ({file.ReferenceCount} references).");
+                else await parent.RelinkAssetFileAsync(file, selected.FullPath);
             }
             catch (Exception ex)
             {
@@ -2071,60 +2076,6 @@ public partial class DraftSettingPage
         return ProjectSnapshotStore.ReadForRender(root, project, DraftPage.DraftJSONOption, "latest");
     }
 
-    private async Task SaveStandaloneAssetFilesAsync(DraftStructureJSON draft, List<AssetItem> assets)
-    {
-        string root = ResolveJsonProjectRoot();
-        string projectPath = ResolveStandaloneProjectFilePath();
-        var project = JsonSerializer.Deserialize<ProjectJSONStructure>(File.ReadAllText(projectPath), DraftPage.DraftJSONOption)
-            ?? throw new InvalidDataException("Project metadata is invalid.");
-        project.SnapshotIDMapping = ProjectJSONStructure.LoadSnapshotMapping(root, DraftPage.DraftJSONOption);
-        if (project.SnapshotIDMapping.Count == 0)
-            project.SnapshotIDMapping = ProjectJSONStructure.RebuildSnapshotMappingFromSlots(root, DraftPage.DraftJSONOption);
-        draft.PreviousSnapshot = draft.SnapshotID;
-        draft.SnapshotID = Guid.NewGuid();
-        draft.SavedAt = DateTime.Now;
-        draft.ChangeReason = Localized.DraftSettingPage_AssetFiles_Relink;
-        project.LastSnapshotID = draft.SnapshotID;
-        project.LastChanged = draft.SavedAt;
-        project.NormallyExited = true;
-        project.SnapshotIDMapping[draft.SnapshotID] = new() { Previous = draft.PreviousSnapshot };
-        if (project.SnapshotIDMapping.TryGetValue(draft.PreviousSnapshot, out var previous)) previous.Next.Add(draft.SnapshotID);
-        string slotName = $"slot_{draft.SnapshotID}";
-        string slotPath = System.IO.Path.Combine(root, "saveSlots", slotName);
-        var record = ProjectSnapshotStore.CreateRecord(draft, slotName, false);
-        record.Sequence = (ProjectSnapshotStore.ReadCurrentRecords(root, DraftPage.DraftJSONOption, out _).FirstOrDefault()?.Sequence ?? 0) + 1;
-        record.UpdatedAtUtc = DateTime.UtcNow;
-        var writes = new Dictionary<string, string>
-        {
-            [System.IO.Path.Combine(slotPath, "timeline.json")] = JsonSerializer.Serialize(draft, DraftPage.DraftJSONOption),
-            [System.IO.Path.Combine(slotPath, "assets.json")] = JsonSerializer.Serialize(assets, DraftPage.DraftJSONOption),
-            [System.IO.Path.Combine(root, "timeline.json")] = JsonSerializer.Serialize(draft, DraftPage.DraftJSONOption),
-            [System.IO.Path.Combine(root, "assets.json")] = JsonSerializer.Serialize(assets, DraftPage.DraftJSONOption),
-            [System.IO.Path.Combine(root, ProjectJSONStructure.SnapshotMappingFileName)] = JsonSerializer.Serialize(project.SnapshotIDMapping, DraftPage.DraftJSONOption),
-            [projectPath] = JsonSerializer.Serialize(project, DraftPage.DraftJSONOption),
-            [System.IO.Path.Combine(root, "saveSlots", $"current-{(record.Sequence - 1) % ProjectSnapshotStore.CurrentSnapshotSlotCount}.json")] = JsonSerializer.Serialize(record, DraftPage.DraftJSONOption)
-        };
-        var originals = new Dictionary<string, string?>();
-        try
-        {
-            foreach (var (path, json) in writes)
-            {
-                originals[path] = File.Exists(path) ? await File.ReadAllTextAsync(path) : null;
-                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
-                await File.WriteAllTextAsync(path + ".tmp", json);
-                File.Move(path + ".tmp", path, true);
-            }
-        }
-        catch
-        {
-            foreach (var (path, json) in originals.Reverse())
-            {
-                if (json is null) File.Delete(path);
-                else await File.WriteAllTextAsync(path, json);
-            }
-            throw;
-        }
-    }
     #endregion
 
     #region update
@@ -2132,93 +2083,18 @@ public partial class DraftSettingPage
 
     public async void OnPropertiesChanged(object? sender, PropertyPanelPropertyChangedEventArgs e)
     {
-        switch (e.Id)
+        try
         {
-            case "targetFrameRate":
-                if (e.Value is string s && uint.TryParse(s, out var result))
-                    parent.ProjectInfo.TargetFrameRate = result;
-                break;
-            case "enableHDR":
-                if (e.Value is bool b)
-                    parent.ProjectInfo.Properties["EnableHDR"] = b.ToString();
-                break;
-            case "writeCoverAsFirstFrame":
-                if (e.Value is bool writeCover)
-                    parent.ProjectInfo.Properties[WriteCoverAsFirstFrameProperty] = writeCover.ToString();
-                break;
-            case "sdrClipBrightness":
-                try
-                {
-                    var d = Convert.ToUInt32(e.Value);
-                    if (d < int.MaxValue) parent.ProjectInfo.Properties["SdrClipBrightness"] = d.ToString();
-                }
-                catch { }
-                break;
-            case "HdrMaximumBrightness":
-                try
-                {
-                    var c = Convert.ToUInt32(e.Value);
-                    if (c < int.MaxValue) parent.ProjectInfo.Properties["HdrMaximumBrightness"] = c.ToString();
-                }
-                catch { }
-                break;
-            case "relativeResolution":
-                if (e.Value is string res)
-                {
-                    if (res == Localized.DraftPage_PrevResultion_Custom)
-                    {
-                        var widthInput = await parent.DisplayPromptAsync(Localized._Info, Localized.DraftPage_PrevResultion_Custom_InputWidth, initialValue: "1920");
-                        var heightInput = await parent.DisplayPromptAsync(Localized._Info, Localized.DraftPage_PrevResultion_Custom_InputHeight, initialValue: "1080");
-                        if (int.TryParse(widthInput, out int w) && int.TryParse(heightInput, out int h))
-                        {
-                            parent.ProjectInfo.RelativeWidth = w;
-                            parent.ProjectInfo.RelativeHeight = h;
-                        }
-                    }
-                    else
-                    {
-                        var parts = res.Split('x');
-                        if (parts.Length == 2 &&
-                            int.TryParse(parts[0], out var w) &&
-                            int.TryParse(parts[1], out var h))
-                        {
-                            parent.ProjectInfo.RelativeWidth = w;
-                            parent.ProjectInfo.RelativeHeight = h;
-                        }
-                    }
-
-                }
-                break;
-            case "SaveCustomOption":
-                {
-                    if (sender is PropertyPanelBuilder ppb)
-                    {
-                        foreach (var item in ppb.Properties.Where(c => c.Key.StartsWith("CustomOption")))
-                        {
-                            var key = item.Key.Substring("CustomOption,".Length);
-                            if (item.Value is string val)
-                            {
-                                if (string.IsNullOrWhiteSpace(val))
-                                {
-                                    parent.ProjectInfo.UserDefinedProperties.Remove(key);
-                                }
-                                else
-                                {
-                                    parent.ProjectInfo.UserDefinedProperties[key] = val;
-                                }
-                            }
-                        }
-                    }
-
-                    tabView.SelectedItem.Content = BuildAdvancedTab();
-
-                    break;
-                }
-
-
+            if (await ReadProjectSettingsPatchAsync(sender, e) is not { } patch) return;
+            await parent.ApplyProjectSettingsAsync(patch);
+            if (e.Id == "SaveCustomOption") tabView.SelectedItem.Content = BuildAdvancedTab();
+            parent.SetStateOK(Localized.DraftPage_ChangesApplied);
         }
-
-        parent.SetStateOK(Localized.DraftPage_ChangesApplied);
+        catch (Exception ex)
+        {
+            Logger.Log(ex, "Update project settings", this);
+            await ShowInfoAsync(ex.Message);
+        }
     }
 
     private async void OnStandaloneAdvancedPropertiesChanged(object? sender, PropertyPanelPropertyChangedEventArgs e)
@@ -2228,69 +2104,59 @@ public partial class DraftSettingPage
             await ShowInfoAsync("Failed to read project file.");
             return;
         }
+        try
+        {
+            if (await ReadProjectSettingsPatchAsync(sender, e) is not { } patch) return;
+            ProjectSettingsEditing.Apply(info, ResolveJsonProjectRoot(), patch);
+            await SaveStandaloneProjectInfo(info);
+            if (e.Id == "SaveCustomOption") tabView.SelectedItem.Content = BuildAdvancedTab();
+        }
+        catch (Exception ex)
+        {
+            Logger.Log(ex, "Update standalone project settings", this);
+            await ShowInfoAsync(ex.Message);
+        }
+    }
 
+    private async Task<JsonElement?> ReadProjectSettingsPatchAsync(object? sender, PropertyPanelPropertyChangedEventArgs e)
+    {
         switch (e.Id)
         {
-            case "targetFrameRate":
-                if (e.Value is string s && uint.TryParse(s, out var fps))
+            case "targetFrameRate" when e.Value is string text && uint.TryParse(text, out uint fps):
+                return JsonSerializer.SerializeToElement(new { FrameRate = fps });
+            case "enableHDR" when e.Value is bool enable:
+                return JsonSerializer.SerializeToElement(new { EnableHDR = enable });
+            case "writeCoverAsFirstFrame" when e.Value is bool first:
+                return JsonSerializer.SerializeToElement(new { WriteCoverAsFirstFrame = first });
+            case "sdrClipBrightness":
+            case "HdrMaximumBrightness":
+                if (!uint.TryParse(e.Value?.ToString(), out uint brightness)) return null;
+                return JsonSerializer.SerializeToElement(new Dictionary<string, uint>
                 {
-                    info.TargetFrameRate = fps;
-                }
-                break;
-            case "relativeResolution":
-                if (e.Value is string res)
+                    [e.Id == "sdrClipBrightness" ? "SdrClipBrightness" : e.Id] = brightness
+                });
+            case "relativeResolution" when e.Value is string resolution:
+            {
+                string?[] parts;
+                if (resolution == Localized.DraftPage_PrevResultion_Custom)
                 {
-                    if (res == Localized.DraftPage_PrevResultion_Custom)
-                    {
-                        var widthInput = await GetHostPage().DisplayPromptAsync(Localized._Info, Localized.DraftPage_PrevResultion_Custom_InputWidth, initialValue: "1920");
-                        var heightInput = await GetHostPage().DisplayPromptAsync(Localized._Info, Localized.DraftPage_PrevResultion_Custom_InputHeight, initialValue: "1080");
-                        if (int.TryParse(widthInput, out int w) && int.TryParse(heightInput, out int h))
-                        {
-                            info.RelativeWidth = w;
-                            info.RelativeHeight = h;
-                        }
-                    }
-                    else
-                    {
-                        var parts = res.Split('x');
-                        if (parts.Length == 2 &&
-                            int.TryParse(parts[0], out var w) &&
-                            int.TryParse(parts[1], out var h))
-                        {
-                            info.RelativeWidth = w;
-                            info.RelativeHeight = h;
-                        }
-                    }
-
+                    var page = GetHostPage();
+                    var width = await page.DisplayPromptAsync(Localized._Info, Localized.DraftPage_PrevResultion_Custom_InputWidth, initialValue: "1920");
+                    var height = await page.DisplayPromptAsync(Localized._Info, Localized.DraftPage_PrevResultion_Custom_InputHeight, initialValue: "1080");
+                    parts = [width, height];
                 }
-                break;
-            case "SaveCustomOption":
-                if (sender is PropertyPanelBuilder ppb)
+                else parts = resolution.Split('x');
+                if (parts.Length != 2 || !int.TryParse(parts[0], out int w) || !int.TryParse(parts[1], out int h)) return null;
+                return JsonSerializer.SerializeToElement(new { WidthPixels = w, HeightPixels = h });
+            }
+            case "SaveCustomOption" when sender is PropertyPanelBuilder panel:
+                return JsonSerializer.SerializeToElement(new
                 {
-                    foreach (var item in ppb.Properties.Where(c => c.Key.StartsWith("CustomOption", StringComparison.Ordinal)))
-                    {
-                        var key = item.Key.Substring("CustomOption,".Length);
-                        if (item.Value is string val)
-                        {
-                            if (string.IsNullOrWhiteSpace(val))
-                            {
-                                info.UserDefinedProperties.Remove(key);
-                            }
-                            else
-                            {
-                                info.UserDefinedProperties[key] = val;
-                            }
-                        }
-                    }
-
-                    await SaveStandaloneProjectInfo(info);
-                    tabView.SelectedItem.Content = BuildAdvancedTab();
-                    return;
-                }
-                break;
+                    UserDefinedProperties = panel.Properties.Where(p => p.Key.StartsWith("CustomOption,", StringComparison.Ordinal) && p.Value is string)
+                        .ToDictionary(p => p.Key["CustomOption,".Length..], p => string.IsNullOrWhiteSpace((string)p.Value) ? null : (string)p.Value)
+                });
+            default: return null;
         }
-
-        await SaveStandaloneProjectInfo(info);
     }
 
     private bool TryLoadJsonProjectData(out ProjectJSONStructure project, out DraftStructureJSON draft, out List<AssetItem> assets, out string projectRoot, out string error)
@@ -2438,8 +2304,7 @@ public partial class DraftSettingPage
         }
 
         string projectFilePath = ResolveStandaloneProjectFilePath();
-        await System.IO.File.WriteAllTextAsync(projectFilePath, System.Text.Json.JsonSerializer.Serialize(info, DraftPage.DraftJSONOption));
-        info.SaveSnapshotMapping(standaloneProjectPath, DraftPage.DraftJSONOption);
+        await StandaloneProjectEditing.SaveSettingsAsync(standaloneProjectPath, projectFilePath, info, DraftPage.DraftJSONOption);
         DraftImportAndExportHelper.EnsureProjectDirectoryShellIntegration(standaloneProjectPath);
     }
 

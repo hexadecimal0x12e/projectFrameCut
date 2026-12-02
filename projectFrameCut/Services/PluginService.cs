@@ -400,7 +400,10 @@ namespace projectFrameCut.Services
             return null;
         }
 
-        public static IPluginBase? CreateIPluginFromAsb(Assembly asb, string workingPath)
+        public static IPluginBase? CreateIPluginFromAsb(Assembly asb, string workingPath) =>
+            CreateIPluginFromAsb(asb, workingPath, null);
+
+        internal static IPluginBase? CreateIPluginFromAsb(Assembly asb, string workingPath, string? locale)
         {
             try
             {
@@ -442,7 +445,7 @@ namespace projectFrameCut.Services
 
 
                 var ldrMethod = ldr.GetMethod("CreateInstance");
-                var pluginObj = ldrMethod?.Invoke(null, [Localized._LocaleId_, workingPath]);
+                var pluginObj = ldrMethod?.Invoke(null, [locale ?? Localized._LocaleId_, workingPath]);
                 if (pluginObj is IPluginBase plugin)
                 {
                     if (plugin.PluginAPIVersion != PluginAPIVersion)

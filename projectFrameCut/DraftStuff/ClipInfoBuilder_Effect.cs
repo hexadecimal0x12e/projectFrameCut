@@ -466,16 +466,19 @@ namespace projectFrameCut.DraftStuff
                 ClipStartFrame = (int)Math.Min(range.Start, int.MaxValue),
                 ClipDuration = (int)Math.Min(range.Duration, int.MaxValue),
                 ActionJson = action is null ? "" : JsonSerializer.Serialize(action, savingOpts),
+                ClipId = action is null ? Guid.Empty : clip.Id,
+                Basis = action is null ? null : page.CaptureEffectEdit(clip),
             };
             try
             {
                 var response = action is null
                     ? await editing.GetClipEffectPanelAsync(request)
                     : await editing.ApplyClipEffectEditAsync(request);
+                if (response.Version is { } version) page.InitializeEditingVersion(version);
                 if (!string.IsNullOrEmpty(response.ErrorMessage)) page.SetStatusText(response.ErrorMessage);
                 if (string.IsNullOrWhiteSpace(response.PanelJson)) return null;
                 var snapshot = JsonSerializer.Deserialize<EffectPanelSnapshot>(response.PanelJson, EffectPanelSnapshot.JsonOptions);
-                if (snapshot is not null) AdoptProviders(clip, snapshot.ProvidersJson);
+                if (snapshot is not null && string.IsNullOrEmpty(response.ErrorMessage)) AdoptProviders(clip, snapshot.ProvidersJson);
                 return snapshot;
             }
             catch (Exception ex)

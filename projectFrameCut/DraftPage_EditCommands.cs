@@ -1,37 +1,35 @@
 namespace projectFrameCut;
 
-internal enum DraftEditCommand { Delete, Copy, Cut, Paste, Undo, Redo }
-
-internal sealed class DraftEditCommandEventArgs(DraftEditCommand command) : EventArgs
-{
-    public DraftEditCommand Command { get; } = command;
-    public bool Handled { get; set; }
-}
-
 public partial class DraftPage
 {
-    private EventHandler<DraftEditCommandEventArgs>? _editCommandRequested;
+#if WINDOWS
+    private readonly SemaphoreSlim _editorShortcutOwners = new(0);
+    private readonly List<Microsoft.UI.Xaml.Input.KeyboardAccelerator> _pausedShortcuts = [];
 
-    internal event EventHandler<DraftEditCommandEventArgs> EditCommandRequested
+    internal void PauseDraftShortcuts()
     {
-        add
+        if (_editorShortcutOwners.Release() != 0) return;
+        foreach (var menu in MenuBarItems)
         {
-            _editCommandRequested += value;
-            OnPropertyChanged(nameof(CanEditSelection));
-        }
-        remove
-        {
-            _editCommandRequested -= value;
-            OnPropertyChanged(nameof(CanEditSelection));
+            foreach (var (_, item) in EnumerateMenuItems(menu, "0"))
+            {
+                if (item.Handler?.PlatformView is not Microsoft.UI.Xaml.Controls.MenuFlyoutItem nativeItem) continue;
+                foreach (var shortcut in nativeItem.KeyboardAccelerators)
+                {
+                    if (!shortcut.IsEnabled) continue;
+                    shortcut.IsEnabled = false;
+                    _pausedShortcuts.Add(shortcut);
+                }
+            }
         }
     }
 
-    public bool CanEditSelection => SelectedAnyClip || _editCommandRequested is not null;
-
-    private bool RouteEditCommand(DraftEditCommand command)
+    internal void ResumeDraftShortcuts()
     {
-        var e = new DraftEditCommandEventArgs(command);
-        _editCommandRequested?.Invoke(this, e);
-        return e.Handled;
+        if (!_editorShortcutOwners.Wait(0) || _editorShortcutOwners.CurrentCount != 0) return;
+        foreach (var shortcut in _pausedShortcuts)
+            shortcut.IsEnabled = true;
+        _pausedShortcuts.Clear();
     }
+#endif
 }

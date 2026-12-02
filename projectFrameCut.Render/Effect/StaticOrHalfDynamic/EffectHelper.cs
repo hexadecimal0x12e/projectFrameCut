@@ -392,6 +392,12 @@ namespace projectFrameCut.Render.Effect
                     if (!string.IsNullOrWhiteSpace(effect.BindedEffectProvidingSystemID)) effect.Initialize();
                 }
                 var retained = result.ToHashSet(ReferenceEqualityComparer.Instance);
+                if (clip is SoundTrackToClipWrapper && clip.EffectStagePlan is not null
+                    && rebuilt.Values.OfType<ISpeedVarianceProvider>().FirstOrDefault() is { } speed)
+                {
+                    clip.SpeedVarianceProviderInstance = speed;
+                    retained.Add(speed);
+                }
                 foreach (var effect in rebuilt.Values)
                 {
                     if (!retained.Contains(effect) && effect is IDisposable disposable) disposable.Dispose();

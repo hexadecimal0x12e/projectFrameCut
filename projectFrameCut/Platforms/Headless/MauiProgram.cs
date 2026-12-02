@@ -16,7 +16,7 @@ public static partial class MauiProgram
         var overridePath = Path.Combine(BasicDataPath, "OverrideUserDataPath.txt");
         DataPath = File.Exists(overridePath)
             ? File.ReadAllText(overridePath).Trim()
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "projectFrameCut");
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments, Environment.SpecialFolderOption.DoNotVerify), "projectFrameCut");
         var dataRoot = args.FirstOrDefault(a => a.StartsWith("--dataRoot=", StringComparison.OrdinalIgnoreCase)
             || a.StartsWith("-dataRoot=", StringComparison.OrdinalIgnoreCase));
         if (dataRoot is not null) DataPath = Path.GetFullPath(dataRoot[(dataRoot.IndexOf('=') + 1)..]);

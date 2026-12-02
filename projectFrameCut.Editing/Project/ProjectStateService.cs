@@ -6,8 +6,9 @@ using static projectFrameCut.Editing.ProjectPersistenceService;
 
 namespace projectFrameCut.Editing;
 
-internal sealed class ProjectStateService(string? expectedRoot, AssetLibraryService? assetLibrary = null)
+internal sealed partial class ProjectStateService(string? expectedRoot, AssetLibraryService? assetLibrary = null)
 {
+    private readonly AssetLibraryService? _assetLibrary = assetLibrary;
     internal SemaphoreSlim Gate { get; } = new(1, 1);
 
     internal IReadOnlyList<AssetItem> Assets => _assets;
@@ -132,6 +133,8 @@ internal sealed class ProjectStateService(string? expectedRoot, AssetLibraryServ
         CancelScheduledSave();
         _pendingChange = null;
         _batch = null;
+        _projectEditBatch = null;
+        _completedProjectEditBatch = null;
         _storage = null;
         _preview = null;
         _renderDuration = null;
@@ -189,9 +192,9 @@ internal sealed class ProjectStateService(string? expectedRoot, AssetLibraryServ
         var projectPaths = assets.Where(a => !string.IsNullOrWhiteSpace(a.AssetId))
             .ToDictionary(a => a.AssetId!, a => a.Path ?? string.Empty, StringComparer.Ordinal);
         var globalAssets = _globalAssets;
-        if (assetLibrary is not null)
+        if (_assetLibrary is not null)
             globalAssets = globalAssets
-                .Concat(assetLibrary.ReadGlobalAssets()
+                .Concat(_assetLibrary.ReadGlobalAssets()
                     .Where(a => !string.IsNullOrWhiteSpace(a.AssetId) && !string.IsNullOrWhiteSpace(a.Path))
                     .Select(a => new AssetPathEntry { AssetId = a.AssetId!, Path = a.Path! }))
                 .DistinctBy(a => a.AssetId, StringComparer.Ordinal)

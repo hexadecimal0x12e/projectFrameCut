@@ -43,17 +43,18 @@ namespace projectFrameCut.DraftStuff
 
         public IReadOnlyList<ValueBindingSource> GetBindingSources()
         {
-            var sources = new List<ValueBindingSource>
-            {
-                new(ValueProviderFrameContext.BuiltInFrameProviderId,
-                    LocalizedResources.SimpleLocalizerBaseGeneratedHelper_PropertyPanel.PPLocalizedResources.EffectBindView_BoundSource_FrameIndex),
-                new(ValueProviderFrameContext.BuiltInProgressProviderId,
-                    LocalizedResources.SimpleLocalizerBaseGeneratedHelper_PropertyPanel.PPLocalizedResources.EffectBindView_BoundSource_Progress),
-                new(ValueProviderFrameContext.BuiltInClipFrameProviderId, Localized.Effect_ClipCurrentFrame),
-                new(ValueProviderFrameContext.BuiltInProjectProgressProviderId, Localized.Effect_ProjectProgress),
-                new(IEffectProvider.InputAnchorGUID.ToString(),
-                    LocalizedResources.SimpleLocalizerBaseGeneratedHelper_PropertyPanel.PPLocalizedResources.EffectBind_SourcePicture, "IPicture"),
-            };
+            List<ValueBindingSource> sources = _provider.Stage == EffectStage.SpeedVariance
+                ? [new(IEffectProvider.InputAnchorGUID.ToString(), Localized.Effect_Stage_SpeedVariance + Localized.EffectGroup_Input, "SpeedVariance")]
+                : [
+                    new(ValueProviderFrameContext.BuiltInFrameProviderId,
+                        LocalizedResources.SimpleLocalizerBaseGeneratedHelper_PropertyPanel.PPLocalizedResources.EffectBindView_BoundSource_FrameIndex),
+                    new(ValueProviderFrameContext.BuiltInProgressProviderId,
+                        LocalizedResources.SimpleLocalizerBaseGeneratedHelper_PropertyPanel.PPLocalizedResources.EffectBindView_BoundSource_Progress),
+                    new(ValueProviderFrameContext.BuiltInClipFrameProviderId, Localized.Effect_ClipCurrentFrame),
+                    new(ValueProviderFrameContext.BuiltInProjectProgressProviderId, Localized.Effect_ProjectProgress),
+                    new(IEffectProvider.InputAnchorGUID.ToString(),
+                        LocalizedResources.SimpleLocalizerBaseGeneratedHelper_PropertyPanel.PPLocalizedResources.EffectBind_SourcePicture, "IPicture"),
+                ];
             if (_provider.Stage == EffectStage.Render)
             {
                 sources.Add(new(ValueProviderFrameContext.ClipPositionProviderId, Localized.Effect_RenderSourcePosition, "SizeAndPosition"));
@@ -95,7 +96,8 @@ namespace projectFrameCut.DraftStuff
                 case ValueProviderFrameContext.BuiltInProgressProviderId:
                     return LocalizedResources.SimpleLocalizerBaseGeneratedHelper_PropertyPanel.PPLocalizedResources.EffectBindView_BoundSource_Progress;
                 case var id when id == IEffectProvider.InputAnchorGUID.ToString():
-                    return $"{LocalizedResources.SimpleLocalizerBaseGeneratedHelper_PropertyPanel.PPLocalizedResources.EffectBind_SourcePicture} (IPicture)";
+                    return _provider.Stage == EffectStage.SpeedVariance ? Localized.Effect_Stage_SpeedVariance + Localized.EffectGroup_Input
+                        : $"{LocalizedResources.SimpleLocalizerBaseGeneratedHelper_PropertyPanel.PPLocalizedResources.EffectBind_SourcePicture} (IPicture)";
             }
             if (!EffectProviderOutputExtensions.TryParseOutputSourceId(sourceId, out var providerId, out var outputId)
                 || providerId == _provider.Id || _clip.EffectProviders?.GetValueOrDefault(providerId) is not { } provider

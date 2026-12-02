@@ -686,18 +686,18 @@ public partial class DraftPage : ContentPage, IDraftPage
         ExportSelectedClipFrameCommand = new Command(async () => await ExportCurrentFrameAsync(true));
         GoRenderCommand = new Command(() => OnExportedClick(this, EventArgs.Empty));
         SettingsCommand = new Command(() => SettingsClick(this, EventArgs.Empty));
-        UndoCommand = new Command(async () => { if (!RouteEditCommand(DraftEditCommand.Undo)) await UndoChanges(); });
-        RedoCommand = new Command(async () => { if (!RouteEditCommand(DraftEditCommand.Redo)) await RedoChanges(); });
+        UndoCommand = new Command(async () => await UndoChanges());
+        RedoCommand = new Command(async () => await RedoChanges());
         SelectCommand = new Command(async () => await SelectAClip());
         ShowClipInfoPanelCommand = new Command(async () => { if (_selectedClipIds.Count == 1) await ShowAPopup(clip: _selected, border: _selected?.Clip); else SetStateFail(Localized.DraftPage_SelectExactlyOneToContinue); });
         SpiltCommand = new Command(() => Split_Clicked(this, EventArgs.Empty));
         SpiltOrCombineCommand = new Command(async () => { if (MultiSelectEnabled) await CombineSelection(); else Split_Clicked(this, null!); });
         CombineCommand = new Command(async () => await CombineSelection());
         MoveCommand = new Command(async () => await MoveSelection());
-        DeleteCommand = new Command(() => { if (!RouteEditCommand(DraftEditCommand.Delete)) DeleteAClip(); });
-        CopyCommand = new Command(() => { if (!RouteEditCommand(DraftEditCommand.Copy)) CaptureSelectionToClipboard(false); });
-        CutCommand = new Command(async () => { if (!RouteEditCommand(DraftEditCommand.Cut)) await CutSelectionAsync(); });
-        PasteCommand = new Command(async () => { if (!RouteEditCommand(DraftEditCommand.Paste)) await PasteClipboardAsync(); });
+        DeleteCommand = new Command(() => DeleteAClip());
+        CopyCommand = new Command(() => CaptureSelectionToClipboard(false));
+        CutCommand = new Command(async () => await CutSelectionAsync());
+        PasteCommand = new Command(async () => await PasteClipboardAsync());
         DuplicateCommand = new Command(async () => await DuplicateSelectionAsync());
         SaveCommand = new Command(() => OnRefreshButtonClicked(this, EventArgs.Empty));
         GotoCommand = new Command(async () => await GotoButtonClicked());
@@ -1191,127 +1191,22 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     internal void NormalizeLoadedClipFrameSemantics()
     {
-        var projectFps = ProjectInfo.TargetFrameRate > 0 ? ProjectInfo.TargetFrameRate : 30u;
         foreach (var clip in Clips.Values)
         {
-            clip.ExtraData ??= new Dictionary<string, object>();
-            clip.ExtraData[ClipDraftDTO.ProjectFrameRateMetaKey] = projectFps;
-
-            bool hasVersion = TryGetFrameSemanticVersion(clip.ExtraData, out var version);
-            if (!hasVersion || version < ClipDraftDTO.CurrentFrameSemanticVersion)
+            var data = clip.ExtraData ??= new();
+            var dto = new ClipDraftDTO
             {
-                TryMigrateLegacyFrameSemantic(clip);
-            }
-
-            clip.ExtraData[ClipDraftDTO.FrameSemanticVersionMetaKey] = ClipDraftDTO.CurrentFrameSemanticVersion;
+                ClipType = clip.ClipType, MetaData = data, SourceDuration = clip.maxFrameCount,
+                Duration = clip.lengthInFrame, RelativeStartFrame = clip.relativeStartFrame, FrameTime = (float)clip.sourceSecondPerFrame
+            };
+            TimelineEditing.NormalizeFrameSemantics(dto, ProjectInfo.TargetFrameRate, SecondsPerFrame);
+            if (dto.Duration == clip.lengthInFrame && dto.RelativeStartFrame == clip.relativeStartFrame
+                && dto.SourceDuration == clip.maxFrameCount) continue;
+            clip.maxFrameCount = (uint)dto.SourceDuration.GetValueOrDefault();
+            clip.lengthInFrame = dto.Duration;
+            clip.relativeStartFrame = dto.RelativeStartFrame;
+            clip.ProjectTiming();
         }
-    }
-
-    private void TryMigrateLegacyFrameSemantic(ClipElementUI clip)
-    {
-        if (clip.ClipType != ClipMode.VideoClip)
-        {
-            return;
-        }
-
-        if (clip.maxFrameCount == 0 || clip.sourceSecondPerFrame <= 0 || SecondsPerFrame <= 0)
-        {
-            return;
-        }
-
-        double timelinePerLegacyFrame = clip.sourceSecondPerFrame / SecondsPerFrame;
-        if (double.IsNaN(timelinePerLegacyFrame) || double.IsInfinity(timelinePerLegacyFrame) || timelinePerLegacyFrame <= 0d)
-        {
-            return;
-        }
-
-        if (Math.Abs(timelinePerLegacyFrame - 1d) < 0.0001d)
-        {
-            return;
-        }
-
-        uint migratedMax = ConvertLegacyFrameCount(clip.maxFrameCount, timelinePerLegacyFrame);
-        uint legacyLength = clip.lengthInFrame > 0
-            ? clip.lengthInFrame
-            : Math.Max(1u, PixelToFrame(clip.Clip.WidthRequest > 0 ? clip.Clip.WidthRequest : clip.origLength));
-        uint migratedLength = ConvertLegacyFrameCount(legacyLength, timelinePerLegacyFrame);
-
-        clip.maxFrameCount = migratedMax;
-        if (clip.relativeStartFrame >= clip.maxFrameCount)
-        {
-            clip.relativeStartFrame = clip.maxFrameCount > 0 ? clip.maxFrameCount - 1 : 0;
-        }
-
-        uint remaining = clip.maxFrameCount > clip.relativeStartFrame
-            ? clip.maxFrameCount - clip.relativeStartFrame
-            : 1u;
-        clip.lengthInFrame = Math.Min(migratedLength, Math.Max(1u, remaining));
-        clip.ProjectTiming();
-    }
-
-    private static uint ConvertLegacyFrameCount(uint legacyFrameCount, double timelinePerLegacyFrame)
-    {
-        if (legacyFrameCount == 0)
-        {
-            return 0;
-        }
-
-        double timelineFrames = legacyFrameCount * timelinePerLegacyFrame;
-        if (timelineFrames < 1d)
-        {
-            return 1;
-        }
-
-        if (timelineFrames >= uint.MaxValue)
-        {
-            return uint.MaxValue;
-        }
-
-        return (uint)Math.Round(timelineFrames, MidpointRounding.AwayFromZero);
-    }
-
-    private static bool TryGetFrameSemanticVersion(Dictionary<string, object> extraData, out int version)
-    {
-        version = 0;
-        if (!extraData.TryGetValue(ClipDraftDTO.FrameSemanticVersionMetaKey, out var raw) || raw is null)
-        {
-            return false;
-        }
-
-        if (raw is int i)
-        {
-            version = i;
-            return true;
-        }
-
-        if (raw is long l)
-        {
-            version = (int)Math.Clamp(l, int.MinValue, int.MaxValue);
-            return true;
-        }
-
-        if (raw is JsonElement je)
-        {
-            if (je.ValueKind == JsonValueKind.Number && je.TryGetInt32(out var jn))
-            {
-                version = jn;
-                return true;
-            }
-
-            if (je.ValueKind == JsonValueKind.String && int.TryParse(je.GetString(), out var js))
-            {
-                version = js;
-                return true;
-            }
-        }
-
-        if (int.TryParse(raw.ToString(), out var parsed))
-        {
-            version = parsed;
-            return true;
-        }
-
-        return false;
     }
 
     private void HookPreviewSurfaceSizeSync()
@@ -2350,7 +2245,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         }
     }
 
-    private void Split_Clicked(object sender, EventArgs e)
+    private async void Split_Clicked(object sender, EventArgs e)
     {
         var clip = _selected;
         if (clip is null || _selectedClipIds.Count != 1)
@@ -2360,16 +2255,20 @@ public partial class DraftPage : ContentPage, IDraftPage
         }
         try
         {
-            SplitClipAtFrame(clip, ClipTiming.RoundFrame(Math.Max(0, _currentFrame)));
-            OnClipChanged?.Invoke(clip.Id, new ClipUpdateEventArgs
+            uint frame = ClipTiming.RoundFrame(Math.Max(0, _currentFrame));
+            var change = new ClipUpdateEventArgs
             {
-                SourceId = clip.Id,
-                SourceName = clip.DisplayName,
-                Reason = ClipUpdateReason.ClipResized,
-                DetailInfo = $"Split at frame {clip.TimelineEnd}"
-            });
-            ApplyClipPreview(clip);
-            UpdateTimelineWidth();
+                SourceId = clip.Id, SourceName = clip.DisplayName, Reason = ClipUpdateReason.ClipResized,
+                DetailInfo = $"Split at frame {frame}"
+            };
+            if (IsReadonly || IsGuiBatchOverlayVisible) return;
+            if (ProjectEditing is not null)
+                await ExecuteUserEditAsync(ProjectEditKind.SplitClip, new { ClipId = clip.Id, FrameIndex = frame }, change);
+            else
+            {
+                SplitClipAtFrame(clip, frame);
+                OnClipChanged?.Invoke(clip.Id, change);
+            }
             SetStatusText(Localized._Done);
         }
         catch (Exception ex)
@@ -2789,29 +2688,49 @@ public partial class DraftPage : ContentPage, IDraftPage
             Margin = new Thickness(0.0, 0.0, 0.0, 2.0)
         };
         UpdateTrackMuteButton(muteBtn, trackId);
-        muteBtn.Clicked += (_, _) =>
+        muteBtn.Clicked += async (_, _) =>
         {
             if (IsReadonly || IsGuiBatchOverlayVisible || GetTrackIdFromHeaderBorder(head) is not int id) return;
-            bool muted = MutedTracks.Add((uint)id);
-            if (!muted) MutedTracks.Remove((uint)id);
-            UpdateTrackMuteButton(muteBtn, id);
-            OnClipChanged?.Invoke(this, new ClipUpdateEventArgs
+            bool muted = !MutedTracks.Contains((uint)id);
+            var change = new ClipUpdateEventArgs
             {
                 Reason = ClipUpdateReason.PropertyChanged,
                 DetailInfo = muted ? Localized.DraftPage_Track_Mute : Localized.DraftPage_Track_Unmute,
                 SourceName = BuildTrackHeaderText(id)
-            });
+            };
+            try
+            {
+                if (ProjectEditing is not null)
+                    await ExecuteUserEditAsync(ProjectEditKind.SetTrackMuted, new { TrackId = id, Muted = muted }, change, refreshContent: false);
+                else
+                {
+                    if (muted) MutedTracks.Add((uint)id);
+                    else MutedTracks.Remove((uint)id);
+                    UpdateTrackMuteButton(muteBtn, id);
+                    OnClipChanged?.Invoke(this, change);
+                }
+            }
+            catch (Exception ex) { Log(ex, "Change track mute", this); SetStateFail(ex.Message); }
         };
-        removeBtn.Clicked += (_, _) =>
+        removeBtn.Clicked += async (_, _) =>
         {
             if (IsReadonly || IsGuiBatchOverlayVisible || GetTrackIdFromHeaderBorder(head) is not int id) return;
-            RemoveTrackAndReindex(id);
-            OnClipChanged?.Invoke(this, new ClipUpdateEventArgs
+            var change = new ClipUpdateEventArgs
             {
-                Reason = ClipUpdateReason.PropertyChanged,
-                DetailInfo = $"Removed track {id}",
+                Reason = ClipUpdateReason.PropertyChanged, DetailInfo = $"Removed track {id}",
                 SourceName = BuildTrackHeaderText(id)
-            });
+            };
+            try
+            {
+                if (ProjectEditing is not null)
+                    await ExecuteUserEditAsync(ProjectEditKind.RemoveTrack, new { TrackId = id }, change);
+                else
+                {
+                    RemoveTrackAndReindex(id);
+                    OnClipChanged?.Invoke(this, change);
+                }
+            }
+            catch (Exception ex) { Log(ex, "Remove timeline track", this); SetStateFail(ex.Message); }
         };
         return head;
     }
@@ -3081,7 +3000,6 @@ public partial class DraftPage : ContentPage, IDraftPage
         clip.Clip.Background = Colors.YellowGreen;
         _selected = clip;
         OnPropertyChanged(nameof(SelectedAnyClip));
-        OnPropertyChanged(nameof(CanEditSelection));
     }
 
     private void RemoveClipFromSelection(ClipElementUI clip)
@@ -3128,7 +3046,6 @@ public partial class DraftPage : ContentPage, IDraftPage
         OnPropertyChanged(nameof(_ShouldShowClipMoveControlInCenterInfoBar));
         OnPropertyChanged(nameof(_ShouldShowCenterCompactControlGrid));
         OnPropertyChanged(nameof(SelectedAnyClip));
-        OnPropertyChanged(nameof(CanEditSelection));
     }
 
     private async Task RefreshSelectionUiAsync(bool refreshPreview = true, string? selectedTab = null)
@@ -3211,7 +3128,6 @@ public partial class DraftPage : ContentPage, IDraftPage
         OnPropertyChanged(nameof(_ShouldShowClipMoveControlInCenterInfoBar));
         OnPropertyChanged(nameof(_ShouldShowCenterCompactControlGrid));
         OnPropertyChanged(nameof(SelectedAnyClip));
-        OnPropertyChanged(nameof(CanEditSelection));
         SelectedClipChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -3977,7 +3893,6 @@ public partial class DraftPage : ContentPage, IDraftPage
         OnPropertyChanged(nameof(_ShouldShowClipMoveControlInCenterInfoBar));
         OnPropertyChanged(nameof(_ShouldShowCenterCompactControlGrid));
         OnPropertyChanged(nameof(SelectedAnyClip));
-        OnPropertyChanged(nameof(CanEditSelection));
     }
 
     private int CaptureSelectionToClipboard(bool fromCut)
@@ -5317,7 +5232,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         {
             var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, rebuildEffects: false);
             var assets = Assets.Values.ToList();
-            var files = await Task.Run(() => ProjectAssetFile.Collect(draft, assets, WorkingPath));
+            var files = await Task.Run(() => ProjectAssetFile.Collect(draft, assets, WorkingPath, AssetDatabase.Assets));
             int missing = files.Count(f => f.IsMissing && f.ReferenceCount > 0);
             if (missing == 0 || AlreadyDisappeared) return;
             var settings = new DraftSettingPage(this);
@@ -5381,11 +5296,9 @@ public partial class DraftPage : ContentPage, IDraftPage
         }
     }
 
-    internal async Task RelinkAssetFileAsync(ProjectAssetFile file, AssetItem replacement)
+    internal async Task RelinkAssetFileAsync(ProjectAssetFile file, string replacementPath)
     {
         if (IsReadonly) throw new InvalidOperationException(Localized.DraftPage_CannotSave_Readonly);
-        var timer = Stopwatch.StartNew();
-        long prepareMs = 0, backendMs = 0, previewMs = 0, saveMs = 0;
         await _guiEditGate.WaitAsync();
         try
         {
@@ -5394,94 +5307,15 @@ public partial class DraftPage : ContentPage, IDraftPage
             CancelDynamicPreview();
             DynamicPreviewProvider.CancelClipWarmups();
             await previewer.StopDynamicPreviewAsync(clearCache: true);
-            prepareMs = timer.ElapsedMilliseconds;
-            var originals = Clips.Values.Where(c => c.ClipType != ClipMode.ProjectReferenceClip
-                && ProjectReferencePart.Read(c.ExtraData) is null && file.Matches(c.SourcePath, WorkingPath))
-                .Select(c => (Clip: c, Path: c.SourcePath, Data: new Dictionary<string, object>(c.ExtraData))).ToArray();
-            var originalAssets = Assets.ToArray();
-            var updatedAssets = originalAssets.Select(a => a.Value).ToList();
-            if (originals.FirstOrDefault(c => c.Clip.ClipType == ClipMode.VideoClip).Clip is { } video)
-                replacement.ThumbnailPath = Path.Combine(ProjectCachePaths.GetRoot(WorkingPath), "thumbs", "perClip", video.Id.ToString(), "timeline", "0.png");
-            file.Remap(new DraftStructureJSON(), updatedAssets, replacement, WorkingPath);
-            var affected = originals.Select(c => c.Clip.Id).ToHashSet();
-            var change = new ClipUpdateEventArgs
-            {
-                Reason = ClipUpdateReason.PropertyChanged,
-                DetailInfo = Localized.DraftSettingPage_AssetFiles_Relink,
-                NoSave = true
-            };
-            try
-            {
-                for (int i = 0; i < originalAssets.Length; i++) Assets[originalAssets[i].Key] = updatedAssets[i];
-                foreach (var asset in updatedAssets.Skip(originalAssets.Length)) Assets[asset.AssetId!] = asset;
-                foreach (var item in originals)
-                {
-                    if (item.Clip.SourcePath?.StartsWith('$') != true) item.Clip.SourcePath = replacement.Path;
-                    if (item.Clip.ExtraData.ContainsKey("FilePath")) item.Clip.ExtraData["FilePath"] = item.Clip.SourcePath!;
-                    ProjectAssetFile.ResetSourceState(item.Clip.ExtraData);
-                    if (!ClipInitializationFailure.IsMarked(item.Clip.ExtraData)) item.Clip.ClearInitializationFailureIndicator();
-                    if (_perClipThumbCts.TryRemove(item.Clip.Id, out var cts)) cts.Cancel();
-                }
-                _workspace.GetModule<AssetModule>().Reset(Assets.Values);
-                var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, rebuildEffects: false);
-                long startedAt = timer.ElapsedMilliseconds;
-                await UpdatePreviewDraftAsync(draft);
-                backendMs = timer.ElapsedMilliseconds - startedAt;
-                ProjectDuration = Math.Max(draft.Duration, draft.AudioDuration);
-                DynamicPreviewProvider.SetClips(previewer.Clips);
-                startedAt = timer.ElapsedMilliseconds;
-                ClipEditor.RefreshClipSources(affected);
-                await RefreshPreviewFromCurrentProviderAsync(CancellationToken.None, throwOnFailure: true);
-                previewMs = timer.ElapsedMilliseconds - startedAt;
-                startedAt = timer.ElapsedMilliseconds;
-                await SaveCoreAsync(false, new ClipUpdateEventArgs
-                {
-                    Reason = ClipUpdateReason.PropertyChanged,
-                    DetailInfo = change.DetailInfo
-                }, true, preparedDraft: draft);
-                ProjectDuration = Math.Max(draft.Duration, draft.AudioDuration);
-                saveMs = timer.ElapsedMilliseconds - startedAt;
-            }
-            catch (Exception error)
-            {
-                foreach (var item in originals)
-                {
-                    item.Clip.SourcePath = item.Path;
-                    item.Clip.ExtraData = item.Data;
-                    item.Clip.ApplyInitializationFailureIndicator();
-                }
-                Assets.Clear();
-                foreach (var asset in originalAssets) Assets[asset.Key] = asset.Value;
-                _workspace.GetModule<AssetModule>().Reset(Assets.Values);
-                try { await DraftChangedAsync(this, change, throwOnFailure: true); }
-                catch (Exception ex) { Log(ex, "Restore preview after asset relink failed", this); }
-                SetStateFail(Localized._ExceptionTemplate(error));
-                throw;
-            }
-            foreach (var item in originals)
-            {
-                // These thumbnails are keyed by clip ID, so a new source must invalidate them.
-                string directory = Path.Combine(ProjectCachePaths.GetRoot(WorkingPath), "thumbs", "perClip", item.Clip.Id.ToString());
-                try
-                {
-                    if (Directory.Exists(directory))
-                        foreach (string path in Directory.EnumerateFiles(directory, "*.png", SearchOption.AllDirectories)) File.Delete(path);
-                    ApplyClipPreview(item.Clip, force: true);
-                    StartPerClipThumbGeneration(item.Clip);
-                }
-                catch (Exception ex) { Log(ex, $"Refresh thumbnails for relinked clip {item.Clip.Id}", this); }
-            }
-            await AddClipView.RefreshAssetsAsync();
-            if (popupShowingDirection == "none" && _selected is not null && affected.Contains(_selected.Id))
-                await RefreshRestoredSelectionAsync(refreshPreview: false);
-            MarkHistoryPanelDirty();
-            SetStateOK();
+            var video = Clips.Values.FirstOrDefault(c => c.ClipType == ClipMode.VideoClip
+                && ProjectReferencePart.Read(c.ExtraData) is null && file.Matches(c.SourcePath, WorkingPath));
+            var thumbnail = video is null ? null : Path.Combine(ProjectCachePaths.GetRoot(WorkingPath), "thumbs", "perClip", video.Id.ToString(), "timeline", "0.png");
+            await ExecutePageEditAsync(ProjectEditKind.RelinkAsset,
+                JsonSerializer.Serialize(new { file.Path, ReplacementPath = replacementPath, ThumbnailPath = thumbnail }, savingOpts),
+                new() { Reason = ClipUpdateReason.PropertyChanged, DetailInfo = Localized.DraftSettingPage_AssetFiles_Relink });
+            Log($"Relinked project source '{file.Path}' to '{replacementPath}'.");
         }
-        finally
-        {
-            LogDiagnostic($"[AssetRelink] Apply: total={timer.ElapsedMilliseconds}ms, prepare={prepareMs}ms, backend={backendMs}ms, preview={previewMs}ms, save={saveMs}ms.");
-            _guiEditGate.Release();
-        }
+        finally { _guiEditGate.Release(); }
     }
     #endregion
 
@@ -5659,6 +5493,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 #if WINDOWS
     private void QuickCommandShortcuts_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
+        if (_editorShortcutOwners.CurrentCount != 0) return;
         if (IsGuiBatchOverlayVisible) { e.Handled = true; return; }
         if (!SettingsManager.IsBoolSettingTrue(EnableQuickCommandShortcutsSetting)) return;
 
@@ -6157,6 +5992,21 @@ public partial class DraftPage : ContentPage, IDraftPage
             .Where(c => !c.IsGhost && !c.IsShadow)
             .ToList();
 
+        if (notify && selected.Count >= 2 && ProjectEditing is not null && !IsReadonly)
+        {
+            var result = await ExecuteUserEditAsync(ProjectEditKind.JoinClips,
+                new { ClipIds = selected.Select(c => c.Id).ToArray(), Name = $"Group ({selected.Count})" },
+                new() { Reason = ClipUpdateReason.ClipGrouped });
+            var id = JsonSerializer.Deserialize<Guid>(result.ResultJson);
+            if (Clips.TryGetValue(id, out var group))
+            {
+                ClearSelectionInternal();
+                AddClipToSelection(group);
+                await RefreshSelectionUiAsync();
+            }
+            return;
+        }
+
         if (selected.Count >= 2 && selected.All(c => c.ClipType == ClipMode.VectorComponentClip))
         {
             await CombineVectorClipsAsync(selected, notify);
@@ -6279,45 +6129,8 @@ public partial class DraftPage : ContentPage, IDraftPage
     }
 
     private static List<string> ExtractGroupedClipIds(ClipElementUI marker)
-    {
-        var result = new List<string>();
-        if (marker.ExtraData == null || !marker.ExtraData.TryGetValue("GroupedClipIds", out var groupedObj) || groupedObj == null)
-        {
-            return result;
-        }
-
-        switch (groupedObj)
-        {
-            case IEnumerable<Guid> ids:
-                result.AddRange(ids.Select(id => id.ToString("D")));
-                break;
-            case string[] strArray:
-                result.AddRange(strArray.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()));
-                break;
-            case IEnumerable<string> strEnumerable:
-                result.AddRange(strEnumerable.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()));
-                break;
-            case JsonElement je when je.ValueKind == JsonValueKind.Array:
-                foreach (var item in je.EnumerateArray())
-                {
-                    if (item.ValueKind == JsonValueKind.String)
-                    {
-                        var id = item.GetString();
-                        if (!string.IsNullOrWhiteSpace(id)) result.Add(id.Trim());
-                    }
-                }
-                break;
-            case IEnumerable<object> objEnumerable:
-                result.AddRange(objEnumerable.Select(o => o?.ToString()).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!.Trim()));
-                break;
-            default:
-                var single = groupedObj.ToString();
-                if (!string.IsNullOrWhiteSpace(single)) result.Add(single.Trim());
-                break;
-        }
-
-        return result.Distinct().ToList();
-    }
+        => TimelineEditing.GroupMembers(marker.ExtraData?.GetValueOrDefault("GroupedClipIds"))
+            .Select(id => id.ToString()).ToList();
 
     public async Task UnbindGroupingMarkerAsync(ClipElementUI marker, bool notify = true)
     {
@@ -6336,6 +6149,13 @@ public partial class DraftPage : ContentPage, IDraftPage
         if (groupedIds.Count == 0)
         {
             SetStatusText("No grouped clips metadata found");
+            return;
+        }
+
+        if (notify && ProjectEditing is not null && !IsReadonly)
+        {
+            await ExecuteUserEditAsync(ProjectEditKind.UngroupClips, new { ClipId = marker.Id },
+                new() { SourceId = marker.Id, SourceName = marker.DisplayName, Reason = ClipUpdateReason.ClipUngrouped });
             return;
         }
 
@@ -6657,7 +6477,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
             // 更新所有已启用ExtendToWholeDraft的clips，使其宽度能随着其他clips的变化而调整
             UpdateAllExtendToWholeDraftClips();
-            foreach (var item in new string[] { nameof(SelectedAnyClip), nameof(CanEditSelection), nameof(_ShouldShowClipMoveControlInCenterInfoBar), nameof(_ShouldShowCenterCompactControlGrid), nameof(UseCompactLayout), nameof(MultiSelectEnabled) })
+            foreach (var item in new string[] { nameof(SelectedAnyClip), nameof(_ShouldShowClipMoveControlInCenterInfoBar), nameof(_ShouldShowCenterCompactControlGrid), nameof(UseCompactLayout), nameof(MultiSelectEnabled) })
             {
                 OnPropertyChanged(item);
             }
@@ -8591,11 +8411,9 @@ public partial class DraftPage : ContentPage, IDraftPage
     {
         uint duration = Math.Max(1u, EditPixelToFrame(Math.Max(0, width)));
         int subLayer = subLayerIndex ?? (selfId is Guid id && Clips.TryGetValue(id, out var self) ? self.SubLayerIndex : 0);
-        var forbidden = Clips.Values.Where(c => c.Id != selfId && c.origTrack == trackIndex && c.SubLayerIndex == subLayer
-                && ShouldParticipateInTimelineLayout(c))
-            .Select(GetClipFrameRange).Where(r => r.Duration > 0)
-            .Select(r => ((long)r.Start - duration + 1, (long)r.Start + r.Duration - 1));
-        uint start = (uint)ClipTiming.NearestPosition(EditPixelToFrame(Math.Max(0, startX)), 0, (long)uint.MaxValue - duration, forbidden);
+        var neighbors = Clips.Values.Where(c => c.Id != selfId && c.origTrack == trackIndex && c.SubLayerIndex == subLayer
+                && ShouldParticipateInTimelineLayout(c)).Select(GetClipFrameRange);
+        uint start = TimelineTiming.ResolveStart(EditPixelToFrame(Math.Max(0, startX)), duration, neighbors);
         return FrameToPixel(start);
     }
 
@@ -8727,7 +8545,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         GC.Collect();
         GC.WaitForPendingFinalizers();
 #endif
-        foreach (var item in new string[] { nameof(SelectedAnyClip), nameof(CanEditSelection), nameof(_ShouldShowClipMoveControlInCenterInfoBar), nameof(_ShouldShowCenterCompactControlGrid), nameof(UseCompactLayout), nameof(UnNullUseCompactLayout), nameof(MultiSelectEnabled), nameof(UseDynamicPreview) })
+        foreach (var item in new string[] { nameof(SelectedAnyClip), nameof(_ShouldShowClipMoveControlInCenterInfoBar), nameof(_ShouldShowCenterCompactControlGrid), nameof(UseCompactLayout), nameof(UnNullUseCompactLayout), nameof(MultiSelectEnabled), nameof(UseDynamicPreview) })
         {
             OnPropertyChanged(item);
         }

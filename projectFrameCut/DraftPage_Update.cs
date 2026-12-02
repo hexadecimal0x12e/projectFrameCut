@@ -380,7 +380,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     }
 
     private async Task DraftChangedAsync(object? sender, ClipUpdateEventArgs e, bool throwOnFailure = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, DraftStructureJSON? committedDraft = null, bool effectGraphChanged = false)
     {
         throwOnFailure |= IsGuiRpcRequest || e.Operator == ClipChangeOperatorKind.ExternalRPC;
         cancellationToken.ThrowIfCancellationRequested();
@@ -390,12 +390,17 @@ public partial class DraftPage : ContentPage, IDraftPage
         {
             if (!IsReadonly && !e.NoSave)
             {
-                if (IsRemoteProject) ScheduleRemoteSave(e);
-                else
+                try
                 {
-                    try { await UpdatePreviewDraftAsync(DraftImportAndExportHelper.ExportFromDraftPage(this), cancellationToken, e, refreshRender: false); }
-                    catch (Exception ex) when (!throwOnFailure) { Log(ex, "Update effect binding draft state", this); }
+                    var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, rebuildEffects: false);
+                    if (ProjectEditing is { } editing && e.SourceId is Guid id && Clips.TryGetValue(id, out var clip))
+                    {
+                        await CommitProjectedGraphAsync(editing, draft, e, clip, cancellationToken);
+                    }
+                    else if (IsRemoteProject) ScheduleRemoteSave(e);
+                    else await UpdatePreviewDraftAsync(draft, cancellationToken, e, refreshRender: false);
                 }
+                catch (Exception ex) when (!throwOnFailure) { Log(ex, "Update effect binding draft state", this); }
             }
             return;
         }
@@ -426,18 +431,42 @@ public partial class DraftPage : ContentPage, IDraftPage
 
         try
         {
-            bool usePreparedRenderProject = Interlocked.Exchange(ref _renderProjectPrepared, 0) == 1;
+            bool usePreparedRenderProject = Interlocked.Exchange(ref _renderProjectPrepared, 0) == 1 && committedDraft is null;
             await Dispatcher.DispatchAsync(() =>
             {
                 if (AlreadyDisappeared) return;
-                d = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: !IsRemoteProject);
+                d = committedDraft ?? DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: !IsRemoteProject);
             });
             if (AlreadyDisappeared) return;
-            if (!usePreparedRenderProject && e.DetailInfo != "RPC batch")
-                await UpdatePreviewDraftAsync(d, cancellationToken, e);
+            if (!usePreparedRenderProject && committedDraft is null && e.DetailInfo != "RPC batch")
+            {
+                if (!IsReadonly && !e.NoSave && effectGraphChanged && ProjectEditing is { } graphEditing
+                    && e.SourceId is Guid graphId && Clips.TryGetValue(graphId, out var changedGraph))
+                {
+                    d = await CommitProjectedGraphAsync(graphEditing, d, e, changedGraph, cancellationToken);
+                    await SyncPreviewFromEditingAsync(_editingVersion!, d, cancellationToken);
+                }
+                else if (!IsReadonly && !e.NoSave && ProjectEditing is { } editing
+                    && (e.SourceId ?? e.ChangedClipID) is Guid placementId
+                    && e.Reason is ClipUpdateReason.ClipItselfMove or ClipUpdateReason.ClipResized
+                    && TimelineEditing.ReadPlacement(d, placementId) is { } placement)
+                {
+                    d = await CommitProjectedEditAsync(editing, ProjectEditKind.PatchClip, d, e, placement, cancellationToken);
+                    await SyncPreviewFromEditingAsync(_editingVersion!, d, cancellationToken);
+                }
+                else if (!IsReadonly && !e.NoSave && ProjectEditing is { } vectorEditing && e.DetailInfo == Localized.VectorContentEditorView_Properties
+                    && (e.SourceId ?? e.ChangedClipID) is Guid vectorId && d.Clips.FirstOrDefault(c => c.Id == vectorId) is { } vector
+                    && vector.MetaData?.GetValueOrDefault(VectorClipEditing.ComponentsKey) is { } components)
+                {
+                    d = await CommitProjectedEditAsync(vectorEditing, ProjectEditKind.SetVectorDefinition, d, e,
+                        new { ClipId = vectorId, Components = components.ToString(), UpdateBounds = false }, cancellationToken);
+                    await SyncPreviewFromEditingAsync(_editingVersion!, d, cancellationToken);
+                }
+                else await UpdatePreviewDraftAsync(d, cancellationToken, e);
+            }
             else if (!usePreparedRenderProject && _editingVersion is { } version)
                 await SyncPreviewFromEditingAsync(version, d, cancellationToken);
-            if (IsRemoteProject && !IsReadonly && !e.NoSave)
+            if (committedDraft is null && IsRemoteProject && !IsReadonly && !e.NoSave)
                 ScheduleRemoteSave(e);
             cancellationToken.ThrowIfCancellationRequested();
             if (AlreadyDisappeared) return;
@@ -569,13 +598,44 @@ public partial class DraftPage : ContentPage, IDraftPage
             .Select(c => new EditingClipLength { Id = c.Id, Length = c.lengthInFrame, Maximum = c.maxFrameCount }).ToList(),
         NoSave = noSave, AutoSave = autoSave, PreviewOnly = previewOnly, MaximumSaveSlot = MaximumSaveSlot, BatchId = batchId,
         RenderDuration = GetEditingRenderDuration(draft),
-        Change = change is null ? null : new EditingChange
-        {
-            ChangeReason = change.ToString(), Detail = change.DetailInfo ?? string.Empty, Operator = (int)change.Operator,
-            OperatorName = change.OperatorDetailName ?? string.Empty, UserName = SettingsManager.GetSetting("UserName", "User"),
-            UserId = SettingsManager.GetSettingAs("UserID", Guid.Empty, Guid.Empty)
-        }
+        Change = change is null ? null : CaptureEditingChange(change)
     };
+
+    private static EditingChange CaptureEditingChange(ClipUpdateEventArgs change) => new()
+    {
+        ChangeReason = change.ToString(), Detail = change.DetailInfo ?? string.Empty, Operator = (int)change.Operator,
+        OperatorName = change.OperatorDetailName ?? string.Empty, UserName = SettingsManager.GetSetting("UserName", "User"),
+        UserId = SettingsManager.GetSettingAs("UserID", Guid.Empty, Guid.Empty)
+    };
+
+    private async Task<DraftStructureJSON> CommitProjectedEditAsync(EditingClient editing, ProjectEditKind kind, DraftStructureJSON draft,
+        ClipUpdateEventArgs change, object parameters, CancellationToken ct)
+    {
+        var result = await editing.ExecuteProjectEditAsync(new()
+        {
+            Kind = kind, Tracks = Tracks.Keys.ToList(), SessionId = _editingVersion?.SessionId ?? Guid.Empty,
+            Basis = CaptureEditingDraft(draft, change, noSave: false),
+            ParametersJson = JsonSerializer.Serialize(parameters, savingOpts)
+        }, ct);
+        InitializeEditingVersion(result.State.Version);
+        _ = RefreshHistoryAfterSaveAsync(editing, result.State.Version, 600);
+        return JsonSerializer.Deserialize<DraftStructureJSON>(result.State.TimelineJson, savingOpts)!;
+    }
+
+    private Task<DraftStructureJSON> CommitProjectedGraphAsync(EditingClient editing, DraftStructureJSON draft,
+        ClipUpdateEventArgs change, ClipElementUI clip, CancellationToken ct)
+        => CommitProjectedEditAsync(editing, ProjectEditKind.SetEffectGraph, draft, change, new
+        {
+            ClipId = clip.Id, Providers = clip.EffectProviders?.Values.Select(EffectBindingHelper.SerializeProvider).ToArray(),
+            Groups = EffectGroupHelper.Read(clip.ExtraData), DynamicEffects = DynamicEffectCalculation.Enabled(clip.ExtraData),
+            AllowUnresolved = true
+        }, ct);
+
+    internal ApplyDraftStateRequest CaptureEffectEdit(ClipElementUI clip)
+        => CaptureEditingDraft(DraftImportAndExportHelper.ExportFromDraftPage(this, rebuildEffects: false), new()
+        {
+            SourceId = clip.Id, SourceName = clip.DisplayName, Reason = ClipUpdateReason.PropertyChanged
+        }, noSave: false);
 
     internal async Task UpdatePreviewDraftAsync(DraftStructureJSON draft, CancellationToken cancellationToken = default,
         ClipUpdateEventArgs? change = null, bool autoSave = false, bool refreshRender = true, bool previewOnly = false)

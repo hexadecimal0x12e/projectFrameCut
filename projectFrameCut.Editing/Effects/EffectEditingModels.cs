@@ -128,6 +128,7 @@ public sealed class EffectPanelOutputTarget
 
 public sealed class EffectPanelDiagnostic
 {
+    public string? FieldId { get; set; }
     public Guid? ProviderId { get; set; }
     public string Code { get; set; } = "";
     public string Message { get; set; } = "";

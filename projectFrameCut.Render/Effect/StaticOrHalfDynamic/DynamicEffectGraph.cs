@@ -49,7 +49,8 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
         foreach (var provider in providers.Values) provider.ValidateOutputFields();
         nodes = providers.Values.Where(p => p.Stage == stage && DynamicEffectBindings.IsGraphProvider(p)).ToDictionary(p => p.Id,
             p => new DynamicEffectNode(p, DynamicEffectBindings.InputFields(p), new(p.AnchorsBindingState), effects.GetValueOrDefault(p.Id) ?? [], p.Enabled));
-        finalSource = providers.Values.FirstOrDefault(p => p.Stage == stage && DynamicEffectBindings.IsGraphProvider(p) && p.IsFinalOutputSource())?.GetFinalOutputSourceId();
+        finalSource = providers.Values.FirstOrDefault(p => p.Stage == stage && DynamicEffectBindings.IsGraphProvider(p)
+            && (stage != EffectStage.SpeedVariance || p.Enabled) && p.IsFinalOutputSource())?.GetFinalOutputSourceId();
         contentSources = providers.Values.Where(p => p.Stage is EffectStage.Text or EffectStage.VectorContent && !DynamicEffectBindings.IsGraphProvider(p))
             .Select(p => p.Id).ToHashSet();
         var checkingSources = new HashSet<Guid>();
@@ -157,12 +158,25 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
     public bool ShouldRender(IClip clip, uint frame) => (bool)EvaluateRenderValue(clip, frame, RenderOutputProvider.ShouldRenderKey,
         token: ValueProviderFrameContext.CancellationToken);
 
+    internal object? EvaluateSpeed(SpeedVarianceQuery query, string? binding)
+    {
+        lock (sync)
+        {
+            using var scope = ValueProviderFrameContext.PushSpeedFrame(query.Frame, query.Length, query.SourceLength, query.Token);
+            return EvaluateContent(new SpeedVarianceStage.InputProvider(), null, query.Frame, 1, 1, 1, 1, default,
+                cancellationToken: query.Token, afterNode: ValueProviderFrameContext.NodeObserver, clipProgress: 0,
+                requestedBinding: binding).Content;
+        }
+    }
+
     internal ContentFrameResult EvaluateContent(object source, IClip? clip, uint frame, int width, int height, int relativeWidth,
         int relativeHeight, ClipPositionTuple initialPosition, bool preserveAspect = true, bool processFromCanvas = false,
         CancellationToken cancellationToken = default, Action<IEffect, object?>? afterNode = null, float? clipProgress = null,
-        float? vectorProgress = null, IPicture? underPicture = null, IPicture.PicturePixelMode? mixturePixelMode = null, string? requestedOutput = null)
+        float? vectorProgress = null, IPicture? underPicture = null, IPicture.PicturePixelMode? mixturePixelMode = null,
+        string? requestedOutput = null, string? requestedBinding = null)
     {
-        using var gpuScope = HwAccelPictureScope.Current is null ? new HwAccelPictureScope() : null;
+        bool speedStage = stage == EffectStage.SpeedVariance;
+        using var gpuScope = !speedStage && HwAccelPictureScope.Current is null ? new HwAccelPictureScope() : null;
         using var gpuEntry = gpuScope?.Enter();
         cancellationToken.ThrowIfCancellationRequested();
         var endpoints = clip is not null && ClipValueFrameContext.Current?.FrameIndex == frame && clip.ContainsFrame(frame)
@@ -216,15 +230,15 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
         float progress = clipProgress ?? (clip is not null && clip.GetEffectiveDuration() > 0
             ? Math.Clamp((float)((long)frame - clip.StartFrame) / clip.GetEffectiveDuration(), 0, 1)
             : Convert.ToSingle(ValueProviderFrameContext.Get(ValueProviderFrameContext.BuiltInProgressProviderId) ?? 0f));
-        using var clipScope = ValueProviderFrameContext.PushClip(clip ?? ValueProviderFrameContext.CurrentClip);
-        using var scope = ValueProviderFrameContext.PushFrame(frame, progress, reuseComputed: true);
+        using var clipScope = ValueProviderFrameContext.PushClip(speedStage ? null : clip ?? ValueProviderFrameContext.CurrentClip);
+        using var scope = speedStage ? null : ValueProviderFrameContext.PushFrame(frame, progress, reuseComputed: true);
         var frameContext = new DynamicEffectFrame(this, source, clip, frame, width, height, relativeWidth, relativeHeight,
             initialPosition, preserveAspect, processFromCanvas, cancellationToken, afterNode, progress, clipProgress,
             vectorProgress, underPicture, mixturePixelMode) { Pictures = pictures };
         DynamicEffectValue Inactive(Guid id)
         {
             if (results.TryGetValue(id, out var cached)) return cached;
-            Logger.LogDiagnostic($"Skipped inactive provider {id}, clip {clip?.Id}, frame {frame}.");
+            if (!speedStage) Logger.LogDiagnostic($"Skipped inactive provider {id}, clip {clip?.Id}, frame {frame}.");
             return results[id] = frameContext.CreateInactive(nodes[id].Provider);
         }
         DynamicEffectValue MainValue(DynamicEffectNode node, bool useDefault)
@@ -245,7 +259,7 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
             var field = node.Fields[key];
             var input = Resolve(node.Bindings.GetValueOrDefault(key));
             var condition = frameContext.ReadCondition(node.Provider, key, field, input);
-            Logger.LogDiagnostic($"Condition provider {node.Provider.Id} selected {condition}, clip {clip?.Id}, frame {frame}.");
+            if (!speedStage) Logger.LogDiagnostic($"Condition provider {node.Provider.Id} selected {condition}, clip {clip?.Id}, frame {frame}.");
             return conditions[node.Provider.Id] = condition;
         }
         bool IsSourceActive(string? sourceId) => CheckActivation(sourceId, true) is true;
@@ -255,6 +269,7 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             if (!EffectProviderOutputExtensions.TryParseOutputSourceId(sourceId, out var id, out var outputId)
                 || !nodes.TryGetValue(id, out var node) || !conditionalNodes.Contains(id)) return true;
+            if (node.Provider is CustomToSpeedVarianceProvider) return node.Enabled;
             if (!types.TryGetOutputField(node.Provider, outputId, out var field))
                 throw new InvalidOperationException($"Provider {id} requires a valid output port in '{sourceId}'.");
             if (results.TryGetValue(id, out var result))
@@ -376,7 +391,8 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
                     exported[id] = value;
                 }
             DynamicEffectValue result;
-            if (stage == EffectStage.Render)
+            if (requestedBinding is not null) result = Resolve(requestedBinding);
+            else if (stage == EffectStage.Render)
             {
                 bool shouldRender = !EffectParamConvert.TryConvertToBool(Terminal(RenderOutputProvider.ShouldRenderKey, true).Value, out bool visible) || visible;
                 if (requestedOutput == RenderOutputProvider.ShouldRenderKey)
@@ -399,6 +415,8 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
             }
             else result = finalSource is not null ? Resolve(finalSource) : new(source, initialPosition, preserveAspect);
             cancellationToken.ThrowIfCancellationRequested();
+            if (speedStage && requestedBinding is null && (result.IsInactive || result.Value is null))
+                result = result.WithValue(source);
             var outputType = requestedOutput switch
             {
                 RenderOutputProvider.AudioKey => EffectArgumentFieldType.AudioSample,
@@ -406,9 +424,9 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
                 RenderOutputProvider.ShouldRenderKey => EffectArgumentFieldType.Boolean,
                 _ => stage.GetContentType(),
             };
-            if (!EffectFieldTypes.Accepts(outputType, result.Value) || result.Value is null)
+            if (requestedBinding is null && (!EffectFieldTypes.Accepts(outputType, result.Value) || result.Value is null))
                 throw new InvalidOperationException($"Dynamic {stage} output on clip {clip?.Id} has invalid content.");
-            output = result.Value;
+            output = result.IsInactive && requestedBinding is not null ? null : result.Value;
             if (endpoints is not null)
             {
                 var snapshots = exported.ToDictionary(p => p.Key, p => endpoints.Snapshot(p.Value));
@@ -417,7 +435,7 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
                     endpoints.SetComputed(key, new CachedFrame(new ContentFrameResult(endpoints.Snapshot(output), result.Position, result.PreserveAspect), snapshots));
             }
             returned = true;
-            return new(output, result.Position, result.PreserveAspect);
+            return new(output!, result.Position, result.PreserveAspect);
         }
         finally
         {

@@ -1,3 +1,4 @@
+using projectFrameCut.Editing;
 using projectFrameCut.ApplicationAPIBase.Project;
 using projectFrameCut.DraftStuff;
 using projectFrameCut.Render.ClipsAndTracks;
@@ -88,6 +89,13 @@ public partial class DraftPage
         try
         {
             SetStateBusy();
+            if (notify && ProjectEditing is not null)
+            {
+                var result = await ExecuteUserEditAsync(ProjectEditKind.UngroupClips, new { ClipId = clip.Id },
+                    new() { SourceId = clip.Id, Reason = ClipUpdateReason.ClipUngrouped, DetailInfo = Localized.ProjectReference_Ungroup });
+                await SelectAfterUngroupAsync(result.ResultJson);
+                return;
+            }
             var dto = DraftImportAndExportHelper.ExportClipElementFromDraftPage(this, clip);
             var detached = await Task.Run(() => ProjectReferenceEditing.Detach(dto, ProjectInfo, WorkingPath));
             var imported = DraftImportAndExportHelper.ImportFromJSON(detached, ProjectInfo).Item1.Values.ToArray();

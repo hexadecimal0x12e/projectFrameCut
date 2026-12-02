@@ -56,7 +56,8 @@ public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IDisposab
         Nodes = nodes;
         Types = types;
         Stage = stage;
-        finalSource = providers.Values.FirstOrDefault(p => p.Stage == stage && p.IsFinalOutputSource())?.GetFinalOutputSourceId();
+        finalSource = providers.Values.FirstOrDefault(p => p.Stage == stage && (stage != EffectStage.SpeedVariance || p.Enabled)
+            && p.IsFinalOutputSource())?.GetFinalOutputSourceId();
         output = providers.Values.OfType<RenderOutputProvider>().SingleOrDefault();
         ContentSources = providers.Values.Where(p => p.Stage is EffectStage.Text or EffectStage.VectorContent && !nodes.ContainsKey(p.Id)).Select(p => p.Id).ToHashSet();
         Index = NodeEffects.Select(e => e.Index).DefaultIfEmpty(0).Min();
@@ -111,20 +112,34 @@ public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IDisposab
     }
 
     internal sealed record ContentResult(object Content, ClipPositionTuple Position, bool PreserveAspect);
+
+    internal object? EvaluateSpeed(SpeedVarianceQuery query, string? binding)
+    {
+        lock (sync)
+        {
+            query.Token.ThrowIfCancellationRequested();
+            using var scope = ValueProviderFrameContext.PushSpeedFrame(query.Frame, query.Length, query.SourceLength, query.Token);
+            return EvaluateContent(new SpeedVarianceStage.InputProvider(), null, query.Frame, 1, 1, 1, 1, default,
+                cancellationToken: query.Token, afterNode: ValueProviderFrameContext.NodeObserver, clipProgress: 0,
+                requestedBinding: binding).Content;
+        }
+    }
+
     internal ContentResult EvaluateContent(object source, IClip? clip, uint frame, int width, int height, int relativeWidth,
         int relativeHeight, ClipPositionTuple initialPosition, bool preserveAspect = true, bool processFromCanvas = false,
         CancellationToken cancellationToken = default, Action<IEffect, object?>? afterNode = null,
         float? clipProgress = null, float? vectorProgress = null, IPicture? underPicture = null,
         IPicture.PicturePixelMode? mixturePixelMode = null, string? requestedOutput = null, string? requestedBinding = null)
     {
-        using var gpuScope = HwAccelPictureScope.Current is null ? new HwAccelPictureScope() : null;
+        bool speedStage = Stage == EffectStage.SpeedVariance;
+        using var gpuScope = !speedStage && HwAccelPictureScope.Current is null ? new HwAccelPictureScope() : null;
         using var gpuEntry = gpuScope?.Enter();
         lock (sync) { Initialize(); active++; }
         var previousBuffer = IRenderContext.CurrentFrameBuffer;
         float progress = clipProgress ?? (clip is not null ? Math.Clamp(((float)frame - clip.StartFrame) / Math.Max(1u, clip.GetEffectiveDuration()), 0, 1)
             : Convert.ToSingle(ValueProviderFrameContext.Get(ValueProviderFrameContext.BuiltInProgressProviderId) ?? 0f));
-        using var clipScope = ValueProviderFrameContext.PushClip(clip ?? ValueProviderFrameContext.CurrentClip);
-        using var frameScope = ValueProviderFrameContext.PushFrame(frame, progress, reuseComputed: true);
+        using var clipScope = ValueProviderFrameContext.PushClip(speedStage ? null : clip ?? ValueProviderFrameContext.CurrentClip);
+        using var frameScope = speedStage ? null : ValueProviderFrameContext.PushFrame(frame, progress, reuseComputed: true);
         var execution = new FullDynamicEffectExecution(this, new EffectExecutionContext
         {
             Clip = clip, FrameIndex = frame, Progress = vectorProgress ?? progress, ClipProgress = progress,
@@ -177,6 +192,13 @@ public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IDisposab
             }
             else result = finalSource is null ? new(FullDynamicInputState.Available, source, initialPosition, preserveAspect) : execution.Resolve(finalSource);
             var value = FullDynamicEffectExecution.Require(result);
+            if (speedStage && requestedBinding is null && (result.State == FullDynamicInputState.Inactive || value is null))
+            {
+                result = new(FullDynamicInputState.Available, source, initialPosition, preserveAspect);
+                value = source;
+            }
+            if (speedStage && requestedBinding is not null && result.State == FullDynamicInputState.Inactive)
+                return new(null!, result.Position, result.PreserveAspect);
             if (result.State != FullDynamicInputState.Available || requestedBinding is null && value is null) throw new InvalidOperationException($"Full dynamic {Stage} output is unavailable, clip {clip?.Id}, frame {frame}.");
             var outputType = requestedOutput switch
             {

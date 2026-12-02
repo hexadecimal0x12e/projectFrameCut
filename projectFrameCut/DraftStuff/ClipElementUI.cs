@@ -77,12 +77,6 @@ namespace projectFrameCut.DraftStuff
             get
             {
                 if (ExtraData.ContainsKey(projectFrameCut.Render.RenderAPIBase.Project.ProjectReferencePart.MetadataKey)) return null;
-                var terminal = EffectProviders?.Values.FirstOrDefault(p => p.TypeOfEffect == EffectType.SpeedVarianceProvider
-                    && p.Stage == EffectStage.SpeedVariance && p.IsFinalOutputSource());
-                if (terminal is not null && Effects is { } effects)
-                    return effects.Values.OfType<ISpeedVarianceProvider>()
-                        .FirstOrDefault(e => e.BindedEffectProvidingSystemID == terminal.Id.ToString())
-                        ?? effects.Values.OfType<ISpeedVarianceProvider>().FirstOrDefault();
                 return Effects?.Values.OfType<ISpeedVarianceProvider>().FirstOrDefault();
             }
         }
@@ -95,8 +89,9 @@ namespace projectFrameCut.DraftStuff
         {
             get
             {
-                if (SpeedProvider is not IDirectSpeedVarianceProvider speed)
-                    return ClipTiming.EffectiveDuration(lengthInFrame, SpeedProvider, AvailableSourceLength);
+                var provider = SpeedProvider;
+                if (provider is not IDirectSpeedVarianceProvider speed)
+                    return ClipTiming.EffectiveDuration(lengthInFrame, provider, AvailableSourceLength);
                 var task = speed.GetFrameMapAsync(lengthInFrame, AvailableSourceLength);
                 if (task.IsCompletedSuccessfully) return task.Result.Length;
                 if (!ReferenceEquals(customSpeedTask, task))

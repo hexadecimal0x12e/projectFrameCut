@@ -1,0 +1,268 @@
+using System.Text.Json;
+using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
+using projectFrameCut.Render.RenderAPIBase.Project;
+using projectFrameCut.Shared;
+using static projectFrameCut.Editing.ProjectPersistenceService;
+
+namespace projectFrameCut.Editing;
+
+internal sealed partial class ProjectStateService
+{
+    private sealed class ProjectEditBatch(Guid id, Guid owner, ProjectEditWorkspace workspace, ApplyDraftStateRequest? basis)
+    {
+        internal Guid Id { get; } = id;
+        internal Guid Owner { get; } = owner;
+        internal ProjectEditWorkspace Workspace { get; set; } = workspace;
+        internal Guid SnapshotId { get; } = workspace.Draft.SnapshotID;
+        internal string InitialSettings { get; } = Encode(ProjectSettingsSnapshot.Capture(workspace.Project));
+        internal HashSet<Guid> InitialClipIds { get; } = workspace.Draft.Clips.Select(c => c.Id).ToHashSet();
+        internal int MaximumSaveSlot { get; } = basis?.MaximumSaveSlot ?? 8;
+        internal List<AssetPathEntry>? GlobalAssets { get; } = basis?.GlobalAssets;
+        internal long StageRevision { get; set; }
+        internal int OperationCount { get; set; }
+    }
+
+    private ProjectEditBatch? _projectEditBatch;
+    private (Guid Id, Guid Owner, ProjectEditResponse Response)? _completedProjectEditBatch;
+    internal bool HasProjectEditBatch => _projectEditBatch is not null;
+
+    internal async Task<ProjectEditResponse> StartProjectEditBatchAsync(ProjectEditBatchRequest request)
+    {
+        RequireWritable();
+        if (request.Owner == Guid.Empty || request.Id == Guid.Empty) throw new ArgumentException("Batch and connection IDs are required.");
+        if (_projectEditBatch is not null || _completedProjectEditBatch?.Id == request.Id)
+            throw new InvalidOperationException("Use a new batch ID after the active batch has finished.");
+        await BeginBatchAsync(request.Id).ConfigureAwait(false);
+        var workspace = CreateEditWorkspace(request.Draft, request.Tracks);
+        workspace.WrapSoundtracks();
+        _projectEditBatch = new(request.Id, request.Owner, workspace, request.Draft);
+        return BatchResponse(_projectEditBatch);
+    }
+
+    internal ProjectEditResponse ReadProjectEditBatch(ProjectEditBatchRequest request)
+        => BatchResponse(RequireProjectEditBatch(request.Id, request.Owner));
+
+    internal ProjectEditResponse StageProjectEditBatch(ProjectEditBatchRequest request)
+    {
+        var batch = RequireProjectEditBatch(request.Id, request.Owner);
+        if (request.StageRevision != batch.StageRevision) throw new InvalidOperationException("The staged draft has changed.");
+        batch.Workspace = CreateEditWorkspace(request.Draft ?? throw new ArgumentException("A staged draft is required."),
+            request.Tracks, new(request.PendingFiles));
+        batch.StageRevision++;
+        batch.OperationCount++;
+        return BatchResponse(batch);
+    }
+
+    internal async Task<ProjectEditResponse> CompleteProjectEditBatchAsync(ProjectEditBatchRequest request,
+        IProjectEditingRuntime? runtime, CancellationToken ct)
+    {
+        if (_completedProjectEditBatch is { } completed && completed.Id == request.Id && completed.Owner == request.Owner)
+            return completed.Response;
+        var batch = RequireProjectEditBatch(request.Id, request.Owner);
+        var workspace = batch.Workspace.Copy();
+        if (batch.OperationCount > 0)
+        {
+            if (request.AsClipGroup)
+            {
+                var ids = workspace.Draft.Clips.Where(c => c.ShouldDisplayInUI && !batch.InitialClipIds.Contains(c.Id)).Select(c => c.Id).ToArray();
+                if (ids.Length >= 2) _ = TimelineEditing.Join(workspace, ids, "Group", runtime);
+            }
+            await PrepareBatchAsync(new() { SnapshotId = batch.SnapshotId, ProjectSettingsJson = batch.InitialSettings }).ConfigureAwait(false);
+            workspace.NormalizeSoundtracks();
+            var payload = workspace.Capture(request.Change, batch.MaximumSaveSlot, runtime);
+            payload.BatchId = batch.Id;
+            payload.GlobalAssets = batch.GlobalAssets ?? _globalAssets;
+            var files = await CopyProjectEditFilesAsync(workspace, ct).ConfigureAwait(false);
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                await CommitBatchAsync(payload).ConfigureAwait(false);
+            }
+            catch
+            {
+                DeleteProjectEditFiles(files);
+                throw;
+            }
+            try { await FinalizeBatchAsync(batch.Id).ConfigureAwait(false); }
+            catch (Exception ex) { Logger.Log(ex, "Prune project batch history"); }
+        }
+        var response = new ProjectEditResponse
+        {
+            State = GetState(batch.OperationCount > 0), Tracks = workspace.Tracks.Order().ToList(),
+            OperationCount = batch.OperationCount, Saved = batch.OperationCount > 0
+        };
+        _completedProjectEditBatch = (batch.Id, batch.Owner, response);
+        _projectEditBatch = null;
+        return response;
+    }
+
+    internal ProjectEditResponse CancelProjectEditBatch(ProjectEditBatchRequest request)
+    {
+        if (_completedProjectEditBatch is { } completed && completed.Id == request.Id && completed.Owner == request.Owner)
+            return completed.Response;
+        _ = RequireProjectEditBatch(request.Id, request.Owner);
+        var response = new ProjectEditResponse { State = GetState(), Cancelled = true };
+        _completedProjectEditBatch = (request.Id, request.Owner, response);
+        _projectEditBatch = null;
+        return response;
+    }
+
+    internal async Task<ProjectEditResponse> ExecuteProjectEditAsync(ProjectEditRequest request, EffectEditingService effects,
+        IProjectEditingRuntime? runtime, CancellationToken ct)
+    {
+        RequireWritable();
+        using var parameters = JsonDocument.Parse(request.ParametersJson);
+        var globalAssets = _assetLibrary?.ReadGlobalAssets().Where(a => !string.IsNullOrWhiteSpace(a.AssetId))
+            .DistinctBy(a => a.AssetId).ToDictionary(a => a.AssetId!) ?? [];
+        if (request.BatchId != Guid.Empty)
+        {
+            var batch = RequireProjectEditBatch(request.BatchId, request.Owner);
+            var workspace = batch.Workspace.Copy();
+            var result = workspace.Execute(request.Kind, parameters.RootElement, _storage!.Root, runtime, globalAssets, effects);
+            workspace.WrapSoundtracks();
+            ct.ThrowIfCancellationRequested();
+            batch.Workspace = workspace;
+            batch.StageRevision++;
+            batch.OperationCount++;
+            var response = BatchResponse(batch);
+            response.ResultJson = Encode(result);
+            return response;
+        }
+        if (_projectEditBatch is not null || _batch is not null) throw new InvalidOperationException("A project batch is active.");
+        if (request.SessionId != Guid.Empty && request.SessionId != _sessionId
+            || request.ExpectedRevision > 0 && request.ExpectedRevision != _revision)
+            throw new InvalidOperationException("The project revision has changed.");
+
+        var edit = CreateEditWorkspace(request.Basis, request.Tracks);
+        foreach (var clip in edit.Draft.Clips) TimelineEditing.NormalizeFrameSemantics(clip, edit.Project.TargetFrameRate);
+        if (request.Kind is ProjectEditKind.SplitClip or ProjectEditKind.PatchClip or ProjectEditKind.RemoveClip
+            or ProjectEditKind.JoinClips or ProjectEditKind.UngroupClips or ProjectEditKind.SetEffectGraph)
+            edit.WrapSoundtracks();
+        var value = edit.Execute(request.Kind, parameters.RootElement, _storage!.Root, runtime, globalAssets, effects);
+        edit.NormalizeSoundtracks();
+        var updated = edit.Capture(request.Change ?? request.Basis?.Change, request.Basis?.MaximumSaveSlot ?? _maximum, runtime);
+        updated.GlobalAssets = request.Basis?.GlobalAssets ?? _globalAssets;
+        _ = DecodeDraft(updated, validateLengths: true);
+        var copied = await CopyProjectEditFilesAsync(edit, ct).ConfigureAwait(false);
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            Apply(updated);
+        }
+        catch
+        {
+            DeleteProjectEditFiles(copied);
+            throw;
+        }
+        return new() { State = GetState(true), Tracks = edit.Tracks.Order().ToList(), ResultJson = Encode(value) };
+    }
+
+    private ProjectEditWorkspace CreateEditWorkspace(ApplyDraftStateRequest? basis, IEnumerable<int> tracks,
+        Dictionary<string, string>? pendingFiles = null)
+    {
+        if (basis is not null)
+        {
+            var (project, draft, assets) = DecodeDraft(basis, validateLengths: false);
+            return new(project, draft, assets, tracks, pendingFiles);
+        }
+        return new(Decode<ProjectJSONStructure>(Encode(_project)), Decode<DraftStructureJSON>(Encode(_draft)),
+            Decode<List<AssetItem>>(Encode(_assets)), tracks, pendingFiles);
+    }
+
+    internal EffectPanelResponse HandleEffectPanel(EffectPanelRequest request, EffectEditingService effects, bool edit)
+    {
+        if (request.ClipId == Guid.Empty) return effects.Handle(request);
+        RequireProject();
+        if (edit)
+        {
+            RequireWritable();
+            if (_projectEditBatch is not null || _batch is not null) throw new InvalidOperationException("A project batch is active.");
+        }
+        var workspace = request.Basis is not null
+            ? CreateEditWorkspace(request.Basis, [])
+            : edit ? CreateEditWorkspace(null, []) : new ProjectEditWorkspace(_project, _draft, _assets, []);
+        var clip = workspace.Draft.Clips.FirstOrDefault(c => c.Id == request.ClipId);
+        var audio = workspace.Draft.SoundTracks.FirstOrDefault(t => Guid.TryParse(t.Id, out var id) && id == request.ClipId);
+        if (clip is null && audio is null)
+        {
+            if (!edit) return effects.Handle(request);
+            throw new KeyNotFoundException("Clip not found.");
+        }
+        request.ProvidersJson = Encode(clip?.EffectProviders ?? audio?.EffectProviders);
+        var response = effects.Handle(request);
+        if (!edit || !response.Changed || !string.IsNullOrEmpty(response.ErrorMessage)) return response;
+        var panel = Decode<EffectPanelSnapshot>(response.PanelJson);
+        var providers = Decode<EffectProviderJSONStructure[]>(panel.ProvidersJson);
+        if (clip is not null) clip.EffectProviders = providers;
+        else audio!.EffectProviders = providers;
+        var updated = new ApplyDraftStateRequest
+        {
+            ProjectJson = Encode(workspace.Project), TimelineJson = Encode(workspace.Draft), AssetsJson = Encode(workspace.Assets),
+            MaximumSaveSlot = request.Basis?.MaximumSaveSlot ?? _maximum, GlobalAssets = request.Basis?.GlobalAssets ?? _globalAssets,
+            RenderDuration = request.Basis?.RenderDuration ?? _renderDuration,
+            Change = request.Basis?.Change
+        };
+        response.Version = Apply(updated);
+        return response;
+    }
+
+    private ProjectEditBatch RequireProjectEditBatch(Guid id, Guid owner)
+    {
+        RequireWritable();
+        if (_projectEditBatch is not { } batch || batch.Id != id || batch.Owner != owner)
+            throw new InvalidOperationException("No matching project batch is active.");
+        return batch;
+    }
+
+    private ProjectEditResponse BatchResponse(ProjectEditBatch batch) => new()
+    {
+        State = new()
+        {
+            ProjectJson = Encode(batch.Workspace.Project), TimelineJson = Encode(batch.Workspace.Draft),
+            AssetsJson = Encode(batch.Workspace.Assets), Version = Version(), ProjectRoot = _storage!.Root
+        },
+        Tracks = batch.Workspace.Tracks.Order().ToList(),
+        PendingFiles = new(batch.Workspace.PendingFiles), StageRevision = batch.StageRevision,
+        OperationCount = batch.OperationCount
+    };
+
+    private async Task<List<string>> CopyProjectEditFilesAsync(ProjectEditWorkspace workspace, CancellationToken ct)
+    {
+        string root = _storage!.Root;
+        var paths = workspace.Assets.Select(a => a.Path).Append(workspace.Project.ThumbPath).ToHashSet(ProjectAssetFile.PathComparer);
+        var copied = new List<string>();
+        try
+        {
+            foreach (var (destination, source) in workspace.PendingFiles.Where(p => paths.Contains(p.Key)))
+            {
+                ct.ThrowIfCancellationRequested();
+                string path = Path.GetFullPath(destination);
+                string directory = Path.GetDirectoryName(path)!;
+                if (!ProjectAssetFile.PathComparer.Equals(directory, Path.Combine(root, "asset"))
+                    && !ProjectAssetFile.PathComparer.Equals(directory, Path.Combine(root, "assets", "covers")))
+                    throw new UnauthorizedAccessException("The pending file does not belong to the project asset or cover directory.");
+                Directory.CreateDirectory(directory);
+                await using var input = File.OpenRead(source);
+                await using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous);
+                copied.Add(path);
+                await input.CopyToAsync(output, ct).ConfigureAwait(false);
+            }
+            return copied;
+        }
+        catch
+        {
+            DeleteProjectEditFiles(copied);
+            throw;
+        }
+    }
+
+    private static void DeleteProjectEditFiles(IEnumerable<string> files)
+    {
+        foreach (string path in files)
+        {
+            try { File.Delete(path); }
+            catch (Exception ex) { Logger.Log(ex, $"Delete abandoned editing file {path}"); }
+        }
+    }
+}

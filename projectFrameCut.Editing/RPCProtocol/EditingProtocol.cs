@@ -10,7 +10,51 @@ public enum EditingOperation
     BeginBatch, PrepareBatch, CommitBatch, RollbackBatch, FinalizeBatch, GetRevision, CancelPendingSave,
     GetAssetLibraries, ImportGlobalAsset, DeleteGlobalAsset, ListTemplates, GetTemplate,
     ListTextStyles, SaveTextStyle, DeleteTextStyle, ImportTextStyle,
-    GetClipEffectPanel, ApplyClipEffectEdit
+    GetClipEffectPanel, ApplyClipEffectEdit,
+    StartProjectEditBatch, ReadProjectEditBatch, StageProjectEditBatch, CompleteProjectEditBatch, CancelProjectEditBatch,
+    ExecuteProjectEdit, ValidateEffectGraph
+}
+
+public enum ProjectEditKind { SplitClip, PatchClip, RemoveClip, RemoveTrack, JoinClips, UngroupClips, SetTrackMuted, SetSettings, RelinkAsset, SetVectorDefinition, SetEffectGraph }
+
+[ProtoContract]
+public sealed class ProjectEditRequest
+{
+    [ProtoMember(1)] public ProjectEditKind Kind { get; set; }
+    [ProtoMember(2)] public string ParametersJson { get; set; } = "{}";
+    [ProtoMember(3)] public ApplyDraftStateRequest? Basis { get; set; }
+    [ProtoMember(4)] public List<int> Tracks { get; set; } = [];
+    [ProtoMember(5)] public Guid BatchId { get; set; }
+    [ProtoMember(6)] public Guid Owner { get; set; }
+    [ProtoMember(7)] public long ExpectedRevision { get; set; }
+    [ProtoMember(8)] public Guid SessionId { get; set; }
+    [ProtoMember(9)] public EditingChange? Change { get; set; }
+}
+
+[ProtoContract]
+public sealed class ProjectEditBatchRequest
+{
+    [ProtoMember(1)] public Guid Id { get; set; }
+    [ProtoMember(2)] public Guid Owner { get; set; }
+    [ProtoMember(3)] public ApplyDraftStateRequest? Draft { get; set; }
+    [ProtoMember(4)] public List<int> Tracks { get; set; } = [];
+    [ProtoMember(5)] public Dictionary<string, string> PendingFiles { get; set; } = [];
+    [ProtoMember(6)] public long StageRevision { get; set; }
+    [ProtoMember(7)] public EditingChange? Change { get; set; }
+    [ProtoMember(8)] public bool AsClipGroup { get; set; }
+}
+
+[ProtoContract]
+public sealed class ProjectEditResponse
+{
+    [ProtoMember(1)] public EditingProjectState State { get; set; } = new();
+    [ProtoMember(2)] public List<int> Tracks { get; set; } = [];
+    [ProtoMember(3)] public string ResultJson { get; set; } = "null";
+    [ProtoMember(4)] public Dictionary<string, string> PendingFiles { get; set; } = [];
+    [ProtoMember(5)] public long StageRevision { get; set; }
+    [ProtoMember(6)] public int OperationCount { get; set; }
+    [ProtoMember(7)] public bool Saved { get; set; }
+    [ProtoMember(8)] public bool Cancelled { get; set; }
 }
 
 /// <summary>
@@ -31,6 +75,8 @@ public sealed class EffectPanelRequest
     [ProtoMember(8)] public int ClipStartFrame { get; set; }
     [ProtoMember(9)] public int ClipDuration { get; set; }
     [ProtoMember(10)] public string ActionJson { get; set; } = "";
+    [ProtoMember(11)] public Guid ClipId { get; set; }
+    [ProtoMember(12)] public ApplyDraftStateRequest? Basis { get; set; }
 }
 
 [ProtoContract]
@@ -41,6 +87,23 @@ public sealed class EffectPanelResponse
     [ProtoMember(3)] public string PanelJson { get; set; } = "";
     [ProtoMember(4)] public bool Changed { get; set; }
     [ProtoMember(5)] public string ErrorMessage { get; set; } = "";
+    [ProtoMember(6)] public EditingRevision? Version { get; set; }
+}
+
+[ProtoContract]
+public sealed class EffectGraphRequest
+{
+    [ProtoMember(1)] public string MermaidText { get; set; } = "";
+    [ProtoMember(2)] public string TemplateJson { get; set; } = "";
+    [ProtoMember(3)] public string ProvidersJson { get; set; } = "";
+    [ProtoMember(4)] public bool DynamicEffects { get; set; }
+}
+
+[ProtoContract]
+public sealed class EffectGraphResponse
+{
+    [ProtoMember(1)] public string TemplateJson { get; set; } = "";
+    [ProtoMember(2)] public string DiagnosticsJson { get; set; } = "[]";
 }
 
 [ProtoContract]

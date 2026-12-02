@@ -1,5 +1,6 @@
 using projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders;
 using projectFrameCut.ApplicationAPIBase.Views.TabbedView;
+using projectFrameCut.Asset;
 using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
@@ -115,22 +116,26 @@ namespace projectFrameCut.DraftStuff
             if (finite)
             {
                 string? thumbPath = null;
-                if (!string.IsNullOrEmpty(clip.SourcePath))
+                if (clip.SourcePath is { Length: > 0 } sourcePath)
                 {
-                    if (clip.SourcePath.StartsWith("$") && page.Assets.TryGetValue(clip.SourcePath.Substring(1), out var assetObj))
+                    if (sourcePath.StartsWith('$'))
                     {
-                        thumbPath = assetObj.ThumbnailPath;
+                        var assetId = sourcePath[1..];
+                        if (page.Assets.TryGetValue(assetId, out var asset) || AssetDatabase.Assets.TryGetValue(assetId, out asset))
+                            thumbPath = asset.ThumbnailPath;
                     }
-                    else
+                    else if (clip.ClipType == ClipMode.PhotoClip)
                     {
-                        thumbPath = clip.SourcePath;
+                        thumbPath = sourcePath;
                     }
                 }
+                if (clip.ClipType == ClipMode.VideoClip && !File.Exists(thumbPath) && !string.IsNullOrEmpty(page.WorkingPath))
+                    thumbPath = Path.Combine(ProjectCachePaths.GetRoot(page.WorkingPath), "thumbs", "perClip", clip.Id.ToString(), "timeline", "0.png");
 
                 rangeSlider = new ClipRangeSlider
                 {
                     Maximum = clip.maxFrameCount,
-                    ThumbnailPath = thumbPath,
+                    ThumbnailPath = File.Exists(thumbPath) ? thumbPath : null,
                     Margin = new Thickness(10, 20, 10, 20)
                 };
                 rangeSlider.ValuesChanged += (s, e) => RunPanelAction(() =>
@@ -314,11 +319,7 @@ namespace projectFrameCut.DraftStuff
 
         private View BuildSpeedAndRatioTab(ClipElementUI clip, EventHandler<PropertyPanelPropertyChangedEventArgs> handler, out Action refresh)
         {
-            bool IsSpeedVarianceProvider(IEffectProvider bundle) => bundle.TypeOfEffect == EffectType.SpeedVarianceProvider
-                && bundle.Stage == EffectStage.SpeedVariance;
-
             clip.EffectProviders ??= new Dictionary<Guid, IEffectProvider>();
-            var speedProviders = clip.EffectProviders.Values.Where(IsSpeedVarianceProvider).ToList();
 
             var ppb = new PropertyPanelBuilder();
             float fps = page.ProjectInfo.TargetFrameRate;
@@ -345,9 +346,8 @@ namespace projectFrameCut.DraftStuff
             }
             refresh = UpdateDurationHint;
 
-            ppb.AddText(new SingleLineLabel(speedProviders.Count == 0
-                ? PPLocalizedResources.SpeedAndRatio_None
-                : $"{Localized.Effect_Stage_SpeedVariance} × {speedProviders.Count}", 22));
+            if (clip.SpeedProvider is null)
+                ppb.AddText(new SingleLineLabel(PPLocalizedResources.SpeedAndRatio_None, 22));
             ppb.AddButton(Localized.Effect_Stage_SpeedVariance, (s, e) =>
             {
                 clip.ExtraData["__EffectStageTab__"] = nameof(EffectStage.SpeedVariance);

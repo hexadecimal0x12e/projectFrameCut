@@ -136,6 +136,9 @@ public partial class DraftEffectBindingView : ContentView
         {
             if (_closing) return;
             SubscribeToPageEvents();
+#if WINDOWS
+            AttachShortcuts();
+#endif
             RefreshFieldTypes();
         };
 
@@ -268,6 +271,7 @@ public partial class DraftEffectBindingView : ContentView
         _fieldTypes = null;
         _bindingDiagnostics = [];
         _previewDiagnostics = [];
+        SpeedPreviewSummary.IsVisible = false;
         _fieldTypeVersion++;
         _page = page;
         _showIsNotVisibleInEffectEditorEffect = showIsNotVisibleInEffectEditorEffect;
@@ -1205,16 +1209,17 @@ public partial class DraftEffectBindingView : ContentView
     {
         if (_page == null || _subscribedToPageEvents) return;
         _page.OnClipChanged += OnPageClipChanged;
-        _page.EditCommandRequested += OnEditCommandRequested;
         _subscribedToPageEvents = true;
         Unloaded += OnViewUnloaded;
     }
 
     private void UnsubscribeFromPageEvents()
     {
+#if WINDOWS
+        DetachShortcuts();
+#endif
         if (_page == null || !_subscribedToPageEvents) return;
         _page.OnClipChanged -= OnPageClipChanged;
-        _page.EditCommandRequested -= OnEditCommandRequested;
         _subscribedToPageEvents = false;
         Unloaded -= OnViewUnloaded;
     }
@@ -1570,7 +1575,7 @@ public partial class DraftEffectBindingView : ContentView
         SourcesAndOutputsPanel.IsVisible = false;
         PropertiesPanel.IsVisible = true;
         PropertiesPanel.Children.Clear();
-        AfterEffectBigPreview.IsVisible = true;
+        AfterEffectBigPreview.IsVisible = _stage != EffectStage.SpeedVariance;
         AfterEffectBigPreview.Source = node.PreviewImage;
 
         PropertiesPanel.Children.Add(new Label { Text = node.DisplayName, FontAttributes = FontAttributes.Bold, HorizontalOptions = LayoutOptions.Center });
@@ -1685,7 +1690,7 @@ public partial class DraftEffectBindingView : ContentView
         var clip = _clip;
         List<(string Text, Action Run)> actions = [];
         AddGroupActions(node, actions);
-        if (GetSourceOutputKey(node) is { } key)
+        if (GetSourceOutputKey(node) is { } key && !IsFixedSpeedEndpoint(key))
             actions.Add((Localized.DraftPage_ContextMenu_Delete, () => SetSourceOutputEnabled(key, false)));
         if (node.Provider is not null)
         {
@@ -1804,6 +1809,7 @@ public partial class DraftEffectBindingView : ContentView
         using var cts = new CancellationTokenSource();
         _previewCts = cts;
         _previewDiagnostics = [];
+        SpeedPreviewSummary.IsVisible = false;
         RefreshBindingDiagnosticIndicators();
         var clip = _clip;
         var stage = _stage;
@@ -1885,7 +1891,8 @@ public partial class DraftEffectBindingView : ContentView
             if (node is null) continue;
             Apply(node, step.Outputs.Values.FirstOrDefault(v => v.Png.Length > 0) ?? step.Outputs.Values.FirstOrDefault());
             if (node.PreviewImage is null && step.Outputs.Count > 1)
-                node.PreviewValue = string.Join(Environment.NewLine, step.Outputs.Select(p => $"{p.Key}: {ReadStepValue(p.Value).Text}"));
+                node.PreviewValue = string.Join(Environment.NewLine, step.Outputs.Select(p =>
+                    $"{node.OutputPorts.FirstOrDefault(port => port.Key == p.Key)?.DisplayName ?? p.Key}: {ReadStepValue(p.Value).Text}"));
         }
         Apply(_inputNode, response.Sources.GetValueOrDefault("input"));
         Apply(_outputNode, response.Sources.GetValueOrDefault("output"));
@@ -1893,6 +1900,17 @@ public partial class DraftEffectBindingView : ContentView
         Apply(_nodes.GetValueOrDefault(PositionNodeId), response.Sources.GetValueOrDefault("position"));
         Apply(_nodes.GetValueOrDefault(AudioSampleNodeId), response.Sources.GetValueOrDefault("audio"));
         foreach (var source in BuiltInSources) Apply(_nodes.GetValueOrDefault(source.Id), response.Sources.GetValueOrDefault(source.Source));
+        if (_stage == EffectStage.SpeedVariance && response.Sources.TryGetValue("speed-output-length", out var duration)
+            && response.Sources.TryGetValue("speed-query-frame", out var query))
+        {
+            SpeedPreviewSummary.Text = string.Join(Environment.NewLine,
+                $"{Localized.Effect_SpeedFrame}  {query.Text}",
+                $"{PPLocalizedResources.Effect_SpeedVarianceToCustom_SourceFrame}  {response.Sources.GetValueOrDefault("output")?.Text ?? "–"}",
+                $"{PPLocalizedResources.Effect_SpeedVarianceToCustom_OutputLength}  {duration.Text}");
+            SpeedPreviewSummary.IsVisible = true;
+            if (_outputNode is not null)
+                _outputNode.PreviewValue = $"{PPLocalizedResources.Effect_SpeedVarianceToCustom_OutputLength}  {duration.Text}";
+        }
         if (response.Sources.GetValueOrDefault("output") is { } output) AfterEffectBigPreview.Source = ReadStepValue(output).Image;
         else AfterEffectBigPreview.Source = null;
     }
@@ -1941,7 +1959,7 @@ public partial class DraftEffectBindingView : ContentView
         public IReadOnlyList<string> TerminalFields = [];
         public bool IsStageTerminal => TerminalField is not null || Provider is { } p
             && !p.Target.HasFlag(EffectTarget.ValueProvider)
-            && p.TypeOfEffect is EffectType.SpeedVarianceProvider or EffectType.SourceReplacement or EffectType.Transform;
+            && p.TypeOfEffect is EffectType.SourceReplacement or EffectType.Transform;
         public EffectFieldTypeResolution? FieldTypes { get; set; }
 
         public void BuildPortsFromProvider()
@@ -2225,6 +2243,7 @@ public partial class DraftEffectBindingView : ContentView
     private bool OnBindingConfigurationChanged()
     {
         _previewCts?.Cancel();
+        SpeedPreviewSummary.IsVisible = false;
         if (_clip?.EffectProviders == null) return false;
         var providers = _clip.EffectProviders;
         if (!SynchronizeGroupBindings()) return false;

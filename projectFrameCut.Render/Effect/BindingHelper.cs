@@ -60,7 +60,8 @@ namespace projectFrameCut.Render.Effect
                 AnchorsBindingState = new(provider.AnchorsBindingState ?? []),
                 StaticFields = provider is ClipArgumentProvider clipArguments ? new(clipArguments.StaticValues) : provider.Fields
                     .Where(item => item.Value is StaticEffectArgumentField or DynamicEffectParamField)
-                    .Where(item => !item.Value.FieldType.IsContent() && item.Value.FieldType.BaseType() != EffectArgumentFieldType.AudioSample)
+                    .Where(item => !item.Value.FieldType.IsContent()
+                        && item.Value.FieldType.BaseType() is not (EffectArgumentFieldType.AudioSample or EffectArgumentFieldType.SpeedVariance))
                     .Where(item => GetFieldValue(item.Value) is not projectFrameCut.Drawing.Base.IPicture
                         and not projectFrameCut.Drawing.Vector.VectorPicture and not IAudioSamples)
                     .ToDictionary(item => item.Key, item => (item.Value.FieldType.HasFlag(EffectArgumentFieldType.Any)
@@ -158,11 +159,15 @@ namespace projectFrameCut.Render.Effect
                         instance.Enabled = p.Enabled;
                         instance.Name = p.Name;
                         instance.AnchorsBindingState = p.AnchorsBindingState ?? new Dictionary<string, string>();
+                        if (instance is SpeedVarianceToCustomProvider)
+                        {
+                            instance.ClearFieldBinding(SpeedVarianceToCustomProvider.FrameKey);
+                            instance.ClearFieldBinding(SpeedVarianceToCustomProvider.LengthKey);
+                        }
                         instance.MetaData = p.MetaData ?? new Dictionary<string, object>();
-                        instance.Stage = declaredStage;
-                        if (declaredStage == EffectStage.Composition && instance.SupportedStages.Contains(EffectStage.SpeedVariance)
-                            && (instance.TypeOfEffect == EffectType.SpeedVarianceProvider || SpeedVarianceBindings.IsConversion(instance)))
-                            instance.Stage = EffectStage.SpeedVariance;
+                        instance.Stage = declaredStage == EffectStage.Composition && instance.SupportedStages.Contains(EffectStage.SpeedVariance)
+                            && (instance.TypeOfEffect == EffectType.SpeedVarianceProvider || instance is CustomToSpeedVarianceProvider or SpeedVarianceToCustomProvider)
+                            ? EffectStage.SpeedVariance : declaredStage;
                         EffectStages.Validate(instance);
                         RestoreStaticFields(instance, p.StaticFields);
                         if (!result.TryAdd(instance.Id, instance))
@@ -235,6 +240,9 @@ namespace projectFrameCut.Render.Effect
                 }
             }
 
+            result.Values.FirstOrDefault(p => p.Enabled && p.TypeOfEffect == EffectType.SpeedVarianceProvider)
+                ?.SetFinalOutputSource(true);
+
             if (normalizeBindings) foundProblems.AddRange(NormalizeStoredBindings(result));
             MaterializeFields(result.Values);
             diagnostics = foundProblems;
@@ -261,7 +269,7 @@ namespace projectFrameCut.Render.Effect
 
             foreach (var (fieldId, rawValue) in staticFields)
             {
-                if (!fields.TryGetValue(fieldId, out var descriptor)) continue;
+                if (!fields.TryGetValue(fieldId, out var descriptor) || descriptor.FieldType.BaseType() == EffectArgumentFieldType.SpeedVariance) continue;
                 fields[fieldId] = new StaticEffectArgumentField
                 {
                     Id = fieldId,
@@ -301,7 +309,7 @@ namespace projectFrameCut.Render.Effect
 
             foreach (var consumer in (forward ? providers.Values.ToList() : SortEffectProviders(providers)))
             {
-                if (consumer is CustomSpeedVarianceProvider or SpeedVarianceToCustomProvider || dynamicGraph && DynamicEffectBindings.IsGraphProvider(consumer)) continue;
+                if (dynamicGraph && DynamicEffectBindings.IsGraphProvider(consumer)) continue;
                 if (consumer.Fields is null) continue;
                 Dictionary<string, IEffectArgumentField>? fields;
                 try
@@ -394,9 +402,12 @@ namespace projectFrameCut.Render.Effect
                 return FullDynamicEffectPipelineBuilder.Build(effectProviders, existingEffects, clip, inputDataFormat);
             var newEffects = new Dictionary<string, IEffect>();
             bool dynamicGraph = DynamicEffectBindings.RequiresGraph(effectProviders);
+            bool hasSpeedStage = effectProviders?.Values.Any(p => p.Stage == EffectStage.SpeedVariance) == true;
             InlineValueGraph? inlineValues = null;
             EffectFieldTypeResolution? types = null;
             var graphEffects = new Dictionary<Guid, IEffect[]>();
+            var graphs = new List<DynamicEffectGraph>();
+            SpeedVarianceStage? speedStage = null;
             int globalIndex = 0;
 
             // Preserve manually-added effects (those without a BindedEffectProvidingSystemID) from the current Effects.
@@ -404,7 +415,8 @@ namespace projectFrameCut.Render.Effect
             {
                 foreach (var kvp in existingEffects)
                 {
-                    if (!DynamicEffectBindings.IsGraphEffect(kvp.Value) && string.IsNullOrWhiteSpace(kvp.Value.BindedEffectProvidingSystemID))
+                    if (!DynamicEffectBindings.IsGraphEffect(kvp.Value) && string.IsNullOrWhiteSpace(kvp.Value.BindedEffectProvidingSystemID)
+                        && !(hasSpeedStage && kvp.Value is ISpeedVarianceProvider))
                     {
                         newEffects[kvp.Key] = kvp.Value;
                         if (kvp.Value.Index >= globalIndex)
@@ -428,8 +440,7 @@ namespace projectFrameCut.Render.Effect
                     var sortedProviders = SortEffectProviders(effectProviders);
                     foreach (var bundleData in sortedProviders.Where(b => b.Enabled))
                     {
-                        if (bundleData is ClipArgumentProvider or RenderOutputProvider
-                            || SpeedVarianceBindings.IsConversion(bundleData) || SpeedVarianceBindings.IsConsumed(bundleData, effectProviders)) continue;
+                        if (bundleData is ClipArgumentProvider or RenderOutputProvider) continue;
                         if (bundleData.Target.HasFlag(EffectTarget.ValueProvider) && !DynamicEffectBindings.IsGraphProvider(bundleData))
                         {
                             RemoveProviderEffects(newEffects, bundleData.Id);
@@ -448,11 +459,7 @@ namespace projectFrameCut.Render.Effect
                             continue;
                         }
 
-                        var effects = provider is CustomSpeedVarianceProvider
-                            ? new IEffect[] { CustomSpeedVarianceProvider.BuildGraph(provider, effectProviders) }
-                            : SpeedVarianceBindings.IsSpeed(provider)
-                                ? new IEffect[] { SpeedVarianceChain.BuildTerminal(provider, effectProviders) }
-                                : inlineValues?.FindEffects(provider.Id) ?? BuildProviderEffects(provider, types);
+                        var effects = inlineValues?.FindEffects(provider.Id) ?? BuildProviderEffects(provider, types);
 
                         if (!provider.Target.HasFlag(EffectTarget.ValueProvider)
                             && effects.Any(e => e.TypeOfEffect.GetStage() != provider.Stage))
@@ -524,7 +531,7 @@ namespace projectFrameCut.Render.Effect
                                || (effectProviders?.ContainsKey(Guid.TryParse(e.Value.BindedEffectProvidingSystemID, out var g) ? g : Guid.Empty) ?? false))
                     .ToDictionary();
                 var retained = result.Values.ToHashSet(ReferenceEqualityComparer.Instance);
-                foreach (var effect in (existingEffects?.Values.AsEnumerable() ?? []).Concat(newEffects.Values).Distinct(ReferenceEqualityComparer.Instance))
+                foreach (var effect in newEffects.Values.Distinct(ReferenceEqualityComparer.Instance))
                 {
                     if (!retained.Contains(effect) && effect is IDisposable disposable) disposable.Dispose();
                 }
@@ -534,11 +541,20 @@ namespace projectFrameCut.Render.Effect
                     foreach (var stage in graphEffects.Keys.Select(id => effectProviders[id].Stage)
                         .Concat(effectProviders.Values.OfType<RenderOutputProvider>().Select(p => p.Stage)).Distinct())
                     {
-                        var graph = new DynamicEffectGraph(effectProviders, graphEffects, inlineValues, types, stage)
+                        var graph = new DynamicEffectGraph(effectProviders, graphEffects,
+                            stage == EffectStage.SpeedVariance ? null : inlineValues, types, stage)
                         {
                             Index = graphEffects.Where(p => effectProviders[p.Key].Stage == stage)
                                 .SelectMany(p => p.Value).Select(e => e.Index).DefaultIfEmpty(globalIndex).Min(),
                         };
+                        graphs.Add(graph);
+                        if (stage == EffectStage.SpeedVariance)
+                        {
+                            var speed = SpeedVarianceStage.Create(effectProviders.Values, graph.NodeEffects, types!, graph, graph.EvaluateSpeed);
+                            speedStage = speed as SpeedVarianceStage;
+                            if (speed is not null) result[SpeedVarianceStage.EffectKey] = speed;
+                            continue;
+                        }
                         IEffect effect = stage switch
                         {
                             EffectStage.VectorContent => new NativeDynamicEffectGraph(graph),
@@ -554,14 +570,19 @@ namespace projectFrameCut.Render.Effect
                     clip.EffectStagePlan?.Dispose();
                     clip.EffectStagePlan = plan;
                 }
+                foreach (var old in existingEffects?.Values.OfType<IDisposable>().Distinct() ?? [])
+                    if (old is not IEffect effect || !retained.Contains(effect)) old.Dispose();
                 return result;
             }
             catch
             {
                 var previous = existingEffects?.Values.ToHashSet(ReferenceEqualityComparer.Instance) ?? [];
+                var ownedNodes = graphs.SelectMany(g => g.NodeEffects).ToHashSet(ReferenceEqualityComparer.Instance);
+                speedStage?.Dispose();
+                foreach (var graph in graphs) graph.Dispose();
                 foreach (var effect in newEffects.Values.Concat(inlineValues?.Effects ?? []).Distinct(ReferenceEqualityComparer.Instance))
                 {
-                    if (!previous.Contains(effect) && effect is IDisposable disposable) disposable.Dispose();
+                    if (!previous.Contains(effect) && !ownedNodes.Contains(effect) && effect is IDisposable disposable) disposable.Dispose();
                 }
                 throw;
             }
@@ -740,16 +761,6 @@ namespace projectFrameCut.Render.Effect
                 var hasPictureInput = provider.HasMainPictureInput();
                 if (!hasPictureInput)
                 {
-                    if (provider.Stage == EffectStage.SpeedVariance)
-                    {
-                        if (provider.TypeOfEffect == EffectType.SpeedVarianceProvider || SpeedVarianceBindings.IsConversion(provider))
-                        {
-                            // Speed providers chain through 'Upstream'; drop the legacy picture input instead of keeping an undefined binding.
-                            state.Remove(EffectProviderAnchorExtensions.InputKey);
-                        }
-                        provider.AnchorsBindingState = state;
-                        continue;
-                    }
                     var declaredPictureInputs = provider.InFields
                         .Where(field => field.Value.FieldType.HasFlag(EffectArgumentFieldType.IPicture))
                         .Select(field => field.Key)
@@ -1052,15 +1063,12 @@ namespace projectFrameCut.Render.Effect
                 SetFinalOutput(effectProviders, newProvider.Id, EffectStage.Composition);
                 return;
             }
-            if (newProvider.Stage == EffectStage.SpeedVariance && newProvider.TypeOfEffect == EffectType.SpeedVarianceProvider)
+            if (newProvider.Stage == EffectStage.SpeedVariance)
             {
-                var previous = effectProviders.Values.FirstOrDefault(p => p.Id != newProvider.Id
-                    && p.Stage == EffectStage.SpeedVariance && p.TypeOfEffect == EffectType.SpeedVarianceProvider
-                    && p.IsFinalOutputSource());
-                if (previous is not null)
-                    newProvider.SetFieldBinding(CustomSpeedVarianceProvider.UpstreamKey, previous.GetFinalOutputSourceId());
                 newProvider.DisconnectMainInput();
-                SetFinalOutput(effectProviders, newProvider.Id, EffectStage.SpeedVariance);
+                if (newProvider.TypeOfEffect == EffectType.SpeedVarianceProvider
+                    && !effectProviders.Values.Any(p => p.Id != newProvider.Id && p.Stage == EffectStage.SpeedVariance && p.IsFinalOutputSource()))
+                    SetFinalOutput(effectProviders, newProvider.Id, EffectStage.SpeedVariance);
                 return;
             }
             if (!newProvider.Target.HasFlag(EffectTarget.ValueProvider)
@@ -1232,7 +1240,7 @@ namespace projectFrameCut.Render.Effect
                     || !selected.TryGetOutputField(outputId, out _)
                     || !EffectFieldTypes.AreCompatible(types!.GetOutputType(selected, outputId), selected.Stage.GetContentType())))
             {
-                throw new ArgumentException($"Provider '{providerId}' cannot be used as the final picture output.", nameof(providerId));
+                throw new ArgumentException($"Provider '{providerId}' cannot be used as the stage output.", nameof(providerId));
             }
 
             if (providerId.HasValue) stage = providers[providerId.Value].Stage;

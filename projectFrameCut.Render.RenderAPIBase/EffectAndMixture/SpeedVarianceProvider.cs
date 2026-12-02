@@ -55,7 +55,7 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
 
         public uint GetTargetFrame(uint sourceFrame)
         {
-            double mapped = sourceFrame * GetSanitizedRatio();
+            double mapped = sourceFrame * (double)GetSanitizedRatio();
             if (mapped <= 0d)
             {
                 return 0;
@@ -76,7 +76,7 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
                 return 0;
             }
 
-            double effective = length * GetSanitizedRatio();
+            double effective = length * (double)GetSanitizedRatio();
             if (effective < 1d)
             {
                 return 1;

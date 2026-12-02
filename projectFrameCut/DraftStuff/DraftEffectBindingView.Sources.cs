@@ -19,17 +19,13 @@ public partial class DraftEffectBindingView
         new(new("f151dd63-6821-4f7b-a71a-9bd8a035e765"), ValueProviderFrameContext.BuiltInClipFrameProviderId, Localized.Effect_ClipCurrentFrame),
         new(new("f151dd63-6821-4f7b-a71a-9bd8a035e766"), ValueProviderFrameContext.BuiltInProjectProgressProviderId, Localized.Effect_ProjectProgress),
         new(new("f151dd63-6821-4f7b-a71a-9bd8a035e767"), ValueProviderFrameContext.BuiltInProgressProviderId, Localized.Effect_ClipProgress),
-        new(new("f151dd63-6821-4f7b-a71a-9bd8a035e768"), ValueProviderFrameContext.SpeedFrameProviderId, Localized.Effect_SpeedFrame),
-        new(new("f151dd63-6821-4f7b-a71a-9bd8a035e769"), ValueProviderFrameContext.SpeedClipLengthProviderId, Localized.Effect_SpeedClipLength),
-        new(new("f151dd63-6821-4f7b-a71a-9bd8a035e76a"), ValueProviderFrameContext.SpeedSourceLengthProviderId, Localized.Effect_SpeedSourceLength),
-        new(new("f151dd63-6821-4f7b-a71a-9bd8a035e76b"), ValueProviderFrameContext.SpeedHasSourceLengthProviderId, Localized.Effect_SpeedHasSourceLength),
-        new(new("f151dd63-6821-4f7b-a71a-9bd8a035e76c"), ValueProviderFrameContext.SpeedFinishedProviderId, Localized.Effect_SpeedFinished),
     ];
 
     private bool IsAvailableBuiltIn(BuiltInSource source) =>
-        (!ValueProviderFrameContext.IsSpeedSource(source.Source)
-            || _stage is EffectStage.Composition or EffectStage.SpeedVariance && !IsTransformPipeline)
+        _stage != EffectStage.SpeedVariance
         && (source.Source != ValueProviderFrameContext.BuiltInAudioSampleProviderId || ValueProviderFrameContext.SupportsAudioSample(_stage));
+
+    private bool IsFixedSpeedEndpoint(string key) => _stage == EffectStage.SpeedVariance && key == "content";
 
     private bool HasContentStage => !IsTransformPipeline
         && (_clip?.ClipType != ClipMode.AudioClip || _stage == EffectStage.SpeedVariance)
@@ -63,6 +59,7 @@ public partial class DraftEffectBindingView
 
     private bool IsSourceOutputEnabled(string key)
     {
+        if (IsFixedSpeedEndpoint(key)) return true;
         if (bool.TryParse(_clip?.ExtraData.GetValueOrDefault(StagePositionKey(key, "Enabled"))?.ToString(), out var enabled)) return enabled;
         if (_stage == EffectStage.Text && key.StartsWith("terminal:", StringComparison.Ordinal))
         {
@@ -83,6 +80,7 @@ public partial class DraftEffectBindingView
         if (HasContentStage)
             yield return new("content", _stage == EffectStage.Composition ? ContentOutputName
                 : $"{ContentSourceName} → {ContentOutputName}");
+        if (_stage == EffectStage.SpeedVariance) yield break;
         if (_stage == EffectStage.Render)
         {
             if (HasClipAudio) yield return new("audio", $"{Localized.Effect_RenderSourceAudio} → {Localized.Effect_RenderFinalAudio}");
@@ -155,7 +153,7 @@ public partial class DraftEffectBindingView
 
     private void SetSourceOutputEnabled(string key, bool enabled)
     {
-        if (_clip is null) return;
+        if (_clip is null || IsFixedSpeedEndpoint(key)) return;
         SaveStageLayout();
         _clip.ExtraData[StagePositionKey(key, "Enabled")] = enabled;
         if (!enabled)
@@ -218,7 +216,7 @@ public partial class DraftEffectBindingView
         PropertiesTabHeader.Text = selected ? Localized.PropertyPanel : Localized.Effect_SourcesAndOutputs;
         SourcesAndOutputsPanel.IsVisible = !selected;
         PropertiesPanel.IsVisible = selected;
-        AfterEffectBigPreview.IsVisible = selected;
+        AfterEffectBigPreview.IsVisible = selected && _stage != EffectStage.SpeedVariance;
         if (selected) return;
         PropertiesPanel.Children.Clear();
         AfterEffectBigPreview.Source = null;
@@ -226,11 +224,18 @@ public partial class DraftEffectBindingView
         foreach (var entry in GetSourceOutputEntries())
         {
             bool enabled = IsSourceOutputEnabled(entry.Key);
-            AddSourceOutputRow(entry.Name, enabled, () => SetSourceOutputEnabled(entry.Key, !enabled));
+            if (IsFixedSpeedEndpoint(entry.Key)) SourcesAndOutputsPanel.Children.Add(new Label { Text = entry.Name });
+            else AddSourceOutputRow(entry.Name, enabled, () => SetSourceOutputEnabled(entry.Key, !enabled));
         }
         if (_clip is null) return;
         SourcesAndOutputsPanel.Children.Add(new Label { Text = Localized.Effect_Variables, FontAttributes = FontAttributes.Bold });
         AddVariableRows(SourcesAndOutputsPanel);
+        if (_stage == EffectStage.SpeedVariance)
+        {
+            var variables = new Button { Text = Localized.Effect_Variables, Command = new Command(() => RightTabView.SelectedIndex = 2) };
+            SourcesAndOutputsPanel.Children.Add(variables);
+            return;
+        }
         SourcesAndOutputsPanel.Children.Add(new Label { Text = Localized.Effect_ValuePassThrough, FontAttributes = FontAttributes.Bold });
         foreach (var endpoint in _clip.EffectProviders?.Values.OfType<IClipValueEndpointProvider>().Where(IsCurrentPipelineProvider) ?? [])
             AddSourceOutputRow(endpoint.Name, true, () =>

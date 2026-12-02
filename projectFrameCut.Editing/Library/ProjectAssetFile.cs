@@ -1,14 +1,10 @@
-using projectFrameCut.Asset;
-using projectFrameCut.Drawing.Base;
-using projectFrameCut.Drawing.Base.Picture;
-using projectFrameCut.Render.ClipsAndTracks;
-using projectFrameCut.Render.Plugin;
+using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Shared;
 
-namespace projectFrameCut.Services;
+namespace projectFrameCut.Editing;
 
-internal sealed class ProjectAssetFile
+public sealed class ProjectAssetFile
 {
     internal static readonly StringComparer PathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     public required string Name { get; init; }
@@ -33,7 +29,7 @@ internal sealed class ProjectAssetFile
     private static string? GetSource(string? path, Dictionary<string, object>? data)
         => path ?? data?.GetValueOrDefault("FilePath")?.ToString();
 
-    public static List<ProjectAssetFile> Collect(DraftStructureJSON draft, IEnumerable<AssetItem> assets, string projectRoot)
+    public static List<ProjectAssetFile> Collect(DraftStructureJSON draft, IEnumerable<AssetItem> assets, string projectRoot, IReadOnlyDictionary<string, AssetItem>? globalAssets = null)
     {
         var local = assets.Where(a => !string.IsNullOrWhiteSpace(a.AssetId)).ToDictionary(a => a.AssetId!, StringComparer.Ordinal);
         var files = new Dictionary<string, ProjectAssetFile>(PathComparer);
@@ -44,7 +40,7 @@ internal sealed class ProjectAssetFile
             if (path.StartsWith('$'))
             {
                 assetId = path[1..];
-                if ((local.TryGetValue(assetId, out var asset) || AssetDatabase.Assets.TryGetValue(assetId, out asset))
+                if ((local.TryGetValue(assetId, out var asset) || globalAssets?.TryGetValue(assetId, out asset) == true)
                     && !string.IsNullOrWhiteSpace(asset.Path))
                 {
                     path = asset.Path;
@@ -73,46 +69,12 @@ internal sealed class ProjectAssetFile
             .ThenByDescending(f => f.IsMissing && f.ReferenceCount > 0).ThenBy(f => f.Name).ToList();
     }
 
-    public AssetItem ReadReplacement(string path)
-    {
-        path = System.IO.Path.GetFullPath(path);
-        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read)) { }
-        var asset = new AssetItem { Name = Name, Path = path, IsReference = true, AssetType = AssetItem.GetAssetType(path) };
-        if (ClipTypes.Contains(ClipMode.PhotoClip))
-        {
-            using var picture = PictureFP16.Load(path);
-            asset.Width = picture.Width;
-            asset.Height = picture.Height;
-            asset.ThumbnailPath = path;
-        }
-        if (ClipTypes.Contains(ClipMode.VideoClip))
-        {
-            using var source = PluginManager.CreateVideoSource(path);
-            source.Initialize();
-            asset.Width = source.Width;
-            asset.Height = source.Height;
-            asset.Duration = source.TotalFrames;
-            asset.SecondPerFrame = source.Fps > 0 ? (float)(1 / source.Fps) : -1;
-        }
-        if (ClipTypes.Contains(ClipMode.AudioClip))
-        {
-            using var source = PluginManager.CreateAudioSource(path);
-            if (source.SamplePerSecond <= 0) throw new InvalidDataException("The selected file has no readable audio stream.");
-            if (!ClipTypes.Contains(ClipMode.VideoClip))
-            {
-                asset.Duration = source.Duration;
-                asset.SecondPerFrame = 1;
-            }
-        }
-        return asset;
-    }
-
-    public void Remap(DraftStructureJSON draft, List<AssetItem> assets, AssetItem replacement, string projectRoot)
+    public void Remap(DraftStructureJSON draft, List<AssetItem> assets, AssetItem replacement, string projectRoot, IReadOnlyDictionary<string, AssetItem>? globalAssets = null)
     {
         foreach (string id in AssetIds)
         {
             int index = assets.FindIndex(a => a.AssetId == id);
-            var original = index >= 0 ? assets[index] : AssetDatabase.Assets.GetValueOrDefault(id);
+            var original = index >= 0 ? assets[index] : globalAssets?.GetValueOrDefault(id);
             var updated = (original ?? replacement) with
             {
                 AssetId = id, Path = replacement.Path, IsReference = true, SourceHash = null,
@@ -144,10 +106,10 @@ internal sealed class ProjectAssetFile
     public static void ResetSourceState(Dictionary<string, object>? data)
     {
         if (data is null) return;
-        if (!ClipInitializationFailure.HasDeferredFailures(data)
-            && ClipInitializationFailure.GetStage(data) is "SourceNotFound" or "SourceReading" or "SourceNotMatch" or "Source or ResolveEffect")
-            ClipInitializationFailure.Clear(data);
-        data.Remove(SoundTrackMetadata.ProbeSourceKey);
-        data.Remove(SoundTrackMetadata.ProbeHasStreamKey);
+        if (!data.ContainsKey(ClipInitializationMetadata.FailedEffectsKey) && !data.ContainsKey(ClipInitializationMetadata.FailedEffectProvidersKey)
+            && data.GetValueOrDefault(ClipInitializationMetadata.StageKey)?.ToString() is "SourceNotFound" or "SourceReading" or "SourceNotMatch" or "Source or ResolveEffect")
+            ClipInitializationMetadata.Clear(data);
+        data.Remove("AudioProbeSource");
+        data.Remove("AudioProbeHasStream");
     }
 }

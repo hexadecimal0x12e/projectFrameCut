@@ -205,7 +205,7 @@ internal sealed class DynamicEffectFrame
         value = default!;
         if (sourceId == IEffectProvider.InputAnchorGUID.ToString())
         {
-            value = InputValue();
+            value = Stage == EffectStage.SpeedVariance ? new(Source, InitialPosition, PreserveAspect) : InputValue();
             return true;
         }
         if (sourceId == ValueProviderFrameContext.ClipPositionProviderId)

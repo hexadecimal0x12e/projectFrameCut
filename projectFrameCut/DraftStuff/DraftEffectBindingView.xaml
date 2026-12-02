@@ -132,6 +132,7 @@
                     </tv:TabbedViewItem.Header>
                     <ScrollView Padding="10" VerticalScrollBarVisibility="Default">
                         <VerticalStackLayout Spacing="10">
+                            <Label x:Name="SpeedPreviewSummary" IsVisible="False" Margin="4" LineBreakMode="WordWrap" />
                             <VerticalStackLayout x:Name="SourcesAndOutputsPanel" Spacing="10"/>
                             <VerticalStackLayout x:Name="PropertiesPanel" Spacing="10">
                             </VerticalStackLayout>

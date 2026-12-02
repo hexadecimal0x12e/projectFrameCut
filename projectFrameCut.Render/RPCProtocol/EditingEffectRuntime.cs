@@ -12,7 +12,7 @@ namespace projectFrameCut.Render.RPCProtocol;
 /// decisions live in <see cref="EffectEditingService"/>; this adapter only exposes the
 /// provider factories and graph operations that require loaded plugins.
 /// </summary>
-public sealed class EditingEffectRuntime : IEffectEditingRuntime
+public sealed partial class EditingEffectRuntime : IEffectEditingRuntime, IEffectGraphEditingRuntime
 {
     public static EditingEffectRuntime Instance { get; } = new();
 
@@ -54,7 +54,7 @@ public sealed class EditingEffectRuntime : IEffectEditingRuntime
         var restored = EffectBindingHelper.MigrateToEffectProviders(providers, null, out var problems);
         diagnostics = problems.Select(p => new EffectPanelDiagnostic
         {
-            ProviderId = p.ProviderId, Code = p.Code, Message = p.Message,
+            ProviderId = p.ProviderId, Code = p.Code, Message = p.Message, FieldId = p.FieldId,
         }).ToArray();
         return restored;
     }
@@ -65,7 +65,7 @@ public sealed class EditingEffectRuntime : IEffectEditingRuntime
     public IReadOnlyList<EffectPanelDiagnostic> ValidateBindings(IReadOnlyDictionary<Guid, IEffectProvider> providers,
         EffectFieldTypeResolution types, bool dynamicEffects)
         => EffectBindingHelper.ValidateBindings(providers, types, dynamicEffects)
-            .Select(d => new EffectPanelDiagnostic { ProviderId = d.ProviderId, Code = d.Code, Message = d.Message })
+            .Select(d => new EffectPanelDiagnostic { ProviderId = d.ProviderId, Code = d.Code, Message = d.Message, FieldId = d.FieldId })
             .ToArray();
 
     public bool HasTypeErrors(EffectFieldTypeResolution types, bool dynamicEffects)
@@ -84,4 +84,35 @@ public sealed class EditingEffectRuntime : IEffectEditingRuntime
         => EffectBindingHelper.RemoveReferencesTo(providers, sourceId);
 
     public IEffectProvider? CreateMixturePlaceholder() => new ClassicOverlayMixtureProvider();
+
+    public EffectGroupTemplate ParseMermaid(string text) => EffectGroupMermaid.Parse(text, validateTemplate: false);
+
+    public void ValidateGroups(List<EffectGroup> groups, IReadOnlyDictionary<Guid, IEffectProvider> providers)
+        => EffectGroupHelper.Validate(groups, providers);
+
+    public Dictionary<Guid, IEffectProvider> InspectTemplate(EffectGroupTemplate template, out IReadOnlyList<EffectPanelDiagnostic> diagnostics)
+    {
+        var problems = new List<EffectBindingHelper.BindingDiagnostic>();
+        try { EffectGroupHelper.ValidateTemplate(template); }
+        catch (InvalidOperationException ex) { problems.Add(new(null, "InvalidGroupTemplate", ex.Message)); }
+        var providers = EffectBindingHelper.MigrateToEffectProviders(EffectGroupHelper.Copy(template.Providers), null,
+            out var restoration, normalizeBindings: false);
+        problems.AddRange(restoration);
+        foreach (var provider in providers.Values)
+            if (!EffectGroupHelper.CanGroup(provider, providers))
+                problems.Add(new(provider.Id, "ForbiddenGroupNode", "This provider cannot be included in an effect group."));
+        try { EffectGroupMermaid.ValidatePorts(template, providers); }
+        catch (EffectGroupMermaid.ValidationException ex) { problems.AddRange(ex.Diagnostics); }
+        if (providers.Count == template.Providers.Length)
+        {
+            try { EffectGroupHelper.Validate(template.Groups, providers); }
+            catch (InvalidOperationException ex) { problems.Add(new(null, "InvalidGroup", ex.Message)); }
+        }
+        problems.AddRange(EffectBindingHelper.ValidateBindings(providers, forward: true));
+        diagnostics = problems.Distinct().Select(p => new EffectPanelDiagnostic
+        {
+            ProviderId = p.ProviderId, FieldId = p.FieldId, Code = p.Code, Message = p.Message
+        }).ToArray();
+        return providers;
+    }
 }

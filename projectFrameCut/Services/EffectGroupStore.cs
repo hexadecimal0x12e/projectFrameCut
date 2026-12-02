@@ -1,3 +1,4 @@
+using projectFrameCut.Render.RPCProtocol;
 using System.Text;
 using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
@@ -79,25 +80,9 @@ public static class EffectGroupStore
     public static Dictionary<Guid, IEffectProvider> InspectForEditing(EffectGroupTemplate t,
         out IReadOnlyList<EffectBindingHelper.BindingDiagnostic> diagnostics)
     {
-        var problems = new List<EffectBindingHelper.BindingDiagnostic>();
-        try { EffectGroupHelper.ValidateTemplate(t); }
-        catch (InvalidOperationException ex) { problems.Add(new(null, "InvalidGroupTemplate", ex.Message)); }
-        // Keep invalid bindings intact so the import editor can display and repair them.
-        var providers = EffectBindingHelper.MigrateToEffectProviders(EffectGroupHelper.Copy(t.Providers), null,
-            out var restoration, normalizeBindings: false);
-        problems.AddRange(restoration);
-        foreach (var p in providers.Values)
-            if (!EffectGroupHelper.CanGroup(p, providers))
-                problems.Add(new(p.Id, "ForbiddenGroupNode", Localized.EffectGroup_ForbiddenNode));
-        try { EffectGroupMermaid.ValidatePorts(t, providers); }
-        catch (EffectGroupMermaid.ValidationException ex) { problems.AddRange(ex.Diagnostics); }
-        if (providers.Count == t.Providers.Length)
-        {
-            try { EffectGroupHelper.Validate(t.Groups, providers); }
-            catch (InvalidOperationException ex) { problems.Add(new(null, "InvalidGroup", ex.Message)); }
-        }
-        problems.AddRange(EffectBindingHelper.ValidateBindings(providers, forward: true));
-        diagnostics = problems.Distinct().ToArray();
+        var providers = EditingEffectRuntime.Instance.InspectTemplate(t, out var problems);
+        diagnostics = problems.Select(p => new EffectBindingHelper.BindingDiagnostic(p.ProviderId, p.Code,
+            p.Code == "ForbiddenGroupNode" ? Localized.EffectGroup_ForbiddenNode : p.Message) { FieldId = p.FieldId }).ToArray();
         return providers;
     }
 

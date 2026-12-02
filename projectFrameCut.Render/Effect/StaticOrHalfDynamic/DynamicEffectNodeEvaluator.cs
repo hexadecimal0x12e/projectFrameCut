@@ -35,6 +35,13 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
         var cancellationToken = frame.CancellationToken;
         try
         {
+            if (frame.Stage == EffectStage.SpeedVariance && node.Enabled && node.Effects is [ISpeedVarianceProvider speed])
+            {
+                var field = frame.Types.GetOutputField(provider);
+                frame.Types.ValidateValue(provider, field.Id, false, field, speed, frame.Frame);
+                if (speed is not CustomToSpeedVarianceEffect) frame.AfterNode?.Invoke(speed, speed);
+                return new(speed, initialPosition, preserveAspect);
+            }
             if (provider is MixtureSourceProvider mixtureSource)
             {
                 if (!node.Enabled) throw new InvalidOperationException($"Mixture source {id} is disabled.");
@@ -102,7 +109,8 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                 if (provider is IfConditionNodeEffectProvider && selectedInput is { Value: null })
                 {
                     // 选中的分支没有接入任何值：整条条件支路视为未激活，而不是把 null 传给下游的强制画面输入。
-                    Logger.LogDiagnostic($"If-condition provider {id} selected an empty branch, clip {frame.Clip?.Id}, frame {frame.Frame}.");
+                    if (frame.Stage != EffectStage.SpeedVariance)
+                        Logger.LogDiagnostic($"If-condition provider {id} selected an empty branch, clip {frame.Clip?.Id}, frame {frame.Frame}.");
                     return frame.CreateInactive(provider);
                 }
                 if (selectedInput?.Value is IPicture)
@@ -187,7 +195,7 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                         return EffectPictureProcessing.Mix(mixer, lower, upper, pixelMode,
                             upperPosition.TargetX, upperPosition.TargetY, width, height);
                     }
-                    computed = effect is not IMixture && FrameHashContext.Current is { } hashes
+                    computed = frame.Stage != EffectStage.SpeedVariance && effect is not IMixture && FrameHashContext.Current is { } hashes
                         ? hashes.ComputeEffect(effect, context, Compute, provider.IsDeterministic, provider, Array.IndexOf(node.Effects, effect))
                         : Compute();
                     if (effect is IMultipleOutputEffect)
@@ -266,7 +274,8 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
         var field = node.Fields[key];
         var input = resolver.Resolve(node.Bindings.GetValueOrDefault(key));
         var condition = frame.ReadCondition(node.Provider, key, field, input);
-        Logger.LogDiagnostic($"Condition provider {id} selected {condition}, clip {frame.Clip?.Id}, frame {frame.Frame}.");
+        if (frame.Stage != EffectStage.SpeedVariance)
+            Logger.LogDiagnostic($"Condition provider {id} selected {condition}, clip {frame.Clip?.Id}, frame {frame.Frame}.");
         return conditions[key] = condition;
     }
 }

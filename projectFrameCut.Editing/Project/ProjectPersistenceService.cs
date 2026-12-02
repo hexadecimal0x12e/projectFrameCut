@@ -74,14 +74,14 @@ internal sealed class ProjectPersistenceService(string root)
 
     internal static T Read<T>(string path) => Decode<T>(File.ReadAllText(path));
 
-    internal static async Task WriteAsync<T>(string path, T data)
+    internal static async Task WriteAsync<T>(string path, T data, JsonSerializerOptions? options = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + ".tmp";
         await using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None,
             4096, FileOptions.Asynchronous | FileOptions.WriteThrough))
         {
-            await JsonSerializer.SerializeAsync(stream, data, Options).ConfigureAwait(false);
+            await JsonSerializer.SerializeAsync(stream, data, options ?? Options).ConfigureAwait(false);
             await stream.FlushAsync().ConfigureAwait(false);
             stream.Flush(true);
         }

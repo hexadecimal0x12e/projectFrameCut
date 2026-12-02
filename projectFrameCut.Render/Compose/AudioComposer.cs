@@ -188,9 +188,7 @@ namespace projectFrameCut.Render.Compose
                         continue;
                     }
 
-                    var owner = Clips.FirstOrDefault(c => c.BindedSoundTrack == track.Id || c.Id.ToString() == track.Id)
-                        ?? Clips.FirstOrDefault(c => c.Id == SoundTrackMetadata.ReadSourceClipId(track.ExtraData)
-                            && !SoundTrackMetadata.ReadBool(c.ExtraData, SoundTrackMetadata.DetachedKey));
+                    var owner = SoundTrackMetadata.FindOwner(track, Clips);
                     if (owner is not null && owner.EffectProviders is { Length: > 0 })
                     {
                         if (owner.EffectProvidersInstances is not { Length: > 0 }) EffectHelper.ResolveClipEffects(owner);
@@ -198,8 +196,9 @@ namespace projectFrameCut.Render.Compose
                             && owner is VideoClip { Decoder: null } or PhotoClip { source: null })
                             owner.ReInit(projectFrameCut.Drawing.Base.IPicture.PicturePixelMode.Float16Picture);
                     }
-                    SpeedVarianceFrameMap? speedMap = owner?.SpeedVarianceProviderInstance is IDirectSpeedVarianceProvider speed
-                        ? speed.GetFrameMap(owner.Duration, owner.GetAvailableSourceLength()) : null;
+                    owner ??= track.EffectStagePlan?.Owner;
+                    SpeedVarianceFrameMap? speedMap = owner?.SpeedVarianceProviderInstance is { } speed
+                        ? SpeedVarianceStage.GetMap(speed, owner.Duration, owner.GetAvailableSourceLength()) : null;
                     float ratio = track.Ratio <= 0f ? 1f : track.Ratio;
                     int trackStartSample = FrameToSample(track.StartFrame, videoFramerate, outputSampleRate);
                     int durationFrames = speedMap is not null ? checked((int)speedMap.Length) : (int)Math.Max(0, Math.Round(track.Duration * ratio));
@@ -226,7 +225,7 @@ namespace projectFrameCut.Render.Compose
                     contexts.Add(new SoundTrackContext
                     {
                         SoundTrack = track,
-                        Owner = owner ?? track.EffectStagePlan?.Owner,
+                        Owner = owner,
                         ClipInfo = new TransformClipInfo(Guid.TryParse(track.Id, out var id) ? id :
                             SoundTrackMetadata.ReadSourceClipId(track.ExtraData) ?? Guid.Empty,
                             track.StartFrame, (uint)durationFrames, track.LayerIndex, track.SubLayerIndex, track.EffectProviders ?? []),
@@ -249,7 +248,7 @@ namespace projectFrameCut.Render.Compose
             {
                 context.StageClips = stageClips;
                 context.AudioContexts = contexts;
-                if (context.SoundTrack.EffectStagePlan is { } plan && plan.Owner.SpeedVarianceProviderInstance is not IDirectSpeedVarianceProvider)
+                if (context.SoundTrack.EffectStagePlan is { } plan && plan.Owner.SpeedVarianceProviderInstance is null)
                     plan.Owner.Duration = context.ClipInfo.Duration;
             }
             return (contexts, totalSamples);

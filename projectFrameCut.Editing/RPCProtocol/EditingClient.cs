@@ -77,6 +77,30 @@ public sealed class EditingClient(IRenderTransport transport, string clientId) :
     public ValueTask<EffectPanelResponse> ApplyClipEffectEditAsync(EffectPanelRequest request, CancellationToken ct = default)
         => SendAsync<EffectPanelRequest, EffectPanelResponse>(EditingOperation.ApplyClipEffectEdit, request, ct);
 
+    public ValueTask<ProjectEditResponse> ExecuteProjectEditAsync(ProjectEditRequest request, CancellationToken ct = default)
+        => SendAsync<ProjectEditRequest, ProjectEditResponse>(EditingOperation.ExecuteProjectEdit, request, ct);
+
+    public ValueTask<EffectGraphResponse> ValidateEffectGraphAsync(EffectGraphRequest request, CancellationToken ct = default)
+        => SendAsync<EffectGraphRequest, EffectGraphResponse>(EditingOperation.ValidateEffectGraph, request, ct);
+
+    public ValueTask<ProjectEditResponse> StartProjectEditBatchAsync(ProjectEditBatchRequest request, CancellationToken ct = default)
+        => SendBatchAsync(EditingOperation.StartProjectEditBatch, request, ct);
+
+    public ValueTask<ProjectEditResponse> ReadProjectEditBatchAsync(ProjectEditBatchRequest request, CancellationToken ct = default)
+        => SendBatchAsync(EditingOperation.ReadProjectEditBatch, request, ct);
+
+    public ValueTask<ProjectEditResponse> StageProjectEditBatchAsync(ProjectEditBatchRequest request, CancellationToken ct = default)
+        => SendBatchAsync(EditingOperation.StageProjectEditBatch, request, ct);
+
+    public ValueTask<ProjectEditResponse> CompleteProjectEditBatchAsync(ProjectEditBatchRequest request, CancellationToken ct = default)
+        => SendBatchAsync(EditingOperation.CompleteProjectEditBatch, request, ct);
+
+    public ValueTask<ProjectEditResponse> CancelProjectEditBatchAsync(ProjectEditBatchRequest request, CancellationToken ct = default)
+        => SendBatchAsync(EditingOperation.CancelProjectEditBatch, request, ct);
+
+    private ValueTask<ProjectEditResponse> SendBatchAsync(EditingOperation operation, ProjectEditBatchRequest request, CancellationToken ct)
+        => SendAsync<ProjectEditBatchRequest, ProjectEditResponse>(operation, request, ct);
+
     private ValueTask<EditingRevision> SnapshotAsync(EditingOperation operation, Guid id, CancellationToken ct)
         => SendAsync<EditingSnapshotRequest, EditingRevision>(operation, new() { SnapshotId = id }, ct);
 

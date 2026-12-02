@@ -30,6 +30,11 @@ internal sealed class EditingBackendService(
             await state.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                if (state.HasProjectEditBatch && operation is EditingOperation.ApplyDraftState or EditingOperation.SaveProject
+                    or EditingOperation.Undo or EditingOperation.Redo or EditingOperation.RestoreSnapshot or EditingOperation.DeleteSnapshot
+                    or EditingOperation.BeginBatch or EditingOperation.PrepareBatch or EditingOperation.CommitBatch
+                    or EditingOperation.FinalizeBatch or EditingOperation.RollbackBatch)
+                    throw new InvalidOperationException("A project batch is active.");
                 switch (operation)
                 {
                     case EditingOperation.GetCapabilities:
@@ -109,8 +114,25 @@ internal sealed class EditingBackendService(
                         await textStyles.ImportAsync(Read<ImportTextStyleRequest>().PresetJson).ConfigureAwait(false);
                         return Reply(new EmptyResponse());
                     case EditingOperation.GetClipEffectPanel:
+                        return Reply(state.HandleEffectPanel(Read<EffectPanelRequest>(), effects, edit: false));
                     case EditingOperation.ApplyClipEffectEdit:
-                        return Reply(effects.Handle(Read<EffectPanelRequest>()));
+                        return Reply(state.HandleEffectPanel(Read<EffectPanelRequest>(), effects, edit: true));
+                    case EditingOperation.ValidateEffectGraph:
+                        return Reply(effects.ValidateGraph(Read<EffectGraphRequest>()));
+                    case EditingOperation.StartProjectEditBatch:
+                        return Reply(await state.StartProjectEditBatchAsync(Read<ProjectEditBatchRequest>()).ConfigureAwait(false));
+                    case EditingOperation.ReadProjectEditBatch:
+                        return Reply(state.ReadProjectEditBatch(Read<ProjectEditBatchRequest>()));
+                    case EditingOperation.StageProjectEditBatch:
+                        return Reply(state.StageProjectEditBatch(Read<ProjectEditBatchRequest>()));
+                    case EditingOperation.CompleteProjectEditBatch:
+                        return Reply(await state.CompleteProjectEditBatchAsync(Read<ProjectEditBatchRequest>(),
+                            effectRuntime as IProjectEditingRuntime, cancellationToken).ConfigureAwait(false));
+                    case EditingOperation.CancelProjectEditBatch:
+                        return Reply(state.CancelProjectEditBatch(Read<ProjectEditBatchRequest>()));
+                    case EditingOperation.ExecuteProjectEdit:
+                        return Reply(await state.ExecuteProjectEditAsync(Read<ProjectEditRequest>(), effects,
+                            effectRuntime as IProjectEditingRuntime, cancellationToken).ConfigureAwait(false));
                     default:
                         return Error(RenderErrorCode.Unsupported, $"Unknown editing operation {request.OperationCode}.");
                 }

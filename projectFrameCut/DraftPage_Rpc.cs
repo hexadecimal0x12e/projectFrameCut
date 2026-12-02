@@ -320,6 +320,12 @@ public partial class DraftPage
         var operation = request.Operation;
         bool write = !operation.ToString().StartsWith("Get", StringComparison.Ordinal);
         if (write && IsReadonly) throw new InvalidOperationException("Project is read-only.");
+        if (ProjectEditing is not null && GetProjectEditKind(operation) is { } editKind)
+        {
+            var edited = await ExecutePageEditAsync(editKind, request.ParametersJson, CreateGuiProjectChange(request), cancellationToken,
+                refreshContent: editKind != ProjectEditKind.SetSettings);
+            return GetGuiProjectEditResult(editKind, edited, id => GuiClipSnapshot(GuiEditableClip(id)));
+        }
         object? result;
         bool deferEffectRendering = false;
         Guid? changedEffectClipId = null;
@@ -559,7 +565,8 @@ public partial class DraftPage
             OnClipChanged?.Invoke(this, change);
         }
         else ForwardClipChangeToWorkspace(this, change);
-        await DraftChangedAsync(this, change, throwOnFailure: true, cancellationToken: cancellationToken);
+        await DraftChangedAsync(this, change, throwOnFailure: true, cancellationToken: cancellationToken,
+            effectGraphChanged: changedEffectClipId.HasValue);
         return result;
     }
 
@@ -573,14 +580,8 @@ public partial class DraftPage
 
     private ClipElementUI ApplyGuiClipParameters(ClipElementUI clip, JsonElement parameters)
     {
-        var node = JsonSerializer.SerializeToNode(DraftImportAndExportHelper.ExportClipElementFromDraftPage(this, clip, false))!;
-        foreach (var (source, target) in new[] { ("Name", "Name"), ("StartFrame", "StartFrame"), ("DurationFrames", "Duration"),
-            ("SourceStartFrame", "RelativeStartFrame"), ("TrackId", "LayerIndex"), ("FilePath", "FilePath"),
-            ("WidthPixels", "TargetWidth"), ("HeightPixels", "TargetHeight"), ("XPixels", "TargetX"), ("YPixels", "TargetY") })
-            if (parameters.TryGetProperty(source, out var value)) node[target] = JsonNode.Parse(value.GetRawText());
-        var dto = node.Deserialize<ClipDraftDTO>()!;
-        if (dto.Duration == 0 || dto.LayerIndex > int.MaxValue || !Tracks.ContainsKey((int)dto.LayerIndex)) throw new ArgumentException("Invalid duration or track.");
-        return TimelineEditingService.ReplaceClip(this, dto);
+        return TimelineEditingService.ReplaceClip(this, TimelineEditing.Patch(
+            DraftImportAndExportHelper.ExportClipElementFromDraftPage(this, clip, false), parameters, Tracks.Keys.ToHashSet()));
     }
 
     private static void ApplyGuiProviderFields(IEffectProvider provider, Dictionary<string, object> values, bool reset)
@@ -1229,71 +1230,17 @@ public partial class DraftPage
     #endregion
 
     #region Setting
-    private uint GuiSettingNumber(string key, uint fallback) => ProjectInfo.Properties.TryGetValue(key, out var text)
-       && uint.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint value) ? value : fallback;
-
-    private object GuiSettingsSnapshot() => new
-    {
-        FrameRate = ProjectInfo.TargetFrameRate,
-        WidthPixels = ProjectInfo.RelativeWidth,
-        HeightPixels = ProjectInfo.RelativeHeight,
-        EnableHDR = ProjectInfo.Properties.TryGetValue("EnableHDR", out var hdr) && bool.TryParse(hdr, out var enabled) && enabled,
-        HdrMaximumBrightness = GuiSettingNumber("HdrMaximumBrightness", 1000),
-        SdrClipBrightness = GuiSettingNumber("SdrClipBrightness", GuiSettingNumber("sdrClipBrightness", 203)),
-        CoverFilePath = ProjectInfo.ThumbPath,
-        WriteCoverAsFirstFrame = ProjectInfo.Properties.TryGetValue("WriteCoverAsFirstFrame", out var cover) && bool.TryParse(cover, out var first) && first,
-        ProjectInfo.UserDefinedProperties,
-    };
-
     private object ExecuteGuiSettingsOperation(GuiProjectOperation operation, GuiEditArgs a)
     {
-        if (operation == GuiProjectOperation.GetSettings) return GuiSettingsSnapshot();
-        uint fps = a.UInt("FrameRate", ProjectInfo.TargetFrameRate);
-        int width = a.Int("WidthPixels", ProjectInfo.RelativeWidth), height = a.Int("HeightPixels", ProjectInfo.RelativeHeight);
-        if (fps == 0 || fps > int.MaxValue || width <= 0 || height <= 0) throw new ArgumentException("Invalid project frame rate or resolution.");
-        if (a.Has("FrameRate"))
-            foreach (var clip in Clips.Values.Where(c => c.ClipType == ClipMode.SubtitleClip && !c.IsGhost && !c.IsShadow))
-                foreach (var cue in GuiSubtitleData(clip).Cues) _ = SubtitleData.FrameAt(cue.EndMilliseconds, fps);
-        if (a.Has("CoverFilePath") && a.Bool("ClearCover")) throw new ArgumentException("Choose CoverFilePath or ClearCover.");
-        string? coverPath = a.Bool("ClearCover") ? null : a.String("CoverFilePath", ProjectInfo.ThumbPath);
-        if (a.Has("CoverFilePath") && !File.Exists(coverPath)) throw new FileNotFoundException("Project cover not found.", coverPath);
-        var properties = new Dictionary<string, string>(ProjectInfo.Properties);
-        foreach (string key in new[] { "EnableHDR", "WriteCoverAsFirstFrame" })
-            if (a.Has(key)) properties[key] = a.Bool(key).ToString();
-        foreach (string key in new[] { "HdrMaximumBrightness", "SdrClipBrightness" })
-        {
-            if (!a.Has(key)) continue;
-            uint value = a.UInt(key);
-            if (value > int.MaxValue || key == "HdrMaximumBrightness" && value == 0) throw new ArgumentException($"Invalid {key}.");
-            properties[key] = value.ToString(CultureInfo.InvariantCulture);
-        }
-        if (a.Bool("ClearCover")) properties["WriteCoverAsFirstFrame"] = bool.FalseString;
-        if (a.Bool("WriteCoverAsFirstFrame") && !File.Exists(coverPath)) throw new ArgumentException("Writing a cover as the first frame requires a cover file.");
-        var custom = new Dictionary<string, string>(ProjectInfo.UserDefinedProperties);
-        if (a.Has("UserDefinedProperties"))
-            foreach (var item in a.Json.GetProperty("UserDefinedProperties").EnumerateObject())
+        if (operation == GuiProjectOperation.SetSettings)
+            ProjectSettingsEditing.Apply(ProjectInfo, WorkingPath, a.Json, fps =>
             {
-                ArgumentException.ThrowIfNullOrWhiteSpace(item.Name);
-                if (item.Value.ValueKind == JsonValueKind.Null) custom.Remove(item.Name);
-                else custom[item.Name] = item.Value.ValueKind == JsonValueKind.String ? item.Value.GetString()! : item.Value.ToString();
-            }
-        if (a.Has("CoverFilePath"))
-        {
-            string directory = Path.Combine(WorkingPath, "assets", "covers");
-            Directory.CreateDirectory(directory);
-            string destination = Path.Combine(directory, Guid.NewGuid().ToString("N") + Path.GetExtension(coverPath));
-            File.Copy(coverPath!, destination);
-            coverPath = destination;
-        }
-        ProjectInfo.TargetFrameRate = fps;
-        ProjectInfo.RelativeWidth = width;
-        ProjectInfo.RelativeHeight = height;
-        ProjectInfo.Properties = properties;
-        ProjectInfo.UserDefinedProperties = custom;
-        ProjectInfo.ThumbPath = coverPath;
-        Logger.Log($"GUI RPC project settings: {width}x{height}, {fps} fps.", "info");
-        return GuiSettingsSnapshot();
+                foreach (var clip in Clips.Values.Where(c => c.ClipType == ClipMode.SubtitleClip && !c.IsGhost && !c.IsShadow))
+                    foreach (var cue in GuiSubtitleData(clip).Cues) _ = SubtitleData.FrameAt(cue.EndMilliseconds, fps);
+            });
+        return ProjectSettingsEditing.Describe(ProjectInfo);
     }
+
     #endregion
 
     #region Subtitle payload
@@ -1441,39 +1388,29 @@ public partial class DraftPage
     #region Timeline
     private ClipElementUI SplitClipAtFrame(ClipElementUI clip, uint frame)
     {
-        if (clip.SpeedProvider is IDirectSpeedVarianceProvider and not ReverseSpeedVarianceProvider)
-            throw new NotSupportedException("Custom speed curves cannot be split by source position. Edit the clip length or its Duration binding instead.");
         var range = GetClipFrameRange(clip);
-        if (clip.ClipType == ClipMode.MarkingClip || clip.IsExtraDataOptionIsTrue("ExtendToWholeDraft") ||
-            frame <= range.Start || (ulong)frame >= (ulong)range.Start + range.Duration || clip.lengthInFrame < 2)
-            throw new ArgumentException("Split frame must be inside a non-group clip with at least two source frames.");
-        uint length = clip.lengthInFrame;
-        uint sourceStart = clip.relativeStartFrame;
-        bool reverse = clip.SpeedProvider is ReverseSpeedVarianceProvider;
-        uint consumed = reverse ? frame - range.Start
-            : Math.Clamp(ClipTiming.SourceOffset(frame - range.Start, length, clip.SpeedProvider, range.Duration, clip.AvailableSourceLength), 1u, length - 1);
-        if (reverse) clip.relativeStartFrame = checked(sourceStart + length - consumed);
-        clip.lengthInFrame = consumed;
-        clip.ProjectTiming();
+        if (clip.ClipType == ClipMode.MarkingClip || clip.IsExtraDataOptionIsTrue("ExtendToWholeDraft"))
+            throw new ArgumentException("A clip group or a full-draft clip cannot be split.");
+        var original = new ClipPlacement(range.Start, clip.lengthInFrame, clip.relativeStartFrame);
+        var (left, second) = TimelineTiming.Split(original, frame, clip.SpeedProvider, clip.AvailableSourceLength);
+        RestoreResizeTiming(clip, (left.Start, left.Length, left.SourceStart));
         ClipElementUI right;
         try
         {
-            right = CreateAndAddClip(FrameToPixel((uint)clip.TimelineEnd), FrameToPixel(length - consumed), clip.origTrack ?? 0,
+            right = CreateAndAddClip(FrameToPixel(second.Start), FrameToPixel(second.Length), clip.origTrack ?? 0,
                 labelText: $"{clip.DisplayName} (2)", background: clip.Clip.Background, resolveOverlap: false,
-                maxFrames: clip.maxFrameCount, relativeStart: reverse ? sourceStart : checked(sourceStart + consumed), sourceElement: clip);
+                maxFrames: clip.maxFrameCount, relativeStart: second.SourceStart, sourceElement: clip);
         }
         catch
         {
-            clip.lengthInFrame = length;
-            clip.relativeStartFrame = sourceStart;
-            clip.ProjectTiming();
+            RestoreResizeTiming(clip, (original.Start, original.Length, original.SourceStart));
             throw;
         }
         right.SubLayerIndex = clip.SubLayerIndex;
         TransferSplitTransforms(clip, right);
         ApplyClipPreview(clip);
         UpdateTimelineWidth();
-        Logger.Log($"Split clip {clip.Id} into {consumed}+{length - consumed} source frames at {clip.TimelineEnd}; right clip {right.Id}.", "info");
+        Logger.Log($"Split clip {clip.Id} into {left.Length}+{second.Length} source frames at {clip.TimelineEnd}; right clip {right.Id}.", "info");
         return right;
     }
 

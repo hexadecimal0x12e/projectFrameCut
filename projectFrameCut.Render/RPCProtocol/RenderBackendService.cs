@@ -341,10 +341,11 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
 
         IClip[] clips = [];
         ISoundTrack[] soundTracks = [];
+        int frameRate = Math.Max(1, request.FrameRate > 0 ? request.FrameRate : (int)(project?.TargetFrameRate ?? 30));
         try
         {
             clips = await Task.Run(() => CreateClips(draft, assets, request.ProxyRoot, root, cancellationToken, reusable, clipSignatures), cancellationToken).ConfigureAwait(false);
-            soundTracks = await Task.Run(() => CreateSoundTracks(draft, clips, assets, root, cancellationToken, reusable, trackSignatures), cancellationToken).ConfigureAwait(false);
+            soundTracks = await Task.Run(() => CreateSoundTracks(draft, clips, assets, root, frameRate, cancellationToken, reusable, trackSignatures), cancellationToken).ConfigureAwait(false);
         }
         catch
         {
@@ -354,13 +355,11 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                 await PluginManager.ProjectPluginUnloader().ConfigureAwait(false);
             throw;
         }
-        // Project duration is a timeline property. Do not derive it from runtime
-        // GetEffectiveDuration(): speed providers and open-ended sources may deliberately
-        // report UInt32.MaxValue even though the clip has a finite UI/timeline duration.
-        var duration = ResolveDuration(draft);
+        uint duration;
         FrameHashIndex hashIndex;
         try
         {
+            duration = ResolveDuration(draft, clips, soundTracks, cancellationToken);
             hashIndex = CreateFrameHashIndex(snapshotHash, cancellationToken);
         }
         catch
@@ -383,7 +382,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
             project?.ProjectName ?? Path.GetFileName(root),
             Math.Max(1, request.ProjectWidth > 0 ? request.ProjectWidth : project?.RelativeWidth ?? 1),
             Math.Max(1, request.ProjectHeight > 0 ? request.ProjectHeight : project?.RelativeHeight ?? 1),
-            Math.Max(1, request.FrameRate > 0 ? request.FrameRate : (int)(project?.TargetFrameRate ?? 30)),
+            frameRate,
             duration,
             clips,
             soundTracks,
@@ -1400,7 +1399,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
     }
 
     private ISoundTrack[] CreateSoundTracks(DraftStructureJSON draft, IReadOnlyCollection<IClip> clips, IReadOnlyDictionary<string, string> assets,
-        string projectRoot, CancellationToken cancellationToken, BackendSession? previous, IReadOnlyDictionary<string, string> signatures)
+        string projectRoot, int frameRate, CancellationToken cancellationToken, BackendSession? previous, IReadOnlyDictionary<string, string> signatures)
     {
         var tracks = new List<ISoundTrack>();
         var oldTracks = previous?.SoundTracks.ToDictionary(track => track.Id);
@@ -1417,7 +1416,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                     if (path?.StartsWith('$') == true && assets.TryGetValue(path[1..], out var asset)) path = asset;
                     dto.FilePath = ResolveProjectSourcePath(projectRoot, path);
                 }
-                if (previous is not null && previous.TrackSignatures.TryGetValue(dto.Id, out var signature)
+                if (previous is not null && previous.FrameRate == frameRate && previous.TrackSignatures.TryGetValue(dto.Id, out var signature)
                     && signature == signatures[dto.Id] && oldTracks!.TryGetValue(dto.Id, out var oldTrack)
                     && !SoundTrackMetadata.IsSourceUnavailable(oldTrack.ExtraData))
                 {
@@ -1427,6 +1426,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                 var track = PluginManager.CreateSoundTrack(JsonSerializer.SerializeToElement(dto, _jsonOptions));
                 tracks.Add(track);
                 track.ExtraData = dto.MetaData ?? new();
+                track.ExtraData[ClipDraftDTO.ProjectFrameRateMetaKey] = frameRate;
                 track.Ratio = dto.SecondPerFrameRatio > 0 ? dto.SecondPerFrameRatio : 1f;
                 if (track.ExtraData.TryGetValue("Volume", out object? volumeValue))
                 {
@@ -1508,28 +1508,33 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         return Path.IsPathRooted(path) ? Path.GetFullPath(path) : Path.GetFullPath(Path.Combine(projectRoot, path));
     }
 
-    private static uint ResolveDuration(DraftStructureJSON draft)
+    private static uint ResolveDuration(DraftStructureJSON draft, IClip[] clips, ISoundTrack[] tracks, CancellationToken token)
     {
         ulong duration = Math.Max(draft.Duration, draft.AudioDuration);
-        foreach (var clip in draft.Clips)
+        using var scope = ValueProviderFrameContext.PushFrame(0, 0, false, token);
+        var speedClips = clips.Where(c => c.SpeedVarianceProviderInstance is not null).ToDictionary(c => c.Id);
+        var runtimeTracks = tracks.ToDictionary(t => t.Id);
+        foreach (var dto in draft.Clips)
         {
-            // ClipDraftDTO.Duration is the finite timeline width exported by DraftPage,
-            // including for assets whose source itself is infinite/open-ended.
-            var end = (ulong)clip.StartFrame + clip.Duration;
+            uint length = ReadLength(speedClips.GetValueOrDefault(dto.Id), dto.Duration);
+            var end = (ulong)dto.StartFrame + length;
             if (end > uint.MaxValue)
             {
-                Log($"[RenderRPC] Ignoring overflowing timeline end for clip {clip.Id}/{clip.Name}: start={clip.StartFrame}, duration={clip.Duration}, draftDuration={draft.Duration}.", "warn");
-                duration = Math.Max(duration, (ulong)clip.StartFrame + 1);
+                Log($"[RenderRPC] Ignoring overflowing timeline end for clip {dto.Id}/{dto.Name}: start={dto.StartFrame}, duration={length}, draftDuration={draft.Duration}.", "warn");
+                duration = Math.Max(duration, (ulong)dto.StartFrame + 1);
                 continue;
             }
             duration = Math.Max(duration, end);
         }
         foreach (var track in draft.SoundTracks)
         {
-            var end = (ulong)track.StartFrame + track.Duration;
+            var owner = runtimeTracks.TryGetValue(track.Id, out var runtime)
+                ? SoundTrackMetadata.FindOwner(runtime, clips) ?? runtime.EffectStagePlan?.Owner : null;
+            uint length = ReadLength(owner, track.Duration);
+            var end = (ulong)track.StartFrame + length;
             if (end > uint.MaxValue)
             {
-                Log($"[RenderRPC] Ignoring overflowing timeline end for soundtrack {track.Id}/{track.Name}: start={track.StartFrame}, duration={track.Duration}, draftDuration={draft.Duration}.", "warn");
+                Log($"[RenderRPC] Ignoring overflowing timeline end for soundtrack {track.Id}/{track.Name}: start={track.StartFrame}, duration={length}, draftDuration={draft.Duration}.", "warn");
                 duration = Math.Max(duration, (ulong)track.StartFrame + 1);
                 continue;
             }
@@ -1539,6 +1544,18 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         // last-resort compatibility guard for malformed legacy project data.
         duration = Math.Min(duration, uint.MaxValue);
         return (uint)duration;
+
+        uint ReadLength(IClip? clip, uint fallback)
+        {
+            token.ThrowIfCancellationRequested();
+            if (clip?.SpeedVarianceProviderInstance is not { } speed) return fallback;
+            try { return ClipTiming.EffectiveDuration(clip.Duration, speed, clip.GetAvailableSourceLength()); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                if (EffectProviderFailure.Read(ex).ProviderId is null) Log(ex, $"Read speed duration for clip {clip.Id}");
+                return fallback;
+            }
+        }
     }
 
     private static bool HasAudio(BackendSession session)

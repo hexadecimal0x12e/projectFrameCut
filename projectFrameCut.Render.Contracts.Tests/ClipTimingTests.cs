@@ -4,6 +4,7 @@ using projectFrameCut.Render.Rendering;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.Transform;
+using projectFrameCut.Shared;
 
 namespace projectFrameCut.Render.Contracts.Tests;
 
@@ -77,15 +78,60 @@ public sealed class ClipTimingTests
     }
 
     [TestMethod]
-    public void ChainedSpeedVarianceComposesMappingAndLength()
+    [DataRow("original")]
+    [DataRow("dynamic")]
+    public void SpeedGraphComposesMappingAndLength(string mode)
     {
-        var identity = new ClassicSpeedVarianceProvider { Ratio = 1f };
-        var doubleSpeed = new ClassicSpeedVarianceProvider { Ratio = 2f };
-        var chained = new ChainedSpeedVarianceEffect(identity, () => doubleSpeed);
-        var map = chained.GetFrameMap(100, null);
+        var classic = new ClassicSpeedVarianceProviderEffectProvider
+        {
+            Fields = new() { ["Ratio"] = new StaticEffectArgumentField(2f, EffectArgumentFieldType.Numeric) },
+        };
+        var split = new SpeedVarianceToCustomProvider();
+        var pack = new CustomToSpeedVarianceProvider();
+        split.SetFieldBinding(SpeedVarianceToCustomProvider.SpeedKey, classic.Id.ToString());
+        pack.SetFieldBinding(CustomToSpeedVarianceProvider.FrameKey,
+            EffectProviderOutputExtensions.CreateOutputSourceId(split.Id, SpeedVarianceToCustomProvider.FrameKey));
+        pack.SetFieldBinding(CustomToSpeedVarianceProvider.DurationKey,
+            EffectProviderOutputExtensions.CreateOutputSourceId(split.Id, SpeedVarianceToCustomProvider.LengthKey));
+
+        var providers = DynamicEffectGraphTests.Providers(classic, split, pack);
+        EffectBindingHelper.SetFinalOutput(providers, pack.Id, EffectStage.SpeedVariance);
+        var effects = EffectBindingHelper.RebuildAllEffects(providers, null,
+            extraData: new Dictionary<string, object> { [DynamicEffectCalculation.ModeKey] = mode })!;
+        var speed = (IDirectSpeedVarianceProvider)effects.Values.Single();
+        using var lifetime = speed as IDisposable;
+        var map = speed.GetFrameMap(100, 100);
         Assert.AreEqual(200u, map.Length);
         Assert.AreEqual(0u, map.GetSourceFrame(0));
         Assert.AreEqual(25u, map.GetSourceFrame(50));
+        Assert.AreEqual(99u, map.GetSourceFrame(199));
+
+        split.SetFieldBinding(SpeedVarianceToCustomProvider.SpeedKey, IEffectProvider.InputAnchorGUID.ToString());
+        var divide = new IntArithmeticValueProviderProvider
+        {
+            Stage = EffectStage.SpeedVariance,
+            Operation = IntArithmeticOperation.Divide,
+            Fields = new() { ["B"] = new StaticEffectArgumentField(2, EffectArgumentFieldType.Integer) },
+        };
+        divide.SetFieldBinding("A", EffectProviderOutputExtensions.CreateOutputSourceId(split.Id, SpeedVarianceToCustomProvider.FrameKey));
+        var multiply = new IntArithmeticValueProviderProvider
+        {
+            Stage = EffectStage.SpeedVariance,
+            Operation = IntArithmeticOperation.Multiply,
+            Fields = new() { ["B"] = new StaticEffectArgumentField(2, EffectArgumentFieldType.Integer) },
+        };
+        multiply.SetFieldBinding("A", EffectProviderOutputExtensions.CreateOutputSourceId(split.Id, SpeedVarianceToCustomProvider.LengthKey));
+        providers.Add(divide.Id, divide);
+        providers.Add(multiply.Id, multiply);
+        pack.SetFieldBinding(CustomToSpeedVarianceProvider.FrameKey, divide.Id.ToString());
+        pack.SetFieldBinding(CustomToSpeedVarianceProvider.DurationKey, multiply.Id.ToString());
+        effects = EffectBindingHelper.RebuildAllEffects(providers, effects,
+            extraData: new Dictionary<string, object> { [DynamicEffectCalculation.ModeKey] = mode })!;
+        speed = (IDirectSpeedVarianceProvider)effects.Values.Single();
+        using var identityLifetime = speed as IDisposable;
+        map = speed.GetFrameMap(100, 100);
+        Assert.AreEqual(200u, map.Length);
+        Assert.AreEqual(75u, map.GetSourceFrame(150));
         Assert.AreEqual(99u, map.GetSourceFrame(199));
     }
 }

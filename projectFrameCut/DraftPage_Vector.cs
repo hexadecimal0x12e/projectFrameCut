@@ -1,3 +1,4 @@
+using projectFrameCut.Editing;
 using projectFrameCut.Shared;
 using projectFrameCut.ApplicationAPIBase.Project;
 using projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders;
@@ -62,6 +63,13 @@ public partial class DraftPage
     {
         var group = VectorComponentSerializer.Read(clip.ExtraData).OfType<ComponentGroup>().FirstOrDefault();
         if (group is null) return;
+        if (notify && ProjectEditing is not null && !IsReadonly)
+        {
+            var result = await ExecuteUserEditAsync(ProjectEditKind.UngroupClips, new { ClipId = clip.Id },
+                new() { SourceId = clip.Id, Reason = ClipUpdateReason.ClipUngrouped, DetailInfo = Localized.VectorContentEditorView_History_Ungroup });
+            await SelectAfterUngroupAsync(result.ResultJson);
+            return;
+        }
         var parent = DraftImportAndExportHelper.ExportClipElementFromDraftPage(this, clip);
         List<ClipDraftDTO> children = [];
         bool timedGroup = clip.ExtraData.TryGetValue(VectorComponentClip.ChildrenKey, out var raw);

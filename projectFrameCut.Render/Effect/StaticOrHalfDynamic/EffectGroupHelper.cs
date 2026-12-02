@@ -1,3 +1,4 @@
+using projectFrameCut.Editing;
 using System.Text.Json;
 using System.Security.Cryptography;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
@@ -22,20 +23,7 @@ public static class EffectGroupHelper
     }
 
     public static HashSet<Guid> Members(EffectGroup group, IReadOnlyList<EffectGroup> groups)
-    {
-        var result = new HashSet<Guid>();
-        var visiting = new HashSet<Guid>();
-        void Visit(EffectGroup g)
-        {
-            if (!visiting.Add(g.Id)) throw new InvalidOperationException("Effect group nesting cycle.");
-            result.UnionWith(g.ProviderIds);
-            foreach (var id in g.ChildGroupIds)
-                Visit(groups.SingleOrDefault(c => c.Id == id) ?? throw new InvalidOperationException("Missing child effect group."));
-            visiting.Remove(g.Id);
-        }
-        Visit(group);
-        return result;
-    }
+        => EffectGraphDocument.Members(group, groups);
 
     public static bool CanGroup(IEffectProvider p, IReadOnlyDictionary<Guid, IEffectProvider> providers)
     {
@@ -112,7 +100,7 @@ public static class EffectGroupHelper
     }
 
     public static bool SamePort(EffectGroupPort a, EffectGroupPort b) =>
-        a.ProviderId == b.ProviderId && a.FieldId == b.FieldId && a.IsInput == b.IsInput;
+        EffectGraphDocument.SamePort(a, b);
 
     public static void Validate(List<EffectGroup> groups, IReadOnlyDictionary<Guid, IEffectProvider> providers)
     {

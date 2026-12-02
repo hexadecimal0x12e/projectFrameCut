@@ -43,7 +43,9 @@ public partial class DraftEffectBindingView
         ClipValuesPanel.Children.Clear();
         ClipValuesContent.IsVisible = _clip is not null && _page is not null;
         if (_clip is null || _page is null) return;
-        var endpointTypes = EndpointTypes.Where(t => (!_creatingVariable || EffectVariableProvider.SupportsType(t))
+        bool speedStage = _stage == EffectStage.SpeedVariance;
+        bool creatingVariable = speedStage || _creatingVariable;
+        var endpointTypes = EndpointTypes.Where(t => (!creatingVariable || EffectVariableProvider.SupportsType(t))
             && (!t.IsContent() || t == _stage.GetContentType())
             && (t != EffectArgumentFieldType.AudioSample || ValueProviderFrameContext.SupportsAudioSample(_stage))).ToArray();
         if (!endpointTypes.Contains(_endpointType)) _endpointType = EffectArgumentFieldType.Numeric;
@@ -53,11 +55,11 @@ public partial class DraftEffectBindingView
             _creatingVariable = kind.SelectedIndex == 0;
             UpdateClipValuesPanel();
         };
-        ClipValueCreationPanel.Children.Add(kind);
-        EndpointCrossClipPanel.IsVisible = !_creatingVariable;
-        CreateValueEndpointButton.Text = _creatingVariable ? Localized.Effect_CreateVariable : Localized.Effect_CreateEndpoint;
-        CreateValueEndpointButton.IsEnabled = !_creatingVariable || CanManageVariables;
-        if (_creatingVariable && !CanManageVariables)
+        if (!speedStage) ClipValueCreationPanel.Children.Add(kind);
+        EndpointCrossClipPanel.IsVisible = !creatingVariable;
+        CreateValueEndpointButton.Text = creatingVariable ? Localized.Effect_CreateVariable : Localized.Effect_CreateEndpoint;
+        CreateValueEndpointButton.IsEnabled = !creatingVariable || CanManageVariables;
+        if (creatingVariable && !CanManageVariables)
             ClipValueCreationPanel.Children.Add(new Label { Text = Localized.Effect_VariableRequiresDynamic, FontSize = 12 });
         var name = new Entry { Placeholder = Localized.Effect_EndpointName, Text = _endpointName };
         name.TextChanged += (_, e) => _endpointName = e.NewTextValue ?? "";
@@ -68,7 +70,7 @@ public partial class DraftEffectBindingView
             if (type.SelectedIndex >= 0) _endpointType = endpointTypes[type.SelectedIndex];
         };
         ClipValueCreationPanel.Children.Add(type);
-        ClipValuesPanel.Children.Add(new Label { Text = Localized.Effect_EndpointInputs, FontAttributes = FontAttributes.Bold });
+        if (!speedStage) ClipValuesPanel.Children.Add(new Label { Text = Localized.Effect_EndpointInputs, FontAttributes = FontAttributes.Bold });
         AddVariableRows(ClipValuesPanel);
         foreach (var endpoint in _clip.EffectProviders?.Values.OfType<IClipValueEndpointProvider>().Where(p => p.IsExport && IsCurrentPipelineProvider(p)) ?? [])
         {
@@ -100,14 +102,14 @@ public partial class DraftEffectBindingView
             add.Clicked += (_, _) => AddEndpointInput(source, output);
             ClipValuesPanel.Children.Add(add);
         }
-        if (!any) ClipValuesPanel.Children.Add(new Label { Text = Localized.Effect_NoAvailableEndpoints });
+        if (!any && !speedStage) ClipValuesPanel.Children.Add(new Label { Text = Localized.Effect_NoAvailableEndpoints });
         UpdateSourcesAndOutputsPanel();
         Dispatcher.Dispatch(async () => await ClipValuesScrollView.ScrollToAsync(0, scroll, false));
     }
 
     private IEnumerable<(ClipElementUI Source, IClipValueEndpointProvider Output)> GetAvailableClipValueInputs()
     {
-        if (_clip is null || _page is null) yield break;
+        if (_clip is null || _page is null || _stage == EffectStage.SpeedVariance) yield break;
         foreach (var source in _page.Clips.Values.Where(c => c.EffectProviders?.Values.OfType<IClipValueEndpointProvider>().Any(p => p.IsExport) == true))
         {
             if (source.Id != _clip.Id && !Precedes(source, _clip)) continue;
@@ -125,7 +127,7 @@ public partial class DraftEffectBindingView
 
     private void OnCreateClipValueEndpointClicked(object? sender, EventArgs e)
     {
-        if (_creatingVariable) CreateVariable();
+        if (_creatingVariable || _stage == EffectStage.SpeedVariance) CreateVariable();
         else AddEndpointNode(new ClipValueExportProvider
         {
             Name = string.IsNullOrWhiteSpace(_endpointName) ? Localized.Effect_EndpointName : _endpointName.Trim(),
