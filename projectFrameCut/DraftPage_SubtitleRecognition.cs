@@ -68,6 +68,7 @@ public partial class DraftPage
             var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: false, rebuildEffects: false);
             uint duration = Math.Max(draft.Duration, draft.AudioDuration);
             if (duration == 0) return Localized.Subtitle_AsrNoAudio;
+            await RefreshRemoteAssetsAsync(draft, token);
             var request = new OpenProjectRequest
             {
                 SessionId = sessionId,
@@ -79,7 +80,7 @@ public partial class DraftPage
                 ProjectWidth = Math.Max(1, ProjectInfo.RelativeWidth),
                 ProjectHeight = Math.Max(1, ProjectInfo.RelativeHeight),
                 FrameRate = Math.Max(1, (int)ProjectInfo.TargetFrameRate),
-                Assets = Assets.Concat(AssetDatabase.Assets.Where(a => !Assets.ContainsKey(a.Key)))
+                Assets = Assets.Concat(GlobalAssetSnapshot.Where(a => !Assets.ContainsKey(a.Key)))
                     .Where(a => !string.IsNullOrWhiteSpace(a.Value.Path))
                     .Select(a => new AssetPathEntry { AssetId = a.Key, Path = a.Value.Path! }).ToList()
             };

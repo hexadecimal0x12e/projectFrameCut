@@ -205,7 +205,7 @@ public partial class AdvancedSettingPage : ContentPage
             {
                 var progress = new Progress<(int Completed, int Total)>(p =>
                     button.Text = $"{SettingLocalizedResources.Advanced_RebuildAssetThumbnails} ({p.Completed}/{p.Total})");
-                var result = await Task.Run(() => AssetDatabase.RegenerateThumbnails(progress));
+                var result = await LocalAssetLibrary.RegenerateThumbnailsAsync(progress);
                 AssetsLibraryPage.RefreshAssets();
                 await DisplayAlertAsync(Localized._Info,
                     SettingLocalizedResources.Advanced_RebuildAssetThumbnails_Result(result.Success, result.Failed), Localized._OK);

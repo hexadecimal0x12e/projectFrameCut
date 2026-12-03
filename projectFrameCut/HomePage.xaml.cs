@@ -9,7 +9,10 @@ using projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders;
 using projectFrameCut.Asset;
 using projectFrameCut.DraftStuff;
 using projectFrameCut.InteractableEditor;
+using projectFrameCut.IntegratedAPIServer;
 using projectFrameCut.Render.EncodeAndDecode;
+using projectFrameCut.Render.Contracts;
+using projectFrameCut.Rpc;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.Text;
 using projectFrameCut.Render.Text;
@@ -25,7 +28,6 @@ using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
-using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -57,8 +59,10 @@ namespace projectFrameCut;
 
 public partial class HomePage : ContentPage
 {
-    private readonly ProjectsListViewModel _viewModel;
-    private const string CreateButtonName = "!!CreateButton!!";
+    private readonly ProjectsListViewModel _viewModel = new();
+    private RemoteSource? _projectSource;
+    private CancellationTokenSource? _projectListLoad;
+    private bool _openingRemoteProject;
 
     private string _lastSelectedItemName = string.Empty;
 
@@ -70,10 +74,8 @@ public partial class HomePage : ContentPage
 
     public HomePage()
     {
-        InitializeComponent();
-        WelcomeLabel.Text = Localized.HomePage_Welcome();
+        InitializePage();
         if (DateTime.Now.Month == 4 && DateTime.Now.Day == 1 && int.TryParse(Preferences.Get("LastAprilFoolsDayEasterEggTriggerYear", "0000"), out var y) && y != DateTime.Now.Year) EasterEgg();
-        _viewModel = new ProjectsListViewModel();
         BindingContext = _viewModel;
         Loaded += async (s, e) =>
         {
@@ -156,22 +158,29 @@ public partial class HomePage : ContentPage
 
     }
 
+    private static bool HasProjectJsonHeader(string path)
+    {
+        using var reader = new StreamReader(path);
+        int c;
+        do { c = reader.Read(); } while (c >= 0 && char.IsWhiteSpace((char)c));
+        return c == '{';
+    }
+
     public HomePage(string path, bool skipAskForRecover = false)
     {
-        InitializeComponent();
-        WelcomeLabel.Text = Localized.HomePage_Welcome();
-        _viewModel = new ProjectsListViewModel();
+        InitializePage();
         BindingContext = _viewModel;
         Loaded += async (s, e) =>
         {
-            if (new FileInfo(path).OpenRead().ReadByte() == '{')
+            if (HasProjectJsonHeader(path))
             {
                 try
                 {
-                    var draft = JsonSerializer.Deserialize<ProjectJSONStructure>(File.ReadAllText(path), DraftPage.DraftJSONOption);
-                    if (draft is ProjectJSONStructure && Path.GetDirectoryName(path) is string p)
+                    if (Path.GetDirectoryName(path) is string p)
                     {
-                        await GoDraft(p, draft.ProjectName ?? "Project", isReadonly: false, throwOnException: false, skipAskForRecover: skipAskForRecover);
+                        await using var projects = LocalProjectManagement.Connect();
+                        var draft = await projects.SendAsync<ProjectCatalogEntry>(ProjectManagementOperation.ReadProject, new() { LocalPath = p });
+                        await GoDraft(p, draft.Name, isReadonly: false, throwOnException: false, skipAskForRecover: skipAskForRecover);
                         return;
 
                     }
@@ -186,6 +195,104 @@ public partial class HomePage : ContentPage
 
 
     }
+
+    internal HomePage(ProjectsViewModel project)
+    {
+        InitializePage();
+        BindingContext = _viewModel;
+        Loaded += OpenProject;
+
+        async void OpenProject(object? sender, EventArgs e)
+        {
+            Loaded -= OpenProject;
+            await GoDraft(project);
+        }
+    }
+
+    private void InitializePage()
+    {
+        InitializeComponent();
+        WelcomeLabel.Text = Localized.HomePage_Welcome();
+        if (!MauiProgram.ShowRemoteSources)
+        {
+            ToolbarItems.Remove(ConnectRemoteButton);
+            ToolbarItems.Remove(ProjectSourceButton);
+        }
+    }
+
+    private async void ProjectSourceButton_Clicked(object? sender, EventArgs e)
+    {
+        ProjectSourceButton.IsEnabled = false;
+        RemoteSource? source;
+        try
+        {
+            var sources = RemoteSources.Read();
+            var local = Localized.TemplateViewPage_TemplateTag_Local;
+            var cancel = Localized._Cancel;
+            var names = sources.Select(item => item.Name).Append(local).Append(cancel).ToLookup(name => name, StringComparer.CurrentCultureIgnoreCase);
+            var options = sources.Select(item => names[item.Name].Count() > 1 ? $"{item.Name} ({item.Server})" : item.Name)
+                .Prepend(local).ToArray();
+            var result = await DisplayActionSheetAsync(SettingsManager.SettingLocalizedResources.RemoteSources_Source, cancel, null, options);
+            var index = Array.IndexOf(options, result);
+            if (index < 0) return;
+            source = index == 0 ? null : RemoteSources.Read().Find(item => item.Id == sources[index - 1].Id);
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "Select project source", this);
+            await DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
+            return;
+        }
+        finally { ProjectSourceButton.IsEnabled = true; }
+
+        RemoteSources.SelectedSourceId = source?.Id;
+        if (source == _projectSource) return;
+        _projectSource = source;
+        await LoadProjectsAsync(sourceChanged: true);
+    }
+
+    private async Task LoadProjectsAsync(bool sourceChanged = false)
+    {
+        _projectListLoad?.Cancel();
+        using var lifetime = new CancellationTokenSource();
+        _projectListLoad = lifetime;
+        var source = _projectSource;
+        ProjectSourceButton.Text = $"{SettingsManager.SettingLocalizedResources.RemoteSources_Source}:  {source?.Name ?? Localized.TemplateViewPage_TemplateTag_Local}";
+        if (sourceChanged)
+        {
+            ProjectsCollection.SelectedItem = null;
+            _lastSelectedItemName = string.Empty;
+            _viewModel.Projects.Clear();
+        }
+        NoContentLayout.IsVisible = false;
+        NoRemoteProjectsLabel.IsVisible = false;
+
+        try
+        {
+            await _viewModel.LoadProjectsAsync(source, lifetime.Token);
+            if (lifetime.IsCancellationRequested) return;
+            if (source is not null && RemoteSources.Read().Find(current => current.Id == source.Id && current.Server == source.Server) is { } refreshed)
+            {
+                _projectSource = refreshed;
+                ProjectSourceButton.Text = $"{SettingsManager.SettingLocalizedResources.RemoteSources_Source}:  {refreshed.Name}";
+            }
+            NoContentLayout.IsVisible = source is null && _viewModel.Projects.Count == 0;
+            NoRemoteProjectsLabel.IsVisible = source is not null && _viewModel.Projects.Count == 0;
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Log(ex, "Load projects", this);
+            if (!lifetime.IsCancellationRequested)
+            {
+                NoContentLayout.IsVisible = source is null && _viewModel.Projects.Count == 0;
+                await DisplayAlertAsync(Localized._Error, source is null ? Localized.HomePage_DraftLoadFailed() : RemoteProjectError(ex), Localized._OK);
+            }
+        }
+        finally { if (ReferenceEquals(_projectListLoad, lifetime)) _projectListLoad = null; }
+    }
+
+    private Task RefreshLocalProjectsAsync() => _projectSource is null ? LoadProjectsAsync() : Task.CompletedTask;
 
     public static void HandleAppActionLaunch(AppAction appAction)
     {
@@ -251,17 +358,8 @@ public partial class HomePage : ContentPage
                     });
                     if (string.IsNullOrWhiteSpace(token)) return;
                 }
-                await Dispatcher.DispatchAsync(async () =>
-                {
-                    App.Current?.Windows?[0]?.Title = $"{Localized.AppBrand} - Remoting @ {remoteUri.Host}";
-                    var page = await DraftPage.OpenRemoteAsync(remoteUri, token);
-                    await page.PostInit();
-                    AppShell.instance?.HideNavView();
-                    Shell.SetTabBarIsVisible(page, false);
-                    Shell.SetNavBarIsVisible(page, !page.HasMobileTitleBar);
-                    lastPage = page;
-                    await Navigation.PushAsync(page);
-                });
+                await Dispatcher.DispatchAsync(() => OpenRemoteProjectAsync(remoteUri.Host, remoteUri.Host,
+                    ct => RemoteProjectSession.OpenAsync(remoteUri, token, cancellationToken: ct)));
                 return;
             }
 
@@ -329,12 +427,11 @@ public partial class HomePage : ContentPage
                                 }
                             }
 
-                            if (new FileInfo(path).OpenRead().ReadByte() == '{')
+                            if (HasProjectJsonHeader(path))
                             {
                                 try
                                 {
-                                    var draft = JsonSerializer.Deserialize<ProjectJSONStructure>(File.ReadAllText(path), DraftPage.DraftJSONOption);
-                                    if (draft is ProjectJSONStructure && Path.GetDirectoryName(path) is string p)
+                                    if (Path.GetDirectoryName(path) is string p)
                                     {
                                         LogDiagnostic($"Launch target from cli args:{path}");
                                         if (openRenderPage)
@@ -343,7 +440,9 @@ public partial class HomePage : ContentPage
                                         }
                                         else
                                         {
-                                            await GoDraft(p, draft.ProjectName ?? "Project", skipAskForRecover: args.Any(c => c.StartsWith("--fromCrashHandler")));
+                                            await using var projects = LocalProjectManagement.Connect();
+                                            var draft = await projects.SendAsync<ProjectCatalogEntry>(ProjectManagementOperation.ReadProject, new() { LocalPath = p });
+                                            await GoDraft(p, draft.Name, skipAskForRecover: args.Any(c => c.StartsWith("--fromCrashHandler")));
                                         }
                                         return;
 
@@ -507,34 +606,34 @@ public partial class HomePage : ContentPage
             else
             {
 #if WINDOWS || MACCATALYST
-                if (_lastSelectedItemName == selected.Name)
+                if (_lastSelectedItemName == selected._projectPath)
                 {
                     ProjectsCollection.SelectedItem = null;
-                    if (selected._name == CreateButtonName)
+                    if (selected.IsCreateButton)
                     {
                         await Dispatcher.DispatchAsync(CreateDraft);
                     }
                     else
                     {
-                        await Dispatcher.DispatchAsync(async () => await GoDraft(_viewModel.Projects.First(s => s.Name == _lastSelectedItemName)));
+                        await Dispatcher.DispatchAsync(async () => await GoDraft(selected));
                     }
                     _lastSelectedItemName = string.Empty;
 
                 }
                 else
                 {
-                    _lastSelectedItemName = selected.Name;
+                    _lastSelectedItemName = selected._projectPath;
                     ProjectsCollection.SelectedItem = null;
                 }
 
 #else
-                if (selected._name == CreateButtonName)
+                if (selected.IsCreateButton)
                 {
                     await CreateDraft();
                 }
                 else
                 {
-                    await GoDraft(_viewModel.Projects.First(s => s.Name == selected._name));
+                    await GoDraft(selected);
                 }
 
                 ProjectsCollection.SelectedItem = null;
@@ -585,16 +684,6 @@ public partial class HomePage : ContentPage
             return;
         }
 
-        try
-        {
-            Directory.CreateDirectory(draftSourcePath);
-        }
-        catch (Exception ex)
-        {
-            await DisplayAlertAsync(Localized._Error, GetInvalidFileNameWarn(), Localized._OK);
-            return;
-        }
-
         var ProjectInfo = new ProjectJSONStructure
         {
             ProjectName = projName,
@@ -607,21 +696,14 @@ public partial class HomePage : ContentPage
             PluginUsed = []
         };
 
-        File.WriteAllText(
-            Path.Combine(draftSourcePath, "timeline.json"),
-            JsonSerializer.Serialize(new DraftStructureJSON
-            {
-                Clips = Array.Empty<ClipDraftDTO>(),
-            }));
-        File.WriteAllText(
-            Path.Combine(draftSourcePath, "assets.json"),
-            JsonSerializer.Serialize(Array.Empty<AssetItem>()));
-        File.WriteAllText(
-            Path.Combine(draftSourcePath, "project.pjfc"),
-            JsonSerializer.Serialize(ProjectInfo));
-        DraftImportAndExportHelper.EnsureProjectDirectoryShellIntegration(draftSourcePath);
-        await Task.Delay(1500);
-        await _viewModel.LoadDrafts(Path.Combine(MauiProgram.DataPath, "My Drafts"));
+        try { await LocalProjectManagement.CreateAsync(ProjectInfo, new DraftStructureJSON { Clips = [] }, []); }
+        catch (Exception ex)
+        {
+            Log(ex, "create project", this);
+            await DisplayAlertAsync(Localized._Error, ex.Message, Localized._OK);
+            return;
+        }
+        await RefreshLocalProjectsAsync();
 
 
     }
@@ -657,68 +739,21 @@ public partial class HomePage : ContentPage
 
     private async Task CloneDraft(ProjectsViewModel viewModel)
     {
-        string draftSourcePath = Path.Combine(MauiProgram.DataPath, "My Drafts");
-
-        var projName = await DisplayPromptAsync(Localized._Info, Localized.HomePage_CreateAProject_InputName, Localized._OK, Localized._Cancel, viewModel.Name + " (2)", 1024, null, viewModel.Name + " (2)");
-        if (projName is null) return;
-        if (projName is null || string.IsNullOrWhiteSpace(projName))
-        {
-            return;
-        }
-        if (Path.GetInvalidPathChars().Any(projName.Contains) || Path.GetInvalidFileNameChars().Any(projName.Contains))
-        {
-            await DisplayAlertAsync(Localized._Error, GetInvalidFileNameWarn(), Localized._OK);
-            return;
-        }
-
-        draftSourcePath = Path.Combine(draftSourcePath, projName + ".pjfc");
-        if (Path.GetInvalidPathChars().Any(draftSourcePath.Contains) || Path.GetInvalidFileNameChars().Any(draftSourcePath.Contains) || draftSourcePath.Length > 65535)
-        {
-            await DisplayAlertAsync(Localized._Error, GetInvalidFileNameWarn(), Localized._OK);
-            return;
-        }
-        if (Directory.Exists(draftSourcePath))
-        {
-            await DisplayAlertAsync(Localized._Info, Localized.HomePage_CreateAProject_Exists, Localized._OK);
-            return;
-        }
-
+        var name = await DisplayPromptAsync(Localized._Info, Localized.HomePage_CreateAProject_InputName, Localized._OK, Localized._Cancel, viewModel.Name + " (2)", 1024, null, viewModel.Name + " (2)");
+        if (string.IsNullOrWhiteSpace(name)) return;
         try
         {
-            Directory.CreateDirectory(draftSourcePath);
-            CopyDirectory(viewModel._projectPath, draftSourcePath);
-
+            await using var client = LocalProjectManagement.Connect();
+            var project = await client.SendAsync<ProjectCatalogEntry>(ProjectManagementOperation.CloneProject, new() { ProjectId = viewModel.ProjectId, Name = name });
+            DraftImportAndExportHelper.EnsureProjectDirectoryShellIntegration(project.LocalPath);
+            await RefreshLocalProjectsAsync();
         }
         catch (Exception ex)
         {
-            Log(ex, "clone draft", this);
-            await DisplayAlertAsync(Localized._Error, $"{GetInvalidFileNameWarn()}{Environment.NewLine}{Localized._ExceptionTemplate(ex)}", Localized._OK);
-            return;
+            Log(ex, "clone project", this);
+            await DisplayAlertAsync(Localized._Error, ex.Message, Localized._OK);
         }
-
-        var ProjectInfo = new ProjectJSONStructure
-        {
-            ProjectName = projName,
-            NormallyExited = true,
-            LastChanged = DateTime.Now,
-            LastOpenAPIBaseVersion = IPluginBase.CurrentPluginAPIVersion,
-            LastOpenAppVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "Unknown",
-            LastOpenAppName = MauiProgram.AssemblyName,
-            LastOpenAppIdentifier = MauiProgram.AppIdentifier,
-            PluginUsed = []
-        };
-
-        File.WriteAllText(
-            Path.Combine(draftSourcePath, "project.json"),
-            JsonSerializer.Serialize(ProjectInfo));
-        DraftImportAndExportHelper.EnsureProjectDirectoryShellIntegration(draftSourcePath);
-
-        await _viewModel.LoadDrafts(Path.Combine(MauiProgram.DataPath, "My Drafts"));
-
-
     }
-
-
 
     public static void CopyDirectory(string sourceDir, string destDir)
     {
@@ -738,7 +773,24 @@ public partial class HomePage : ContentPage
     }
 
     private async Task GoDraft(ProjectsViewModel pvm, bool isReadonly = false, bool throwOnException = false)
-        => await GoDraft(pvm._projectPath, pvm.Name, isReadonly, throwOnException);
+    {
+        if (pvm.RemoteSource is not { } source)
+        {
+            await GoDraft(pvm._projectPath, pvm.Name, isReadonly, throwOnException);
+            return;
+        }
+
+        try
+        {
+            await OpenManagedRemoteProjectAsync(pvm.Name, source.Name, async (split, ct) => await RemoteProjectSession.OpenManagedAsync(
+                await RemoteSources.ConnectAsync(source, ct), pvm.ProjectId, ct, split));
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "Open remote project", this);
+            await DisplayAlertAsync(Localized._Error, RemoteProjectError(ex), Localized._OK);
+        }
+    }
 
     internal Task OpenTemplateProjectAsync(string path, string title, Func<DraftPage, Task> configure) =>
         GoDraft(path, title, throwOnException: true, configure: configure);
@@ -840,20 +892,31 @@ public partial class HomePage : ContentPage
         try
         {
             while (!MauiProgram.IsAppReady) await Task.Delay(500, loadCancellation.Token);
-            editingOpened = await Task.Run(() => EditingRpcBootstrap.OpenAsync(draftSourcePath, isReadonly, loadCancellation.Token), loadCancellation.Token);
+            await using var projects = LocalProjectManagement.Connect();
+            editingOpened = await projects.SendAsync<OpenEditingProjectResponse>(ProjectManagementOperation.OpenProjectSession,
+                new() { LocalPath = draftSourcePath, ReadOnly = isReadonly }, loadCancellation.Token);
             project = JsonSerializer.Deserialize<ProjectJSONStructure>(editingOpened.State.ProjectJson, DraftPage.DraftJSONOption)!;
         }
         catch (OperationCanceledException) when (loadCancellation.IsCancellationRequested)
         {
+            await EditingRpcBootstrap.DisposeAsync(draftSourcePath);
             await Dispatcher.DispatchAsync(() => Content = origContent);
             return;
         }
         catch (Exception ex)
         {
             Log(ex, "Open editing project", this);
-            await Dispatcher.DispatchAsync(() => Content = origContent);
+            await EditingRpcBootstrap.DisposeAsync(draftSourcePath);
+            await Dispatcher.DispatchAsync(() =>
+            {
+                Content = origContent; 
+                AppShell.instance?.ShowNavView();
+            });
             if (throwOnException) throw;
-            await Dispatcher.DispatchAsync(async () => await DisplayAlertAsync(Localized._Error, $"{Localized.HomePage_GoDraft_DraftBroken_InvaildInfo}\r\n({ex.Message})", Localized._OK));
+            var message = ex is RenderRpcException { Error.Code: RenderErrorCode.ProjectInUse }
+                ? Localized.HomePage_ProjectInUse : $"{Localized.HomePage_GoDraft_DraftBroken_InvaildInfo}\r\n({ex.Message})";
+            await Dispatcher.DispatchAsync(async () => await DisplayAlertAsync(Localized._Error, message, Localized._OK));
+
             return;
         }
 
@@ -924,8 +987,11 @@ public partial class HomePage : ContentPage
                     if (choice is null || (choice != rootOption && choice != latestOption)) return;
                     editingOpened = await EditingRpcBootstrap.Client.OpenProjectAsync(new()
                     {
-                        ProjectRoot = draftSourcePath, ReadOnly = isReadonly, ConfirmRecovery = true,
-                        UseSavedTimeline = choice == rootOption, RecoverySnapshotId = latest?.SnapshotID ?? Guid.Empty
+                        ProjectRoot = draftSourcePath,
+                        ReadOnly = isReadonly,
+                        ConfirmRecovery = true,
+                        UseSavedTimeline = choice == rootOption,
+                        RecoverySnapshotId = latest?.SnapshotID ?? Guid.Empty
                     }, loadCancellation.Token);
                     project = JsonSerializer.Deserialize<ProjectJSONStructure>(editingOpened.State.ProjectJson, DraftPage.DraftJSONOption)!;
                 }
@@ -963,9 +1029,9 @@ public partial class HomePage : ContentPage
                     if (item.Value.ClipType == ClipMode.ProjectReferenceClip) continue;
                     if (!string.IsNullOrWhiteSpace(item.Value.SourcePath) && !item.Value.SourcePath.StartsWith('#'))
                     {
-                        if (item.Value.SourcePath.StartsWith('$') && AssetDatabase.Assets.TryGetValue(item.Value.SourcePath.Substring(1), out var a))
+                        if (item.Value.SourcePath.StartsWith('$') && LocalAssetLibrary.Snapshot.TryGetValue(item.Value.SourcePath.Substring(1), out var a))
                         {
-                            AssetsLibraryPage.StartPerAssetThumbGeneration(a);
+                            _ = LocalAssetLibrary.BuildTimelineThumbnailsAsync(a);
                             continue;
                         }
                         else if (Path.IsPathRooted(item.Value.SourcePath) ? File.Exists(item.Value.SourcePath) : File.Exists(Path.Combine(draftSourcePath, item.Value.SourcePath)))
@@ -1344,29 +1410,11 @@ public partial class HomePage : ContentPage
             }
         }
         catch { }
-        try
-        {
-            if (Directory.GetDirectories(Path.Combine(MauiProgram.DataPath, "My Drafts"), "*").Length == 0)
-            {
-                NoContentLayout.IsVisible = true;
-            }
-            else
-            {
-                NoContentLayout.IsVisible = false;
-                await _viewModel.LoadDrafts(Path.Combine(MauiProgram.DataPath, "My Drafts"));
-                if (_viewModel.LoadFailed)
-                {
-                    await DisplayAlertAsync(Localized._Info, Localized.HomePage_DraftLoadFailed(), Localized._OK);
-
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            // iOS 17+ sandbox: stat on container root returns EPERM.
-            Log(ex, "load draft list", this);
-            NoContentLayout.IsVisible = true; // safe fallback
-        }
+        var previousSource = _projectSource;
+        _projectSource = MauiProgram.ShowRemoteSources && RemoteSources.SelectedSourceId is { } id
+            ? RemoteSources.Read().Find(item => item.Id == id)
+            : null;
+        var loadProjects = LoadProjectsAsync(sourceChanged: _projectSource != previousSource);
 
         try
         {
@@ -1391,6 +1439,13 @@ public partial class HomePage : ContentPage
 #elif iDevices
 
 #endif
+        await loadProjects;
+    }
+
+    protected override void OnDisappearing()
+    {
+        _projectListLoad?.Cancel();
+        base.OnDisappearing();
     }
 
     private async Task<bool> TryRestoreActiveRenderAsync()
@@ -1428,15 +1483,9 @@ public partial class HomePage : ContentPage
     {
         base.OnNavigatedTo(args);
 #if WINDOWS
-        bool haveDrafts = false;
-        try
-        {
-            haveDrafts = Directory.GetDirectories(Path.Combine(MauiProgram.DataPath, "My Drafts"), "*").Length != 0;
-        }
-        catch { }
         Task.Delay(5000).ContinueWith(async (_) =>
         {
-            if (!SettingsManager.IsSettingExists("CreateControlMovedHint") && haveDrafts)
+            if (!SettingsManager.IsSettingExists("CreateControlMovedHint") && _viewModel.Projects.Count != 0)
             {
                 await MainThread.InvokeOnMainThreadAsync(() =>
                 {
@@ -1577,12 +1626,9 @@ public partial class HomePage : ContentPage
 
             if (confirm2 != "yes") return;
 
-            if (Directory.Exists(pvm._projectPath))
-            {
-                ClearReadOnlyAttributes(pvm._projectPath);
-                Directory.Delete(pvm._projectPath, true);
-            }
-            await _viewModel.LoadDrafts(Path.Combine(MauiProgram.DataPath, "My Drafts"));
+            await using var client = LocalProjectManagement.Connect();
+            await client.SendAsync<EmptyResponse>(ProjectManagementOperation.DeleteProject, new() { ProjectId = pvm.ProjectId });
+            await RefreshLocalProjectsAsync();
             await DisplayAlertAsync(Localized._Info, Localized.HomePage_ProjectContextMenu_Delete_Deleted(pvm.Name), Localized._OK);
 
         }
@@ -1618,11 +1664,18 @@ public partial class HomePage : ContentPage
         };
         var fileName = $"{new string(vmItem.Name.Select(s => char.IsAsciiLetterOrDigit(s) ? s : '_').ToArray())}_{Guid.NewGuid()}.pjfc";
         var tmpPath = Path.Combine(MauiProgram.CachePath, fileName);
-        await Task.Run(() =>
+        try
         {
-            ZipFile.CreateFromDirectory(vmItem._projectPath, tmpPath, CompressionLevel.SmallestSize, includeBaseDirectory: false);
-        });
-        Content = origCont;
+            await using var client = LocalProjectManagement.Connect();
+            await client.SendAsync<EmptyResponse>(ProjectManagementOperation.ExportProject, new() { ProjectId = vmItem.ProjectId, LocalPath = tmpPath });
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "Export project", this);
+            await DisplayAlertAsync(Localized._Error, ex.Message, Localized._OK);
+            return;
+        }
+        finally { Content = origCont; }
         await Share.RequestAsync(new ShareFileRequest()
         {
             File = new ShareFile(tmpPath),
@@ -1642,24 +1695,15 @@ public partial class HomePage : ContentPage
         string? importedPath = null;
         try
         {
-            var workingDir = Path.Combine(MauiProgram.DataPath, "My Drafts", Path.GetFileNameWithoutExtension(path));
-            if (Directory.Exists(workingDir))
-            {
-                workingDir = Path.Combine(MauiProgram.DataPath, "My Drafts", $"Imported - {Path.GetFileNameWithoutExtension(path)}{Random.Shared.Next(1000, 9999)}");
-            }
-            Directory.CreateDirectory(workingDir);
-            await Task.Run(() =>
-            {
-                ZipFile.ExtractToDirectory(path, workingDir, true);
-            });
-            importedPath = workingDir;
+            await using var client = LocalProjectManagement.Connect();
+            importedPath = (await client.SendAsync<ProjectCatalogEntry>(ProjectManagementOperation.ImportProject, new() { LocalPath = path })).LocalPath;
         }
         catch (Exception ex)
         {
             await DisplayAlertAsync(Localized._Error, $"{Localized.HomePage_Import_CannotImportFraft}\r\n({Localized._ExceptionTemplate(ex)})", Localized._OK);
         }
         Content = origCont;
-        await _viewModel.LoadDrafts(Path.Combine(MauiProgram.DataPath, "My Drafts"));
+        await RefreshLocalProjectsAsync();
         if (importedPath is not null && renderOptions is not null)
             await GoRender(importedPath, launchOptions: renderOptions);
 
@@ -1676,16 +1720,11 @@ public partial class HomePage : ContentPage
         try
         {
             draftSourcePath = Path.GetFullPath(draftSourcePath);
-            string projectPath = File.Exists(Path.Combine(draftSourcePath, "project.pjfc"))
-                ? Path.Combine(draftSourcePath, "project.pjfc")
-                : Path.Combine(draftSourcePath, "project.json");
-            var project = JsonSerializer.Deserialize<ProjectJSONStructure>(File.ReadAllText(projectPath), DraftPage.DraftJSONOption);
-            if (project is null)
-            {
-                await DisplayAlertAsync(Localized._Warn, $"{Localized.HomePage_GoDraft_DraftBroken_InvaildInfo}", Localized._OK);
-                return false;
-            }
-            var (tml, assets) = ProjectSnapshotStore.ReadForRender(draftSourcePath, project, DraftPage.DraftJSONOption);
+            await using var client = LocalProjectManagement.Connect();
+            var snapshot = await client.SendAsync<EditingProjectState>(ProjectManagementOperation.ReadRenderSnapshot, new() { LocalPath = draftSourcePath });
+            var project = JsonSerializer.Deserialize<ProjectJSONStructure>(snapshot.ProjectJson, DraftPage.DraftJSONOption)!;
+            var tml = JsonSerializer.Deserialize<DraftStructureJSON>(snapshot.TimelineJson, DraftPage.DraftJSONOption)!;
+            var assets = JsonSerializer.Deserialize<List<AssetItem>>(snapshot.AssetsJson, DraftPage.DraftJSONOption)!;
             if (!await LoadProjectPluginsForProjectAsync(draftSourcePath, project)) return false;
             foreach (var clip in tml.Clips)
                 DraftImportAndExportHelper.MigrateLegacyPlaceResizeToTargetRect(clip, project);
@@ -1752,28 +1791,9 @@ public partial class HomePage : ContentPage
                 await DisplayAlertAsync(Localized._Error, GetInvalidFileNameWarn(), Localized._OK);
                 return;
             }
-            var newPath = Path.Combine(Path.GetDirectoryName(vmItem._projectPath) ?? "", projName + ".pjfc");
-            if (Directory.Exists(newPath))
-            {
-                await DisplayAlertAsync(Localized._Info, Localized.HomePage_CreateAProject_Exists, Localized._OK);
-                return;
-            }
-
-            ClearReadOnlyAttributes(vmItem._projectPath);
-            var projInfoPath = Path.Combine(vmItem._projectPath, "project.pjfc");
-            if (!File.Exists(projInfoPath)) projInfoPath = Path.Combine(vmItem._projectPath, "project.json");
-            var info = JsonSerializer.Deserialize<ProjectJSONStructure>(File.ReadAllText(projInfoPath), DraftPage.DraftJSONOption);
-            if (info is not null)
-            {
-                info.ProjectName = projName;
-                File.WriteAllText(
-                    Path.Combine(vmItem._projectPath, "project.pjfc"),
-                    JsonSerializer.Serialize(info));
-            }
-
-            Directory.Move(vmItem._projectPath, newPath);
-
-            await _viewModel.LoadDrafts(Path.Combine(MauiProgram.DataPath, "My Drafts"));
+            await using var client = LocalProjectManagement.Connect();
+            await client.SendAsync<ProjectCatalogEntry>(ProjectManagementOperation.RenameProject, new() { ProjectId = vmItem.ProjectId, Name = projName });
+            await RefreshLocalProjectsAsync();
         }
         catch (Exception ex)
         {
@@ -1782,35 +1802,175 @@ public partial class HomePage : ContentPage
         }
     }
 
-    private static void ClearReadOnlyAttributes(string path)
-    {
-        if (File.Exists(path))
-        {
-            File.SetAttributes(path, File.GetAttributes(path) & ~FileAttributes.ReadOnly);
-            return;
-        }
-
-        if (!Directory.Exists(path)) return;
-
-        foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
-        {
-            File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
-        }
-
-        foreach (var directory in Directory.EnumerateDirectories(path, "*", SearchOption.AllDirectories))
-        {
-            File.SetAttributes(directory, File.GetAttributes(directory) & ~FileAttributes.ReadOnly);
-        }
-
-        File.SetAttributes(path, File.GetAttributes(path) & ~FileAttributes.ReadOnly);
-    }
-
     public async Task ManageProject(ProjectsViewModel vmItem)
     {
-        var draftSourcePath = vmItem._projectPath;
-        var settingPage = new DraftSettingPage(vmItem._projectPath);
-        var page = new ContentPage { Content = settingPage.tabView };
-        await Navigation.PushAsync(page);
+        ProjectMaintenanceService? service = null;
+        EditingClient? client = null;
+        try
+        {
+            service = await Task.Run(() => new ProjectMaintenanceService(vmItem._projectPath,
+                MauiProgram.DataPath, projectFrameCut.Render.RPCProtocol.EditingEffectRuntime.Instance));
+            client = new(new DirectRenderTransport(service), "local-project-settings");
+            var settings = new DraftSettingPage(vmItem._projectPath, client);
+            await Navigation.PushAsync(new ProjectMaintenancePage(service, client) { Content = settings.Content });
+            service = null;
+            client = null;
+        }
+        catch (ProjectInUseException)
+        {
+            await DisplayAlertAsync(Localized._Warn, Localized.HomePage_ProjectInUse, Localized._OK);
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "Open project settings", this);
+            await DisplayAlertAsync(Localized._Error, ex.Message, Localized._OK);
+        }
+        finally
+        {
+            if (client is not null) await client.DisposeAsync();
+            if (service is not null) await service.DisposeAsync();
+        }
+    }
+
+    private sealed class ProjectMaintenancePage(ProjectMaintenanceService service, EditingClient client) : ContentPage
+    {
+        private bool _closed;
+
+        protected override async void OnNavigatedFrom(NavigatedFromEventArgs args)
+        {
+            base.OnNavigatedFrom(args);
+            if (_closed || Navigation.NavigationStack.Contains(this)) return;
+            _closed = true;
+            try { await client.DisposeAsync(); }
+            finally { await service.DisposeAsync(); }
+        }
+    }
+
+    private async void ConnectRemote_Clicked(object? sender, EventArgs e)
+    {
+        var button = (ToolbarItem)sender!;
+        button.IsEnabled = false;
+        try
+        {
+            var address = await DisplayPromptAsync(Localized.HomePage_ConnectRemote, Localized.HomePage_RemoteServerAddress,
+                Localized._Confirm, Localized._Cancel, placeholder: "https://server:32123");
+            if (address is null) return;
+            var addressUri = ProjectServerManifest.ParseAddress(address) ?? throw new ArgumentException(Localized.HomePage_RemoteServerAddress);
+            var token = await DisplayPromptAsync(Localized.HomePage_ConnectRemote, Localized.HomePage_RemoteServerToken,
+                Localized._Confirm, Localized._Cancel);
+            if (token is null) return;
+            var server = await RemoteServerConnection.DiscoverAsync(addressUri, token.Trim());
+            await using var client = new ProjectManagementClient(server.Connect("projects", "project-browser"));
+            var catalog = await client.SendAsync<ProjectCatalog>(ProjectManagementOperation.ListProjects);
+            if (catalog.Projects.Count == 0)
+            {
+                await DisplayAlertAsync(Localized.HomePage_ConnectRemote, Localized.HomePage_RemoteNoProjects, Localized._OK);
+                return;
+            }
+            var choices = catalog.Projects.OrderBy(p => p.Name).ToArray();
+            var names = choices.Select(p => p.Name != Localized._Cancel && choices.Count(item => item.Name == p.Name) == 1
+                ? p.Name : $"{p.Name} ({p.Id[..8]})").ToArray();
+            var selection = await DisplayActionSheetAsync(Localized.HomePage_ConnectRemote, Localized._Cancel, null, names);
+            int index = Array.IndexOf(names, selection);
+            if (index < 0 || selection == Localized._Cancel) return;
+            var project = choices[index];
+            await OpenManagedRemoteProjectAsync(project.Name, server.Name, (split, ct) => RemoteProjectSession.OpenManagedAsync(server, project.Id, ct, split));
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "Open remote project", this);
+            await DisplayAlertAsync(Localized._Error, RemoteProjectError(ex), Localized._OK);
+        }
+        finally
+        {
+            button.IsEnabled = true;
+        }
+    }
+
+    internal static string RemoteProjectError(Exception ex) => ex switch
+    {
+        RenderRpcException { Error.Code: RenderErrorCode.ProjectInUse } => Localized.HomePage_ProjectInUse,
+        RenderRpcException { Error.Code: RenderErrorCode.Unauthorized } => Localized.HomePage_RemoteAuthenticationFailed,
+        _ => ex.Message
+    };
+
+    private async Task OpenManagedRemoteProjectAsync(string title, string serverName, Func<bool, CancellationToken, Task<RemoteProjectSession>> connect)
+    {
+        var remote = Localized.HomePage_RenderMode_Remote;
+        var split = Localized.HomePage_RenderMode_Split;
+        var mode = await DisplayActionSheetAsync(Localized.HomePage_RenderMode, Localized._Cancel, null, remote, split);
+        if (mode != remote && mode != split) return;
+        await OpenRemoteProjectAsync(title, serverName, ct => connect(mode == split, ct), managed: true);
+    }
+
+    private async Task OpenRemoteProjectAsync(string title, string serverName,
+        Func<CancellationToken, Task<RemoteProjectSession>> connect, bool managed = false)
+    {
+        if (_openingRemoteProject) return;
+        var originalContent = Content;
+        using var cancellation = new CancellationTokenSource();
+        var cancel = new Button { Text = Localized._Cancel };
+        cancel.Clicked += (_, _) =>
+        {
+            cancel.IsEnabled = false;
+            cancellation.Cancel();
+        };
+        Content = new VerticalStackLayout
+        {
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.Center,
+            Children =
+            {
+                new ActivityIndicator { IsRunning = true },
+                new Label { Text = Localized.LandingPage_TakingToDraft(title) },
+                cancel
+            }
+        };
+
+        RemoteProjectSession? session = null;
+        DraftPage? page = null;
+        var ct = cancellation.Token;
+        _openingRemoteProject = true;
+        try
+        {
+            await Task.Delay(50, ct);
+            if (managed) session = await connect(ct);
+            else
+            {
+                using var startup = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                startup.CancelAfter(TimeSpan.FromSeconds(65));
+                session = await connect(startup.Token);
+            }
+            LogDiagnostic($"Remote editing state received for '{title}'.");
+            page = await DraftPage.CreateFromRemoteSessionAsync(session, ct);
+            await page.PostInit(ct);
+            await page.PrepareRenderBackendAsync(ct);
+            ct.ThrowIfCancellationRequested();
+
+            AppShell.instance?.HideNavView();
+            Shell.SetTabBarIsVisible(page, false);
+            Shell.SetNavBarIsVisible(page, !page.HasMobileTitleBar);
+            await Navigation.PushAsync(page);
+            lastPage = page;
+            bool splitRendering = session.LocalRenderRoot is not null;
+            session = null;
+            if (Window is { } window)
+                window.Title = splitRendering ? $"{Localized.AppBrand} - {serverName} · {Localized.HomePage_RenderMode_Split}"
+                    : $"{Localized.AppBrand} - Remoting @ {serverName}";
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally
+        {
+            _openingRemoteProject = false;
+            Content = originalContent;
+            if (session is not null)
+            {
+                AppShell.instance?.ShowNavView();
+                if (page is not null) await page.DisposeRemoteStartupAsync();
+                try { await session.DisposeAsync(); }
+                catch (Exception ex) { Log(ex, "Close remote project after opening failed", this); }
+            }
+        }
     }
 
 
@@ -1849,7 +2009,7 @@ public partial class HomePage : ContentPage
                         return;
                     }
 
-                    if (currentItem._name == CreateButtonName)
+                    if (currentItem.IsCreateButton)
                     {
                         await CreateDraft();
                     }
@@ -1886,7 +2046,7 @@ public partial class HomePage : ContentPage
                 fe.KeyDown += ItemBorder_KeyDown;
             }
 #endif
-            if (vmItem._name != CreateButtonName)
+            if (!vmItem.IsCreateButton)
             {
                 SemanticProperties.SetHint(border, DeviceInfo.Idiom == DeviceIdiom.Desktop ? Localized.HomePage_OpenHint_DoubleClick : Localized.HomePage_OpenHint_Tap);
             }
@@ -1916,7 +2076,7 @@ public partial class HomePage : ContentPage
         if (e.Key == Windows.System.VirtualKey.Enter || e.Key == Windows.System.VirtualKey.Space)
         {
             e.Handled = true;
-            if (vmItem._name == CreateButtonName)
+            if (vmItem.IsCreateButton)
             {
                 await CreateDraft();
             }
@@ -1933,10 +2093,18 @@ public partial class HomePage : ContentPage
 
     private async Task ShowContextMenu(ProjectsViewModel vmItem)
     {
-        if (vmItem._name == CreateButtonName)
+        if (vmItem.IsCreateButton)
         {
             if (DateTime.Now.Month == 4 && DateTime.Now.Day == 1) EasterEgg();
 
+            return;
+        }
+
+        if (vmItem.RemoteSource is not null)
+        {
+            if (await DisplayActionSheetAsync(vmItem.Name, Localized._Cancel, null, Localized.HomePage_ProjectContextMenu_Open)
+                == Localized.HomePage_ProjectContextMenu_Open)
+                await GoDraft(vmItem);
             return;
         }
 
@@ -2138,18 +2306,13 @@ public partial class HomePage : ContentPage
 
     }
 
-    public void EasterEgg()
+    public async void EasterEgg()
     {
         try
         {
             Preferences.Set("LastAprilFoolsDayEasterEggTriggerYear", DateTime.Now.Year.ToString());
 
             var projName = "Untitled";
-
-            var draftSourcePath = Path.Combine(MauiProgram.DataPath, "My Drafts", $"apfd-{DateTime.Now.Year}.pjfc");
-
-
-            Directory.CreateDirectory(draftSourcePath);
 
             var ProjectInfo = new ProjectJSONStructure
             {
@@ -2187,20 +2350,10 @@ public partial class HomePage : ContentPage
             TextClipStyles.Save(style, element.ExtraData);
             element.ExtraData["TextEntries"] = style.BuildEntries().ToList();
 
-            File.WriteAllText(
-                Path.Combine(draftSourcePath, "timeline.json"),
-                JsonSerializer.Serialize(new DraftStructureJSON
-                {
-                    Clips = [DraftImportAndExportHelper.ExportClipElementFromDraftPage(_draftPage, element, false)],
-                }));
-            File.WriteAllText(
-                Path.Combine(draftSourcePath, "assets.json"),
-                JsonSerializer.Serialize(Array.Empty<AssetItem>()));
-            File.WriteAllText(
-                Path.Combine(draftSourcePath, "project.pjfc"),
-                JsonSerializer.Serialize(ProjectInfo));
-            DraftImportAndExportHelper.EnsureProjectDirectoryShellIntegration(draftSourcePath);
-
+            await LocalProjectManagement.CreateAsync(ProjectInfo, new()
+            {
+                Clips = [DraftImportAndExportHelper.ExportClipElementFromDraftPage(_draftPage, element, false)],
+            }, [], directoryName: $"apfd-{DateTime.Now.Year}");
         }
         catch (Exception ex)
         {
@@ -2215,100 +2368,28 @@ public class ProjectsListViewModel
 {
     public ObservableCollection<ProjectsViewModel> Projects { get; } = new();
 
-    public bool LoadFailed = false;
-
     public ProjectsListViewModel()
     {
         //LoadSample();
 
     }
 
-    public async Task LoadDrafts(string sourcePath)
+    internal async Task LoadProjectsAsync(RemoteSource? source, CancellationToken ct)
     {
-        List<ProjectsViewModel> projects = new();
-        List<ProjectsViewModel> failedProjects = new();
-        try
-        {
-            if (!Directory.Exists(sourcePath))
-                return;
-            Projects.Clear();
-            //Projects.Add(new ProjectsViewModel
-            //{
-            //    _name = "!!CreateButton!!",
-            //    _thumbPath = "!!CreateButton!!"
-            //});
-            foreach (var item in Directory.GetDirectories(sourcePath, "*"))
+        await using var client = source is null ? LocalProjectManagement.Connect() : new ProjectManagementClient(
+            (await RemoteSources.ConnectAsync(source, ct)).Connect("projects", "project-browser"));
+        var catalog = await client.SendAsync<ProjectCatalog>(ProjectManagementOperation.ListProjects, cancellationToken: ct);
+        ct.ThrowIfCancellationRequested();
+        if (source is { } selected)
+            source = RemoteSources.Read().Find(current => current.Id == selected.Id && current.Server == selected.Server) ?? selected;
+        Projects.Clear();
+        foreach (var project in catalog.Projects.OrderBy(p => p.IsBroken).ThenByDescending(p => p.LastChanged))
+            Projects.Add(new(project.Name, project.LastChanged, source is null ? project.Thumbnail : string.Empty)
             {
-                ProjectJSONStructure? proj = null;
-                var projFile = Path.Combine(item, (File.Exists(Path.Combine(item, "project.pjfc")) ? "project.pjfc" : "project.json"));
-                if (!File.Exists(projFile)) goto fail;
-                try
-                {
-                    proj = JsonSerializer.Deserialize<ProjectJSONStructure>(File.ReadAllText(projFile));
-                    if (proj is not null)
-                    {
-                        var thumb = Path.Combine(item, "thumbs", "_project.png");
-                        projects.Add(new ProjectsViewModel(proj.ProjectName, proj.LastChanged ?? DateTime.MinValue, thumb)
-                        {
-                            _projectPath = item
-                        });
-                    }
-                    else goto fail;
-                    continue;
-                }
-                catch (Exception exInner)
-                {
-                    if (MyLoggerExtensions.LoggingDiagnosticInfo) Log(exInner, "load draft", this);
-                    goto fail;
-                }
-
-            fail:
-                failedProjects.Add(new ProjectsViewModel(proj?.ProjectName ?? new DirectoryInfo(item).Name, null, "")
-                {
-                    _projectPath = item
-                });
-                continue;
-
-
-
-            }
-        }
-        catch (Exception ex)
-        {
-            if (MyLoggerExtensions.LoggingDiagnosticInfo) Log(ex, "load draft", this);
-        }
-        finally
-        {
-            try
-            {
-                foreach (var item in projects.OrderByDescending(x => x._lastChanged))
-                {
-                    Projects.Add(item);
-                }
-                // Insert failed (invalid) projects after valid ones, so they appear closer to the bottom
-                foreach (var f in failedProjects)
-                {
-                    Projects.Add(f);
-                }
-            }
-            catch (Exception ex)
-            {
-                Log(ex, "render draft list", this);
-                LoadFailed = true;
-            }
-        }
-
-#if WINDOWS || LINUX
-        var origMode = GCSettings.LargeObjectHeapCompactionMode;
-        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-        GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
-        GC.WaitForPendingFinalizers();
-        GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
-        GCSettings.LargeObjectHeapCompactionMode = origMode;
-#else
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-#endif
+                _projectPath = source is null ? project.LocalPath : string.Empty,
+                ProjectId = project.Id,
+                RemoteSource = source
+            });
     }
 
     public void LoadSample()

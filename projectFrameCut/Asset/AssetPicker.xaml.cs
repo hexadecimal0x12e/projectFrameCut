@@ -48,6 +48,7 @@ public partial class AssetPicker : ContentView
 	public AssetPicker()
 	{
 		InitializeComponent();
+		SourceSelector.IsVisible = MauiProgram.ShowRemoteSources;
 		BindingContext = _viewModel;
 		_viewModel.PropertyChanged += OnViewModelPropertyChanged;
 

@@ -177,25 +177,6 @@ public static partial class VectorClipServices
         return asset;
     }
 
-    public static AssetItem AddAsset(DraftPage page, IVectorComponent component)
-    {
-        string id = Guid.NewGuid().ToString("N");
-        string directory = Path.Combine(page.WorkingPath, "vectorAssets");
-        Directory.CreateDirectory(directory);
-        string path = Path.Combine(directory, id + ".json");
-        File.WriteAllText(path, VectorComponentSerializer.Serialize([component]));
-        var asset = new AssetItem
-        {
-            AssetId = id, Name = component.Name, Path = path, AssetType = AssetType.VectorComposition,
-            ClipType = ClipMode.VectorComponentClip, CreatedAt = DateTime.Now,
-            Width = page.ProjectInfo.RelativeWidth, Height = page.ProjectInfo.RelativeHeight
-        };
-        page.Assets[id] = asset;
-        page.NotifyVectorAssetChanged();
-        Log($"Added vector asset {id}: {component.Name}.");
-        return asset;
-    }
-
     private sealed class ImportedElement : VectorCanvasElement
     {
         private readonly VectorSegment segment;

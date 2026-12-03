@@ -10,12 +10,13 @@ public sealed class EditingServerHost : IAsyncDisposable
     private readonly EditingBackendService _gui;
     private readonly EditingBackendService _render;
 
-    public EditingServerHost(string? root = null, string? userDataRoot = null, IEffectEditingRuntime? effects = null)
+    public EditingServerHost(string? root = null, string? userDataRoot = null, IEffectEditingRuntime? effects = null,
+        ProjectOpenLock? hostLock = null, bool restrictedFiles = false, string? globalAssetsDatabasePath = null)
     {
-        var assets = new AssetLibraryService(userDataRoot);
+        var assets = new AssetLibraryService(userDataRoot, effects as IAssetMediaRuntime, globalAssetsDatabasePath);
         var templates = new TemplateLibraryService(userDataRoot);
         var textStyles = new TextStyleLibraryService(userDataRoot);
-        _state = new(root is null ? null : Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), assets);
+        _state = new(root is null ? null : ProjectOpenLock.Canonicalize(root), assets, hostLock, restrictedFiles);
         _gui = new(_state, assets, templates, textStyles, readOnlyEndpoint: false, effects);
         _render = new(_state, assets, templates, textStyles, readOnlyEndpoint: true);
     }
@@ -36,7 +37,7 @@ public sealed class EditingServerHost : IAsyncDisposable
     public IRpcDispatcher RenderDispatcher => _render;
 
     public async Task RunAsync(EditingPipeEndpoint gui, EditingPipeEndpoint render, string? parentPid,
-        CancellationToken cancellationToken, Uri? http = null, string? httpToken = null)
+        CancellationToken cancellationToken, Uri? http = null, string? httpToken = null, bool readOnlyRenderPipe = false)
     {
         if (gui.PipeName == render.PipeName || gui.Token == render.Token)
             throw new ArgumentException("Editing endpoints require distinct pipe names and tokens.");
@@ -49,7 +50,7 @@ public sealed class EditingServerHost : IAsyncDisposable
             // The render worker endpoint is trusted (random token, local pipe).
             // It is also used by the render worker's HTTP server to forward the
             // editing endpoint, so it must accept the full editing surface.
-            ListenAsync(render, _gui, parentPid, lifetime.Token)
+            ListenAsync(render, readOnlyRenderPipe ? _render : _gui, parentPid, lifetime.Token)
         ];
         if (http is not null) listeners.Add(new HttpRpcServer(_gui).RunAsync(http, httpToken ?? gui.Token, lifetime.Token));
         try
@@ -77,7 +78,7 @@ public sealed class EditingServerHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _state.Gate.WaitAsync().ConfigureAwait(false);
-        try { _state.Close(); }
+        try { _state.Close(); _state.ClearGlobalAssetUploads(); }
         finally { _state.Gate.Release(); }
     }
 }

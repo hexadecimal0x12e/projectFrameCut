@@ -169,6 +169,9 @@
                     </Picker>
                 </Grid>
 
+                <Picker x:Name="SharedAssetSourcePicker" IsVisible="False"
+                        Title="{l:Localized Key=AssetPage_Source}" SelectedIndexChanged="OnSharedAssetSourceChanged" />
+
                 <Grid x:Name="SearchContainer">
                     <Button x:Name="SearchExpandButton"
                             Text="⌕"

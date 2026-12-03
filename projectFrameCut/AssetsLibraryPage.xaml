@@ -7,11 +7,13 @@
              xmlns:asset="clr-namespace:projectFrameCut.Render.RenderAPIBase.Project;assembly=projectFrameCut.Render.RenderAPIBase"
              xmlns:toolkit="http://schemas.microsoft.com/dotnet/2022/maui/toolkit"
              xmlns:converters="clr-namespace:projectFrameCut.Converters"
+             xmlns:controls="clr-namespace:projectFrameCut.Controls"
              x:DataType="vm:AssetViewModel"
              Title="{l:Localized Key=AppShell_AssetsTab}">
 
     <ContentPage.ToolbarItems>
         <ToolbarItem Text="{l:Localized Key=AssetPage_AddAAsset}" Clicked="AddAAsset_Clicked" />
+        <ToolbarItem x:Name="ManageSourcesButton" Text="{l:SettingLocalized Key=RemoteSources_Title}" Clicked="ManageSources_Clicked" />
     </ContentPage.ToolbarItems>
 
     <ContentPage.BindingContext>
@@ -29,24 +31,23 @@
         <Grid.GestureRecognizers>
             <DropGestureRecognizer AllowDrop="True" Drop="OnDrop" />
         </Grid.GestureRecognizers>
-        <Grid Grid.Row="0" Margin="8,0,8,8" Padding="0,0" ColumnDefinitions="*,Auto" >
-            <HorizontalStackLayout>
-                <SearchBar Grid.Column="0"
+        <Grid Grid.Row="0" Margin="8,0,8,8" RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+            <SearchBar Grid.Column="0"
                        x:Name="AssetSearchBar"
                        Placeholder="{l:Localized Key=AssetPage_Search}"
-                       MinimumWidthRequest="{OnIdiom Phone=80, Default=350}"
                        TextChanged="AssetSearchBar_TextChanged" />
-                <Picker x:Name="OrderOptionPicker" Grid.Column="1" MinimumWidthRequest="120" Margin="8,-5,-5,0" SelectedIndex="{Binding OrderOption}">
-                    <Picker.Items>
-                        <l:Localized Key="AssetPage_OrderBy_AddDate"/>
-                        <l:Localized Key="AssetPage_OrderBy_Name"/>
-                    </Picker.Items>
-                </Picker>
+            <Picker x:Name="OrderOptionPicker" Grid.Column="1" SelectedIndex="{Binding OrderOption}">
+                <Picker.Items>
+                    <l:Localized Key="AssetPage_OrderBy_AddDate"/>
+                    <l:Localized Key="AssetPage_OrderBy_Name"/>
+                </Picker.Items>
+            </Picker>
+            <HorizontalStackLayout x:Name="SourceSelector" Grid.Row="{OnIdiom Phone=1, Default=0}" Grid.Column="{OnIdiom Phone=0, Default=2}"
+                                   Grid.ColumnSpan="{OnIdiom Phone=3, Default=1}" HorizontalOptions="End" Spacing="8">
+                <Label Text="{l:Localized Key=AssetPage_Source}" VerticalOptions="Center" />
+                <controls:RemoteSourcePicker x:Name="SourcePicker" MinimumWidthRequest="120"
+                                             SemanticProperties.Description="{l:Localized Key=AssetPage_Source}" />
             </HorizontalStackLayout>
-            <Grid Grid.Column="2" ColumnDefinitions="Auto,Auto">
-                <Label Grid.Column="0" Text="{l:Localized Key=AssetPage_Source}" VerticalOptions="Center" HorizontalOptions="End" Margin="0,0,5,0" />
-                <Picker Grid.Column="1" x:Name="SourcePicker" HorizontalOptions="End" SelectedIndexChanged="SourcePicker_SelectedIndexChanged"/>
-            </Grid>
         </Grid>
         <CollectionView Grid.Row="1"
                         Margin="4,0,4,0"
@@ -54,6 +55,7 @@
                         HorizontalOptions="Fill"
                         VerticalOptions="Fill"
                         ItemsSource="{Binding Assets}"
+                        ItemsUpdatingScrollMode="KeepScrollOffset"
                         SelectionMode="Single"
                         SelectedItem="{Binding SelectedAsset}"
                         EmptyView="{l:Localized Key=AssetPage_SearchNoResult}"

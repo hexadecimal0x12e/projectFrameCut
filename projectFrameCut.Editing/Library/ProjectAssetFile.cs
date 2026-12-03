@@ -1,6 +1,7 @@
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Shared;
+using System.Text.Json.Serialization;
 
 namespace projectFrameCut.Editing;
 
@@ -9,10 +10,10 @@ public sealed class ProjectAssetFile
     internal static readonly StringComparer PathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     public required string Name { get; init; }
     public required string Path { get; init; }
-    public HashSet<string> AssetIds { get; } = new(StringComparer.Ordinal);
-    public HashSet<ClipMode> ClipTypes { get; } = [];
-    public int ReferenceCount { get; private set; }
-    public bool IsMissing { get; private init; }
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)] public HashSet<string> AssetIds { get; } = new(StringComparer.Ordinal);
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)] public HashSet<ClipMode> ClipTypes { get; } = [];
+    [JsonInclude] public int ReferenceCount { get; private set; }
+    [JsonInclude] public bool IsMissing { get; private init; }
 
     public static string ResolvePath(string path, string projectRoot)
     {
@@ -28,6 +29,27 @@ public sealed class ProjectAssetFile
 
     private static string? GetSource(string? path, Dictionary<string, object>? data)
         => path ?? data?.GetValueOrDefault("FilePath")?.ToString();
+
+    public static HashSet<string> ReferencedAssetIds(DraftStructureJSON draft)
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var clip in draft.Clips)
+        {
+            Add(clip.FilePath);
+            Add(GetSource(null, clip.MetaData));
+        }
+        foreach (var track in draft.SoundTracks)
+        {
+            Add(track.FilePath);
+            Add(GetSource(null, track.MetaData));
+        }
+        return ids;
+
+        void Add(string? path)
+        {
+            if (path is { Length: > 1 } && path[0] == '$') ids.Add(path[1..]);
+        }
+    }
 
     public static List<ProjectAssetFile> Collect(DraftStructureJSON draft, IEnumerable<AssetItem> assets, string projectRoot, IReadOnlyDictionary<string, AssetItem>? globalAssets = null)
     {
@@ -77,7 +99,7 @@ public sealed class ProjectAssetFile
             var original = index >= 0 ? assets[index] : globalAssets?.GetValueOrDefault(id);
             var updated = (original ?? replacement) with
             {
-                AssetId = id, Path = replacement.Path, IsReference = true, SourceHash = null,
+                AssetId = id, Path = replacement.Path, IsReference = true, SourceHash = null, RemoteSource = null,
                 ThumbnailPath = replacement.ThumbnailPath, Duration = replacement.Duration,
                 SecondPerFrame = replacement.SecondPerFrame, Width = replacement.Width, Height = replacement.Height
             };
@@ -86,7 +108,8 @@ public sealed class ProjectAssetFile
         }
         for (int i = 0; i < assets.Count; i++)
             if (Matches(assets[i].Path, projectRoot) && !AssetIds.Contains(assets[i].AssetId ?? string.Empty))
-                assets[i] = assets[i] with { Path = replacement.Path, IsReference = true, SourceHash = null, ThumbnailPath = replacement.ThumbnailPath };
+                assets[i] = assets[i] with { Path = replacement.Path, IsReference = true, SourceHash = null,
+                    RemoteSource = null, ThumbnailPath = replacement.ThumbnailPath };
         foreach (var clip in draft.Clips ?? [])
             if (clip.ClipType != ClipMode.ProjectReferenceClip && ProjectReferencePart.Read(clip.MetaData) is null && Matches(GetSource(clip.FilePath, clip.MetaData), projectRoot))
             {

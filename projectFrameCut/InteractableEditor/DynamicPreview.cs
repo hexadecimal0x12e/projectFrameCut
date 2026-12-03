@@ -1,3 +1,4 @@
+using projectFrameCut.Services;
 using projectFrameCut.Asset;
 using projectFrameCut.LivePreview;
 using projectFrameCut.Render.ClipsAndTracks;
@@ -70,7 +71,7 @@ public sealed partial class DynamicPreview : IDisposable
             var clipInstance = PluginManager.CreateClip(clipJson);
             if (clipInstance.FilePath?.StartsWith('$') == true)
             {
-                clipInstance.FilePath = AssetDatabase.Assets[clipInstance.FilePath.Substring(1)].Path;
+                clipInstance.FilePath = LocalAssetLibrary.Snapshot[clipInstance.FilePath.Substring(1)].Path;
             }
             clipsList.Add(clipInstance);
             reinitTasks.Add(Task.Run(() =>

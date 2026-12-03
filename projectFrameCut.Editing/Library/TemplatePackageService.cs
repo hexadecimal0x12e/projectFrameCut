@@ -417,9 +417,13 @@ public sealed class TemplatePackageService(string userDataRoot, string cacheRoot
         string extractDir,
         string assetId,
         string? manifestPath,
-        IReadOnlyDictionary<string, string>? assetPathMap)
+        IReadOnlyDictionary<string, string>? assetPathMap,
+        bool packageOnly = false)
     {
-        var byManifest = ResolvePackageRelativePath(extractDir, manifestPath);
+        if (packageOnly && (assetId.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || assetId.IndexOfAny(['/', '\\', '*', '?']) >= 0))
+            return null;
+
+        var byManifest = ResolvePackageRelativePath(extractDir, manifestPath, packageOnly);
         if (!string.IsNullOrWhiteSpace(byManifest) && File.Exists(byManifest))
         {
             return byManifest;
@@ -427,7 +431,7 @@ public sealed class TemplatePackageService(string userDataRoot, string cacheRoot
 
         if (assetPathMap is not null && assetPathMap.TryGetValue(assetId, out var mappedPath))
         {
-            var byMap = ResolvePackageRelativePath(extractDir, mappedPath);
+            var byMap = ResolvePackageRelativePath(extractDir, mappedPath, packageOnly);
             if (!string.IsNullOrWhiteSpace(byMap) && File.Exists(byMap))
             {
                 return byMap;
@@ -449,7 +453,7 @@ public sealed class TemplatePackageService(string userDataRoot, string cacheRoot
         return null;
     }
 
-    private static string? ResolvePackageRelativePath(string extractDir, string? path)
+    private static string? ResolvePackageRelativePath(string extractDir, string? path, bool packageOnly)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -458,7 +462,7 @@ public sealed class TemplatePackageService(string userDataRoot, string cacheRoot
 
         if (Path.IsPathRooted(path))
         {
-            return path;
+            return packageOnly ? null : path;
         }
 
         var normalized = path
@@ -466,7 +470,14 @@ public sealed class TemplatePackageService(string userDataRoot, string cacheRoot
             .Replace('\\', Path.DirectorySeparatorChar)
             .TrimStart(Path.DirectorySeparatorChar);
 
-        return Path.Combine(extractDir, normalized);
+        var resolved = Path.Combine(extractDir, normalized);
+        if (packageOnly)
+        {
+            var relative = Path.GetRelativePath(extractDir, resolved);
+            if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                return null;
+        }
+        return resolved;
     }
 
     private static string? ResolveAssetSourcePath(string? path, string projectRootPath)
@@ -594,31 +605,38 @@ public sealed class TemplatePackageService(string userDataRoot, string cacheRoot
         if (!File.Exists(pjfcPath))
             throw new FileNotFoundException(missingTemplateMessage, pjfcPath);
 
-        return await ExtractTemplatePackageAsync(pjfcPath, jsonOptions, ct);
+        return await ExtractTemplatePackageAsync(pjfcPath, jsonOptions, ct, persistPackagedAssets: true);
     }
 
     /// <summary>
     /// 解压内存中的模板包（例如从编辑服务器获取的 .pjfcTemplate 字节）。
     /// </summary>
+    public Task<(ITemplateStructure Template, string TempDir)> ExtractTemplatePackageAsync(
+        byte[] content,
+        JsonSerializerOptions jsonOptions,
+        CancellationToken ct = default) => ExtractTemplatePackageAsync(content, jsonOptions, ct, persistPackagedAssets: true);
+
     public async Task<(ITemplateStructure Template, string TempDir)> ExtractTemplatePackageAsync(
         byte[] content,
         JsonSerializerOptions jsonOptions,
-        CancellationToken ct = default)
+        CancellationToken ct,
+        bool persistPackagedAssets)
     {
         var pjfcPath = Path.Combine(cacheRoot, $"template_fetch_{Guid.NewGuid():N}{PjfcTemplateExtension}");
         try
         {
             Directory.CreateDirectory(cacheRoot);
             await File.WriteAllBytesAsync(pjfcPath, content, ct);
-            return await ExtractTemplatePackageAsync(pjfcPath, jsonOptions, ct);
+            return await ExtractTemplatePackageAsync(pjfcPath, jsonOptions, ct, persistPackagedAssets);
         }
         finally { try { if (File.Exists(pjfcPath)) File.Delete(pjfcPath); } catch { } }
     }
 
-    private async Task<(ITemplateStructure Template, string TempDir)> ExtractTemplatePackageAsync(
+    public async Task<(ITemplateStructure Template, string TempDir)> ExtractTemplatePackageAsync(
         string pjfcPath,
         JsonSerializerOptions jsonOptions,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool persistPackagedAssets)
     {
         var extractDir = Path.Combine(cacheRoot, $"template_use_{Guid.NewGuid():N}");
         Directory.CreateDirectory(extractDir);
@@ -636,16 +654,16 @@ public sealed class TemplatePackageService(string userDataRoot, string cacheRoot
             {
                 var manifest = JsonSerializer.Deserialize<List<AssetItem>>(
                     await File.ReadAllTextAsync(manifestPath, ct), jsonOptions);
-                if (manifest?.Count > 0)
+                if (manifest?.Count > 0 || !persistPackagedAssets)
                 {
                     var hashTable = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var asset in manifest)
+                    foreach (var asset in manifest ?? [])
                     {
                         if (string.IsNullOrWhiteSpace(asset.AssetId))
                             continue;
 
                         var resolvedPath = ResolvePackagedAssetPath(extractDir, asset.AssetId,
-                            asset.Path, template.AssetHashTable);
+                            asset.Path, template.AssetHashTable, packageOnly: !persistPackagedAssets);
                         if (!string.IsNullOrWhiteSpace(resolvedPath))
                             hashTable[asset.AssetId] = resolvedPath;
                     }
@@ -676,7 +694,7 @@ public sealed class TemplatePackageService(string userDataRoot, string cacheRoot
                 }
             }
 
-            PersistPackagedAssetsForTemplate(extractDir, template, jsonOptions);
+            if (persistPackagedAssets) PersistPackagedAssetsForTemplate(extractDir, template, jsonOptions);
             return (template, extractDir);
         }
         catch

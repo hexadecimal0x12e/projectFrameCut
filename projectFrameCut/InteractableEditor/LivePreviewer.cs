@@ -50,6 +50,8 @@ namespace projectFrameCut.LivePreview
         public Func<RenderArtifact, CancellationToken, Task<string>>? ArtifactResolver { get; set; }
         public string? RenderProjectRoot { get; set; }
         public string? LocalProjectRoot { get; set; }
+        internal bool UseLocalRenderCache { get; set; }
+        internal Func<string?, string?>? FindCachedSource { get; set; }
         public string? RenderProxyRoot { get; set; }
         public IReadOnlyList<AssetPathEntry>? RemoteAssets { get; set; }
         /// <summary>
@@ -65,6 +67,7 @@ namespace projectFrameCut.LivePreview
         private readonly SemaphoreSlim _updateDraftGate = new(1, 1);
         private readonly TaskCompletionSource _backendReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private HashSet<Guid> _cacheableClipIds = [];
+        private bool _renderSessionHasAudio;
         public string ProjectRoot => LocalProjectRoot ?? (string.IsNullOrWhiteSpace(TempPath) ? string.Empty : Directory.GetParent(Path.GetFullPath(TempPath))?.FullName ?? string.Empty);
         public string ProjectName { get; set; } = "Untitled Project";
         public static NativePreviewOutputMode DefaultOutputMode { get; set; } = NativePreviewOutputMode.Required;
@@ -376,7 +379,7 @@ namespace projectFrameCut.LivePreview
                             {
                                 clipInstance.FilePath = projectAsset.Path;
                             }
-                            else if (AssetDatabase.Assets.TryGetValue(assetId, out var asset) && asset is not null && !string.IsNullOrWhiteSpace(asset.Path))
+                            else if (LocalAssetLibrary.Snapshot.TryGetValue(assetId, out var asset) && asset is not null && !string.IsNullOrWhiteSpace(asset.Path))
                             {
                                 clipInstance.FilePath = asset.Path;
                             }
@@ -405,6 +408,7 @@ namespace projectFrameCut.LivePreview
             await Task.WhenAll(reinitTasks).ConfigureAwait(false);
 
             Clips = clipsList.ToArray();
+            if (!UseLocalRenderCache)
             {
 #if DIAGHUB_ENABLE_TRACE_SYSTEM
                 using var audioMark = new UserMarkRange("Preview.InitializeSoundTracks", $"soundtracks={json.SoundTracks?.Length ?? 0}");
@@ -442,7 +446,7 @@ namespace projectFrameCut.LivePreview
             {
                 SessionId = RenderSessionId,
                 ProjectRoot = RenderProjectRoot ?? ProjectRoot,
-                CacheRoot = RpcClient is null ? ProjectCachePaths.GetRoot(ProjectRoot) : string.Empty,
+                CacheRoot = RpcClient is null || UseLocalRenderCache ? ProjectCachePaths.GetRoot(ProjectRoot) : string.Empty,
                 AllowedExternalSources = ProjectExternalSourceService.GetApprovals(RenderProjectRoot ?? ProjectRoot),
                 EditingSessionId = editing?.SessionId ?? Guid.Empty,
                 EditingRevision = editing?.Revision ?? 0,
@@ -453,12 +457,12 @@ namespace projectFrameCut.LivePreview
                 ProjectHeight = Math.Max(1, ProjectRelativeHeight),
                 FrameRate = Math.Max(1, targetFrameRate),
                 Assets = editing is not null ? [] : RemoteAssets?.ToList() ?? (projectAssets is null
-                    ? AssetDatabase.Assets.Select(static item => new AssetPathEntry
+                    ? LocalAssetLibrary.Snapshot.Select(static item => new AssetPathEntry
                     {
                         AssetId = item.Key,
                         Path = item.Value.Path ?? string.Empty,
                     })
-                    : projectAssets.Concat(AssetDatabase.Assets.Where(item => !projectAssets.ContainsKey(item.Key))).Select(static item => new AssetPathEntry
+                    : projectAssets.Concat(LocalAssetLibrary.Snapshot.Where(item => !projectAssets.ContainsKey(item.Key))).Select(static item => new AssetPathEntry
                     {
                         AssetId = item.Key,
                         Path = item.Value.Path ?? string.Empty,
@@ -470,6 +474,20 @@ namespace projectFrameCut.LivePreview
             // project gets a dedicated backend bound to it.
             if (RpcClient is null) RenderRpcBootstrap.Initialize(request.ProjectRoot, projectName: ProjectName, cancellationToken: cancellationToken, useEditing: editing is not null);
             var session = await (RpcClient ?? RenderRpcBootstrap.Client).OpenProjectAsync(request, cancellationToken).ConfigureAwait(false);
+            _renderSessionHasAudio = session.HasAudio;
+            if (FindCachedSource is { } findCachedSource)
+            {
+                var dtoById = clips.Where(clip => clip is not null && clip.ClipType != ClipMode.MarkingClip).ToDictionary(clip => clip.Id);
+                foreach (var clip in Clips)
+                {
+                    if (!dtoById.TryGetValue(clip.Id, out var dto)) continue;
+                    if (findCachedSource(dto.FilePath ?? dto.MetaData?.GetValueOrDefault("FilePath")?.ToString()) is { } path)
+                    {
+                        try { clip.FilePath = path; } catch (InvalidOperationException) { }
+                    }
+                    if (clip is TextClip text && findCachedSource(text.FontPath) is { } fontPath) text.FontPath = fontPath;
+                }
+            }
             if (RpcClient is null && !string.IsNullOrWhiteSpace(session.CacheRoot))
                 ProjectCachePaths.Bind(ProjectRoot, session.CacheRoot, ProjectName);
             if (_dynamicPreviewSnapshotHash != session.SnapshotHash)
@@ -483,7 +501,7 @@ namespace projectFrameCut.LivePreview
             renderedFrames.Clear();
             TotalDuration = session.Duration;
 
-            Log($"[LiveRender] Updated {Clips.Length} clips and {SoundTracks.Length} soundtracks in {sw.ElapsedMilliseconds}ms.");
+            Log($"[LiveRender] Updated {Clips.Length} clips and {json.SoundTracks?.Length ?? 0} soundtracks in {sw.ElapsedMilliseconds}ms.");
         }
 
         public async Task GenerateTimelineThumbnailsAsync(Guid clipId, string sourcePath, int totalFrames, int intervalFrames, int maxCount, int width, CancellationToken cancellationToken, List<int>? frameIndices = null)
@@ -495,22 +513,15 @@ namespace projectFrameCut.LivePreview
                 var client = RpcClient ?? RenderRpcBootstrap.Client;
                 var response = await client.GenerateTimelineThumbnailsAsync(new()
                 {
-                    SessionId = RenderSessionId, ClipId = clipId, SourcePath = sourcePath,
+                    SessionId = RenderSessionId, ClipId = clipId, SourcePath = UseLocalRenderCache ? string.Empty : sourcePath,
                     TotalFrames = totalFrames, IntervalFrames = intervalFrames, MaxCount = maxCount, Width = width,
                     FrameIndices = frameIndices ?? [],
                 }, cancellationToken).ConfigureAwait(false);
                 try
                 {
-                    foreach (var artifact in response.Artifacts)
-                    {
-                        var path = await ResolveArtifactPathAsync(artifact, cancellationToken).ConfigureAwait(false);
-                        var localPath = Path.Combine(ProjectCachePaths.GetRoot(ProjectRoot), "thumbs", "perClip", clipId.ToString(), "timeline", Path.GetFileName(artifact.ProjectRelativePath));
-                        if (!string.Equals(Path.GetFullPath(path), Path.GetFullPath(localPath), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                        {
-                            Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
-                            File.Copy(path, localPath, true);
-                        }
-                    }
+                    if (ArtifactResolver is not null)
+                        foreach (var artifact in response.Artifacts)
+                            await ResolveArtifactPathAsync(artifact, cancellationToken).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -561,7 +572,8 @@ namespace projectFrameCut.LivePreview
 
         public bool HasAudioSources()
         {
-            return SoundTracks?.Any(track => SoundTrackMetadata.ReadBool(track.ExtraData, SoundTrackMetadata.EnabledKey, true)) ?? false;
+            return UseLocalRenderCache ? _renderSessionHasAudio
+                : SoundTracks?.Any(track => SoundTrackMetadata.ReadBool(track.ExtraData, SoundTrackMetadata.EnabledKey, true)) ?? false;
         }
 
         public Task ResetAudioPlaybackSources() => Task.CompletedTask;

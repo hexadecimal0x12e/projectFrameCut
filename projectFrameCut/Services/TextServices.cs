@@ -34,41 +34,6 @@ namespace projectFrameCut.Services
     public static class TextServices
     {
         #region thumb
-        public static Drawing.Base.IPicture GenerateFontThumbnail(string fontPath)
-        {
-            if (string.IsNullOrEmpty(fontPath) || !File.Exists(fontPath))
-            {
-                return PictureFP16.GenerateSolidColor(640, 480, Half.One, Half.One, Half.One, null);
-            }
-
-            try
-            {
-                using var fontFace = FontFace.Load(fontPath);
-                string sampleText = GetSampleText(TextHelper.FromLanguageCode("en"));
-                var textEntry = new TextEntry
-                {
-                    Text = sampleText,
-                    FontName = fontFace.FamilyName,
-                    FontSize = 72f / 640f,
-                    X = 10f / 640f,
-                    Y = 240f / 480f,
-                    FillR = 0,
-                    FillG = 0,
-                    FillB = 0,
-                    FillA = Half.One,
-                };
-                var engine = new NormalTypesettingEngine();
-                var vectorCanvas = engine.Layout(textEntry, fontFace);
-                var picture = IVectorContentClip.GlobalDefaultRasterizer.Convert(vectorCanvas, 640, 480, transparentBackground: false, aaMode: AntiAliasMode.SSAA8x);
-                return picture.ToBitPerPixel(8);
-            }
-            catch
-            {
-                return PictureFP16.GenerateSolidColor(640, 480, Half.One, Half.One, Half.One, null);
-            }
-        }
-
-
         public static Task<ImageSource> RenderFontPreviewAsync(projectFrameCut.ApplicationAPIBase.Views.Pickers.FontItem item) => RenderFontPreviewAsync(item, 1000, 64);
 
         /// <summary>
@@ -163,7 +128,7 @@ namespace projectFrameCut.Services
             Directory.CreateDirectory(Path.Combine(MauiProgram.CachePath, "FontCache", "light"));
             LoadedFonts.Clear();
             foreach (var f in (new[] { "*.ttf", "*.otf", "*.ttc" }).SelectMany(ext => Directory.GetFiles(Path.Combine(MauiProgram.DataPath, "My Assets"), ext))
-                .Concat(AssetDatabase.Assets.Values.Where(a => a.AssetType == AssetType.Font && !string.IsNullOrWhiteSpace(a.Path)).Select(a => a.Path!))
+                .Concat(LocalAssetLibrary.Snapshot.Values.Where(a => a.AssetType == AssetType.Font && !string.IsNullOrWhiteSpace(a.Path)).Select(a => a.Path!))
                 .Where(File.Exists).Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))
             {
                 foreach (var info in TextHelper.CreateFontInfo(LocalizedResources.SimpleLocalizerBaseGeneratedHelper.Localized.TextServices_FontCatagory_YourAsset, f))

@@ -7,15 +7,18 @@ namespace projectFrameCut.Editing;
 /// <summary>
 /// Holds the global asset library on the editing server. Project assets stay in the project timeline state.
 /// </summary>
-internal sealed class AssetLibraryService(string? userDataRoot)
+internal sealed partial class AssetLibraryService(string? userDataRoot, IAssetMediaRuntime? media = null,
+    string? databasePath = null)
 {
     private static readonly JsonSerializerOptions Options = ProjectPersistenceService.Options;
 
     internal string? UserDataRoot { get; } = string.IsNullOrWhiteSpace(userDataRoot)
-        ? null : Path.TrimEndingDirectorySeparator(Path.GetFullPath(userDataRoot));
+        ? null : ProjectOpenLock.Canonicalize(userDataRoot);
 
-    internal string? GlobalRoot => UserDataRoot is null ? null : Path.Combine(UserDataRoot, "My Assets");
-    internal string? GlobalDatabasePath => GlobalRoot is null ? null : Path.Combine(GlobalRoot, ".database", "database.json");
+    internal string? GlobalRoot => databasePath is not null
+        ? Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(databasePath)))
+        : UserDataRoot is null ? null : Path.Combine(UserDataRoot, "My Assets");
+    internal string? GlobalDatabasePath => databasePath ?? (GlobalRoot is null ? null : Path.Combine(GlobalRoot, ".database", "database.json"));
 
     internal string ReadGlobalJson()
     {
@@ -38,7 +41,7 @@ internal sealed class AssetLibraryService(string? userDataRoot)
     {
         try
         {
-            return ProjectPersistenceService.Decode<Dictionary<string, AssetItem>>(ReadGlobalJson()).Values.ToList();
+            return ReadDatabase().Values.ToList();
         }
         catch (Exception ex)
         {
@@ -47,72 +50,50 @@ internal sealed class AssetLibraryService(string? userDataRoot)
         }
     }
 
-    internal async Task<AssetItem> ImportGlobalAsync(ImportGlobalAssetRequest request)
+    private Dictionary<string, AssetItem> ReadDatabase()
     {
-        var root = GlobalRoot ?? throw new InvalidOperationException("The editing server does not have a global asset library root.");
-        Directory.CreateDirectory(root);
-
-        var extension = Path.GetExtension(request.SourcePath);
-        if (string.IsNullOrWhiteSpace(extension)) extension = Path.GetExtension(request.Name);
-        var assetId = Guid.NewGuid().ToString();
-        var targetPath = Path.Combine(root, assetId + extension);
-
-        if (!string.IsNullOrWhiteSpace(request.SourcePath) && File.Exists(request.SourcePath))
-            File.Copy(request.SourcePath, targetPath, overwrite: true);
-        else if (request.Content.Length > 0)
-            await File.WriteAllBytesAsync(targetPath, request.Content).ConfigureAwait(false);
-        else
-            throw new ArgumentException("The asset content is empty.");
-
-        var type = ResolveAssetType(request.AssetType, targetPath);
-        var name = string.IsNullOrWhiteSpace(request.Name) ? Path.GetFileNameWithoutExtension(targetPath) : request.Name;
-        var asset = new AssetItem
+        if (GlobalDatabasePath is not { } path || !File.Exists(path)) return new(StringComparer.Ordinal);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var items = JsonSerializer.Deserialize<Dictionary<string, AssetItem>>(stream, Options)
+            ?? throw new InvalidDataException("Invalid asset database.");
+        foreach (var (id, asset) in items)
         {
-            AssetId = assetId,
-            Name = name,
-            AssetType = type,
-            CreatedAt = DateTime.Now,
-            Path = targetPath,
-            ThumbnailPath = type == AssetType.Image ? targetPath : null,
-            Duration = 0,
-            SecondPerFrame = -1,
-            ClipType = type switch
-            {
-                AssetType.Subtitle => ClipMode.SubtitleClip,
-                AssetType.VectorComposition => ClipMode.VectorComponentClip,
-                _ => ClipMode.VideoClip
-            }
+            asset.AssetId = id;
+            if (GlobalRoot is not { } root) continue;
+            if (asset.Path is { Length: > 0 } file) asset.Path = ProjectAssetFile.ResolvePath(file, root);
+            if (asset.ThumbnailPath is { Length: > 0 } thumbnail) asset.ThumbnailPath = ProjectAssetFile.ResolvePath(thumbnail, root);
+        }
+        return items;
+    }
+
+    internal async Task<AssetItem> ImportGlobalAsync(ImportGlobalAssetRequest request, CancellationToken ct)
+    {
+        var import = new AssetLibraryRequest
+        {
+            Operation = AssetLibraryOperation.Import, Name = request.Name, SourcePath = request.SourcePath,
+            AssetType = ResolveAssetType(request.AssetType, request.SourcePath), Copy = true
         };
-
+        string? staged = null;
         try
         {
-            await using var writeLock = await LockDatabaseAsync().ConfigureAwait(false);
-            var assets = ReadGlobalAssets().ToDictionary(a => a.AssetId ?? Guid.NewGuid().ToString());
-            assets[assetId] = asset;
-            WriteDatabase(assets);
+            if (request.Content.Length > 0 && !File.Exists(import.SourcePath))
+            {
+                var root = RequireGlobalRoot();
+                Directory.CreateDirectory(root);
+                staged = Path.Combine(root, Guid.NewGuid().ToString("N") + SafeExtension(request.Name));
+                await File.WriteAllBytesAsync(staged, request.Content, ct).ConfigureAwait(false);
+                import.SourcePath = staged;
+            }
+            return ProjectPersistenceService.Decode<AssetItem>((await ManageGlobalAsync(import, ct).ConfigureAwait(false)).Json);
         }
-        catch
-        {
-            DeleteFile(targetPath);
-            throw;
-        }
-        return asset;
+        finally { if (staged is not null) DeleteFile(staged); }
     }
 
-    internal async Task DeleteGlobalAsync(DeleteGlobalAssetRequest request)
-    {
-        if (string.IsNullOrWhiteSpace(request.AssetId)) return;
-        await using var writeLock = await LockDatabaseAsync().ConfigureAwait(false);
-        var assets = ReadGlobalAssets().ToDictionary(a => a.AssetId ?? Guid.NewGuid().ToString());
-        if (assets.Remove(request.AssetId, out var removed)) WriteDatabase(assets);
-
-        if (!request.DeleteFile || removed?.Path is not { } path) return;
-        try
+    internal Task<AssetLibraryResponse> DeleteGlobalAsync(DeleteGlobalAssetRequest request, CancellationToken ct)
+        => ManageGlobalAsync(new()
         {
-            if (GlobalRoot is { } root && IsInside(root, path) && File.Exists(path)) File.Delete(path);
-        }
-        catch (Exception ex) { Logger.Log(ex, $"Delete global asset file {path}"); }
-    }
+            Operation = AssetLibraryOperation.Remove, AssetId = request.AssetId, DeleteFile = request.DeleteFile
+        }, ct);
 
     internal async Task<int> InstallPackagedAssetsAsync(IEnumerable<(string Id, AssetItem Asset, string Source)> items, CancellationToken ct)
     {
@@ -121,7 +102,7 @@ internal sealed class AssetLibraryService(string? userDataRoot)
         string root = GlobalRoot ?? throw new InvalidOperationException("The editing server does not have a global asset library root.");
         Directory.CreateDirectory(root);
         await using var writeLock = await LockDatabaseAsync(ct).ConfigureAwait(false);
-        var assets = ReadGlobalAssets().ToDictionary(a => a.AssetId ?? Guid.NewGuid().ToString());
+        var assets = ReadDatabase();
         var installed = new List<(string Path, string? Backup)>();
         try
         {
@@ -144,7 +125,9 @@ internal sealed class AssetLibraryService(string? userDataRoot)
                 finally { DeleteFile(temp); }
                 assets[id] = item with
                 {
-                    AssetId = id, Path = path, CreatedAt = item.CreatedAt == default ? DateTime.Now : item.CreatedAt,
+                    AssetId = id, Path = path, IsReference = false, RemoteSource = null,
+                    ThumbnailPath = item.AssetType == AssetType.Image ? path : null,
+                    CreatedAt = item.CreatedAt == default ? DateTime.Now : item.CreatedAt,
                     Name = string.IsNullOrWhiteSpace(item.Name) ? $"TemplateAsset-{id[..Math.Min(id.Length, 8)]}" : item.Name
                 };
             }
@@ -194,8 +177,12 @@ internal sealed class AssetLibraryService(string? userDataRoot)
         var path = GlobalDatabasePath ?? throw new InvalidOperationException("The editing server does not have a global asset library root.");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(assets, Options));
-        File.Move(temp, path, overwrite: true);
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(assets, Options));
+            File.Move(temp, path, overwrite: true);
+        }
+        finally { if (File.Exists(temp)) DeleteFile(temp); }
     }
 
     private static AssetType ResolveAssetType(string requested, string path)

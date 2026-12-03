@@ -7,13 +7,17 @@ public static class StandaloneProjectEditing
 {
     public static async Task SaveSettingsAsync(string root, string projectPath, ProjectJSONStructure project, JsonSerializerOptions options)
     {
-        await ProjectPersistenceService.WriteAsync(projectPath, project, options).ConfigureAwait(false);
-        project.SaveSnapshotMapping(root, options);
+        await WriteFilesAsync(new()
+        {
+            [projectPath] = JsonSerializer.Serialize(project, options),
+            [Path.Combine(root, ProjectJSONStructure.SnapshotMappingFileName)] = JsonSerializer.Serialize(project.SnapshotIDMapping, options)
+        }).ConfigureAwait(false);
     }
 
-    public static async Task SaveRelinkAsync(string root, string projectPath, DraftStructureJSON draft, List<AssetItem> assets, string changeReason, JsonSerializerOptions options)
+    public static async Task SaveRelinkAsync(string root, string projectPath, DraftStructureJSON draft, List<AssetItem> assets, string changeReason,
+        JsonSerializerOptions options, ProjectJSONStructure? project = null)
     {
-        var project = JsonSerializer.Deserialize<ProjectJSONStructure>(File.ReadAllText(projectPath), options)
+        project ??= JsonSerializer.Deserialize<ProjectJSONStructure>(File.ReadAllText(projectPath), options)
             ?? throw new InvalidDataException("Project metadata is invalid.");
         project.SnapshotIDMapping = ProjectJSONStructure.LoadSnapshotMapping(root, options);
         if (project.SnapshotIDMapping.Count == 0)
@@ -42,7 +46,13 @@ public static class StandaloneProjectEditing
             [projectPath] = JsonSerializer.Serialize(project, options),
             [System.IO.Path.Combine(root, "saveSlots", $"current-{(record.Sequence - 1) % ProjectSnapshotStore.CurrentSnapshotSlotCount}.json")] = JsonSerializer.Serialize(record, options)
         };
+        await WriteFilesAsync(writes).ConfigureAwait(false);
+    }
+
+    private static async Task WriteFilesAsync(Dictionary<string, string> writes)
+    {
         var originals = new Dictionary<string, string?>();
+        var committed = new List<string>();
         try
         {
             foreach (var (path, json) in writes)
@@ -51,16 +61,23 @@ public static class StandaloneProjectEditing
                 Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
                 await File.WriteAllTextAsync(path + ".tmp", json);
                 File.Move(path + ".tmp", path, true);
+                committed.Add(path);
             }
         }
         catch
         {
-            foreach (var (path, json) in originals.Reverse())
+            foreach (var path in committed.AsEnumerable().Reverse())
             {
+                var json = originals[path];
                 if (json is null) File.Delete(path);
                 else await File.WriteAllTextAsync(path, json);
             }
             throw;
+        }
+        finally
+        {
+            foreach (var path in originals.Keys)
+                if (File.Exists(path + ".tmp")) File.Delete(path + ".tmp");
         }
     }
 }

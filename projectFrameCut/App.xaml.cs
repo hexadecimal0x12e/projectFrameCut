@@ -335,7 +335,8 @@ namespace projectFrameCut
 
                 nativeWindow.Closed += async (s, e) =>
                 {
-                    if (AppShell.instance.CurrentPage is DraftPage pg)
+                    var page = AppShell.instance.CurrentPage;
+                    if (page is DraftPage pg)
                     {
                         try
                         {
@@ -348,6 +349,12 @@ namespace projectFrameCut
                         }
                     }
                     RenderRpcBootstrap.DetachActiveCliRender();
+                    var remote = (page as DraftPage)?.RemoteAssetsSession ?? (page as RenderPage)?.RemoteSession;
+                    if (remote is not null)
+                    {
+                        try { await remote.CloseAsync(); }
+                        catch (Exception ex) { Log(ex, "Close remote project when closing window", this); }
+                    }
                 };
 
                 try
@@ -367,7 +374,7 @@ namespace projectFrameCut
                     {
                         // Build native items directly.
                         var homeItemN = new NavigationViewItem { Content = Localized.AppShell_ProjectsTab, Tag = "HomePage", Height = 36, Icon = new SymbolIcon { Symbol = Symbol.Folder } };
-                        var templateItemN = new NavigationViewItem { Content = Localized.AppShell_ProjectsTab, Tag = "TemplateViewPage", Height = 36, Icon = new SymbolIcon { Symbol = Symbol.SwitchApps } };
+                        var templateItemN = new NavigationViewItem { Content = Localized.AppShell_TemplateTab, Tag = "TemplateViewPage", Height = 36, Icon = new SymbolIcon { Symbol = Symbol.SwitchApps } };
                         var assetItemN = new NavigationViewItem { Content = Localized.AppShell_AssetsTab, Tag = "Assets", Height = 36, Icon = new SymbolIcon { Symbol = Symbol.SlideShow } };
                         var createItemN = new NavigationViewItem { Content = Localized.AppShell_CreateTab, Tag = "Create", Height = 36, Icon = new SymbolIcon { Symbol = Symbol.Add } };
                         var settingItemN = new NavigationViewItem { Content = Localized._Settings, Tag = "Setting", Height = 36, Icon = new SymbolIcon { Symbol = Symbol.Setting } };

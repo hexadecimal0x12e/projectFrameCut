@@ -27,6 +27,12 @@ internal sealed class EditingBackendService(
 
         try
         {
+            var assetRequest = operation == EditingOperation.ManageAssets ? Read<AssetLibraryRequest>() : null;
+            if (assetRequest is { Operation: AssetLibraryOperation.BuildTimelineThumbnails, Project: false } thumbnails)
+            {
+                await assets.BuildTimelineThumbnailsAsync(thumbnails.AssetId, cancellationToken).ConfigureAwait(false);
+                return Reply(new AssetLibraryResponse());
+            }
             await state.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
@@ -57,11 +63,19 @@ internal sealed class EditingBackendService(
                     case EditingOperation.GetProjectState:
                         return Reply(state.GetState());
                     case EditingOperation.GetRenderProjectState:
-                        return Reply(state.GetRenderState(Read<RenderProjectStateRequest>()));
+                        return Reply(state.GetRenderState(Read<RenderProjectStateRequest>(), cancellationToken));
                     case EditingOperation.ApplyDraftState:
-                        return Reply(state.Apply(Read<ApplyDraftStateRequest>()));
+                    {
+                        var draft = Read<ApplyDraftStateRequest>();
+                        state.ResolveAssetState(draft);
+                        return Reply(state.Apply(draft));
+                    }
                     case EditingOperation.SaveProject:
-                        return Reply(await state.SaveAsync(Read<SaveEditingProjectRequest>()).ConfigureAwait(false));
+                    {
+                        var save = Read<SaveEditingProjectRequest>();
+                        state.ResolveAssetState(save.State);
+                        return Reply(await state.SaveAsync(save).ConfigureAwait(false));
+                    }
                     case EditingOperation.GetProjectHistory:
                         return Reply(state.GetHistory().History);
                     case EditingOperation.GetHistoryGraph:
@@ -93,15 +107,17 @@ internal sealed class EditingBackendService(
                     case EditingOperation.ImportGlobalAsset:
                         return Reply(new AssetEntryResponse
                         {
-                            AssetJson = Encode(await assets.ImportGlobalAsync(Read<ImportGlobalAssetRequest>()).ConfigureAwait(false))
+                            AssetJson = Encode(await assets.ImportGlobalAsync(Read<ImportGlobalAssetRequest>(), cancellationToken).ConfigureAwait(false))
                         });
                     case EditingOperation.DeleteGlobalAsset:
-                        await assets.DeleteGlobalAsync(Read<DeleteGlobalAssetRequest>()).ConfigureAwait(false);
+                        await assets.DeleteGlobalAsync(Read<DeleteGlobalAssetRequest>(), cancellationToken).ConfigureAwait(false);
                         return Reply(new EmptyResponse());
+                    case EditingOperation.ManageAssets:
+                        return Reply(await state.ManageAssetsAsync(assetRequest!, request.ClientId, cancellationToken).ConfigureAwait(false));
                     case EditingOperation.ListTemplates:
                         return Reply(new TemplateCatalogResponse { ListingJson = await templates.ListAsync().ConfigureAwait(false) });
                     case EditingOperation.GetTemplate:
-                        return Reply(await templates.GetPackageAsync(Read<GetTemplateRequest>().TemplateId).ConfigureAwait(false));
+                        return Reply(await templates.GetPackageAsync(Read<GetTemplateRequest>(), cancellationToken).ConfigureAwait(false));
                     case EditingOperation.ListTextStyles:
                         return Reply(new TextStyleCatalogResponse { PresetJson = await textStyles.ListAsync().ConfigureAwait(false) });
                     case EditingOperation.SaveTextStyle:
@@ -120,19 +136,29 @@ internal sealed class EditingBackendService(
                     case EditingOperation.ValidateEffectGraph:
                         return Reply(effects.ValidateGraph(Read<EffectGraphRequest>()));
                     case EditingOperation.StartProjectEditBatch:
-                        return Reply(await state.StartProjectEditBatchAsync(Read<ProjectEditBatchRequest>()).ConfigureAwait(false));
+                    {
+                        var batch = Read<ProjectEditBatchRequest>();
+                        state.ResolveAssetState(batch.Draft);
+                        return Reply(await state.StartProjectEditBatchAsync(batch).ConfigureAwait(false));
+                    }
                     case EditingOperation.ReadProjectEditBatch:
                         return Reply(state.ReadProjectEditBatch(Read<ProjectEditBatchRequest>()));
                     case EditingOperation.StageProjectEditBatch:
-                        return Reply(state.StageProjectEditBatch(Read<ProjectEditBatchRequest>()));
+                    {
+                        var batch = Read<ProjectEditBatchRequest>();
+                        state.ResolveAssetState(batch.Draft);
+                        return Reply(state.StageProjectEditBatch(batch));
+                    }
                     case EditingOperation.CompleteProjectEditBatch:
                         return Reply(await state.CompleteProjectEditBatchAsync(Read<ProjectEditBatchRequest>(),
                             effectRuntime as IProjectEditingRuntime, cancellationToken).ConfigureAwait(false));
                     case EditingOperation.CancelProjectEditBatch:
                         return Reply(state.CancelProjectEditBatch(Read<ProjectEditBatchRequest>()));
                     case EditingOperation.ExecuteProjectEdit:
-                        return Reply(await state.ExecuteProjectEditAsync(Read<ProjectEditRequest>(), effects,
-                            effectRuntime as IProjectEditingRuntime, cancellationToken).ConfigureAwait(false));
+                        return Reply(await state.ExecuteProjectEditWithUploadAsync(Read<ProjectEditRequest>(), effects,
+                            effectRuntime as IProjectEditingRuntime, request.ClientId, cancellationToken).ConfigureAwait(false));
+                    case EditingOperation.ProjectMaintenance:
+                        return Reply(await state.MaintainAsync(Read<ProjectMaintenanceRequest>(), request.ClientId, cancellationToken).ConfigureAwait(false));
                     default:
                         return Error(RenderErrorCode.Unsupported, $"Unknown editing operation {request.OperationCode}.");
                 }
@@ -140,6 +166,8 @@ internal sealed class EditingBackendService(
             finally { state.Gate.Release(); }
         }
         catch (OperationCanceledException) { return Error(RenderErrorCode.Canceled, "Editing request canceled."); }
+        catch (ProjectInUseException ex) { return Error(RenderErrorCode.ProjectInUse, ex.Message); }
+        catch (RenderRpcException ex) { return Error(ex.Error.Code, ex.Error.Message); }
         catch (UnauthorizedAccessException ex) { return Error(RenderErrorCode.Unauthorized, ex.Message, ex); }
         catch (KeyNotFoundException ex) { return Error(RenderErrorCode.SessionNotFound, ex.Message, ex); }
         catch (ArgumentException ex) { return Error(RenderErrorCode.InvalidRequest, ex.Message, ex); }

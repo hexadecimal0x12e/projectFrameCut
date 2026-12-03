@@ -15,7 +15,7 @@ public static class ProjectCachePaths
     private static bool configured;
     public static string RedirectRoot { get; private set; } = string.Empty;
 
-    private sealed record CacheLocation(string Root, Exception? Error = null);
+    private sealed record CacheLocation(string Root, Exception? Error = null, bool Pinned = false);
 
     public static void Configure(string? root)
     {
@@ -84,7 +84,7 @@ public static class ProjectCachePaths
         return roots.ToArray();
     }
 
-    public static void Bind(string projectRoot, string cacheRoot, string? projectName = null)
+    public static void Bind(string projectRoot, string cacheRoot, string? projectName = null, bool pin = false)
     {
         projectRoot = Normalize(projectRoot);
         cacheRoot = Normalize(cacheRoot);
@@ -94,16 +94,23 @@ public static class ProjectCachePaths
             {
                 if (!string.Equals(cacheRoot, current.Root, Comparison))
                     throw new InvalidOperationException("The cache directory cannot change while the project is open.");
+                if (pin) Locations[projectRoot] = current with { Pinned = true };
                 return;
             }
             string name = string.IsNullOrWhiteSpace(projectName) ? ReadProjectName(projectRoot) : projectName;
             if (!string.Equals(cacheRoot, projectRoot, Comparison) && !string.Equals(cacheRoot, GetConfiguredRoot(projectRoot, name), Comparison))
                 throw new UnauthorizedAccessException("The cache directory does not match the configured project cache location.");
-            Locations[projectRoot] = new(cacheRoot);
+            Locations[projectRoot] = new(cacheRoot, Pinned: pin);
         }
     }
 
-    public static void Forget(string projectRoot) => Locations.TryRemove(Normalize(projectRoot), out _);
+    public static void Forget(string projectRoot, bool releasePinned = false)
+    {
+        projectRoot = Normalize(projectRoot);
+        lock (Gate)
+            if (releasePinned || !Locations.TryGetValue(projectRoot, out var location) || !location.Pinned)
+                Locations.TryRemove(projectRoot, out _);
+    }
 
     public static Exception? TakeRedirectError(string projectRoot)
     {
@@ -145,6 +152,9 @@ public static class ProjectCachePaths
     public static bool IsProjectCover(string path)
         => string.Equals(Path.GetFileName(path), "_project.png", Comparison) &&
            string.Equals(Path.GetFileName(Path.GetDirectoryName(path)), "thumbs", Comparison);
+
+    public static string TimelineThumbnailPath(Guid clipId, string? cachedSource = null)
+        => cachedSource is null ? $"thumbs/perClip/{clipId}/timeline" : $"thumbs/perClip/{clipId}/timeline/{Path.GetFileNameWithoutExtension(cachedSource)}";
 
     public static bool IsUnder(string path, string root)
     {

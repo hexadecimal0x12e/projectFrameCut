@@ -4,29 +4,32 @@
              x:Class="projectFrameCut.TemplateViewPage"
              xmlns:l="clr-namespace:LocalizedResources"
              xmlns:toolkit="http://schemas.microsoft.com/dotnet/2022/maui/toolkit"
+             xmlns:controls="clr-namespace:projectFrameCut.Controls"
              Title="{l:Localized Key=TemplateViewPage_Title}">
     <ContentPage.ToolbarItems>
         <ToolbarItem Text="{l:Localized Key=ScriptTemplateCreatePage_Title}" Clicked="CreateScriptTemplate_Clicked" />
         <ToolbarItem Text="{l:Localized Key=TemplateViewPage_ImportTemplate}" Clicked="ImportTemplateButton_Clicked" />
     </ContentPage.ToolbarItems>
     <Grid RowDefinitions="Auto,*,Auto" Padding="8">
-        <Grid Grid.Row="0" Margin="0,0,0,8" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+        <Grid Grid.Row="0" Margin="0,0,0,8" RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
             <SearchBar Grid.Column="0"
                        x:Name="TemplateSearchBar"
                        Placeholder="{l:Localized Key=TemplateViewPage_Search}"
-                       MinimumWidthRequest="{OnIdiom Phone=80, Default=350}"
                        TextChanged="TemplateSearchBar_TextChanged" />
-            <Picker x:Name="OrderOptionPicker" Grid.Column="1" MinimumWidthRequest="120" Margin="8,-5,-5,0" SelectedIndex="{Binding OrderOption}">
+            <Picker x:Name="OrderOptionPicker" Grid.Column="1" SelectedIndex="{Binding OrderOption}">
                 <Picker.Items>
                     <l:Localized Key="AssetPage_OrderBy_AddDate"/>
                     <l:Localized Key="TemplateViewPage_OrderBy_Popularity"/>
                     <l:Localized Key="AssetPage_OrderBy_Name"/>
                 </Picker.Items>
             </Picker>
-            <Picker x:Name="TagOptionPicker" Grid.Column="2" MinimumWidthRequest="120" Margin="8,-5,-5,0" ItemsSource="{Binding Tags}" SelectedIndex="{Binding SelectedTag}">
-
-            </Picker>
-
+            <Picker x:Name="TagOptionPicker" Grid.Column="2" ItemsSource="{Binding Tags}" SelectedIndex="{Binding SelectedTag}" />
+            <HorizontalStackLayout x:Name="SourceSelector" Grid.Row="{OnIdiom Phone=1, Default=0}" Grid.Column="{OnIdiom Phone=0, Default=3}"
+                                   Grid.ColumnSpan="{OnIdiom Phone=4, Default=1}" HorizontalOptions="End" Spacing="8">
+                <Label Text="{l:SettingLocalized Key=RemoteSources_Source}" VerticalOptions="Center" />
+                <controls:RemoteSourcePicker x:Name="SourcePicker" MinimumWidthRequest="120"
+                                             SemanticProperties.Description="{l:SettingLocalized Key=RemoteSources_Source}" />
+            </HorizontalStackLayout>
         </Grid>
 
         <CollectionView Grid.Row="1"
@@ -105,7 +108,8 @@
                 <VerticalStackLayout Grid.Column="1" HorizontalOptions="End" VerticalOptions="Center" Spacing="8">
                     <Button Text="{l:Localized Key=TemplateViewPage_ShowReadme}" Clicked="PreviewTemplate_Clicked" MinimumWidthRequest="120" />
                     <Button Text="{l:Localized Key=TemplateViewPage_CreateVideo}" IsEnabled="{Binding SelectedTemplate.IsSupportProject}" ToolTipProperties.Text="{Binding Path=IsEnabled, Converter={toolkit:BoolToObjectConverter TrueObject='', FalseObject='unsupport scope'}}" Clicked="CreateVideo_Clicked" MinimumWidthRequest="120" />
-                    <Button Text="{l:Localized Key=HomePage_ProjectContextMenu_Delete}" Clicked="DeleteTemplate_Clicked" MinimumWidthRequest="120" />
+                    <Button Text="{l:Localized Key=HomePage_ProjectContextMenu_Delete}" IsVisible="{Binding SelectedTemplate.IsLocal}"
+                            Clicked="DeleteTemplate_Clicked" MinimumWidthRequest="120" />
                 </VerticalStackLayout>
             </Grid>
         </Border>

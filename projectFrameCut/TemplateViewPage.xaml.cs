@@ -3,6 +3,7 @@ using CommunityToolkit.Maui.Extensions;
 using CommunityToolkit.Maui.Views;
 using Microsoft.Maui.Controls.Shapes;
 using projectFrameCut.ApplicationAPIBase.Views.MarkdownToXAML;
+using projectFrameCut.Editing;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.TemplateSystem;
 using projectFrameCut.Services;
@@ -21,40 +22,48 @@ public partial class TemplateViewPage : ContentPage
     private readonly int _itemSize = 260;
     private readonly int _itemSpacing = 8;
     private readonly TemplatePageViewModel _viewModel;
+    private CancellationTokenSource? _templateListLoad;
+    private CancellationTokenSource? _templateCreation;
+    private bool _openLocalTemplate;
 
     private string _lastClickTemplateId = string.Empty;
 
     public static bool HasNavigatedToTemplate = false;
 
-    protected override void OnAppearing()
+    protected override async void OnAppearing()
     {
         base.OnAppearing();
-        _viewModel.ReloadTemplates();
+        bool sourceChanged = SourcePicker.Refresh(Localized.TemplateViewPage_TemplateTag_Local, selectLocal: _openLocalTemplate);
+        _openLocalTemplate = false;
+        await LoadTemplatesAsync(sourceChanged);
+    }
+
+    protected override void OnDisappearing()
+    {
+        _templateListLoad?.Cancel();
+        _templateCreation?.Cancel();
+        base.OnDisappearing();
     }
 
     public TemplateViewPage()
     {
         InitializeComponent();
+        SourceSelector.IsVisible = MauiProgram.ShowRemoteSources;
         Title = Localized.TemplateViewPage_Title;
         _viewModel = new TemplatePageViewModel();
         BindingContext = _viewModel;
         OrderOptionPicker.SelectedIndex = _viewModel.OrderOption;
+        SourcePicker.SourceChanged += async (_, _) => await LoadTemplatesAsync(sourceChanged: true);
         Loaded += (_, _) => ApplyGridSpan();
         SizeChanged += (_, _) => ApplyGridSpan();
     }
 
-    public TemplateViewPage(string Id)
+    public TemplateViewPage(string Id) : this()
     {
+        _openLocalTemplate = true;
         HasNavigatedToTemplate = false;
-        InitializeComponent();
-        Title = Localized.TemplateViewPage_Title;
-        _viewModel = new TemplatePageViewModel();
-        BindingContext = _viewModel;
-        OrderOptionPicker.SelectedIndex = _viewModel.OrderOption;
-        SizeChanged += (_, _) => ApplyGridSpan();
         Loaded += async (_, _) =>
         {
-            ApplyGridSpan();
             if (HasNavigatedToTemplate) return;
             if (_viewModel.FilteredTemplates.FirstOrDefault(t => t.TemplateId == Id) is TemplateItem target)
             {
@@ -65,7 +74,58 @@ public partial class TemplateViewPage : ContentPage
                 await CreateVideoFromTemplate();
             }
         };
-        
+    }
+
+    private async Task LoadTemplatesAsync(bool sourceChanged)
+    {
+        _templateListLoad?.Cancel();
+        if (sourceChanged)
+        {
+            _templateCreation?.Cancel();
+            _lastClickTemplateId = string.Empty;
+            TemplatesCollectionView.SelectedItem = null;
+            _viewModel.SetTemplates([]);
+        }
+
+        if (SourcePicker.Source is not { } source)
+        {
+            _viewModel.ReloadTemplates();
+            return;
+        }
+
+        using var lifetime = new CancellationTokenSource();
+        _templateListLoad = lifetime;
+        try
+        {
+            await using var client = ConnectTemplateSource(await RemoteSources.ConnectAsync(source, lifetime.Token));
+            var response = await client.ListTemplatesAsync(lifetime.Token);
+            if (lifetime.IsCancellationRequested) return;
+            var templates = new List<TemplateItem>();
+            foreach (var json in response.ListingJson)
+            {
+                try
+                {
+                    var template = TemplatePackageIO.LoadListingTemplate(json);
+                    if (template.TemplateID != Guid.Empty) templates.Add(new TemplateItem(template) { RemoteSource = source });
+                }
+                catch (Exception ex) { Log(ex, "Read remote template listing", this); }
+            }
+            _viewModel.SetTemplates(templates);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Log(ex, "Load remote templates", this);
+            if (!lifetime.IsCancellationRequested)
+                await DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
+        }
+        finally { if (ReferenceEquals(_templateListLoad, lifetime)) _templateListLoad = null; }
+    }
+
+    private static EditingClient ConnectTemplateSource(RemoteServerConnection server)
+    {
+        const string clientId = "template-browser";
+        return new(server.Connect("editing", clientId), clientId);
     }
 
     private void ApplyGridSpan()
@@ -198,7 +258,9 @@ public partial class TemplateViewPage : ContentPage
 
     private static void StartTemplatePreview(Border border)
     {
-        if (border.BindingContext is not TemplateItem template)
+        if (border.BindingContext is not TemplateItem template
+            || !Uri.TryCreate(template.PreviewVideoPath, UriKind.Absolute, out var uri)
+            || (template.RemoteSource is not null && uri.Scheme is not ("http" or "https")))
         {
             return;
         }
@@ -211,12 +273,7 @@ public partial class TemplateViewPage : ContentPage
                 return;
             }
 
-            if (!string.IsNullOrWhiteSpace(template.PreviewVideoPath)
-                && Uri.TryCreate(template.PreviewVideoPath, UriKind.Absolute, out var uri))
-            {
-                previewPlayer.Source = MediaSource.FromUri(uri);
-            }
-
+            previewPlayer.Source = MediaSource.FromUri(uri);
             previewPlayer.Play();
         }
         catch
@@ -274,34 +331,29 @@ public partial class TemplateViewPage : ContentPage
 
     private async Task ShowContextMenu(TemplateItem template)
     {
-        var verbs = new List<string>
-        {
-            Localized.AssetPage_ShowPreview,
-            Localized.TemplateViewPage_CreateVideo,
-            Localized.TemplateViewPage_TemplateInfo,
-            Localized.HomePage_ProjectContextMenu_Delete
-        };
+        var verbs = new List<string> { Localized.AssetPage_ShowPreview };
+        if (template.IsSupportProject) verbs.Add(Localized.TemplateViewPage_CreateVideo);
+        verbs.Add(Localized.TemplateViewPage_TemplateInfo);
+        if (template.IsLocal) verbs.Add(Localized.HomePage_ProjectContextMenu_Delete);
         var action = await DisplayActionSheetAsync(template.Name, Localized._Cancel, null, verbs.ToArray());
-        switch (verbs.IndexOf(action))
+        if (action == Localized._Cancel || template.RemoteSource != SourcePicker.Source) return;
+
+        _viewModel.SelectedTemplate = template;
+        if (action == Localized.AssetPage_ShowPreview)
         {
-            case 0:
-                _viewModel.SelectedTemplate = template;
-                await PreviewTemplate();
-                break;
-            case 1:
-                _viewModel.SelectedTemplate = template;
-                await CreateVideoFromTemplate();
-                break;
-            case 2:
-                _viewModel.SelectedTemplate = template;
-                await DisplayAlertAsync(Localized._Info, template.Description, Localized._OK);
-                break;
-            case 3:
-                _viewModel.SelectedTemplate = template;
-                await DeleteTemplate(template);
-                break;
-            default:
-                break;
+            await PreviewTemplate();
+        }
+        else if (action == Localized.TemplateViewPage_CreateVideo)
+        {
+            await CreateVideoFromTemplate();
+        }
+        else if (action == Localized.TemplateViewPage_TemplateInfo)
+        {
+            await DisplayAlertAsync(Localized._Info, template.Description, Localized._OK);
+        }
+        else if (action == Localized.HomePage_ProjectContextMenu_Delete)
+        {
+            await DeleteTemplate(template);
         }
     }
 
@@ -382,7 +434,7 @@ public partial class TemplateViewPage : ContentPage
                 TemplateStore.Templates[template.TemplateID] = template;
 
                 // Reload the templates in the view
-                _viewModel.ReloadTemplates();
+                await LoadTemplatesAsync(SourcePicker.Refresh(Localized.TemplateViewPage_TemplateTag_Local, selectLocal: true));
 
                 await DisplayAlertAsync(Localized._Info,
                     SettingsManager.SettingLocalizedResources.Advanced_Success,
@@ -422,47 +474,67 @@ public partial class TemplateViewPage : ContentPage
 
     private async Task CreateVideoFromTemplate()
     {
+        if (_templateCreation is not null) return;
         if (_viewModel.SelectedTemplate is not TemplateItem selected)
         {
             await DisplayAlertAsync(Localized._Info, Localized.TemplateViewPage_SelectToContinue, Localized._OK);
             return;
         }
+        if (!selected.IsSupportProject || selected.RemoteSource != SourcePicker.Source) return;
 
-        // 尝试按需解压 .pjfcTemplate 获取完整结构（含 Project/Draft/素材）
+        using var lifetime = new CancellationTokenSource();
+        _templateCreation = lifetime;
         string? tempExtractDir = null;
-        ITemplateStructure fullTemplate;
         try
         {
-            if (Guid.TryParse(selected.TemplateId, out var templateGuid))
+            var fullTemplate = selected.Structure;
+            if (selected.RemoteSource is { } source)
             {
-                (fullTemplate, tempExtractDir) = await TemplatePackageIO.ExtractStoredTemplateAsync(
-                    templateGuid, DraftPage.DraftJSONOption);
+                var server = await RemoteSources.ConnectAsync(source, lifetime.Token);
+                await using var client = ConnectTemplateSource(server);
+                (fullTemplate, tempExtractDir) = await TemplatePackageIO.ExtractRemoteTemplateAsync(client, server.CacheServerId,
+                    fullTemplate.TemplateID, DraftPage.DraftJSONOption, lifetime.Token)
+                    ?? throw new FileNotFoundException(Localized.TemplateCreatePage_InvalidTemplate);
             }
             else
             {
-                // Guid 解析失败，回退到内存中的结构
-                fullTemplate = selected.Structure;
+                try
+                {
+                    (fullTemplate, tempExtractDir) = await TemplatePackageIO.ExtractStoredTemplateAsync(
+                        fullTemplate.TemplateID, DraftPage.DraftJSONOption, lifetime.Token);
+                }
+                catch (FileNotFoundException) { }
             }
-        }
-        catch (FileNotFoundException)
-        {
-            // 没有对应的 .pjfcTemplate（纯 JSON 导入的旧模板），使用内存中的结构
-            fullTemplate = selected.Structure;
-        }
+            lifetime.Token.ThrowIfCancellationRequested();
 
-        var view = new Template.TemplateCreatePage(fullTemplate);
-        view.ConfigureForProjectCreationMode();
-        view.CloseRequested += async () =>
+            var view = new Template.TemplateCreatePage(fullTemplate);
+            view.ConfigureForProjectCreationMode();
+            var page = new ContentPage { Title = Localized.TemplateViewPage_CreateFrom(fullTemplate.TemplateName), Content = view };
+            var extractDir = tempExtractDir;
+            view.CloseRequested += async () =>
+            {
+                await Navigation.PopAsync();
+                TemplatePackageIO.TryCleanupExtractDir(extractDir);
+            };
+            page.NavigatedFrom += (_, _) =>
+            {
+                if (!Navigation.NavigationStack.Contains(page)) TemplatePackageIO.TryCleanupExtractDir(extractDir);
+            };
+            await Navigation.PushAsync(page);
+            tempExtractDir = null;
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
         {
-            // 清理临时解压目录
+            Log(ex, "Open template", this);
+            if (!lifetime.IsCancellationRequested)
+                await DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
+        }
+        finally
+        {
             TemplatePackageIO.TryCleanupExtractDir(tempExtractDir);
-            await Navigation.PopAsync();
-        };
-        await Navigation.PushAsync(new ContentPage
-        {
-            Title = Localized.TemplateViewPage_CreateFrom(fullTemplate.TemplateName),
-            Content = view
-        });
+            _templateCreation = null;
+        }
     }
 
     private async Task DeleteSelectedTemplate()
@@ -478,6 +550,7 @@ public partial class TemplateViewPage : ContentPage
 
     private async Task DeleteTemplate(TemplateItem template)
     {
+        if (!template.IsLocal) return;
         try
         {
             var confirm0 = await DisplayAlertAsync(Localized._Warn, Localized.HomePage_ProjectContextMenu_Delete_Confirm0(template.Name), Localized._Confirm, Localized._Cancel);
@@ -673,9 +746,16 @@ public partial class TemplateViewPage : ContentPage
             {
                 Log(ex, "load templates", this);
             }
+            SetTemplates(BuildTemplates());
+        }
+
+        public void SetTemplates(IEnumerable<TemplateItem> templates)
+        {
+            var selectedId = SelectedTemplate?.TemplateId;
             _allTemplates.Clear();
-            _allTemplates.AddRange(BuildTemplates());
+            _allTemplates.AddRange(templates);
             ApplyFilter();
+            SelectedTemplate = FilteredTemplates.FirstOrDefault(template => template.TemplateId == selectedId);
         }
 
         private void ApplyFilter()
@@ -774,25 +854,8 @@ public partial class TemplateViewPage : ContentPage
 
         private static List<TemplateItem> BuildTemplates()
         {
-            var items = new List<TemplateItem>();
-            foreach (var template in TemplateStore.Templates.Values)
-            {
-                if (template is JSONBasedTemplateStructure jsonTemplate)
-                {
-                    items.Add(new TemplateItem(jsonTemplate, jsonTemplate.Readme ?? "")
-                    {
-                        Tags = [Localized.TemplateViewPage_TemplateTag_Local]
-                    });
-                }
-                else if (template is ScriptBasedTemplateStructure scriptTemplate)
-                {
-                    items.Add(new TemplateItem(scriptTemplate, scriptTemplate.Readme ?? "")
-                    {
-                        Tags = [Localized.TemplateViewPage_TemplateTag_Local]
-                    });
-                }
-            }
-            return items;
+            return TemplateStore.Templates.Values.Where(template => template is JSONBasedTemplateStructure or ScriptBasedTemplateStructure)
+                .Select(template => new TemplateItem(template) { Tags = [Localized.TemplateViewPage_TemplateTag_Local] }).ToList();
         }
 
     }
@@ -800,6 +863,7 @@ public partial class TemplateViewPage : ContentPage
     private sealed class TemplateItem
     {
         public required ITemplateStructure Structure { get; init; }
+        internal RemoteSource? RemoteSource { get; init; }
 
         public string TemplateId { get; }
         public string Name { get; }
@@ -816,9 +880,10 @@ public partial class TemplateViewPage : ContentPage
         public string TagsText => string.Join("  ", Tags.Select(t => $"#{t}"));
         public string UsageText => Localized.TemplateViewPage_UsageDisplay(UsageCount);
         public bool IsSupportProject => Structure.Scope == TemplateScope.Project || Structure.Scope == TemplateScope.Any;
+        public bool IsLocal => RemoteSource is null;
 
         [SetsRequiredMembers]
-        public TemplateItem(ITemplateStructure structure, string readme = "")
+        public TemplateItem(ITemplateStructure structure)
         {
             Structure = structure;
             TemplateId = structure.TemplateID.ToString();
@@ -848,7 +913,12 @@ public partial class TemplateViewPage : ContentPage
                 ? structure.Variables["previewPath"] ?? ""
                 : "";
 
-            Readme = readme;
+            Readme = (structure switch
+            {
+                JSONBasedTemplateStructure json => json.Readme,
+                ScriptBasedTemplateStructure script => script.Readme,
+                _ => null
+            }) ?? "";
         }
     }
 }

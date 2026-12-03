@@ -16,7 +16,13 @@ public static class ProjectReferenceStore
     public static string Root(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(
         File.Exists(path) ? Path.GetDirectoryName(path)! : path));
 
-    public static string Resolve(string root, string path) => Path.GetFullPath(Path.Combine(root, path));
+    public static string Resolve(string root, string path)
+    {
+        var fullPath = Path.GetFullPath(Path.Combine(root, path));
+        if (Path.DirectorySeparatorChar == '\\' || !path.Contains('\\') || Path.IsPathRooted(path) || File.Exists(fullPath) || Directory.Exists(fullPath))
+            return fullPath;
+        return Path.GetFullPath(Path.Combine(root, path.Replace('\\', Path.DirectorySeparatorChar)));
+    }
 
     public static (ProjectJSONStructure Project, DraftStructureJSON Draft) Load(string root)
     {

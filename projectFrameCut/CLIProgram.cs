@@ -1,4 +1,4 @@
-﻿﻿using projectFrameCut.Editing;
+﻿using projectFrameCut.Editing;
 using projectFrameCut.Rpc;
 using FFmpeg.AutoGen;
 using LocalizedResources;
@@ -6,7 +6,6 @@ using LocalizedResources;
 using projectFrameCut.ApplicationAPIBase.Plugins;
 #endif
 
-using projectFrameCut.Asset;
 using projectFrameCut.DraftStuff;
 using projectFrameCut.Drawing.Base;
 using projectFrameCut.Drawing.Vector.ImportExport;
@@ -153,7 +152,7 @@ namespace projectFrameCut
                     }
                     catch (Exception ex)
                     {
-                        Console.Error.WriteLine($"Failed to initialize FFmpeg from '{ffmpegRoot}': {ex.Message}");
+                        Console.Error.WriteLine($"Failed to initialize FFmpeg from '{ffmpegRoot}': {ex.GetBaseException().Message}");
                         return 1;
                     }
                 }
@@ -163,12 +162,12 @@ namespace projectFrameCut
 
             switch (args[0].ToLowerInvariant())
             {
-                case "mcp":
-                    StartLog(args[0].ToLowerInvariant());
-                    return RunMcp(args.Skip(1).ToArray());
                 case "headless":
+#if HEADLESS
+                case "server":
+#endif
                     StartLog(args[0].ToLowerInvariant());
-                    return RunBackend(args.Skip(1).ToArray());
+                    return RunBackend(args.Skip(1).ToArray(), args[0].ToLowerInvariant() == "server");
                 case "editing_server":
                     return RunEditingServer(args.Skip(1).ToArray());
                 case "rpc_server":
@@ -180,6 +179,8 @@ namespace projectFrameCut
                     StartLog(args[0].ToLowerInvariant());
                     return RunRender(args.Skip(1).ToArray());
 #if HEADLESS
+                case "managed_render_server":
+                    return HeadlessProjectWorkers.RunRendererAsync(args[1..]).GetAwaiter().GetResult();
                 case "external_plugin_backend":
                     return RunExternalPluginBackend(args[1..]);
 #endif
@@ -202,6 +203,9 @@ namespace projectFrameCut
                         output.Flush();
                         return SuccessExitCode;
                     }
+                case "mcp":
+                    StartLog(args[0].ToLowerInvariant());
+                    return RunMcp(args.Skip(1).ToArray());
                 case "about":
                     WriteAbout();
                     return 0;
@@ -212,7 +216,7 @@ namespace projectFrameCut
             return InvalidCommandExitCode;
         }
 
-        private static void StartLog(string mode, string? root = null)
+        internal static void StartLog(string mode, string? root = null)
         {
             try
             {
@@ -278,6 +282,12 @@ namespace projectFrameCut
             }
 
 #if HEADLESS
+            if (command.Equals("server", StringComparison.OrdinalIgnoreCase))
+            {
+                WriteProjectServerHelp();
+                return SuccessExitCode;
+            }
+
             if (command.Equals("external_plugin_backend", StringComparison.OrdinalIgnoreCase))
             {
                 WriteExternalPluginBackendHelp();
@@ -348,35 +358,52 @@ namespace projectFrameCut
 
         #region backend
 
-        private static int RunBackend(string[] args)
+        static bool? consoleLogEnabled = null;
+
+        internal static void WriteServerStatus(string message)
+        {
+            const string prefix = "[Headless] ";
+            consoleLogEnabled ??= Environment.GetCommandLineArgs().Contains("--consoleLog");
+            if (consoleLogEnabled == true) Log(message.StartsWith(prefix, StringComparison.Ordinal) ? message[prefix.Length..] : message);
+            else Console.WriteLine(message);
+
+        }
+
+        private static int RunBackend(string[] args, bool serverMode = false)
         {
             try
             {
                 if (args.Any(IsHelpOption))
                 {
+#if HEADLESS
+                    if (serverMode) WriteProjectServerHelp();
+                    else
+#endif
                     WriteBackendHelp();
                     return SuccessExitCode;
                 }
 
+                string? projectRoot = GetOption(args, "projectRoot", required: false);
+#if HEADLESS
+                if (serverMode && projectRoot is not null)
+                    throw new ArgumentException("server lists projects under the user data directory. Use headless with --projectRoot to serve one project.");
+                if (!serverMode && string.IsNullOrWhiteSpace(projectRoot))
+                    throw new ArgumentException("headless requires --projectRoot=<path>. Use pjfc server for project management mode.");
+                string? timeout = GetOption(args, "sessionTimeoutSeconds", required: false);
+                if (!serverMode && timeout is not null)
+                    throw new ArgumentException("--sessionTimeoutSeconds requires the server command.");
+                int timeoutSeconds = 120;
+                if (timeout is not null && (!int.TryParse(timeout, out timeoutSeconds) || timeoutSeconds <= 0))
+                    throw new ArgumentException("--sessionTimeoutSeconds must be a positive integer.");
+                string dataRoot = MauiProgram.DataPath;
+#else
+                ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
+                string dataRoot = ResolveDataRoot(GetOption(args, "dataRoot", required: true));
+#endif
                 string listen = GetOption(args, "listen") ?? string.Empty;
                 string token = GetOption(args, "token") ?? string.Empty;
-                string projectRoot = GetOption(args, "projectRoot") ?? string.Empty;
-                string? dataRoot = GetOption(args, "dataRoot", required: false);
-                if (string.IsNullOrWhiteSpace(dataRoot))
-                {
-                    var overridePathFile = Path.Combine(AppDataPath, "OverrideUserDataPath.txt");
-                    if (File.Exists(overridePathFile))
-                    {
-                        dataRoot = File.ReadAllText(overridePathFile).Trim();
-                    }
-                    else
-                    {
-                        dataRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "projectFrameCut");
-                    }
-                }
-                Console.WriteLine($"Using user data dir for assets and cache: {dataRoot}");
                 if (!Uri.TryCreate(listen, UriKind.Absolute, out var listenUri))
-                    throw new ArgumentException("backend requires an absolute --listen=<http[s]://host:port> address.");
+                    throw new ArgumentException("An absolute --listen=<http[s]://host:port> address is required.");
 
                 using var cancellation = new CancellationTokenSource();
 #if WINDOWS || LINUX || HEADLESS
@@ -386,7 +413,20 @@ namespace projectFrameCut
                     cancellation.Cancel();
                 };
 #endif
-                return RunBackendAsync(listenUri, token, projectRoot, dataRoot, cancellation.Token, GetOption(args, "allowExternalSources", required: false)).GetAwaiter().GetResult();
+                var allowed = GetOption(args, "allowExternalSources", required: false);
+                var ffmpegRoot = GetOption(args, "ffmpegRoot", required: false);
+                if (!string.IsNullOrWhiteSpace(ffmpegRoot))
+                {
+                    ffmpegRoot = Path.GetFullPath(ffmpegRoot);
+                    if (!Directory.Exists(ffmpegRoot))
+                        throw new DirectoryNotFoundException($"FFmpeg library directory does not exist: {ffmpegRoot}");
+                }
+#if HEADLESS
+                if (serverMode)
+                    return HeadlessProjectWorkers.RunManagerAsync(listenUri, token, dataRoot, MauiProgram.BasicDataPath,
+                        allowed, ffmpegRoot, timeoutSeconds, cancellation.Token).GetAwaiter().GetResult();
+#endif
+                return RunBackendAsync(listenUri, token, projectRoot!, dataRoot, cancellation.Token, allowed, ffmpegRoot).GetAwaiter().GetResult();
             }
             catch (OperationCanceledException)
             {
@@ -394,6 +434,7 @@ namespace projectFrameCut
             }
             catch (Exception ex)
             {
+                Log(ex, "Headless backend failed");
                 Console.Error.WriteLine($"Headless backend failed: {ex}");
                 return 1;
             }
@@ -404,31 +445,37 @@ namespace projectFrameCut
             string token,
             string projectRoot,
             string dataRoot,
-            CancellationToken cancellationToken, string? allowExternalSources = null)
+            CancellationToken cancellationToken, string? allowExternalSources, string? ffmpegRoot)
         {
-            InitializeRenderRuntime(dataRoot);
+            var endpoint = listenUri.AbsoluteUri.TrimEnd('/');
+            WriteServerStatus($"[Headless] Starting single-project RPC server at {endpoint}");
+            WriteServerStatus($"[Headless] Project directory: {Path.GetFullPath(projectRoot)}");
+            WriteServerStatus($"[Headless] User data directory: {dataRoot}");
+            InitializeRenderRuntime(dataRoot, ffmpegRoot ?? "");
             await using var server = new IntegratedApiServer();
-            Console.WriteLine($"projectFrameCut backend listening at {listenUri.AbsoluteUri.TrimEnd('/')}/render/rpc and /editing/rpc");
-            Console.WriteLine("Press Ctrl+C to stop.");
+            await server.StartHeadlessAsync(new IntegratedApiServerOptions
+            {
+                ListenUri = listenUri,
+                RpcToken = token,
+                ProjectRoot = projectRoot,
+                AllowExternalSources = allowExternalSources,
+                DataRoot = dataRoot,
+                GlobalAssetsDatabasePath = Path.Combine(dataRoot, "My Assets", ".database", "database.json"),
+                WarningSink = warning => Console.Error.WriteLine($"Warning: {warning}"),
+            }, cancellationToken).ConfigureAwait(false);
+
+            WriteServerStatus($"[Headless] Ready. Render RPC: {endpoint}/render/rpc. Editing RPC: {endpoint}/editing/rpc");
+            WriteServerStatus($"[Headless] Health check: {endpoint}/health. Press Ctrl+C to stop.");
             try
             {
-                await server.StartHeadlessAsync(new IntegratedApiServerOptions
-                {
-                    ListenUri = listenUri,
-                    RpcToken = token,
-                    ProjectRoot = projectRoot,
-                    AllowExternalSources = allowExternalSources,
-                    DataRoot = dataRoot,
-                    GlobalAssetsDatabasePath = Path.Combine(dataRoot, "My Assets", ".database", "database.json"),
-                    WarningSink = warning => Console.Error.WriteLine($"Warning: {warning}"),
-                }, cancellationToken).ConfigureAwait(false);
-
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
                 return SuccessExitCode;
             }
             finally
             {
+                WriteServerStatus("[Headless] Stopping RPC server...");
                 await server.StopAsync().ConfigureAwait(false);
+                WriteServerStatus("[Headless] RPC server stopped.");
             }
         }
 
@@ -436,14 +483,19 @@ namespace projectFrameCut
         {
             try
             {
-                var gui = new EditingPipeEndpoint(GetOption(args, "guiPipe") ?? "", GetOption(args, "guiToken") ?? "");
-                var render = new EditingPipeEndpoint(GetOption(args, "renderPipe") ?? "", GetOption(args, "renderToken") ?? "");
+                var guiToken = Environment.GetEnvironmentVariable("PJFC_MANAGED_GUI_TOKEN") ?? GetOption(args, "guiToken");
+                var renderToken = Environment.GetEnvironmentVariable("PJFC_MANAGED_RENDER_TOKEN") ?? GetOption(args, "renderToken");
+                Environment.SetEnvironmentVariable("PJFC_MANAGED_GUI_TOKEN", null);
+                Environment.SetEnvironmentVariable("PJFC_MANAGED_RENDER_TOKEN", null);
+                var gui = new EditingPipeEndpoint(GetOption(args, "guiPipe") ?? "", guiToken ?? "");
+                var render = new EditingPipeEndpoint(GetOption(args, "renderPipe") ?? "", renderToken ?? "");
                 var dataRoot = GetOption(args, "dataRoot");
                 var userDataRoot = GetOption(args, "userDataRoot", required: false) ?? dataRoot;
                 var root = GetOption(args, "projectRoot");
                 ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
                 ArgumentException.ThrowIfNullOrWhiteSpace(root);
-                StartLog("editing_server", dataRoot);
+                bool readOnlyRenderPipe = args.Contains("--readOnlyRenderPipe", StringComparer.OrdinalIgnoreCase);
+                StartLog(readOnlyRenderPipe ? $"editing_server_{Environment.ProcessId}" : "editing_server", dataRoot);
                 var address = GetOption(args, "http", required: false);
                 using var cancellation = new CancellationTokenSource();
                 ConsoleCancelEventHandler stop = (_, e) => { e.Cancel = true; cancellation.Cancel(); };
@@ -452,7 +504,8 @@ namespace projectFrameCut
                 {
                     RunEditingServerAsync(root, userDataRoot, dataRoot, gui, render, GetOption(args, "parentPid", required: false),
                         address is null ? null : new Uri(address, UriKind.Absolute),
-                        GetOption(args, "httpToken", required: false), cancellation.Token).GetAwaiter().GetResult();
+                        GetOption(args, "httpToken", required: false), cancellation.Token,
+                        readOnlyRenderPipe).GetAwaiter().GetResult();
                 }
                 finally { Console.CancelKeyPress -= stop; }
                 return SuccessExitCode;
@@ -467,13 +520,14 @@ namespace projectFrameCut
         }
 
         private static async Task RunEditingServerAsync(string root, string userDataRoot, string dataRoot, EditingPipeEndpoint gui,
-            EditingPipeEndpoint render, string? parentPid, Uri? http, string? httpToken, CancellationToken ct)
+            EditingPipeEndpoint render, string? parentPid, Uri? http, string? httpToken, CancellationToken ct, bool readOnlyRenderPipe)
         {
             // Effect parameter handling runs in this backend; initialize the plugin runtime
             // lazily on the first effect panel request instead of slowing down project open.
             await using var host = new EditingServerHost(root, userDataRoot,
-                new projectFrameCut.Render.RPCProtocol.EditingEffectRuntime(() => InitializeRenderRuntime(dataRoot)));
-            await host.RunAsync(gui, render, parentPid, ct, http, httpToken).ConfigureAwait(false);
+                new projectFrameCut.Render.RPCProtocol.EditingEffectRuntime(() => InitializeRenderRuntime(dataRoot)),
+                restrictedFiles: readOnlyRenderPipe);
+            await host.RunAsync(gui, render, parentPid, ct, http, httpToken, readOnlyRenderPipe).ConfigureAwait(false);
         }
 
         private static int RunRpcServer(string[] args)
@@ -547,7 +601,7 @@ namespace projectFrameCut
                 };
 #endif
                 return RunRpcServerAsync(pipe, token, parentPid, dataRoot, httpListenUri, httpToken, httpProjectRoot,
-                    previewAcceleratorDeviceName, editing, cancellation.Token).GetAwaiter().GetResult();
+                    previewAcceleratorDeviceName, editing, args.Contains("--privateRender"), cancellation.Token).GetAwaiter().GetResult();
             }
             catch (OperationCanceledException)
             {
@@ -570,6 +624,7 @@ namespace projectFrameCut
             string? httpProjectRoot,
             string? previewAcceleratorDeviceName,
             EditingPipeEndpoint? editing,
+            bool privateRender,
             CancellationToken cancellationToken)
         {
 #if HEADLESS
@@ -589,7 +644,7 @@ namespace projectFrameCut
             // visible to clients of the other one.
             await using var editingState = editing is null ? null : new EditingStateClient(EditingClient.Connect(editing, "projectFrameCut-render"));
             await using var service = new RenderBackendService(
-                stateRoot: dataRoot,
+                stateRoot: privateRender ? null : dataRoot,
                 completionSink: RenderCompletionNotifier.Notify,
                 progressSink: RenderCompletionNotifier.NotifyProgress,
                 previewAudioSinkFactory: PreviewAudioSinkFactory.Instance, editing: editingState);
@@ -620,7 +675,7 @@ namespace projectFrameCut
             await using var httpHost = httpListenUri is null
                 ? null
                 : await StartHttpRpcServerAsync(service, httpListenUri, httpToken!, httpProjectRoot, dataRoot, cancellationToken, editingEndpoint: editing).ConfigureAwait(false);
-            await new NamedPipeRenderServer(service, allowAdditionalPipes: true, requestDirectory: Path.Combine(AppDataPath, "RpcRequest"),
+            await new NamedPipeRenderServer(service, allowAdditionalPipes: !privateRender, requestDirectory: Path.Combine(AppDataPath, "RpcRequest"),
                 externalRpcAllowed: () => ExternalRpcPipeSettings.Load(dataRoot).AllowExternalRPC,
                 externalSourcesAllowed: () => ExternalSourceSettings.Load(dataRoot).AllowRpcSources,
 #if WINDOWS
@@ -896,11 +951,22 @@ namespace projectFrameCut
                     ? RenderRpcSerializer.Deserialize<SetProjectExternalSourcesRequest>(Convert.FromBase64String(sourceApprovals)).AllowedSources
                     : projectFrameCut.Render.PluginIsolation.ProjectExternalSourceDatabase.ParseApprovals(projectRoot, switches.GetValueOrDefault("allowExternalSources")), cancellationToken);
 
-            var assets = new ConcurrentDictionary<string, AssetItem>();
-            if (switches.TryGetValue("assetDbFile", out var assetDb) && File.Exists(assetDb))
-                assets = JsonSerializer.Deserialize<ConcurrentDictionary<string, AssetItem>>(File.ReadAllText(assetDb), jsonOptions) ?? assets;
-            foreach (var asset in projectAssets.Where(a => !string.IsNullOrWhiteSpace(a.AssetId))) assets[asset.AssetId!] = asset;
-            AssetDatabase.Assets = assets;
+            var assetDbPath = switches.GetValueOrDefault("assetDbFile");
+            var userDataRoot = switches.GetValueOrDefault("userDataRoot")
+                ?? (string.IsNullOrWhiteSpace(assetDbPath) ? MauiProgram.DataPath
+                    : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(assetDbPath))!, "..", "..")));
+            await using var assetLibrary = new EditingServerHost(userDataRoot: userDataRoot, globalAssetsDatabasePath: assetDbPath);
+            await using var assetClient = assetLibrary.ConnectGui("cli-assets");
+            var assets = new ConcurrentDictionary<string, AssetItem>(LocalAssetLibrary.ToIndex(
+                await LocalAssetLibrary.ListAsync(assetClient, project: false, cancellationToken)));
+            var remoteAssets = new RemoteAssetCache(userDataRoot);
+            var usedAssetIds = ProjectAssetFile.ReferencedAssetIds(timeline);
+            foreach (var asset in projectAssets.Where(a => !string.IsNullOrWhiteSpace(a.AssetId)))
+            {
+                if (asset.RemoteSource is { } reference && usedAssetIds.Contains(asset.AssetId!))
+                    asset.Path = remoteAssets.FindCompleted(reference) ?? throw new FileNotFoundException($"Remote asset '{asset.Name}' has no completed download.");
+                assets[asset.AssetId!] = asset;
+            }
             Environment.CurrentDirectory = projectRoot;
 
             var target = switches.GetValueOrDefault("target", "all").ToLowerInvariant();
@@ -1079,12 +1145,14 @@ namespace projectFrameCut
                     return null;
                 }
                 int lastChunkCount = 0;
+                var assetFingerprint = FrameHashHelper.CreateRenderResumeSignature(project, timeline,
+                    assets.Values.Where(a => a.AssetId is { } id && usedAssetIds.Contains(id)));
                 var coordinator = new ChunkRenderCoordinator(
                     projectRoot,
                     duration,
                     fps,
                     Path.GetExtension(path),
-                    $"{width}x{height}|{fps}|{pixelFormat}|{output[4]}|bpp={bpp}|bitrate={requestedBitRate}|merge=streamcopy|finalBitrate={finalVideoBitRate}|render=clip-cache|reusePreview={reuseDynamicPreviewCache}|assetDb={GetFileFingerprintPart(switches.GetValueOrDefault("assetDbFile"))}|externalSources={projectFrameCut.Render.RPCProtocol.ProjectExternalSourceRuntime.Current.CacheToken}",
+                    $"{width}x{height}|{fps}|{pixelFormat}|{output[4]}|bpp={bpp}|bitrate={requestedBitRate}|merge=streamcopy|finalBitrate={finalVideoBitRate}|render=clip-cache|reusePreview={reuseDynamicPreviewCache}|assets={assetFingerprint}|externalSources={projectFrameCut.Render.RPCProtocol.ProjectExternalSourceRuntime.Current.CacheToken}",
                     maxThreads,
                     chunkOptions);
                 await coordinator.InitializeAsync(consoleCancellation.Token).ConfigureAwait(false);
@@ -1249,13 +1317,6 @@ namespace projectFrameCut
                 Resume = resume,
                 KeepChunkFiles = keepFiles
             };
-        }
-
-        private static string GetFileFingerprintPart(string? path)
-        {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return string.Empty;
-            var info = new FileInfo(path);
-            return $"{Path.GetFullPath(path)}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
         }
 
         private static void ConfigureHardwareAcceleration(ConcurrentDictionary<string, string> switches)
@@ -1777,7 +1838,8 @@ namespace projectFrameCut
 
         #region misc
 
-        internal static void InitializeRenderRuntime(string dataRoot, string ffmpegRoot = "", bool loadRenderPlugins = true)
+        internal static void InitializeRenderRuntime(string dataRoot, string ffmpegRoot = "", bool loadRenderPlugins = true,
+            bool requireFFmpeg = false)
         {
             projectFrameCut.Render.Text.TextStylePronunciation.DictionaryDirectory = Path.Combine(dataRoot, "JapaneseDictionary");
             SettingsManager.InitializeReadOnly(dataRoot);
@@ -1841,12 +1903,11 @@ namespace projectFrameCut
                 : new Render.RenderAPIBase.VectorContent.CpuVectorPictureRasterizer();
             EffectHelper.InvalidateImplementations();
             Log($"[Render] Effect preference: {EffectHelper.ForcePreferToType?.ToString() ?? "per effect"}, configured defaults: {EffectHelper.DefaultImplementsType.Count}, resize: {resizeType}, vector rasterizer: {IVectorContentClip.GlobalDefaultRasterizer.GetType().Name}.");
+            FFmpeg.AutoGen.DynamicallyLoadedBindings.EnableAutoInitialization = false;
             if (!ffmpeg.Ready)
             {
                 try
                 {
-                    FFmpeg.AutoGen.DynamicallyLoadedBindings.EnableAutoInitialization = false;
-
                     try
                     {
                         if (!string.IsNullOrWhiteSpace(ffmpegRoot) && Directory.Exists(ffmpegRoot))
@@ -1854,7 +1915,8 @@ namespace projectFrameCut
                             ffmpeg.RootPath = ffmpegRoot;
                             Log($"Using FFmpeg libraries from command line argument, path:{ffmpegRoot}");
                         }
-                        if (SettingsManager.Settings?.Any() ?? false && SettingsManager.IsBoolSettingTrue("PluginProvidedFFmpeg_Enable"))
+#if WINDOWS || ANDROID
+                        else if (SettingsManager.IsBoolSettingTrue("PluginProvidedFFmpeg_Enable"))
                         {
 
 #if WINDOWS
@@ -1902,35 +1964,25 @@ namespace projectFrameCut
                             ffmpeg.RootPath = Path.Combine(FileSystem.AppDataDirectory, "ffmpeg_plugin_libs");
 #endif
                         }
-                        else
-                        {
-                            if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
-                            {
-                                ffmpeg.RootPath = Path.Combine(AppContext.BaseDirectory, "FFmpeg", "8.x_internal");
-                            }
-                            //in Android, iOS and macOS, ffmpeg bundle path will be configured automatically by the loader
-                        }
+#endif
+                        else if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+                            ffmpeg.RootPath = Path.Combine(AppContext.BaseDirectory, "FFmpeg", "8.x_internal");
                     }
                     catch { }
                     Log($"FFmpeg library root path: {ffmpeg.RootPath}");
-                    FFmpeg.AutoGen.DynamicallyLoadedBindings.EnableAutoInitialization = false;
                     FFmpeg.AutoGen.DynamicallyLoadedBindings.ThrowErrorIfFunctionNotFound = true;
 
-                    try
-                    {
-                        FFmpeg.AutoGen.DynamicallyLoadedBindings.Initialize(OperatingSystem.IsWindows() || OperatingSystem.IsLinux(), true);
-                        FFmpegHelper.SetupFFmpegLogging();
-                        Log($"internal FFmpeg library: version {ffmpeg.av_version_info()}");
-                    }
-                    catch (Exception ex)
-                    {
-                        Log(ex, "Load internal FFmpeg library");
-                    }
+                    FFmpeg.AutoGen.DynamicallyLoadedBindings.Initialize(OperatingSystem.IsWindows() || OperatingSystem.IsLinux(), true);
+                    FFmpegHelper.SetupFFmpegLogging();
+                    Log($"internal FFmpeg library: version {ffmpeg.av_version_info()}");
 
                 }
                 catch (Exception ex)
                 {
-                    Log(ex, "init ffmpeg");
+                    if (requireFFmpeg)
+                        throw new InvalidOperationException(
+                            $"Could not load FFmpeg libraries from '{ffmpeg.RootPath}'. {ex.GetBaseException().Message} Set --ffmpegRoot on the headless server to select an FFmpeg library directory.", ex);
+                    Log(ex, "Load internal FFmpeg library");
                 }
 
             }
@@ -1949,7 +2001,7 @@ namespace projectFrameCut
                     "projectFrameCut");
         }
 
-        private static string? GetOption(string[] args, string name, bool required = true)
+        internal static string? GetOption(string[] args, string name, bool required = true)
         {
             var prefix = $"--{name}=";
             var value = args.FirstOrDefault(x => x.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))?.Substring(prefix.Length);
@@ -2104,7 +2156,8 @@ Commands:
   render_server  Start the headless backend as same as projectFrameCut client. Advanced usage, not recommended for normal usage.
   edit_server    Start the headless editor backend as same as projectFrameCut client. Advanced usage, not recommended for normal usage.
   external_plugin_backend  Serve a managed plugin over the external backend RPC protocol.
-  headless    Start the headless backend for remote access and automation.
+  headless    Serve a single project for remote access and automation.
+  server      Serve projects, shared assets and multiple project sessions.
   help        Show general help or detailed help for a command.
   about       Show version and build information.
 
@@ -2155,10 +2208,10 @@ An external backend host can also start this mode using its standard plugin_work
         private static void WriteBackendHelp()
         {
             Console.WriteLine(
-@"Start the projectFrameCut headless backend
+@"Start the projectFrameCut single-project backend
 
 Usage:
-  pjfc backend --listen=<http[s]://host:port> --token=<token> --projectRoot=<path> [--dataRoot=<path>]
+  pjfc headless --listen=<http[s]://host:port> --token=<token> --projectRoot=<path> [--dataRoot=<path>]
 
 Options:
   --listen      HTTP or HTTPS listen address.
@@ -2173,6 +2226,27 @@ Options:
 The backend loads the project before accepting RPC requests and keeps running until Ctrl+C or process termination.
 ");
         }
+
+#if HEADLESS
+        private static void WriteProjectServerHelp()
+        {
+            Console.WriteLine(
+@"Start the projectFrameCut server
+
+Usage:
+  pjfc server --listen=<http[s]://host:port> --token=<token> --dataRoot=<path> [--sessionTimeoutSeconds=120]
+
+Options:
+  --listen                 HTTP or HTTPS listen address. Use 0.0.0.0 to bind all IPv4 interfaces.
+  --token                  Bearer token with at least 32 non-whitespace characters.
+  --dataRoot               Data directory containing pjfcServer.json server identify file, and assets/drafts/templates.
+  --allowExternalSources   Load all or a comma-separated list of external source import IDs.
+  --sessionTimeoutSeconds  Idle session timeout in seconds. Defaults to 120.
+
+pjfcServer.json requires serverId (UUID), displayName and addresses (HTTP or HTTPS base URLs).
+");
+        }
+#endif
 
         private static void WriteRpcRequestHelp()
         {

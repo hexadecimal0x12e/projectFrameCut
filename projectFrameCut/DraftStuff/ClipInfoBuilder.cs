@@ -787,7 +787,7 @@ namespace projectFrameCut.DraftStuff
 
         private static readonly ConditionalWeakTable<ClipElementUI, SourceAspectCache> SourceAspects = new();
 
-        public static bool TryGetSourceAspectRatio(ClipElementUI clip, ConcurrentDictionary<string, AssetItem>[] assetDict, out double aspect)
+        public static bool TryGetSourceAspectRatio(ClipElementUI clip, IReadOnlyDictionary<string, AssetItem>[] assetDict, out double aspect)
         {
             aspect = 0;
 

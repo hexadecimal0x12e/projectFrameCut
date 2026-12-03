@@ -120,7 +120,8 @@ public class AssetItemViewModel
     public bool CanEdit { get; }
     public bool CanRelink => CanEdit && File is not null;
     public bool IsVideo => OriginalAsset.GetClipMode() == ClipMode.VideoClip;
-    public bool IsAddable => CanEdit && !IsMissing && OriginalAsset.AssetType is AssetType.Video or AssetType.Image or AssetType.Audio or AssetType.VectorComposition or AssetType.Subtitle;
+    public bool IsAddable => CanEdit && (!IsMissing || OriginalAsset.RemoteSource is not null)
+        && OriginalAsset.AssetType is AssetType.Video or AssetType.Image or AssetType.Audio or AssetType.VectorComposition or AssetType.Subtitle;
     public string ProxyPath { get; }
     public bool HasProxy => System.IO.File.Exists(ProxyPath) && System.IO.File.Exists(ProxyPath + ".ready");
     public string ProxyStatus => HasProxy ? Localized.AssetPage_ProxyReady : Localized.AssetPage_ProxyNotCreated;
@@ -128,17 +129,17 @@ public class AssetItemViewModel
     public bool CanCreateProxy { get; }
     public bool CanRemoveProxy { get; }
 
-    internal AssetItemViewModel(string id, AssetItem asset, ProjectAssetFile? file, string projectRoot, ProjectAssetViewModel parent)
+    internal AssetItemViewModel(string id, AssetItem asset, ProjectAssetFile? file, string projectRoot, ProjectAssetViewModel parent, bool remote)
     {
         Id = id;
         OriginalAsset = asset;
         File = file;
-        Path = ProjectAssetFile.ResolvePath(asset.Path ?? "", projectRoot);
-        ThumbnailPath = ProjectAssetFile.ResolvePath(asset.ThumbnailPath ?? "", projectRoot);
-        IsMissing = file?.IsMissing ?? !System.IO.File.Exists(Path);
+        Path = remote ? asset.Path ?? "" : ProjectAssetFile.ResolvePath(asset.Path ?? "", projectRoot);
+        ThumbnailPath = remote ? "" : ProjectAssetFile.ResolvePath(asset.ThumbnailPath ?? "", projectRoot);
+        IsMissing = file?.IsMissing ?? (!remote && !System.IO.File.Exists(Path));
         References = Localized.DraftSettingPage_AssetFiles_References(file?.ReferenceCount ?? 0);
         CanEdit = parent.CanEdit;
-        ProxyPath = System.IO.Path.Combine(ProjectCachePaths.GetRoot(projectRoot), "proxy", $"{System.IO.Path.GetFileNameWithoutExtension(Path)}.proxy.mp4");
+        ProxyPath = remote ? "" : System.IO.Path.Combine(ProjectCachePaths.GetRoot(projectRoot), "proxy", $"{System.IO.Path.GetFileNameWithoutExtension(Path)}.proxy.mp4");
         CanCreateProxy = parent.CanManageProxy && IsVideo && !IsMissing;
         CanRemoveProxy = parent.CanManageProxy && IsVideo && (System.IO.File.Exists(ProxyPath) || System.IO.File.Exists(ProxyPath + ".ready"));
     }

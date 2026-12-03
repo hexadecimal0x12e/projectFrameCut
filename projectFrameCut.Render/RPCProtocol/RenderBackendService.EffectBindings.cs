@@ -35,6 +35,7 @@ public sealed partial class RenderBackendService
             using var gpuEntry = gpuScope.Enter();
             var draft = JsonSerializer.Deserialize<DraftStructureJSON>(request.TimelineJson, _jsonOptions)
                 ?? throw new ArgumentException("Timeline JSON is invalid.");
+            if (session.CachedMedia is { } media) ApplyCachedMedia(draft, media, session.ProjectRoot);
             bool speedStage = (EffectStage)request.Stage == EffectStage.SpeedVariance;
             if (speedStage) draft.Clips = draft.Clips.Where(c => c.Id == request.ClipId).ToArray();
             IClip[] clips = [];

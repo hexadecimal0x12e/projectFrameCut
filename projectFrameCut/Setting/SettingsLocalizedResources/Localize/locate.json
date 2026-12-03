@@ -12,31 +12,6 @@
   "Values": {
     "zh-CN": [
       {
-        "Id": "Advanced_RebuildAssetThumbnails",
-        "Value": "\u91cd\u65b0\u751f\u6210\u6240\u6709\u7d20\u6750\u7684\u7f29\u7565\u56fe",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "Advanced_RebuildAssetThumbnails_Result",
-        "Value": "\u7f29\u7565\u56fe\u91cd\u65b0\u751f\u6210\u5b8c\u6210\uff1a\u6210\u529f {success} \u4e2a\uff0c\u5931\u8d25 {failed} \u4e2a\u3002",
-        "Mode": "InterpolationString",
-        "Args": [
-          {
-            "Key": "int",
-            "Value": "success"
-          },
-          {
-            "Key": "int",
-            "Value": "failed"
-          }
-        ],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
         "Id": "_Refresh",
         "Value": "\u5237\u65B0",
         "Mode": "ConstString",
@@ -178,6 +153,31 @@
         "Value": "\u624B\u52A8\u914D\u7F6E\u8BBE\u7F6E",
         "Mode": "ConstString",
         "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Advanced_RebuildAssetThumbnails",
+        "Value": "\u91CD\u65B0\u751F\u6210\u6240\u6709\u7D20\u6750\u7684\u7F29\u7565\u56FE",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Advanced_RebuildAssetThumbnails_Result",
+        "Value": "\u7F29\u7565\u56FE\u91CD\u65B0\u751F\u6210\u5B8C\u6210\uFF1A\u6210\u529F {success} \u4E2A\uFF0C\u5931\u8D25 {failed} \u4E2A\u3002",
+        "Mode": "InterpolationString",
+        "Args": [
+          {
+            "Key": "int",
+            "Value": "success"
+          },
+          {
+            "Key": "int",
+            "Value": "failed"
+          }
+        ],
         "ArgsComment": [],
         "DontTranslate": false
       },
@@ -1730,6 +1730,14 @@
         "DontTranslate": false
       },
       {
+        "Id": "Misc_Remote_ShowRemoteSources",
+        "Value": "\u663E\u793A\u8FDC\u7A0B\u6765\u6E90\uFF0C\u5E76\u542F\u7528\u76F8\u5173\u529F\u80FD",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Misc_UserDisplayName",
         "Value": "\u6635\u79F0",
         "Mode": "ConstString",
@@ -2332,6 +2340,78 @@
       {
         "Id": "Remote_RpcServer_NoDefaultProject",
         "Value": "\u8FDC\u7A0B RPC \u670D\u52A1\u5668\u6CA1\u6709\u52A0\u8F7D\u4EFB\u4F55\u9879\u76EE\u3002\u8BF7\u5148\u5728\u8FDC\u7A0B\u8BBE\u5907\u4E0A\u6253\u5F00\u4E00\u4E2A\u9879\u76EE\uFF08\u6216\u7528 --projectRoot \u542F\u52A8\u5B83\uFF09\uFF0C\u7136\u540E\u518D\u8BD5\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Add",
+        "Value": "\u6DFB\u52A0\u6765\u6E90",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Address",
+        "Value": "\u670D\u52A1\u5668\u5730\u5740",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_DuplicateAddress",
+        "Value": "\u6B64\u670D\u52A1\u5668\u5730\u5740\u5DF2\u6DFB\u52A0\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_KeepToken",
+        "Value": "\u7559\u7A7A\u4EE5\u4FDD\u7559\u73B0\u6709\u4EE4\u724C",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_RemoveConfirm",
+        "Value": "\u79FB\u9664\u6B64\u6765\u6E90\uFF1F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Source",
+        "Value": "\u6765\u6E90",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Title",
+        "Value": "\u8FDC\u7A0B\u6765\u6E90",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Token",
+        "Value": "\u8BBF\u95EE\u4EE4\u724C",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Unavailable",
+        "Value": "\u8BE5\u6765\u6E90\u5DF2\u79FB\u9664\u6216\u66F4\u65B0\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -3426,6 +3506,14 @@
         "DontTranslate": false
       },
       {
+        "Id": "Security_RepairPublicResourceAccess",
+        "Value": "\u4FEE\u590D\u516C\u5171\u8D44\u6E90\u8BBF\u95EE\u6743\u9650",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Security_RichText",
         "Value": "\u5BCC\u6587\u672C\u6E32\u67D3",
         "Mode": "ConstString",
@@ -3554,8 +3642,32 @@
         "DontTranslate": false
       },
       {
-        "Id": "Security_RepairPublicResourceAccess",
-        "Value": "\u4fee\u590d\u516c\u5171\u8d44\u6e90\u8bbf\u95ee\u6743\u9650",
+        "Id": "Misc_Remote",
+        "Value": "\u8FDC\u7A0B\u529F\u80FD",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_Subtitle",
+        "Value": "\u63A7\u5236\u8FDC\u7A0B\u548C\u4E92\u8054\u529F\u80FD\u7684\u53EF\u7528\u6027",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_EnableRemoteRPC",
+        "Value": "\u5141\u8BB8\u4F7F\u7528\u5185\u5D4C\u8FDC\u7A0B RPC \u670D\u52A1",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_EnableAssetDropServices",
+        "Value": "\u53EF\u7528\u65F6\uFF0C\u81EA\u52A8\u542F\u52A8\u7D20\u6750\u6295\u9012\u63A5\u6536\u7AEF\u670D\u52A1",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -3563,6 +3675,78 @@
       }
     ],
     "en-US": [
+      {
+        "Id": "RemoteSources_Title",
+        "Value": "Remote sources",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Source",
+        "Value": "Source",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Add",
+        "Value": "Add source",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Address",
+        "Value": "Server address",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Token",
+        "Value": "Access token",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_KeepToken",
+        "Value": "Leave blank to keep the current token",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_RemoveConfirm",
+        "Value": "Remove this source?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_DuplicateAddress",
+        "Value": "This server address is already saved.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Unavailable",
+        "Value": "This source was removed or updated. Select it again.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "Advanced_RebuildAssetThumbnails",
         "Value": "Regenerate all asset thumbnails",
@@ -7330,7 +7514,7 @@
       },
       {
         "Id": "Render_ScheduleBenchmark_Description",
-        "Value": "Spend about 5 minutes running some short tests to get the best export configuration for this device.\rDuring the test, please keep the device connected to the power source, do not close programs, turn off the device, or put it in sleep/standby mode, and avoid using other applications that cause load fluctuations.\rIn \"Standard\" test mode, it may take several hours, depending on the performance of your device.",
+        "Value": "Spend about 5 minutes running some short tests to get the best export configuration for this device.\rDuring the test, please keep the device connected to the power source, do not close programs, turn off the device, or put it in sleep/standby mode, and avoid using other applications that cause load fluctuations.\rIn \u0022Standard\u0022 test mode, it may take several hours, depending on the performance of your device.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -7387,8 +7571,80 @@
     ],
     "zh-TW": [
       {
+        "Id": "RemoteSources_Title",
+        "Value": "\u9060\u7AEF\u4F86\u6E90",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Source",
+        "Value": "\u4F86\u6E90",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Add",
+        "Value": "\u65B0\u589E\u4F86\u6E90",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Address",
+        "Value": "\u4F3A\u670D\u5668\u4F4D\u5740",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Token",
+        "Value": "\u5B58\u53D6\u6B0A\u6756",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_KeepToken",
+        "Value": "\u7559\u7A7A\u4EE5\u4FDD\u7559\u76EE\u524D\u7684\u6B0A\u6756",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_RemoveConfirm",
+        "Value": "\u79FB\u9664\u6B64\u4F86\u6E90\uFF1F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_DuplicateAddress",
+        "Value": "\u6B64\u4F3A\u670D\u5668\u4F4D\u5740\u5DF2\u65B0\u589E\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Unavailable",
+        "Value": "\u6B64\u4F86\u6E90\u5DF2\u79FB\u9664\u6216\u66F4\u65B0\uFF0C\u8ACB\u91CD\u65B0\u9078\u53D6\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_RebuildAssetThumbnails",
-        "Value": "\u91cd\u65b0\u7522\u751f\u6240\u6709\u7d20\u6750\u7684\u7e2e\u5716",
+        "Value": "\u91CD\u65B0\u7522\u751F\u6240\u6709\u7D20\u6750\u7684\u7E2E\u5716",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -7396,7 +7652,7 @@
       },
       {
         "Id": "Advanced_RebuildAssetThumbnails_Result",
-        "Value": "\u7e2e\u5716\u91cd\u65b0\u7522\u751f\u5b8c\u6210\uff1a\u6210\u529f {success} \u500b\uff0c\u5931\u6557 {failed} \u500b\u3002",
+        "Value": "\u7E2E\u5716\u91CD\u65B0\u7522\u751F\u5B8C\u6210\uFF1A\u6210\u529F {success} \u500B\uFF0C\u5931\u6557 {failed} \u500B\u3002",
         "Mode": "InterpolationString",
         "Args": [
           {
@@ -11002,7 +11258,7 @@
       },
       {
         "Id": "Security_RepairPublicResourceAccess",
-        "Value": "\u4fee\u5fa9\u516c\u5171\u8cc7\u6e90\u5b58\u53d6\u6b0a\u9650",
+        "Value": "\u4FEE\u5FA9\u516C\u5171\u8CC7\u6E90\u5B58\u53D6\u6B0A\u9650",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -11211,8 +11467,80 @@
     ],
     "ja-JP": [
       {
+        "Id": "RemoteSources_Title",
+        "Value": "\u30EA\u30E2\u30FC\u30C8\u30BD\u30FC\u30B9",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Source",
+        "Value": "\u30BD\u30FC\u30B9",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Add",
+        "Value": "\u30BD\u30FC\u30B9\u3092\u8FFD\u52A0",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Address",
+        "Value": "\u30B5\u30FC\u30D0\u30FC\u30A2\u30C9\u30EC\u30B9",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Token",
+        "Value": "\u30A2\u30AF\u30BB\u30B9\u30C8\u30FC\u30AF\u30F3",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_KeepToken",
+        "Value": "\u7A7A\u6B04\u306E\u307E\u307E\u306B\u3059\u308B\u3068\u73FE\u5728\u306E\u30C8\u30FC\u30AF\u30F3\u3092\u4FDD\u6301\u3057\u307E\u3059",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_RemoveConfirm",
+        "Value": "\u3053\u306E\u30BD\u30FC\u30B9\u3092\u524A\u9664\u3057\u307E\u3059\u304B\uFF1F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_DuplicateAddress",
+        "Value": "\u3053\u306E\u30B5\u30FC\u30D0\u30FC\u30A2\u30C9\u30EC\u30B9\u306F\u767B\u9332\u6E08\u307F\u3067\u3059\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Unavailable",
+        "Value": "\u3053\u306E\u30BD\u30FC\u30B9\u306F\u524A\u9664\u307E\u305F\u306F\u66F4\u65B0\u3055\u308C\u307E\u3057\u305F\u3002\u9078\u629E\u3057\u76F4\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_RebuildAssetThumbnails",
-        "Value": "\u3059\u3079\u3066\u306e\u7d20\u6750\u306e\u30b5\u30e0\u30cd\u30a4\u30eb\u3092\u518d\u751f\u6210",
+        "Value": "\u3059\u3079\u3066\u306E\u7D20\u6750\u306E\u30B5\u30E0\u30CD\u30A4\u30EB\u3092\u518D\u751F\u6210",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -11220,7 +11548,7 @@
       },
       {
         "Id": "Advanced_RebuildAssetThumbnails_Result",
-        "Value": "\u30b5\u30e0\u30cd\u30a4\u30eb\u306e\u518d\u751f\u6210\u304c\u5b8c\u4e86\u3057\u307e\u3057\u305f\uff1a\u6210\u529f {success} \u4ef6\u3001\u5931\u6557 {failed} \u4ef6\u3002",
+        "Value": "\u30B5\u30E0\u30CD\u30A4\u30EB\u306E\u518D\u751F\u6210\u304C\u5B8C\u4E86\u3057\u307E\u3057\u305F\uFF1A\u6210\u529F {success} \u4EF6\u3001\u5931\u6557 {failed} \u4EF6\u3002",
         "Mode": "InterpolationString",
         "Args": [
           {
@@ -14830,7 +15158,7 @@
       },
       {
         "Id": "Security_RepairPublicResourceAccess",
-        "Value": "\u516c\u958b\u30ea\u30bd\u30fc\u30b9\u306e\u30a2\u30af\u30bb\u30b9\u6a29\u9650\u3092\u4fee\u5fa9",
+        "Value": "\u516C\u958B\u30EA\u30BD\u30FC\u30B9\u306E\u30A2\u30AF\u30BB\u30B9\u6A29\u9650\u3092\u4FEE\u5FA9",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -15039,8 +15367,80 @@
     ],
     "ko-KR": [
       {
+        "Id": "RemoteSources_Title",
+        "Value": "\uC6D0\uACA9 \uC18C\uC2A4",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Source",
+        "Value": "\uC18C\uC2A4",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Add",
+        "Value": "\uC18C\uC2A4 \uCD94\uAC00",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Address",
+        "Value": "\uC11C\uBC84 \uC8FC\uC18C",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Token",
+        "Value": "\uC561\uC138\uC2A4 \uD1A0\uD070",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_KeepToken",
+        "Value": "\uD604\uC7AC \uD1A0\uD070\uC744 \uC720\uC9C0\uD558\uB824\uBA74 \uBE44\uC6CC \uB450\uC138\uC694",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_RemoveConfirm",
+        "Value": "\uC774 \uC18C\uC2A4\uB97C \uC81C\uAC70\uD560\uAE4C\uC694?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_DuplicateAddress",
+        "Value": "\uC774\uBBF8 \uCD94\uAC00\uB41C \uC11C\uBC84 \uC8FC\uC18C\uC785\uB2C8\uB2E4.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Unavailable",
+        "Value": "\uC774 \uC18C\uC2A4\uAC00 \uC81C\uAC70\uB418\uC5C8\uAC70\uB098 \uC5C5\uB370\uC774\uD2B8\uB418\uC5C8\uC2B5\uB2C8\uB2E4. \uB2E4\uC2DC \uC120\uD0DD\uD558\uC138\uC694.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_RebuildAssetThumbnails",
-        "Value": "\ubaa8\ub4e0 \uc5d0\uc14b \uc378\ub124\uc77c \ub2e4\uc2dc \uc0dd\uc131",
+        "Value": "\uBAA8\uB4E0 \uC5D0\uC14B \uC378\uB124\uC77C \uB2E4\uC2DC \uC0DD\uC131",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -15048,7 +15448,7 @@
       },
       {
         "Id": "Advanced_RebuildAssetThumbnails_Result",
-        "Value": "\uc378\ub124\uc77c \ub2e4\uc2dc \uc0dd\uc131 \uc644\ub8cc: \uc131\uacf5 {success}\uac1c, \uc2e4\ud328 {failed}\uac1c.",
+        "Value": "\uC378\uB124\uC77C \uB2E4\uC2DC \uC0DD\uC131 \uC644\uB8CC: \uC131\uACF5 {success}\uAC1C, \uC2E4\uD328 {failed}\uAC1C.",
         "Mode": "InterpolationString",
         "Args": [
           {
@@ -18651,7 +19051,7 @@
       },
       {
         "Id": "Security_RepairPublicResourceAccess",
-        "Value": "\uacf5\uac1c \ub9ac\uc18c\uc2a4 \uc811\uadfc \uad8c\ud55c \ubcf5\uad6c",
+        "Value": "\uACF5\uAC1C \uB9AC\uC18C\uC2A4 \uC811\uADFC \uAD8C\uD55C \uBCF5\uAD6C",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -18803,7 +19203,7 @@
       },
       {
         "Id": "Render_ScheduleBenchmark_Description",
-        "Value": "\uC774 \uC7A5\uCE58\uC5D0 \uB300\uD55C \uCD5C\uC0C1\uC758 \uB0B4\uBCF4\uB0B4\uAE30 \uAD6C\uC131\uC744 \uC5BB\uC73C\uB824\uBA74 \uBA87 \uAC00\uC9C0 \uAC04\uB2E8\uD55C \uD14C\uC2A4\uD2B8\uB97C \uC2E4\uD589\uD558\uB294 \uB370 \uC57D 5\uBD84 \uC815\uB3C4 \uC18C\uC694\uB429\uB2C8\uB2E4.\r\uD14C\uC2A4\uD2B8 \uC911\uC5D0\uB294 \uC7A5\uCE58\uB97C \uC804\uC6D0\uC5D0 \uC5F0\uACB0\uB41C \uC0C1\uD0DC\uB85C \uC720\uC9C0\uD558\uACE0 \uD504\uB85C\uADF8\uB7A8\uC744 \uB2EB\uAC70\uB098 \uC7A5\uCE58\uB97C \uB044\uAC70\uB098 \uC808\uC804/\uB300\uAE30 \uBAA8\uB4DC\uC5D0 \uB450\uC9C0 \uB9D0\uACE0 \uBD80\uD558 \uBCC0\uB3D9\uC744 \uC77C\uC73C\uD0A4\uB294 \uB2E4\uB978 \uC751\uC6A9 \uD504\uB85C\uADF8\uB7A8\uC758 \uC0AC\uC6A9\uC744 \uD53C\uD558\uC2ED\uC2DC\uC624.\r\"\uD45C\uC900\" \uD14C\uC2A4\uD2B8 \uBAA8\uB4DC\uC5D0\uC11C\uB294 \uC7A5\uCE58 \uC131\uB2A5\uC5D0 \uB530\uB77C \uBA87 \uC2DC\uAC04\uC774 \uAC78\uB9B4 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
+        "Value": "\uC774 \uC7A5\uCE58\uC5D0 \uB300\uD55C \uCD5C\uC0C1\uC758 \uB0B4\uBCF4\uB0B4\uAE30 \uAD6C\uC131\uC744 \uC5BB\uC73C\uB824\uBA74 \uBA87 \uAC00\uC9C0 \uAC04\uB2E8\uD55C \uD14C\uC2A4\uD2B8\uB97C \uC2E4\uD589\uD558\uB294 \uB370 \uC57D 5\uBD84 \uC815\uB3C4 \uC18C\uC694\uB429\uB2C8\uB2E4.\r\uD14C\uC2A4\uD2B8 \uC911\uC5D0\uB294 \uC7A5\uCE58\uB97C \uC804\uC6D0\uC5D0 \uC5F0\uACB0\uB41C \uC0C1\uD0DC\uB85C \uC720\uC9C0\uD558\uACE0 \uD504\uB85C\uADF8\uB7A8\uC744 \uB2EB\uAC70\uB098 \uC7A5\uCE58\uB97C \uB044\uAC70\uB098 \uC808\uC804/\uB300\uAE30 \uBAA8\uB4DC\uC5D0 \uB450\uC9C0 \uB9D0\uACE0 \uBD80\uD558 \uBCC0\uB3D9\uC744 \uC77C\uC73C\uD0A4\uB294 \uB2E4\uB978 \uC751\uC6A9 \uD504\uB85C\uADF8\uB7A8\uC758 \uC0AC\uC6A9\uC744 \uD53C\uD558\uC2ED\uC2DC\uC624.\r\u0022\uD45C\uC900\u0022 \uD14C\uC2A4\uD2B8 \uBAA8\uB4DC\uC5D0\uC11C\uB294 \uC7A5\uCE58 \uC131\uB2A5\uC5D0 \uB530\uB77C \uBA87 \uC2DC\uAC04\uC774 \uAC78\uB9B4 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -18860,8 +19260,80 @@
     ],
     "fr-FR": [
       {
+        "Id": "RemoteSources_Title",
+        "Value": "Sources distantes",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Source",
+        "Value": "Source",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Add",
+        "Value": "Ajouter une source",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Address",
+        "Value": "Adresse du serveur",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Token",
+        "Value": "Jeton d\u2019acc\u00E8s",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_KeepToken",
+        "Value": "Laissez ce champ vide pour conserver le jeton actuel",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_RemoveConfirm",
+        "Value": "Supprimer cette source ?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_DuplicateAddress",
+        "Value": "Cette adresse de serveur est d\u00E9j\u00E0 enregistr\u00E9e.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Unavailable",
+        "Value": "Cette source a \u00E9t\u00E9 supprim\u00E9e ou mise \u00E0 jour. S\u00E9lectionnez-la de nouveau.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_RebuildAssetThumbnails",
-        "Value": "R\u00e9g\u00e9n\u00e9rer toutes les miniatures des m\u00e9dias",
+        "Value": "R\u00E9g\u00E9n\u00E9rer toutes les miniatures des m\u00E9dias",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -18869,7 +19341,7 @@
       },
       {
         "Id": "Advanced_RebuildAssetThumbnails_Result",
-        "Value": "R\u00e9g\u00e9n\u00e9ration des miniatures termin\u00e9e : {success} r\u00e9ussites, {failed} \u00e9checs.",
+        "Value": "R\u00E9g\u00E9n\u00E9ration des miniatures termin\u00E9e : {success} r\u00E9ussites, {failed} \u00E9checs.",
         "Mode": "InterpolationString",
         "Args": [
           {
@@ -21836,7 +22308,7 @@
       },
       {
         "Id": "Security_IsolatedPlugins_AllowLoopback",
-        "Value": "Autoriser les plugins d'isolation \u00E0 acc\u00E9der aux connexions de bouclage",
+        "Value": "Autoriser les plugins d\u0027isolation \u00E0 acc\u00E9der aux connexions de bouclage",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -21852,7 +22324,7 @@
       },
       {
         "Id": "Edit_PreviewWarmupEnabled",
-        "Value": "Aper\u00E7u de l'\u00E9chauffement",
+        "Value": "Aper\u00E7u de l\u0027\u00E9chauffement",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -21892,7 +22364,7 @@
       },
       {
         "Id": "Advanced_RpcBackendEnvironmentVariables",
-        "Value": "Variables d'environnement personnalis\u00E9es",
+        "Value": "Variables d\u0027environnement personnalis\u00E9es",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -21900,7 +22372,7 @@
       },
       {
         "Id": "Advanced_RpcBackendInvalidOptions",
-        "Value": "Le format de configuration n'est pas valide. Le param\u00E8tre suppl\u00E9mentaire doit \u00EAtre un tableau de cha\u00EEnes JSON, la variable d'environnement doit \u00EAtre un objet JSON, le nom de la variable ne peut pas \u00EAtre vide ni contenir un signe \u00E9gal, et ni le nom ni la valeur ne peuvent contenir de caract\u00E8res nuls.",
+        "Value": "Le format de configuration n\u0027est pas valide. Le param\u00E8tre suppl\u00E9mentaire doit \u00EAtre un tableau de cha\u00EEnes JSON, la variable d\u0027environnement doit \u00EAtre un objet JSON, le nom de la variable ne peut pas \u00EAtre vide ni contenir un signe \u00E9gal, et ni le nom ni la valeur ne peuvent contenir de caract\u00E8res nuls.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22004,7 +22476,7 @@
       },
       {
         "Id": "General_AssetImportMode",
-        "Value": "Comportement par d\u00E9faut pour l'ajout d'actifs",
+        "Value": "Comportement par d\u00E9faut pour l\u0027ajout d\u0027actifs",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22036,7 +22508,7 @@
       },
       {
         "Id": "Edit_IgnorePreviewWindowSize",
-        "Value": "Ignorer la taille de la fen\u00EAtre d'aper\u00E7u",
+        "Value": "Ignorer la taille de la fen\u00EAtre d\u0027aper\u00E7u",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22441,7 +22913,7 @@
       },
       {
         "Id": "Render_DynamicCalculationSteps",
-        "Value": "Le nombre maximum d'\u00E9tapes autoris\u00E9es dans un seul calcul",
+        "Value": "Le nombre maximum d\u0027\u00E9tapes autoris\u00E9es dans un seul calcul",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22473,7 +22945,7 @@
       },
       {
         "Id": "Security_RepairPublicResourceAccess",
-        "Value": "R\u00e9parer les permissions des ressources publiques",
+        "Value": "R\u00E9parer les permissions des ressources publiques",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22481,7 +22953,7 @@
       },
       {
         "Id": "Advanced_RpcBackendEnvironmentVariables_Desc",
-        "Value": "Utilisez un dictionnaire JSON pour remplacer les variables d'environnement ou laissez vide pour d\u00E9sactiver cette fonctionnalit\u00E9",
+        "Value": "Utilisez un dictionnaire JSON pour remplacer les variables d\u0027environnement ou laissez vide pour d\u00E9sactiver cette fonctionnalit\u00E9",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22505,7 +22977,7 @@
       },
       {
         "Id": "Edit_AllowColorAdjustAppearInEffectEditor",
-        "Value": "Afficher les ajustements de couleur dans l'\u00E9diteur d'effets",
+        "Value": "Afficher les ajustements de couleur dans l\u0027\u00E9diteur d\u0027effets",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22521,7 +22993,7 @@
       },
       {
         "Id": "Edit_BetterAccessibility_Warn",
-        "Value": "Cette fonctionnalit\u00E9 entra\u00EEnera une modification du comportement de certaines touches de raccourci, boutons et vues. \u00CAtes-vous s\u00FBr de vouloir l'activer\u00A0?",
+        "Value": "Cette fonctionnalit\u00E9 entra\u00EEnera une modification du comportement de certaines touches de raccourci, boutons et vues. \u00CAtes-vous s\u00FBr de vouloir l\u0027activer\u00A0?",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22537,7 +23009,7 @@
       },
       {
         "Id": "Edit_ClipInfoTabOrder_Reset",
-        "Value": "Restaurer l'ordre par d\u00E9faut",
+        "Value": "Restaurer l\u0027ordre par d\u00E9faut",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22545,7 +23017,7 @@
       },
       {
         "Id": "Edit_ClipInfoTabOrder_Subtitle",
-        "Value": "Faites glisser Tab vers la gauche et la droite pour ajuster l'ordre, qui prendra effet apr\u00E8s avoir actualis\u00E9 le panneau des propri\u00E9t\u00E9s.",
+        "Value": "Faites glisser Tab vers la gauche et la droite pour ajuster l\u0027ordre, qui prendra effet apr\u00E8s avoir actualis\u00E9 le panneau des propri\u00E9t\u00E9s.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22577,7 +23049,7 @@
       },
       {
         "Id": "Render_HwAccelOption_Desc",
-        "Value": "Configurer l'acc\u00E9l\u00E9ration mat\u00E9rielle pour am\u00E9liorer les performances de rendu",
+        "Value": "Configurer l\u0027acc\u00E9l\u00E9ration mat\u00E9rielle pour am\u00E9liorer les performances de rendu",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22593,7 +23065,7 @@
       },
       {
         "Id": "Render_RenderingBehavior_Subtitle",
-        "Value": "Configurez le comportement du moteur de rendu. Certaines configurations seront \u00E9galement appliqu\u00E9es \u00E0 l'aper\u00E7u.",
+        "Value": "Configurez le comportement du moteur de rendu. Certaines configurations seront \u00E9galement appliqu\u00E9es \u00E0 l\u0027aper\u00E7u.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22617,7 +23089,7 @@
       },
       {
         "Id": "Render_ScheduleBenchmark_Busy",
-        "Value": "Un test planifi\u00E9 est d\u00E9j\u00E0 en cours, veuillez attendre qu'il se termine.",
+        "Value": "Un test planifi\u00E9 est d\u00E9j\u00E0 en cours, veuillez attendre qu\u0027il se termine.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22625,7 +23097,7 @@
       },
       {
         "Id": "Render_ScheduleBenchmark_Description",
-        "Value": "Passez environ 5 minutes \u00E0 ex\u00E9cuter quelques courts tests pour obtenir la meilleure configuration d'exportation pour cet appareil.\rPendant le test, veuillez garder l'appareil connect\u00E9 \u00E0 la source d'alimentation, ne fermez pas de programmes, n'\u00E9teignez pas l'appareil ou ne le mettez pas en mode veille/veille, et \u00E9vitez d'utiliser d'autres applications qui provoquent des fluctuations de charge.\rEn mode test \u00AB Standard \u00BB, cela peut prendre plusieurs heures, selon les performances de votre appareil.",
+        "Value": "Passez environ 5 minutes \u00E0 ex\u00E9cuter quelques courts tests pour obtenir la meilleure configuration d\u0027exportation pour cet appareil.\rPendant le test, veuillez garder l\u0027appareil connect\u00E9 \u00E0 la source d\u0027alimentation, ne fermez pas de programmes, n\u0027\u00E9teignez pas l\u0027appareil ou ne le mettez pas en mode veille/veille, et \u00E9vitez d\u0027utiliser d\u0027autres applications qui provoquent des fluctuations de charge.\rEn mode test \u00AB Standard \u00BB, cela peut prendre plusieurs heures, selon les performances de votre appareil.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22673,7 +23145,7 @@
       },
       {
         "Id": "Security_ExternalRpcPipe_AllowAnyUser_Warning",
-        "Value": "Autoriser des utilisateurs arbitraires \u00E0 acc\u00E9der au canal RPC peut entra\u00EEner des probl\u00E8mes de divulgation d'informations inattendus et ne doit \u00EAtre activ\u00E9 que lorsque le client cible ne peut pas se connecter.\r\u00CAtes-vous s\u00FBr de vouloir continuer\u00A0?",
+        "Value": "Autoriser des utilisateurs arbitraires \u00E0 acc\u00E9der au canal RPC peut entra\u00EEner des probl\u00E8mes de divulgation d\u0027informations inattendus et ne doit \u00EAtre activ\u00E9 que lorsque le client cible ne peut pas se connecter.\r\u00CAtes-vous s\u00FBr de vouloir continuer\u00A0?",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22682,8 +23154,80 @@
     ],
     "ar-SA": [
       {
+        "Id": "RemoteSources_Title",
+        "Value": "\u0627\u0644\u0645\u0635\u0627\u062F\u0631 \u0627\u0644\u0628\u0639\u064A\u062F\u0629",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Source",
+        "Value": "\u0627\u0644\u0645\u0635\u062F\u0631",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Add",
+        "Value": "\u0625\u0636\u0627\u0641\u0629 \u0645\u0635\u062F\u0631",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Address",
+        "Value": "\u0639\u0646\u0648\u0627\u0646 \u0627\u0644\u062E\u0627\u062F\u0645",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Token",
+        "Value": "\u0631\u0645\u0632 \u0627\u0644\u0648\u0635\u0648\u0644",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_KeepToken",
+        "Value": "\u0627\u062A\u0631\u0643 \u0627\u0644\u062D\u0642\u0644 \u0641\u0627\u0631\u063A\u064B\u0627 \u0644\u0644\u0627\u062D\u062A\u0641\u0627\u0638 \u0628\u0627\u0644\u0631\u0645\u0632 \u0627\u0644\u062D\u0627\u0644\u064A",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_RemoveConfirm",
+        "Value": "\u0647\u0644 \u062A\u0631\u064A\u062F \u0625\u0632\u0627\u0644\u0629 \u0647\u0630\u0627 \u0627\u0644\u0645\u0635\u062F\u0631\u061F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_DuplicateAddress",
+        "Value": "\u0639\u0646\u0648\u0627\u0646 \u0627\u0644\u062E\u0627\u062F\u0645 \u0647\u0630\u0627 \u0645\u062D\u0641\u0648\u0638 \u0645\u0633\u0628\u0642\u064B\u0627.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Unavailable",
+        "Value": "\u062A\u0645\u062A \u0625\u0632\u0627\u0644\u0629 \u0647\u0630\u0627 \u0627\u0644\u0645\u0635\u062F\u0631 \u0623\u0648 \u062A\u062D\u062F\u064A\u062B\u0647. \u062D\u062F\u0651\u062F\u0647 \u0645\u0631\u0629 \u0623\u062E\u0631\u0649.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_RebuildAssetThumbnails",
-        "Value": "\u0625\u0639\u0627\u062f\u0629 \u0625\u0646\u0634\u0627\u0621 \u0627\u0644\u0635\u0648\u0631 \u0627\u0644\u0645\u0635\u063a\u0631\u0629 \u0644\u062c\u0645\u064a\u0639 \u0627\u0644\u0623\u0635\u0648\u0644",
+        "Value": "\u0625\u0639\u0627\u062F\u0629 \u0625\u0646\u0634\u0627\u0621 \u0627\u0644\u0635\u0648\u0631 \u0627\u0644\u0645\u0635\u063A\u0631\u0629 \u0644\u062C\u0645\u064A\u0639 \u0627\u0644\u0623\u0635\u0648\u0644",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22691,7 +23235,7 @@
       },
       {
         "Id": "Advanced_RebuildAssetThumbnails_Result",
-        "Value": "\u0627\u0643\u062a\u0645\u0644\u062a \u0625\u0639\u0627\u062f\u0629 \u0625\u0646\u0634\u0627\u0621 \u0627\u0644\u0635\u0648\u0631 \u0627\u0644\u0645\u0635\u063a\u0631\u0629: \u0646\u062c\u062d\u062a {success} \u0648\u0641\u0634\u0644\u062a {failed}.",
+        "Value": "\u0627\u0643\u062A\u0645\u0644\u062A \u0625\u0639\u0627\u062F\u0629 \u0625\u0646\u0634\u0627\u0621 \u0627\u0644\u0635\u0648\u0631 \u0627\u0644\u0645\u0635\u063A\u0631\u0629: \u0646\u062C\u062D\u062A {success} \u0648\u0641\u0634\u0644\u062A {failed}.",
         "Mode": "InterpolationString",
         "Args": [
           {
@@ -26298,7 +26842,7 @@
       },
       {
         "Id": "Security_RepairPublicResourceAccess",
-        "Value": "\u0625\u0635\u0644\u0627\u062d \u0623\u0630\u0648\u0646\u0627\u062a \u0627\u0644\u0648\u0635\u0648\u0644 \u0625\u0644\u0649 \u0627\u0644\u0645\u0648\u0627\u0631\u062f \u0627\u0644\u0639\u0627\u0645\u0629",
+        "Value": "\u0625\u0635\u0644\u0627\u062D \u0623\u0630\u0648\u0646\u0627\u062A \u0627\u0644\u0648\u0635\u0648\u0644 \u0625\u0644\u0649 \u0627\u0644\u0645\u0648\u0627\u0631\u062F \u0627\u0644\u0639\u0627\u0645\u0629",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -26506,6 +27050,78 @@
       }
     ],
     "de-DE": [
+      {
+        "Id": "RemoteSources_Title",
+        "Value": "Remotequellen",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Source",
+        "Value": "Quelle",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Add",
+        "Value": "Quelle hinzuf\u00FCgen",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Address",
+        "Value": "Serveradresse",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Token",
+        "Value": "Zugriffstoken",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_KeepToken",
+        "Value": "Leer lassen, um das aktuelle Token zu behalten",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_RemoveConfirm",
+        "Value": "Diese Quelle entfernen?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_DuplicateAddress",
+        "Value": "Diese Serveradresse ist bereits gespeichert.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Unavailable",
+        "Value": "Diese Quelle wurde entfernt oder aktualisiert. W\u00E4hlen Sie sie erneut aus.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "Advanced_RebuildAssetThumbnails",
         "Value": "Alle Medienminiaturen neu erstellen",
@@ -30119,7 +30735,7 @@
       },
       {
         "Id": "Security_RepairPublicResourceAccess",
-        "Value": "Zugriffsrechte f\u00fcr \u00f6ffentliche Ressourcen reparieren",
+        "Value": "Zugriffsrechte f\u00FCr \u00F6ffentliche Ressourcen reparieren",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -30328,6 +30944,78 @@
     ],
     "es-ES": [
       {
+        "Id": "RemoteSources_Title",
+        "Value": "Fuentes remotas",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Source",
+        "Value": "Fuente",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Add",
+        "Value": "A\u00F1adir fuente",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Address",
+        "Value": "Direcci\u00F3n del servidor",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Token",
+        "Value": "Token de acceso",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_KeepToken",
+        "Value": "Deja este campo vac\u00EDo para conservar el token actual",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_RemoveConfirm",
+        "Value": "\u00BFQuitar esta fuente?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_DuplicateAddress",
+        "Value": "Esta direcci\u00F3n de servidor ya est\u00E1 guardada.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Unavailable",
+        "Value": "Esta fuente se ha quitado o actualizado. Selecci\u00F3nala de nuevo.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_RebuildAssetThumbnails",
         "Value": "Regenerar todas las miniaturas de los recursos",
         "Mode": "ConstString",
@@ -30337,7 +31025,7 @@
       },
       {
         "Id": "Advanced_RebuildAssetThumbnails_Result",
-        "Value": "Regeneraci\u00f3n de miniaturas completada: {success} correctas, {failed} fallidas.",
+        "Value": "Regeneraci\u00F3n de miniaturas completada: {success} correctas, {failed} fallidas.",
         "Mode": "InterpolationString",
         "Args": [
           {
@@ -33943,7 +34631,7 @@
       },
       {
         "Id": "Security_RepairPublicResourceAccess",
-        "Value": "Reparar permisos de acceso a recursos p\u00fablicos",
+        "Value": "Reparar permisos de acceso a recursos p\u00FAblicos",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -34095,7 +34783,7 @@
       },
       {
         "Id": "Render_ScheduleBenchmark_Description",
-        "Value": "Dedique unos 5 minutos a realizar algunas pruebas breves para obtener la mejor configuraci\u00F3n de exportaci\u00F3n para este dispositivo.\rDurante la prueba, mantenga el dispositivo conectado a la fuente de alimentaci\u00F3n, no cierre programas, apague el dispositivo ni lo ponga en modo de suspensi\u00F3n/espera, y evite el uso de otras aplicaciones que causen fluctuaciones de carga.\rEn el modo de prueba \"Est\u00E1ndar\", puede tardar varias horas, dependiendo del rendimiento de su dispositivo.",
+        "Value": "Dedique unos 5 minutos a realizar algunas pruebas breves para obtener la mejor configuraci\u00F3n de exportaci\u00F3n para este dispositivo.\rDurante la prueba, mantenga el dispositivo conectado a la fuente de alimentaci\u00F3n, no cierre programas, apague el dispositivo ni lo ponga en modo de suspensi\u00F3n/espera, y evite el uso de otras aplicaciones que causen fluctuaciones de carga.\rEn el modo de prueba \u0022Est\u00E1ndar\u0022, puede tardar varias horas, dependiendo del rendimiento de su dispositivo.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -34151,6 +34839,78 @@
       }
     ],
     "it-IT": [
+      {
+        "Id": "RemoteSources_Title",
+        "Value": "Origini remote",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Source",
+        "Value": "Origine",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Add",
+        "Value": "Aggiungi origine",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Address",
+        "Value": "Indirizzo del server",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Token",
+        "Value": "Token di accesso",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_KeepToken",
+        "Value": "Lascia vuoto per mantenere il token attuale",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_RemoveConfirm",
+        "Value": "Rimuovere questa origine?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_DuplicateAddress",
+        "Value": "Questo indirizzo del server \u00E8 gi\u00E0 salvato.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Unavailable",
+        "Value": "Questa origine \u00E8 stata rimossa o aggiornata. Selezionala di nuovo.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "Advanced_RebuildAssetThumbnails",
         "Value": "Rigenera tutte le miniature delle risorse",
@@ -37217,7 +37977,7 @@
       },
       {
         "Id": "Render_OutputCacheBehavior",
-        "Value": "Comportamento della memorizzazione nella cache dell'output",
+        "Value": "Comportamento della memorizzazione nella cache dell\u0027output",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37297,7 +38057,7 @@
       },
       {
         "Id": "General_AssetImportMode",
-        "Value": "Comportamento predefinito per l'aggiunta di risorse",
+        "Value": "Comportamento predefinito per l\u0027aggiunta di risorse",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37798,7 +38558,7 @@
       },
       {
         "Id": "Edit_AllowColorAdjustAppearInEffectEditor",
-        "Value": "Mostra le regolazioni del colore nell'editor degli effetti",
+        "Value": "Mostra le regolazioni del colore nell\u0027editor degli effetti",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37806,7 +38566,7 @@
       },
       {
         "Id": "Edit_BetterAccessibility",
-        "Value": "Migliorare la compatibilit\u00E0 con l'accessibilit\u00E0",
+        "Value": "Migliorare la compatibilit\u00E0 con l\u0027accessibilit\u00E0",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37830,7 +38590,7 @@
       },
       {
         "Id": "Edit_ClipInfoTabOrder_Reset",
-        "Value": "Ripristina l'ordine predefinito",
+        "Value": "Ripristina l\u0027ordine predefinito",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37838,7 +38598,7 @@
       },
       {
         "Id": "Edit_ClipInfoTabOrder_Subtitle",
-        "Value": "Trascina Tab a sinistra e a destra per regolare l'ordine, che avr\u00E0 effetto dopo aver aggiornato il pannello delle propriet\u00E0.",
+        "Value": "Trascina Tab a sinistra e a destra per regolare l\u0027ordine, che avr\u00E0 effetto dopo aver aggiornato il pannello delle propriet\u00E0.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37870,7 +38630,7 @@
       },
       {
         "Id": "Render_HwAccelOption_Desc",
-        "Value": "Configura l'accelerazione hardware per migliorare le prestazioni di rendering",
+        "Value": "Configura l\u0027accelerazione hardware per migliorare le prestazioni di rendering",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37886,7 +38646,7 @@
       },
       {
         "Id": "Render_RenderingBehavior_Subtitle",
-        "Value": "Configura il comportamento del renderer. Alcune configurazioni verranno applicate anche all'anteprima.",
+        "Value": "Configura il comportamento del renderer. Alcune configurazioni verranno applicate anche all\u0027anteprima.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37918,7 +38678,7 @@
       },
       {
         "Id": "Render_ScheduleBenchmark_Description",
-        "Value": "Dedica circa 5 minuti all'esecuzione di alcuni brevi test per ottenere la migliore configurazione di esportazione per questo dispositivo.\rDurante il test, mantenere il dispositivo collegato alla fonte di alimentazione, non chiudere programmi, spegnere il dispositivo o metterlo in modalit\u00E0 sospensione/standby ed evitare di utilizzare altre applicazioni che causano fluttuazioni del carico.\rNella modalit\u00E0 di test \"Standard\" potrebbero essere necessarie diverse ore, a seconda delle prestazioni del dispositivo.",
+        "Value": "Dedica circa 5 minuti all\u0027esecuzione di alcuni brevi test per ottenere la migliore configurazione di esportazione per questo dispositivo.\rDurante il test, mantenere il dispositivo collegato alla fonte di alimentazione, non chiudere programmi, spegnere il dispositivo o metterlo in modalit\u00E0 sospensione/standby ed evitare di utilizzare altre applicazioni che causano fluttuazioni del carico.\rNella modalit\u00E0 di test \u0022Standard\u0022 potrebbero essere necessarie diverse ore, a seconda delle prestazioni del dispositivo.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37975,8 +38735,80 @@
     ],
     "pl-PL": [
       {
+        "Id": "RemoteSources_Title",
+        "Value": "\u0179r\u00F3d\u0142a zdalne",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Source",
+        "Value": "\u0179r\u00F3d\u0142o",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Add",
+        "Value": "Dodaj \u017Ar\u00F3d\u0142o",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Address",
+        "Value": "Adres serwera",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Token",
+        "Value": "Token dost\u0119pu",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_KeepToken",
+        "Value": "Pozostaw pole puste, aby zachowa\u0107 aktualny token",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_RemoveConfirm",
+        "Value": "Usun\u0105\u0107 to \u017Ar\u00F3d\u0142o?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_DuplicateAddress",
+        "Value": "Ten adres serwera jest ju\u017C zapisany.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Unavailable",
+        "Value": "To \u017Ar\u00F3d\u0142o zosta\u0142o usuni\u0119te lub zaktualizowane. Wybierz je ponownie.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_RebuildAssetThumbnails",
-        "Value": "Wygeneruj ponownie wszystkie miniatury zasob\u00f3w",
+        "Value": "Wygeneruj ponownie wszystkie miniatury zasob\u00F3w",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -41589,7 +42421,7 @@
       },
       {
         "Id": "Security_RepairPublicResourceAccess",
-        "Value": "Napraw uprawnienia dost\u0119pu do zasob\u00f3w publicznych",
+        "Value": "Napraw uprawnienia dost\u0119pu do zasob\u00F3w publicznych",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -41798,6 +42630,78 @@
     ],
     "pt-BR": [
       {
+        "Id": "RemoteSources_Title",
+        "Value": "Fontes remotas",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Source",
+        "Value": "Fonte",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Add",
+        "Value": "Adicionar fonte",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Address",
+        "Value": "Endere\u00E7o do servidor",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Token",
+        "Value": "Token de acesso",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_KeepToken",
+        "Value": "Deixe em branco para manter o token atual",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_RemoveConfirm",
+        "Value": "Remover esta fonte?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_DuplicateAddress",
+        "Value": "Este endere\u00E7o de servidor j\u00E1 est\u00E1 salvo.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Unavailable",
+        "Value": "Esta fonte foi removida ou atualizada. Selecione-a novamente.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_RebuildAssetThumbnails",
         "Value": "Gerar novamente todas as miniaturas dos recursos",
         "Mode": "ConstString",
@@ -41807,7 +42711,7 @@
       },
       {
         "Id": "Advanced_RebuildAssetThumbnails_Result",
-        "Value": "Gera\u00e7\u00e3o de miniaturas conclu\u00edda: {success} com sucesso, {failed} com falha.",
+        "Value": "Gera\u00E7\u00E3o de miniaturas conclu\u00EDda: {success} com sucesso, {failed} com falha.",
         "Mode": "InterpolationString",
         "Args": [
           {
@@ -45412,7 +46316,7 @@
       },
       {
         "Id": "Security_RepairPublicResourceAccess",
-        "Value": "Reparar permiss\u00f5es de acesso aos recursos p\u00fablicos",
+        "Value": "Reparar permiss\u00F5es de acesso aos recursos p\u00FAblicos",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45564,7 +46468,7 @@
       },
       {
         "Id": "Render_ScheduleBenchmark_Description",
-        "Value": "Gaste cerca de 5 minutos executando alguns testes curtos para obter a melhor configura\u00E7\u00E3o de exporta\u00E7\u00E3o para este dispositivo.\rDurante o teste, mantenha o dispositivo conectado \u00E0 fonte de alimenta\u00E7\u00E3o, n\u00E3o feche programas, desligue o dispositivo ou coloque-o no modo de suspens\u00E3o/espera e evite usar outros aplicativos que causem flutua\u00E7\u00F5es de carga.\rNo modo de teste \"Padr\u00E3o\", pode demorar v\u00E1rias horas, dependendo do desempenho do seu dispositivo.",
+        "Value": "Gaste cerca de 5 minutos executando alguns testes curtos para obter a melhor configura\u00E7\u00E3o de exporta\u00E7\u00E3o para este dispositivo.\rDurante o teste, mantenha o dispositivo conectado \u00E0 fonte de alimenta\u00E7\u00E3o, n\u00E3o feche programas, desligue o dispositivo ou coloque-o no modo de suspens\u00E3o/espera e evite usar outros aplicativos que causem flutua\u00E7\u00F5es de carga.\rNo modo de teste \u0022Padr\u00E3o\u0022, pode demorar v\u00E1rias horas, dependendo do desempenho do seu dispositivo.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45621,8 +46525,80 @@
     ],
     "ru-RU": [
       {
+        "Id": "RemoteSources_Title",
+        "Value": "\u0423\u0434\u0430\u043B\u0451\u043D\u043D\u044B\u0435 \u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Source",
+        "Value": "\u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Add",
+        "Value": "\u0414\u043E\u0431\u0430\u0432\u0438\u0442\u044C \u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Address",
+        "Value": "\u0410\u0434\u0440\u0435\u0441 \u0441\u0435\u0440\u0432\u0435\u0440\u0430",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Token",
+        "Value": "\u0422\u043E\u043A\u0435\u043D \u0434\u043E\u0441\u0442\u0443\u043F\u0430",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_KeepToken",
+        "Value": "\u041E\u0441\u0442\u0430\u0432\u044C\u0442\u0435 \u043F\u043E\u043B\u0435 \u043F\u0443\u0441\u0442\u044B\u043C, \u0447\u0442\u043E\u0431\u044B \u0441\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C \u0442\u0435\u043A\u0443\u0449\u0438\u0439 \u0442\u043E\u043A\u0435\u043D",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_RemoveConfirm",
+        "Value": "\u0423\u0434\u0430\u043B\u0438\u0442\u044C \u044D\u0442\u043E\u0442 \u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_DuplicateAddress",
+        "Value": "\u042D\u0442\u043E\u0442 \u0430\u0434\u0440\u0435\u0441 \u0441\u0435\u0440\u0432\u0435\u0440\u0430 \u0443\u0436\u0435 \u0441\u043E\u0445\u0440\u0430\u043D\u0451\u043D.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Unavailable",
+        "Value": "\u042D\u0442\u043E\u0442 \u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A \u0443\u0434\u0430\u043B\u0451\u043D \u0438\u043B\u0438 \u043E\u0431\u043D\u043E\u0432\u043B\u0451\u043D. \u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u0435\u0433\u043E \u0437\u0430\u043D\u043E\u0432\u043E.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_RebuildAssetThumbnails",
-        "Value": "\u041f\u0435\u0440\u0435\u0441\u043e\u0437\u0434\u0430\u0442\u044c \u043c\u0438\u043d\u0438\u0430\u0442\u044e\u0440\u044b \u0432\u0441\u0435\u0445 \u043c\u0430\u0442\u0435\u0440\u0438\u0430\u043b\u043e\u0432",
+        "Value": "\u041F\u0435\u0440\u0435\u0441\u043E\u0437\u0434\u0430\u0442\u044C \u043C\u0438\u043D\u0438\u0430\u0442\u044E\u0440\u044B \u0432\u0441\u0435\u0445 \u043C\u0430\u0442\u0435\u0440\u0438\u0430\u043B\u043E\u0432",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45630,7 +46606,7 @@
       },
       {
         "Id": "Advanced_RebuildAssetThumbnails_Result",
-        "Value": "\u041f\u0435\u0440\u0435\u0441\u043e\u0437\u0434\u0430\u043d\u0438\u0435 \u043c\u0438\u043d\u0438\u0430\u0442\u044e\u0440 \u0437\u0430\u0432\u0435\u0440\u0448\u0435\u043d\u043e: \u0443\u0441\u043f\u0435\u0448\u043d\u043e \u2014 {success}, \u0441 \u043e\u0448\u0438\u0431\u043a\u0430\u043c\u0438 \u2014 {failed}.",
+        "Value": "\u041F\u0435\u0440\u0435\u0441\u043E\u0437\u0434\u0430\u043D\u0438\u0435 \u043C\u0438\u043D\u0438\u0430\u0442\u044E\u0440 \u0437\u0430\u0432\u0435\u0440\u0448\u0435\u043D\u043E: \u0443\u0441\u043F\u0435\u0448\u043D\u043E \u2014 {success}, \u0441 \u043E\u0448\u0438\u0431\u043A\u0430\u043C\u0438 \u2014 {failed}.",
         "Mode": "InterpolationString",
         "Args": [
           {
@@ -49239,7 +50215,7 @@
       },
       {
         "Id": "Security_RepairPublicResourceAccess",
-        "Value": "\u0418\u0441\u043f\u0440\u0430\u0432\u0438\u0442\u044c \u0440\u0430\u0437\u0440\u0435\u0448\u0435\u043d\u0438\u044f \u0434\u043e\u0441\u0442\u0443\u043f\u0430 \u043a \u043e\u0431\u0449\u0438\u043c \u0440\u0435\u0441\u0443\u0440\u0441\u0430\u043c",
+        "Value": "\u0418\u0441\u043F\u0440\u0430\u0432\u0438\u0442\u044C \u0440\u0430\u0437\u0440\u0435\u0448\u0435\u043D\u0438\u044F \u0434\u043E\u0441\u0442\u0443\u043F\u0430 \u043A \u043E\u0431\u0449\u0438\u043C \u0440\u0435\u0441\u0443\u0440\u0441\u0430\u043C",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -49448,8 +50424,80 @@
     ],
     "tr-TR": [
       {
+        "Id": "RemoteSources_Title",
+        "Value": "Uzak kaynaklar",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Source",
+        "Value": "Kaynak",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Add",
+        "Value": "Kaynak ekle",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Address",
+        "Value": "Sunucu adresi",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Token",
+        "Value": "Eri\u015Fim belirteci",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_KeepToken",
+        "Value": "Ge\u00E7erli belirteci korumak i\u00E7in bo\u015F b\u0131rak\u0131n",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_RemoveConfirm",
+        "Value": "Bu kaynak kald\u0131r\u0131ls\u0131n m\u0131?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_DuplicateAddress",
+        "Value": "Bu sunucu adresi zaten kay\u0131tl\u0131.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "RemoteSources_Unavailable",
+        "Value": "Bu kaynak kald\u0131r\u0131ld\u0131 veya g\u00FCncellendi. Kayna\u011F\u0131 yeniden se\u00E7in.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_RebuildAssetThumbnails",
-        "Value": "T\u00fcm varl\u0131k k\u00fc\u00e7\u00fck resimlerini yeniden olu\u015ftur",
+        "Value": "T\u00FCm varl\u0131k k\u00FC\u00E7\u00FCk resimlerini yeniden olu\u015Ftur",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -49457,7 +50505,7 @@
       },
       {
         "Id": "Advanced_RebuildAssetThumbnails_Result",
-        "Value": "K\u00fc\u00e7\u00fck resimler yeniden olu\u015fturuldu: {success} ba\u015far\u0131l\u0131, {failed} ba\u015far\u0131s\u0131z.",
+        "Value": "K\u00FC\u00E7\u00FCk resimler yeniden olu\u015Fturuldu: {success} ba\u015Far\u0131l\u0131, {failed} ba\u015Far\u0131s\u0131z.",
         "Mode": "InterpolationString",
         "Args": [
           {
@@ -53064,7 +54112,7 @@
       },
       {
         "Id": "Security_RepairPublicResourceAccess",
-        "Value": "Ortak kaynak eri\u015fim izinlerini onar",
+        "Value": "Ortak kaynak eri\u015Fim izinlerini onar",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53136,7 +54184,7 @@
       },
       {
         "Id": "Edit_ClipInfoTabOrder_Subtitle",
-        "Value": "\u00D6zellikler panelini yeniledikten sonra ge\u00E7erli olacak s\u0131ray\u0131 ayarlamak i\u00E7in Tab'yi sola ve sa\u011Fa s\u00FCr\u00FCkleyin.",
+        "Value": "\u00D6zellikler panelini yeniledikten sonra ge\u00E7erli olacak s\u0131ray\u0131 ayarlamak i\u00E7in Tab\u0027yi sola ve sa\u011Fa s\u00FCr\u00FCkleyin.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53216,7 +54264,7 @@
       },
       {
         "Id": "Render_ScheduleBenchmark_Description",
-        "Value": "Bu cihaz i\u00E7in en iyi d\u0131\u015Fa aktarma yap\u0131land\u0131rmas\u0131n\u0131 elde etmek amac\u0131yla yakla\u015F\u0131k 5 dakikan\u0131z\u0131 baz\u0131 k\u0131sa testler yaparak ge\u00E7irin.\rTest s\u0131ras\u0131nda l\u00FCtfen cihaz\u0131 g\u00FC\u00E7 kayna\u011F\u0131na ba\u011Fl\u0131 tutun, programlar\u0131 kapatmay\u0131n, cihaz\u0131 kapatmay\u0131n veya uyku/bekleme moduna almay\u0131n ve y\u00FCk dalgalanmalar\u0131na neden olan di\u011Fer uygulamalar\u0131 kullanmaktan ka\u00E7\u0131n\u0131n.\r\"Standart\" test modunda cihaz\u0131n\u0131z\u0131n performans\u0131na ba\u011Fl\u0131 olarak birka\u00E7 saat s\u00FCrebilir.",
+        "Value": "Bu cihaz i\u00E7in en iyi d\u0131\u015Fa aktarma yap\u0131land\u0131rmas\u0131n\u0131 elde etmek amac\u0131yla yakla\u015F\u0131k 5 dakikan\u0131z\u0131 baz\u0131 k\u0131sa testler yaparak ge\u00E7irin.\rTest s\u0131ras\u0131nda l\u00FCtfen cihaz\u0131 g\u00FC\u00E7 kayna\u011F\u0131na ba\u011Fl\u0131 tutun, programlar\u0131 kapatmay\u0131n, cihaz\u0131 kapatmay\u0131n veya uyku/bekleme moduna almay\u0131n ve y\u00FCk dalgalanmalar\u0131na neden olan di\u011Fer uygulamalar\u0131 kullanmaktan ka\u00E7\u0131n\u0131n.\r\u0022Standart\u0022 test modunda cihaz\u0131n\u0131z\u0131n performans\u0131na ba\u011Fl\u0131 olarak birka\u00E7 saat s\u00FCrebilir.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],

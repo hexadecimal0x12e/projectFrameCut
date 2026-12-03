@@ -146,7 +146,7 @@ public sealed class RenderWorkerService : Service
             $"--output_options={options.Width},{options.Height},{options.FrameRate},{options.PixelFormat},{options.Encoder}",
             $"--finalVideoBitRate={options.FinalVideoBitRate.GetValueOrDefault()}",
             $"--target={(options.WriteToVoid ? "void" : "all")}",
-            $"--assetDbFile={options.AssetDatabasePath}",
+            $"--userDataRoot={options.UserDataRoot}",
             $"--FFmpegLibraryPath={options.FFmpegLibraryPath}",
             $"--temp_path={options.TempPath}",
             $"--maxParallelThreads={Math.Max(1, options.MaxParallelThreads)}",
@@ -173,7 +173,7 @@ public sealed class RenderWorkerService : Service
             $"--consoleLog",
         };
         var renderDataRoot = Path.GetFullPath(Path.Combine(
-            Path.GetDirectoryName(options.AssetDatabasePath) ?? dataRoot,
+            options.UserDataRoot,
             "..",
             ".."));
         var statePath = Path.Combine(renderDataRoot, "RenderJobs", $"cli-{options.JobId:N}.json");

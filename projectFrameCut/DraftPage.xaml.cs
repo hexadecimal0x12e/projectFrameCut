@@ -28,6 +28,7 @@ using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Shared;
 using projectFrameCut.DraftStuff;
+using projectFrameCut.Controls;
 
 using projectFrameCut.Setting.SettingManager;
 using projectFrameCut.LivePreview;
@@ -385,6 +386,8 @@ public partial class DraftPage : ContentPage, IDraftPage
     public Guid CurrentSnapshotID { get; set; } = Guid.Empty;
     public bool IsReadonly { get; set; } = false;
     public bool IsRemoteProject => _remoteProjectSession is not null;
+    internal bool IsSplitRendering => _remoteProjectSession?.LocalRenderRoot is not null;
+    private bool UsesLocalRenderBackend => !IsRemoteProject || IsSplitRendering;
     public TimeSpan SyncCooldown { get; set; } = TimeSpan.FromMilliseconds(500);
     public bool AlwaysShowToolbarBtns { get; set; }
     public bool ShowBackendConsole { get; set; } = false;
@@ -514,18 +517,30 @@ public partial class DraftPage : ContentPage, IDraftPage
     {
     }
 
-    internal DraftPage(ProjectJSONStructure info, ConcurrentDictionary<Guid, ClipElementUI> clips, ConcurrentDictionary<string, AssetItem> assets, int initialTrackCount, string workingDir, string title, bool isReadonly, bool deferLoadedUiInitialization, IEnumerable<uint>? mutedTracks = null)
+    internal DraftPage(ProjectJSONStructure info, ConcurrentDictionary<Guid, ClipElementUI> clips, ConcurrentDictionary<string, AssetItem> assets,
+        int initialTrackCount, string workingDir, string title, bool isReadonly, bool deferLoadedUiInitialization,
+        IEnumerable<uint>? mutedTracks = null, RemoteProjectSession? remoteSession = null)
 #pragma warning restore CS8618
     {
         ArgumentNullException.ThrowIfNull(info, nameof(info));
         ArgumentNullException.ThrowIfNull(clips, nameof(clips));
+        _remoteProjectSession = remoteSession;
+        if (remoteSession is not null)
+        {
+            previewer.RpcClient = remoteSession.Client;
+            previewer.LocalProjectRoot = remoteSession.GetArtifactCacheRoot(info.ProjectUniqueId);
+            previewer.RenderProjectRoot = remoteSession.LocalRenderRoot ?? remoteSession.ProjectRoot;
+            previewer.UseLocalRenderCache = IsSplitRendering;
+            if (IsSplitRendering) previewer.FindCachedSource = remoteSession.FindCachedSource;
+        }
         BindingContext = this;
         ProjectInfo = info;
         ProjectInfo.NormallyExited = false;
         ProjectInfo.UserDefinedProperties ??= new();
         SecondsPerFrame = ProjectInfo.TargetFrameRate > 0 ? 1d / ProjectInfo.TargetFrameRate : 1d / 30d;
         CurrentSnapshotID = ProjectInfo.LastSnapshotID;
-        if (Directory.Exists(workingDir)) Environment.CurrentDirectory = workingDir;
+        WorkingPath = workingDir;
+        if (!IsRemoteProject && Directory.Exists(workingDir)) Environment.CurrentDirectory = workingDir;
         RegisterCommands();
         InitializeComponent();
         RulerLayout.Drawable = new TimelineRulerDrawable(this);
@@ -595,7 +610,6 @@ public partial class DraftPage : ContentPage, IDraftPage
         var page = this;
         infoBuilder = new ClipInfoBuilder(this);
         AddClipView = new ProjectAddClipView(ref page);
-        WorkingPath = workingDir;
         TrackCalculator.HeightPerTrack = ClipHeight;
 
 
@@ -816,27 +830,26 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private bool Inited = false;
 
-    public async Task PostInit()
+    public Task PostInit() => PostInit(CancellationToken.None);
+
+    internal async Task PostInit(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (Inited) return;
         Inited = true;
-        if (!IsRemoteProject)
-        {
-            ProjectCachePaths.Initialize(WorkingPath, ProjectInfo.ProjectName);
-            previewer.LocalProjectRoot = WorkingPath;
-        }
-        else
-        {
-            previewer.LocalProjectRoot = Path.Combine(MauiProgram.CachePath, "remoteConnection", ProjectInfo.ProjectUniqueId.ToString("N"));
-            ProjectCachePaths.Initialize(previewer.LocalProjectRoot, ProjectInfo.ProjectName);
-        }
+        if (!IsRemoteProject) previewer.LocalProjectRoot = WorkingPath;
+        ProjectCachePaths.Initialize(previewer.ProjectRoot, ProjectInfo.ProjectName);
         if (ProjectCachePaths.TakeRedirectError(previewer.ProjectRoot) is { } cacheError)
-            await DisplayAlertAsync(Localized._Warn, $"{SettingsManager.SettingLocalizedResources.General_ProjectCache_Fallback}\n{cacheError.Message}", Localized._OK);
+        {
+            var dialogHost = Window?.Page ?? App.Current?.Windows.FirstOrDefault()?.Page ?? this;
+            await dialogHost.DisplayAlertAsync(Localized._Warn,
+                $"{SettingsManager.SettingLocalizedResources.General_ProjectCache_Fallback}\n{cacheError.Message}", Localized._OK).WaitAsync(cancellationToken);
+        }
 #if WINDOWS || LINUX
         if (IsRemoteProject)
-            projectFrameCut.Render.HwAccelEngine.AcceleratorsManager.UseExternalBackend = true;
+            projectFrameCut.Render.HwAccelEngine.AcceleratorsManager.UseExternalBackend = !IsSplitRendering || RenderServerProcessManager.SupportsCliRenderProcess;
 #endif
-        await _workspace.StartAsync();
+        await _workspace.StartAsync(cancellationToken);
         if (_editingVersion?.IsDirty == true)
             _workspace.GetModule<ProjectModule>().MarkDirty(_initialEditingChangeReason);
         OnClipChanged += ForwardClipChangeToWorkspace;
@@ -844,13 +857,13 @@ public partial class DraftPage : ContentPage, IDraftPage
 
         ApplyClipEditorPreviewOverlayMode();
 
-        string dynamicPreviewCacheRoot = IsRemoteProject
+        string dynamicPreviewCacheRoot = IsRemoteProject && !IsSplitRendering
             ? ProjectCachePaths.GetRoot(previewer.ProjectRoot)
-            : Path.Combine(ProjectCachePaths.GetRoot(WorkingPath), "thumbs", "clipLocalFallback");
+            : ProjectCachePaths.ResolvePath(previewer.ProjectRoot, "thumbs/clipLocalFallback");
         if (IsRemoteProject)
         {
             Directory.CreateDirectory(dynamicPreviewCacheRoot);
-            Directory.CreateDirectory(Path.Combine(dynamicPreviewCacheRoot, "thumbs"));
+            Directory.CreateDirectory(ProjectCachePaths.ResolvePath(previewer.ProjectRoot, "thumbs"));
         }
         DynamicPreview.DiskCacheRoot = dynamicPreviewCacheRoot;
 
@@ -860,9 +873,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         previewer.ProjectRelativeHeight = ProjectInfo.RelativeHeight;
         previewer.targetFrameRate = Math.Max(1, (int)ProjectInfo.TargetFrameRate);
         previewer.ProjectJson = JsonSerializer.Serialize(ProjectInfo, savingOpts);
-        previewer.TempPath = IsRemoteProject
-            ? ProjectCachePaths.ResolvePath(previewer.ProjectRoot, "thumbs")
-            : ProjectCachePaths.ResolvePath(WorkingPath, "thumbs");
+        previewer.TempPath = ProjectCachePaths.ResolvePath(previewer.ProjectRoot, "thumbs");
         previewer.ProjectName = ProjectName;
         previewer.ProjectAssetsProvider = () => Assets;
         DynamicPreviewProvider.SetLivePreviewer(ref previewer!);
@@ -913,6 +924,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
         await Dispatcher.DispatchAsync(() =>
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!UseDynamicPreview)
             {
                 var resString = $"{ProjectInfo.RelativeWidth}x{ProjectInfo.RelativeHeight}";
@@ -931,7 +943,6 @@ public partial class DraftPage : ContentPage, IDraftPage
                 this.Window.SizeChanged += Window_SizeChanged;
             }
         });
-        StartRemoteProjectMonitor();
     }
 
     internal async Task PrepareRenderBackendAsync(CancellationToken cancellationToken)
@@ -951,11 +962,11 @@ public partial class DraftPage : ContentPage, IDraftPage
             {
                 var delay = nextRestart - DateTime.UtcNow;
                 if (delay > TimeSpan.Zero) await Task.Delay(delay, cancellationToken);
-                RenderRpcBootstrap.TryGetClient(out var client);
+                var client = GetRenderWorkerClient();
                 bool restarted;
                 try
                 {
-                    restarted = await Task.Run(() => RenderRpcBootstrap.Restart(WorkingPath, ProjectName, client, cancellationToken));
+                    restarted = await RestartRenderWorkerAsync(client, cancellationToken);
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                 {
@@ -967,13 +978,16 @@ public partial class DraftPage : ContentPage, IDraftPage
                 if (!restarted) throw new InvalidOperationException("The render backend changed during project loading.");
             }
 
-            var exitedWorker = RenderRpcBootstrap.WorkerExitTask;
+            var exitedWorker = RenderWorkerExit;
             try
             {
                 await Dispatcher.DispatchAsync(async () =>
                 {
                     var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: !IsRemoteProject);
-                    await UpdatePreviewDraftAsync(draft, cancellationToken, new() { NoSave = true }).WaitAsync(cancellationToken);
+                    if (IsRemoteProject && _editingVersion is { } version)
+                        await SyncPreviewFromEditingAsync(version, draft, cancellationToken);
+                    else
+                        await UpdatePreviewDraftAsync(draft, cancellationToken, new() { NoSave = true }).WaitAsync(cancellationToken);
                     DynamicPreviewProvider.SetClips(previewer.Clips);
                 });
                 cancellationToken.ThrowIfCancellationRequested();
@@ -981,7 +995,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 LogDiagnostic($"Prepared render RPC project {ProjectName} before navigation.");
                 return;
             }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && !IsRemoteProject &&
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && UsesLocalRenderBackend &&
                 (ex is RenderPipeException || exitedWorker?.IsCompletedSuccessfully == true ||
                  (exitedWorker is not null && (ex is IOException or ObjectDisposedException))))
             {
@@ -1000,6 +1014,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private async void DraftPage_Loaded(object? sender, EventArgs e)
     {
+        StartRemoteProjectMonitor();
 #if WINDOWS
         EnableExternalRpcCloseConfirmation();
 #endif
@@ -1130,10 +1145,10 @@ public partial class DraftPage : ContentPage, IDraftPage
         }
         try
         {
-            await ProjectExternalSourceService.SelectAsync(this, WorkingPath);
+            if (!IsRemoteProject) await ProjectExternalSourceService.SelectAsync(this, WorkingPath);
             if (!AlreadyDisappeared)
             {
-                if (ProjectExternalSourceService.GetApprovals(WorkingPath).Count > 0)
+                if (!IsRemoteProject && ProjectExternalSourceService.GetApprovals(WorkingPath).Count > 0)
                 {
                     Log("Reinitializing preview after loading project external sources.");
                     await DraftChangedAsync(this, new ClipUpdateEventArgs { NoSave = true });
@@ -1341,7 +1356,8 @@ public partial class DraftPage : ContentPage, IDraftPage
     {
         cancellationToken.ThrowIfCancellationRequested();
         var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, wrapSoundtrackAsClip: true, includeUiOnlyClips: true, fixOverlap: false, rebuildEffects: false);
-        IWorkspaceStorage storage = string.IsNullOrWhiteSpace(WorkingPath) ? NullWorkspaceStorage.Instance : new FileWorkspaceStorage(WorkingPath);
+        var storageRoot = IsRemoteProject ? previewer.LocalProjectRoot : WorkingPath;
+        IWorkspaceStorage storage = string.IsNullOrWhiteSpace(storageRoot) ? NullWorkspaceStorage.Instance : new FileWorkspaceStorage(storageRoot);
         _workspace = new projectFrameCut.ApplicationAPIBase.Workspace.Workspace(
             ProjectInfo.ProjectUniqueId == Guid.Empty ? Guid.CreateVersion7().ToString("N") : ProjectInfo.ProjectUniqueId.ToString("N"),
             "timeline",
@@ -1642,11 +1658,11 @@ public partial class DraftPage : ContentPage, IDraftPage
 
         var elem = ClipElementUI.CreateClip(
                            startX: startPoint,
-                           width: FrameToPixel(asset.isInfiniteLength ? SettingsManager.GetSettingAs<uint>("Edit_DefaultInfLengthClipLength", 300, 300) : AssetDatabase.DetermineLengthInFrame(asset, ProjectInfo.TargetFrameRate)),
+                           width: FrameToPixel(asset.isInfiniteLength ? SettingsManager.GetSettingAs<uint>("Edit_DefaultInfLengthClipLength", 300, 300) : asset.GetLengthInFrames(ProjectInfo.TargetFrameRate)),
                            trackIndex: trackIndex,
                            labelText: asset.Name,
                            background: ClipElementUI.DetermineAssetColor(asset.AssetType, asset.GetClipMode()),
-                           maxFrames: AssetDatabase.DetermineLengthInFrame(asset, ProjectInfo.TargetFrameRate),
+                           maxFrames: asset.GetLengthInFrames(ProjectInfo.TargetFrameRate),
                            relativeStart: 0
 
                           );
@@ -1660,7 +1676,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
         try
         {
-            if (elem.ClipType == ClipMode.VideoClip)
+            if (!IsRemoteProject && elem.ClipType == ClipMode.VideoClip)
             {
                 var resolvedPath = path ?? asset.Path;
                 if (!string.IsNullOrEmpty(resolvedPath) && File.Exists(resolvedPath))
@@ -1941,7 +1957,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         {
             string assetId = probeSource[1..];
             if (Assets.TryGetValue(assetId, out var localAsset)) resolvedPath = localAsset.Path;
-            else if (AssetDatabase.Assets.TryGetValue(assetId, out var sharedAsset)) resolvedPath = sharedAsset.Path;
+            else if (GlobalAssetSnapshot.TryGetValue(assetId, out var sharedAsset)) resolvedPath = sharedAsset.Path;
         }
         if (string.IsNullOrWhiteSpace(resolvedPath) || !File.Exists(resolvedPath)) return false;
 
@@ -2125,22 +2141,31 @@ public partial class DraftPage : ContentPage, IDraftPage
         return (int)Math.Clamp(Math.Round(frames), 1, int.MaxValue);
     }
 
+    internal string? FindCachedRenderSource(string? source) => _remoteProjectSession?.FindCachedSource(source);
+
+    internal string GetTimelineThumbnailDirectory(ClipElementUI clip)
+        => ProjectCachePaths.ResolvePath(IsRemoteProject ? previewer.ProjectRoot : WorkingPath,
+            ProjectCachePaths.TimelineThumbnailPath(clip.Id, FindCachedRenderSource(clip.SourcePath)));
+
     private void StartPerClipThumbGeneration(ClipElementUI clip)
     {
         if (clip.ClipType != ClipMode.VideoClip) return;
         if (string.IsNullOrWhiteSpace(clip.SourcePath)) return;
         var sourcePath = clip.SourcePath;
-        if (sourcePath.StartsWith('$'))
+        RemoteAssetReference? remoteSource = null;
+        if (!IsSplitRendering && sourcePath.StartsWith('$'))
         {
-            if (!Assets.TryGetValue(sourcePath[1..], out var asset) && !AssetDatabase.Assets.TryGetValue(sourcePath[1..], out asset)) return;
+            if (!Assets.TryGetValue(sourcePath[1..], out var asset) && !GlobalAssetSnapshot.TryGetValue(sourcePath[1..], out asset)) return;
             if (string.IsNullOrWhiteSpace(asset.Path)) return;
             sourcePath = asset.Path;
+            remoteSource = asset.RemoteSource;
         }
         if (clip.isInfiniteLength) return;
         if (string.IsNullOrWhiteSpace(WorkingPath)) return;
+        if (IsSplitRendering && FindCachedRenderSource(sourcePath) is null) return;
         var clipId = clip.Id;
         var totalFrames = GetClipSourceFrameCount(clip);
-        var outDir = Path.Combine(ProjectCachePaths.GetRoot(WorkingPath), "thumbs", "perClip", clipId.ToString(), "timeline");
+        var outDir = GetTimelineThumbnailDirectory(clip);
         bool hadExisting = _perClipThumbCts.TryRemove(clipId, out var existingCts);
         if (hadExisting)
         {
@@ -2168,10 +2193,11 @@ public partial class DraftPage : ContentPage, IDraftPage
                 token.ThrowIfCancellationRequested();
                 if (thumbnailsExist)
                 {
-                    completed = hadExisting;
+                    completed = hadExisting || IsSplitRendering;
                     return;
                 }
-                await previewer.GenerateTimelineThumbnailsAsync(clipId, sourcePath, totalFrames,
+                var source = remoteSource is null || IsRemoteProject ? sourcePath : await RemoteAssetSources.ResolveAsync(remoteSource, token);
+                await previewer.GenerateTimelineThumbnailsAsync(clipId, source, totalFrames,
                     1, 1, ThumbTargetWidth, token).ConfigureAwait(false);
                 completed = true;
             }
@@ -5066,139 +5092,52 @@ public partial class DraftPage : ContentPage, IDraftPage
     #endregion
 
     #region asset
-    internal async Task<AssetItem?> AddAsset(string path, bool showAssetPanel = false, bool? copyToProject = null, string? name = null, bool interactive = true)
+    internal async Task<AssetItem?> AddAsset(string path, bool showAssetPanel = false, bool? copyToProject = null,
+        string? name = null, bool interactive = true, Page? transferOwner = null)
     {
         if (IsReadonly) return null;
         SetStateBusy(Localized.DraftPage_PrepareAsset);
         try
         {
-            if (copyToProject is null)
-            {
-                // RPC/automation imports must never open a modal prompt: default to referencing the source file.
-                copyToProject = interactive ? await AssetDatabase.PickImportModeAsync(this) : false;
-            }
+            copyToProject = IsRemoteProject ? true : copyToProject ?? (interactive ? await AssetImportUi.PickImportModeAsync(this) : false);
             if (copyToProject is null) return null;
             path = Path.GetFullPath(path);
             name ??= Path.GetFileNameWithoutExtension(path);
-            AssetItem? replacedAsset = null;
-            if (interactive && Assets.Values.Any(v => v.Name == name))
+            var duplicate = interactive ? await AssetImportUi.CheckDuplicateAsync(this, name, Assets.Values) : (true, "");
+            if (!duplicate.Item1) return null;
+            var item = await MutateProjectAssetAsync(new()
             {
-                var existing = Assets.Values.First(v => v.Name == name);
-
-                string? opt = await UIServices.DisplayActionSheetAsync(this,
-                    Localized.DraftPage_DuplicatedAsset(name, existing.Name),
-                    Localized._Cancel,
-                    null,
-                    [Localized.DraftPage_DuplicatedAsset_Relpace, Localized.DraftPage_DuplicatedAsset_Skip, Localized.DraftPage_DuplicatedAsset_Together]
-                );
-
-                if (string.IsNullOrEmpty(opt) || opt == Localized._Cancel)
-                {
-                    Log($"Cancelled adding duplicated asset from {path}");
-                    return null;
-                }
-                else if (opt == Localized.DraftPage_DuplicatedAsset_Relpace)
-                {
-                    replacedAsset = existing;
-                }
-                else if (opt == Localized.DraftPage_DuplicatedAsset_Skip)
-                {
-                    Log($"Skipped adding duplicated asset from {path}");
-                    return null;
-                }
-                else
-                {
-                    Log($"Adding duplicated asset from {path} together with existing one.");
-                }
-            }
-            var item = AssetDatabase.Create(path, name, AssetItem.GetAssetType(path));
-            if (item is null)
-            {
-                if (interactive) await DisplayAlertAsync(Localized._Error, Localized.DraftPage_Asset_InvaildSrc(name), Localized._OK);
-                return null;
-            }
-            item.Path = path;
-            item.IsReference = !copyToProject.Value;
-            if (copyToProject == true)
-            {
-                Directory.CreateDirectory(Path.Combine(WorkingPath, "asset"));
-                var destination = Path.Combine(WorkingPath, "asset", $"{item.AssetId}{Path.GetExtension(path)}");
-                try
-                {
-                    await Task.Run(() => File.Copy(path, destination));
-                }
-                catch
-                {
-                    if (File.Exists(destination)) File.Delete(destination);
-                    throw;
-                }
-                item.Path = destination;
-                if (item.AssetType == AssetType.Image) item.ThumbnailPath = destination;
-                Log($"Copied project asset '{path}' to '{destination}'.");
-            }
-            else
-            {
-                Log($"Referenced project asset '{path}'.");
-            }
-            if (item.AssetType == AssetType.VectorComposition)
-            {
-                item.Width = ProjectInfo.RelativeWidth;
-                item.Height = ProjectInfo.RelativeHeight;
-            }
-            var cid = item.AssetId;
-            Log($"Added asset '{item.Path}'s info: {item.Duration} frames, {1f / item.SecondPerFrame}fps, {item.SecondPerFrame}spf, {item.Duration * item.SecondPerFrame} s");
-            if (replacedAsset is not null)
-            {
-                Assets.TryRemove(replacedAsset.AssetId, out _);
-                _workspace.GetModule<AssetModule>().Remove(replacedAsset.AssetId);
-            }
-            Assets.AddOrUpdate(cid, item, (_, _) => item);
-            _workspace.GetModule<AssetModule>().Add(item);
+                Operation = AssetLibraryOperation.Import, SourcePath = path, Name = name, ReplaceId = duplicate.Item2,
+                AssetType = AssetItem.GetAssetType(path), Copy = copyToProject.Value
+            }, transferOwner: interactive ? transferOwner ?? this : null);
             if (item.AssetType == AssetType.VectorComposition) NotifyVectorAssetChanged();
             await AddClipView.RefreshAssetsAsync();
             if (showAssetPanel)
             {
-                Dispatcher.Dispatch(async () =>
-                {
-                    await HidePopup();
-                    AssetPanelButton_Clicked(this, new());
-                });
+                await HidePopup();
+                await ShowAssetPanelAsync();
             }
-            SetStateOK(Localized.DraftPage_AssetAdded(name));
-            var createProxy = item.AssetType == AssetType.Video && (ProxyOption != "never") && ((ProxyOption == "always") || (interactive && await DisplayAlertAsync(Localized.DraftPage_CreateProxy(item.Name), Localized.DraftPage_CreateProxy_Info, Localized._Confirm, Localized._Cancel)));
-            var task = new DraftTasks(cid, (c) => Task.Run(cancellationToken: c, action: async () =>
-            {
-                if (createProxy)
-                {
-                    var proxiedPath = Path.Combine(ProjectCachePaths.GetRoot(WorkingPath), "proxy", $"{Path.GetFileNameWithoutExtension(item.Path)}.proxy.mp4");
-                    // Encode to a temporary file and publish atomically: the render backend uses a proxy
-                    // as soon as it exists, so a partially written file would fail with "moov atom not found".
-                    var temporaryProxy = proxiedPath + ".tmp.mp4";
-                    Directory.CreateDirectory(Path.GetDirectoryName(proxiedPath)!);
-                    try
+            bool createProxy = item.AssetType == AssetType.Video && ProxyOption != "never" && (ProxyOption == "always" ||
+                (interactive && await DisplayAlertAsync(Localized.DraftPage_CreateProxy(item.Name), Localized.DraftPage_CreateProxy_Info, Localized._Confirm, Localized._Cancel)));
+            if (createProxy)
+                RunningTasks[item.AssetId!] = new DraftTasks(item.AssetId!,
+                    async ct =>
                     {
-                        VideoResizer.ReencodeToResolution(item.Path, temporaryProxy, 1280, 720, "libx264");
-                        File.Move(temporaryProxy, proxiedPath, true);
-                        File.WriteAllText(proxiedPath + ".ready", "");
-                    }
-                    finally { if (File.Exists(temporaryProxy)) File.Delete(temporaryProxy); }
-                }
-                Assets[cid].SourceHash = await HashServices.ComputeFileHashAsync(item.Path, null, c);
-            }), $"Add asset {item.Name}", $"Add asset {item.Name}");
-            RunningTasks.AddOrUpdate(cid, task, (_, _) => task);
+                        try { await MutateProjectAssetAsync(new() { Operation = AssetLibraryOperation.SetProxy, AssetId = item.AssetId!, Proxy = true }, ct); }
+                        catch (Exception ex) when (ex is not OperationCanceledException) { Log(ex, $"Create proxy for {item.Name}"); }
+                    }, $"Add asset {item.Name}", $"Add asset {item.Name}");
+            SetStateOK(Localized.DraftPage_AssetAdded(name));
             return item;
         }
+        catch (AssetTransferCanceledException) when (interactive) { return null; }
         catch (Exception ex)
         {
             Log(ex, $"Importing file {path}", this);
             if (!interactive) throw;
-            SetStatusText(Localized._ExceptionTemplate(ex));
+            await DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
             return null;
         }
-        finally
-        {
-            SetStateOK();
-        }
+        finally { SetStateOK(); }
     }
     private async void AssetPanelButton_Clicked(object sender, EventArgs e)
     {
@@ -5232,7 +5171,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         {
             var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, rebuildEffects: false);
             var assets = Assets.Values.ToList();
-            var files = await Task.Run(() => ProjectAssetFile.Collect(draft, assets, WorkingPath, AssetDatabase.Assets));
+            var files = await Task.Run(() => ProjectAssetFile.Collect(draft, assets, WorkingPath, GlobalAssetSnapshot));
             int missing = files.Count(f => f.IsMissing && f.ReferenceCount > 0);
             if (missing == 0 || AlreadyDisappeared) return;
             var settings = new DraftSettingPage(this);
@@ -5243,63 +5182,37 @@ public partial class DraftPage : ContentPage, IDraftPage
         catch (Exception ex) { Log(ex, "Show missing project asset files", this); }
     }
 
-    internal async Task UpdateAssetProxyAsync(AssetItem asset, bool remove)
+    internal async Task UpdateAssetProxyAsync(AssetItem asset, bool remove, Page? transferOwner = null)
     {
         if (IsReadonly) throw new InvalidOperationException(Localized.DraftPage_CannotSave_Readonly);
-        if (IsRemoteProject || asset.GetClipMode() != ClipMode.VideoClip) return;
-        if (RunningTasks.TryGetValue(asset.AssetId ?? "", out var pending) && !pending.InnerTask.IsCompleted) await pending.InnerTask;
-        string source = ProjectAssetFile.ResolvePath(asset.Path ?? "", WorkingPath);
-        string proxy = Path.Combine(ProjectCachePaths.GetRoot(WorkingPath), "proxy", $"{Path.GetFileNameWithoutExtension(source)}.proxy.mp4");
-        string temporary = proxy + $".{Guid.NewGuid():N}.tmp.mp4";
-        SetStateBusy(Localized.DraftPage_ApplyingChanges);
+        if (asset.GetClipMode() != ClipMode.VideoClip || asset.AssetId is not { } id) return;
+        if (RunningTasks.TryGetValue(id, out var pending) && !pending.InnerTask.IsCompleted) await pending.InnerTask;
+        if (!remove) asset = await PrepareAssetForUseAsync(asset, project: true, transferOwner: transferOwner ?? this);
+        await _guiEditGate.WaitAsync();
         try
         {
-            if (!remove)
+            CancelGeneratedSoundTrackSync();
+            if (isPlaying || previewer.HasDynamicPreview) await PauseLivePreview(refreshPreview: false);
+            CancelDynamicPreview();
+            DynamicPreviewProvider.CancelClipWarmups();
+            await previewer.StopDynamicPreviewAsync(clearCache: true);
+            var render = IsRemoteProject ? _remoteProjectSession?.Client : RenderRpcBootstrap.Client;
+            if (render is not null) await render.CloseProjectAsync(previewer.RenderSessionId);
+            try { await MutateProjectAssetAsync(new() { Operation = AssetLibraryOperation.SetProxy, AssetId = id, Proxy = !remove }); }
+            finally
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(proxy)!);
-                await Task.Run(() => VideoResizer.ReencodeToResolution(source, temporary, 1280, 720, "libx264"));
+                await UpdatePreviewDraftAsync(DraftImportAndExportHelper.ExportFromDraftPage(this, rebuildEffects: false));
+                DynamicPreviewProvider.SetClips(previewer.Clips);
+                await RefreshPreviewFromCurrentProviderAsync(CancellationToken.None, throwOnFailure: true);
             }
-            await _guiEditGate.WaitAsync();
-            try
-            {
-                CancelGeneratedSoundTrackSync();
-                if (isPlaying || previewer.HasDynamicPreview) await PauseLivePreview(refreshPreview: false);
-                CancelDynamicPreview();
-                DynamicPreviewProvider.CancelClipWarmups();
-                await previewer.StopDynamicPreviewAsync(clearCache: true);
-                // Release decoders before replacing or deleting a proxy they may have open.
-                await RenderRpcBootstrap.Client.CloseProjectAsync(previewer.RenderSessionId);
-                try
-                {
-                    File.Delete(proxy + ".ready");
-                    if (remove) File.Delete(proxy);
-                    else
-                    {
-                        File.Move(temporary, proxy, true);
-                        await File.WriteAllTextAsync(proxy + ".ready", "");
-                    }
-                }
-                finally
-                {
-                    await UpdatePreviewDraftAsync(DraftImportAndExportHelper.ExportFromDraftPage(this, rebuildEffects: false));
-                    DynamicPreviewProvider.SetClips(previewer.Clips);
-                    await RefreshPreviewFromCurrentProviderAsync(CancellationToken.None, throwOnFailure: true);
-                }
-            }
-            finally { _guiEditGate.Release(); }
-            Log($"{(remove ? "Removed" : "Created")} proxy for project asset '{asset.Name}': '{proxy}'.");
-            SetStateOK();
         }
-        finally
-        {
-            if (File.Exists(temporary)) File.Delete(temporary);
-        }
+        finally { _guiEditGate.Release(); }
     }
 
-    internal async Task RelinkAssetFileAsync(ProjectAssetFile file, string replacementPath)
+    internal async Task RelinkAssetFileAsync(ProjectAssetFile file, string replacementPath, Guid uploadId = default, CancellationToken ct = default)
     {
         if (IsReadonly) throw new InvalidOperationException(Localized.DraftPage_CannotSave_Readonly);
-        await _guiEditGate.WaitAsync();
+        await _guiEditGate.WaitAsync(ct);
         try
         {
             CancelGeneratedSoundTrackSync();
@@ -5309,11 +5222,11 @@ public partial class DraftPage : ContentPage, IDraftPage
             await previewer.StopDynamicPreviewAsync(clearCache: true);
             var video = Clips.Values.FirstOrDefault(c => c.ClipType == ClipMode.VideoClip
                 && ProjectReferencePart.Read(c.ExtraData) is null && file.Matches(c.SourcePath, WorkingPath));
-            var thumbnail = video is null ? null : Path.Combine(ProjectCachePaths.GetRoot(WorkingPath), "thumbs", "perClip", video.Id.ToString(), "timeline", "0.png");
+            var thumbnail = video is null || IsSplitRendering ? null : Path.Combine(ProjectCachePaths.GetRoot(WorkingPath), "thumbs", "perClip", video.Id.ToString(), "timeline", "0.png");
             await ExecutePageEditAsync(ProjectEditKind.RelinkAsset,
                 JsonSerializer.Serialize(new { file.Path, ReplacementPath = replacementPath, ThumbnailPath = thumbnail }, savingOpts),
-                new() { Reason = ClipUpdateReason.PropertyChanged, DetailInfo = Localized.DraftSettingPage_AssetFiles_Relink });
-            Log($"Relinked project source '{file.Path}' to '{replacementPath}'.");
+                new() { Reason = ClipUpdateReason.PropertyChanged, DetailInfo = Localized.DraftSettingPage_AssetFiles_Relink }, ct, uploadId: uploadId);
+            Log($"Relinked project source '{file.Path}'.");
         }
         finally { _guiEditGate.Release(); }
     }
@@ -6737,8 +6650,12 @@ public partial class DraftPage : ContentPage, IDraftPage
 #endif
             var paths = (await FileDropHelper.GetFilePathsFromDrop(e)).Where(p => !string.IsNullOrWhiteSpace(p))
                 .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToList();
+#if WINDOWS
+            deferral?.Complete();
+            deferral = null;
+#endif
             if (paths.Count == 0) return;
-            var copyToProject = await AssetDatabase.PickImportModeAsync(this);
+            var copyToProject = IsRemoteProject ? true : await AssetImportUi.PickImportModeAsync(this);
             if (copyToProject is null) return;
             foreach (var path in paths) await AddAsset(path, copyToProject: copyToProject.Value);
         }
@@ -6797,7 +6714,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     #region quick add menu
 
-    private sealed record QuickAddSource(string Title, Func<List<AssetItem>> Load)
+    private sealed record QuickAddSource(string Title, bool Project, Func<List<AssetItem>> Load)
     {
         public List<AssetItem> Items => _items ??= Load();
         private List<AssetItem>? _items;
@@ -6822,8 +6739,8 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private List<QuickAddSource> BuildQuickAddSources() =>
     [
-        new QuickAddSource(Localized.DraftPage_AssetPanel_LocalAssets, () => Assets.Values.Where(a => a.AssetType != AssetType.Font).OrderBy(a => a.Name).ToList()),
-        new QuickAddSource(Localized.DraftPage_AssetPanel_SharedAssets, () => AssetDatabase.Assets.Values.Where(a => a.AssetType != AssetType.Font).OrderBy(a => a.Name).ToList()),
+        new QuickAddSource(Localized.DraftPage_AssetPanel_LocalAssets, true, () => Assets.Values.Where(a => a.AssetType != AssetType.Font).OrderBy(a => a.Name).ToList()),
+        new QuickAddSource(Localized.DraftPage_AssetPanel_SharedAssets, false, () => GlobalAssetSnapshot.Values.Where(a => a.AssetType != AssetType.Font).OrderBy(a => a.Name).ToList()),
     ];
 
     private void AttachTimelineLongPress(View target, Func<int?> trackIdOf, Func<AbsoluteLayout?> trackLayoutOf)
@@ -7202,7 +7119,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             Content = rows,
             VerticalScrollBarVisibility = ScrollBarVisibility.Default
         };
-        var cards = items.Select(a => BuildQuickAddCard(template, a)).ToList();
+        var cards = items.Select(a => BuildQuickAddCard(template, a, source.Project)).ToList();
         (int Columns, double Width, double Height) size = default;
         source.ResizeCards = (columns, width, height) =>
         {
@@ -7230,10 +7147,10 @@ public partial class DraftPage : ContentPage, IDraftPage
         return scroll;
     }
 
-    private View BuildQuickAddCard(DataTemplate template, AssetItem asset)
+    private View BuildQuickAddCard(DataTemplate template, AssetItem asset, bool project)
     {
         var card = (View)template.CreateContent();
-        card.BindingContext = BuildQuickAddCardViewModel(asset);
+        card.BindingContext = BuildQuickAddCardViewModel(asset, project);
         return card;
     }
 
@@ -7244,11 +7161,11 @@ public partial class DraftPage : ContentPage, IDraftPage
             ? template
             : null;
 
-    private AssetCardItemViewModel BuildQuickAddCardViewModel(AssetItem asset)
+    private AssetCardItemViewModel BuildQuickAddCardViewModel(AssetItem asset, bool project)
     {
         var addClipViewModel = AddClipView?.MainTabView.BindingContext as ProjectAddClipViewModel;
-        var reference = addClipViewModel?.LocalAssets.FirstOrDefault(a => a.Id == asset.AssetId)
-            ?? addClipViewModel?.SharedAssets.FirstOrDefault(a => a.Id == asset.AssetId);
+        var reference = (project ? addClipViewModel?.LocalAssets : addClipViewModel?.SharedAssets)
+            ?.FirstOrDefault(a => a.Id == asset.AssetId && a.RemoteSource is null);
 
         // 复制一份卡片 ViewModel：沿用添加面板卡片的描边颜色等外观信息，
         // 仅把“添加”命令替换为放置到长按位置。
@@ -7266,11 +7183,11 @@ public partial class DraftPage : ContentPage, IDraftPage
             ServerName = reference?.ServerName,
             ServerUrl = reference?.ServerUrl,
             BackgroundBrush = reference?.BackgroundBrush ?? ClipElementUI.DetermineAssetColor(asset.AssetType),
-            AddAssetClipCommand = new Command(() => PlaceAssetAtQuickAddPoint(asset))
+            AddAssetClipCommand = new Command(async () => await PlaceAssetAtQuickAddPoint(asset, project))
         };
     }
 
-    private void PlaceAssetAtQuickAddPoint(AssetItem asset)
+    private async Task PlaceAssetAtQuickAddPoint(AssetItem asset, bool project)
     {
         ArgumentNullException.ThrowIfNull(asset,nameof(asset));
         if (_quickAddMenu is null) return;
@@ -7290,8 +7207,11 @@ public partial class DraftPage : ContentPage, IDraftPage
 
         try
         {
-            string? sourcePath = !string.IsNullOrWhiteSpace(asset.AssetId) && Assets.ContainsKey(asset.AssetId) ? asset.Path : null;
-            var clip = CreateFromAsset(asset, trackId, startX, InternalPluginBase.InternalPluginBaseID, sourcePath);
+            var menu = _quickAddMenu;
+            asset = await PrepareAssetForUseAsync(asset, project,
+                localRead: asset.GetClipMode() is ClipMode.SubtitleClip or ClipMode.VectorComponentClip, transferOwner: this);
+            if (!ReferenceEquals(menu, _quickAddMenu)) return;
+            var clip = CreateFromAsset(asset, trackId, startX, InternalPluginBase.InternalPluginBaseID);
             var newRange = GetClipFrameRange(clip);
             bool overlap = Clips.Values
                 .Where(c => c.Id != clip.Id && c.origTrack == trackId && c.SubLayerIndex == clip.SubLayerIndex
@@ -7327,6 +7247,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             _ = RefreshSelectionUiAsync();
             HideQuickAddMenu();
         }
+        catch (AssetTransferCanceledException) { }
         catch (Exception ex)
         {
             Log(ex, "PlaceAssetAtQuickAddPoint", this);
@@ -8070,7 +7991,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             serverUri, token, clientId, cancellationToken);
         try
         {
-            return CreateFromRemoteSession(session);
+            return await CreateFromRemoteSessionAsync(session, cancellationToken);
         }
         catch
         {
@@ -8083,16 +8004,16 @@ public partial class DraftPage : ContentPage, IDraftPage
     /// Builds an editor page over an already-open remote session. The returned
     /// page takes ownership of the session and closes it when the page exits.
     /// </summary>
-    internal static DraftPage CreateFromRemoteSession(RemoteProjectSession session)
+    internal static async Task<DraftPage> CreateFromRemoteSessionAsync(RemoteProjectSession session, CancellationToken cancellationToken = default)
     {
-        ProjectJSONStructure project = session.Project;
-        DraftStructureJSON draft = session.Draft;
+        var (project, draft, remoteAssets) = await Task.Run(() => (session.Project, session.Draft, session.Assets), cancellationToken);
         (ConcurrentDictionary<Guid, ClipElementUI> clips, int trackCount) =
-            DraftImportAndExportHelper.ImportFromJSON(draft, project);
+            await DraftImportAndExportHelper.ImportFromJSONAsync(draft, project, cancellationToken);
         var assets = new ConcurrentDictionary<string, AssetItem>(
-            session.Assets.Where(static asset => !string.IsNullOrWhiteSpace(asset.AssetId))
+            remoteAssets.Where(static asset => !string.IsNullOrWhiteSpace(asset.AssetId))
                 .ToDictionary(asset => asset.AssetId!, asset => asset));
 
+        cancellationToken.ThrowIfCancellationRequested();
         var page = new DraftPage(
             project,
             clips,
@@ -8101,21 +8022,30 @@ public partial class DraftPage : ContentPage, IDraftPage
             session.ProjectRoot,
             project.ProjectName ?? "Remote project",
             isReadonly: false,
-            deferLoadedUiInitialization: false,
-            mutedTracks: draft.MutedTracks);
-        page._remoteProjectSession = session;
+            deferLoadedUiInitialization: true,
+            mutedTracks: draft.MutedTracks,
+            remoteSession: session);
         page.InitializeEditingVersion(session.Revision);
-        page.previewer.RpcClient = session.Client;
         page.previewer.RenderSessionId = Guid.NewGuid();
-        page.previewer.RenderProjectRoot = session.ProjectRoot;
-        page.previewer.RemoteAssets = session.Assets
+        page.previewer.RemoteAssets = remoteAssets
             .Where(static asset => !string.IsNullOrWhiteSpace(asset.AssetId) && !string.IsNullOrWhiteSpace(asset.Path))
             .Select(static asset => new AssetPathEntry { AssetId = asset.AssetId!, Path = asset.Path! })
             .ToList();
-        page.previewer.ArtifactResolver = (artifact, ct) =>
-            session.MaterializeArtifactAsync(artifact, page.previewer.ProjectRoot, ct);
+        if (!page.IsSplitRendering)
+            page.previewer.ArtifactResolver = (artifact, ct) => session.MaterializeArtifactAsync(artifact, page.previewer.ProjectRoot, ct);
         page.ProjectName = project.ProjectName ?? "Remote project";
-        return page;
+        try
+        {
+            try { await page.LoadGlobalAssetsAsync(cancellationToken); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { Log(ex, "Load remote global assets", page); }
+            await page.InitializeLoadedUiAsync(yieldToDispatcher: true, cancellationToken);
+            return page;
+        }
+        catch
+        {
+            await page.DisposeRemoteStartupAsync();
+            throw;
+        }
     }
 
     internal void DetachRemoteSessionForReplacement()
@@ -8124,6 +8054,32 @@ public partial class DraftPage : ContentPage, IDraftPage
         _remoteProjectSession = null;
         _remoteSessionDetached = true;
         ExitNoSave = true;
+    }
+
+    internal async Task CloseRemoteRenderSessionAsync()
+    {
+        if (_remoteProjectSession is not { } session) return;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try { await session.Client.CloseProjectAsync(previewer.RenderSessionId, timeout.Token); }
+        catch (RenderRpcException ex) when (ex.Error.Code == RenderErrorCode.SessionNotFound) { }
+        catch (Exception ex) { Log(ex, "Close remote render project session", this); }
+    }
+
+    internal async Task DisposeRemoteStartupAsync()
+    {
+        StopRemoteProjectMonitor();
+        if (Inited) await CloseRemoteRenderSessionAsync();
+        previewer.CleanupMaterializedPreviews();
+        try
+        {
+            if (_workspaceWindowHost is not null) await _workspaceWindowHost.DisposeAsync();
+        }
+        catch (Exception ex) { Log(ex, "Dispose remote workspace windows after opening failed", this); }
+        try
+        {
+            if (_workspace is not null) await _workspace.DisposeAsync();
+        }
+        catch (Exception ex) { Log(ex, "Dispose remote workspace after opening failed", this); }
     }
 
     private void StartRemoteProjectMonitor()
@@ -8221,27 +8177,30 @@ public partial class DraftPage : ContentPage, IDraftPage
         var session = _remoteProjectSession;
         if (session is null) return;
         SetStateBusy();
+        DraftPage? replacement = null;
         try
         {
             await session.ReloadAsync();
-            try { await session.Client.CloseProjectAsync(previewer.RenderSessionId); }
-            catch (Exception ex) { Log(ex, "Close stale remote render session", this); }
-            var replacement = CreateFromRemoteSession(session);
+            replacement = await CreateFromRemoteSessionAsync(session);
+            await replacement.PostInit();
+            await replacement.PrepareRenderBackendAsync(CancellationToken.None);
             string? title = App.Current?.Windows?[0]?.Title;
 
+            Shell.SetTabBarIsVisible(replacement, false);
+            Shell.SetNavBarIsVisible(replacement, !replacement.HasMobileTitleBar);
+            Navigation.InsertPageBefore(replacement, this);
+            await CloseRemoteRenderSessionAsync();
             // Hand the session over to the replacement page: while leaving the
             // navigation stack, this page must neither save nor close anything.
             DetachRemoteSessionForReplacement();
 
-            Navigation.InsertPageBefore(replacement, this);
-            Shell.SetTabBarIsVisible(replacement, false);
-            Shell.SetNavBarIsVisible(replacement, !replacement.HasMobileTitleBar);
-            await replacement.PostInit();
             Navigation.RemovePage(this);
+            replacement = null;
             if (!string.IsNullOrEmpty(title) && App.Current?.Windows?[0] is { } window) window.Title = title;
         }
         catch (Exception ex)
         {
+            if (replacement is not null) await replacement.DisposeRemoteStartupAsync();
             Log(ex, "Sync remote project from server", this);
             SetStateFail(Localized.DraftPage_RemoteProject_SyncFailed);
         }
@@ -8806,6 +8765,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         List<AssetItem> assets;
         try
         {
+            await PrepareRemotePreviewAssetsAsync(CancellationToken.None);
             if (!IsReadonly) await Save(noSlot: true, throwOnFailure: true);
             var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
             var state = await editing.GetProjectStateAsync();
@@ -8819,7 +8779,10 @@ public partial class DraftPage : ContentPage, IDraftPage
             return;
         }
         var page = new RenderPage(WorkingPath, Math.Max(draft.Duration, draft.AudioDuration), ProjectInfo, draft,
-            await HomePage.TryGetActiveRenderJobAsync(WorkingPath), assets, IsRemoteProject);
+            IsRemoteProject ? null : await HomePage.TryGetActiveRenderJobAsync(WorkingPath), assets, IsRemoteProject)
+        {
+            RemoteSession = _remoteProjectSession
+        };
         // The export page belongs to the same project: mark the navigation so
         // OnNavigatingFrom does not tear down this project's render backend.
         _navigatingToRenderPage = true;
@@ -9036,6 +8999,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             if (isPlaying || previewer.HasDynamicPreview) await PauseLivePreview();
             if (AlreadyDisappeared) return;
             SetStateBusy(Localized.DraftPage_RenderOneFrame((int)frame, TimeSpan.FromSeconds(frame * SecondsPerFrame)));
+            await PrepareRemotePreviewAssetsAsync(CancellationToken.None);
             RenderArtifact artifact;
             string path;
             using (new PreviewBusyScope(this))
@@ -9223,7 +9187,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             return;
         }
 #endif
-        if (e.IsDestinationPageACommunityToolkitPopupPage() || e.DestinationPage is GuiBatchPage)
+        if (e.IsDestinationPageACommunityToolkitPopupPage() || e.DestinationPage is GuiBatchPage or AssetTransferPage)
         {
             base.OnNavigatingFrom(e);
             return;
@@ -9301,8 +9265,6 @@ public partial class DraftPage : ContentPage, IDraftPage
             }
             catch (Exception ex) { Log(ex, "Cancel pending editing project saves", this); }
         }
-        else if (leavingProject && !ExitNoSave && IsRemoteProject)
-            SaveProjectThumbnailBeforeExit();
         _frameExportCts?.Cancel();
         CancelVectorHandleDrags();
         StopRemoteProjectMonitor();
@@ -9354,11 +9316,11 @@ public partial class DraftPage : ContentPage, IDraftPage
         try
         {
             if (leavingProject && !ExitNoSave) await Save(true);
-            if (leavingProject && _remoteProjectSession is not null)
+            if (_remoteProjectSession is not null)
             {
-                try { await _remoteProjectSession.Client.CloseProjectAsync(previewer.RenderSessionId); }
-                catch (Exception ex) { Log(ex, "Close remote render project session", this); }
-                await _remoteProjectSession.CloseAsync();
+                await CloseRemoteRenderSessionAsync();
+                previewer.CleanupMaterializedPreviews();
+                if (leavingProject) await _remoteProjectSession.CloseAsync();
             }
             else if (leavingProject && !_remoteSessionDetached)
             {
@@ -9374,13 +9336,14 @@ public partial class DraftPage : ContentPage, IDraftPage
             if (leavingProject)
             {
                 DynamicPreviewProvider.CancelClipWarmups();
-                previewer.CleanupMaterializedPreviews();
-                try { await RenderRpcBootstrap.DisposeAsync(); }
-                catch (Exception ex) { Log(ex, "Dispose render RPC backend", this); }
                 if (!IsRemoteProject)
                 {
-                    try { await EditingRpcBootstrap.DisposeAsync(WorkingPath); }
-                    catch (Exception ex) { Log(ex, "Dispose editing RPC backend", this); }
+                    previewer.CleanupMaterializedPreviews();
+                    if (!_remoteSessionDetached)
+                    {
+                        try { await RenderRpcBootstrap.DisposeAsync(); }
+                        catch (Exception ex) { Log(ex, "Dispose render RPC backend", this); }
+                    }
                 }
                 ProjectCachePaths.Forget(previewer.ProjectRoot);
                 try
@@ -9408,7 +9371,17 @@ public partial class DraftPage : ContentPage, IDraftPage
         {
             if (leavingProject)
             {
-                await ProjectExternalSourceService.CloseAsync(WorkingPath);
+                if (_remoteProjectSession is { } remote)
+                {
+                    try { await remote.CloseAsync(); }
+                    catch (Exception ex) { Log(ex, "Close remote project", this); }
+                }
+                else if (!_remoteSessionDetached)
+                {
+                    try { await EditingRpcBootstrap.DisposeAsync(WorkingPath); }
+                    catch (Exception ex) { Log(ex, "Close local project", this); }
+                    await ProjectExternalSourceService.CloseAsync(WorkingPath);
+                }
                 await ProjectPluginService.UnloadProjectPluginsAsync();
 #if WINDOWS
                 try { Platforms.Windows.WindowsPluginIsolationPlatform.ClearCurrentProjectLink(WorkingPath); }
@@ -9423,7 +9396,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     {
         try
         {
-            if (string.IsNullOrWhiteSpace(WorkingPath)) return;
+            if (IsRemoteProject || _remoteSessionDetached || string.IsNullOrWhiteSpace(WorkingPath)) return;
 
             var projectThumbPath = ProjectInfo.ThumbPath;
             var destPath = Path.Combine(WorkingPath, "thumbs", "_project.png");
@@ -9455,6 +9428,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private void TouchProjectFolder()
     {
+        if (IsRemoteProject || _remoteSessionDetached) return;
         try
         {
             if (!string.IsNullOrWhiteSpace(WorkingPath) && Directory.Exists(WorkingPath))

@@ -28,9 +28,13 @@ public partial class DraftSettingPage
 {
     #region init
 
-    private const string SaveSlotDirectoryName = "saveSlots";
     private const string WriteCoverAsFirstFrameProperty = "WriteCoverAsFirstFrame";
     private readonly string? standaloneProjectPath;
+    private readonly EditingClient? _maintenanceClient;
+    private CancellationTokenSource? _uploadCancellation;
+    private long _workspaceRevision;
+    private EditingClient MaintenanceClient => _maintenanceClient ?? parent.EditingClient
+        ?? throw new InvalidOperationException("Editing RPC is unavailable.");
     private Task<View>? statisticsTabTask;
 
     private bool IsStandaloneJsonMode => !string.IsNullOrWhiteSpace(standaloneProjectPath);
@@ -51,12 +55,13 @@ public partial class DraftSettingPage
         else Build();
     }
 
-    public DraftSettingPage(string projectPath)
+    internal DraftSettingPage(string projectPath, EditingClient client)
     {
         tabView = new();
         tabView.HeadersPanel.BackgroundColor = Colors.Transparent;
         parent = null!;
         standaloneProjectPath = projectPath;
+        _maintenanceClient = client;
         Build();
     }
 
@@ -212,33 +217,32 @@ public partial class DraftSettingPage
             try
             {
                 if (IsStandaloneJsonMode) rows.Add(new Label { Text = Localized.DraftSettingPage_ExternalSources_OpenProject });
-                if (ProjectExternalSourceService.AllowAssemblySources)
+                if (!IsStandaloneJsonMode && parent.IsRemoteProject || ProjectExternalSourceService.AllowAssemblySources)
                 {
                     rows.Add(new Label { Text = Localized.DraftSettingPage_ExternalSources_Assembly, FontSize = 18, FontAttributes = FontAttributes.Bold });
                     try
                     {
-                        var sources = await ProjectExternalSourceRuntime.ListAsync(ResolveJsonProjectRoot());
-                        if (!IsStandaloneJsonMode && RenderRpcBootstrap.TryGetClient(out var backend) && backend is not null)
-                        {
-                            var remote = await backend.ListProjectExternalSourcesAsync(new() { ProjectRoot = parent.WorkingPath });
-                            foreach (var source in sources.Sources)
+                        var index = ReadResult<ProjectExternalSourceIndex>((await MaintainAsync(ProjectMaintenanceOperation.ListExternalSources)).Json);
+                        var client = IsStandaloneJsonMode ? null : parent.RenderClient;
+                        if (!IsStandaloneJsonMode && !parent.IsRemoteProject && client is null) RenderRpcBootstrap.TryGetClient(out client);
+                        var sources = client is null ? new ProjectExternalSourceCatalog() : await client.ListProjectExternalSourcesAsync(new() { ProjectRoot = parent.WorkingPath });
+                        foreach (var entry in index.Assets.Where(a => !sources.Sources.Any(x => x.ImportId == a.ImportId)))
+                            sources.Sources.Add(new()
                             {
-                                var state = remote.Sources.FirstOrDefault(x => x.ImportId == source.ImportId);
-                                if (state is null) continue;
-                                source.Loaded &= state.Loaded;
-                                if (!string.IsNullOrWhiteSpace(state.Error)) source.Error = state.Error;
-                            }
-                        }
+                                ImportId = entry.ImportId, ManifestSha256 = entry.ManifestSha256, ManifestId = entry.Manifest.Id,
+                                Name = entry.Manifest.Name, Author = entry.Manifest.Author, Version = entry.Manifest.Version,
+                                Description = entry.Manifest.Description ?? "", Sources = entry.Sources,
+                                AudioSources = entry.AudioSources, MaskSources = entry.MaskSources,
+                            });
                         if (sources.Sources.Count == 0) rows.Add(new Label { Text = Localized.DraftSettingPage_ExternalSources_Empty });
                         foreach (var source in sources.Sources.OrderBy(x => x.Name))
                         {
                             AddCard(source.Name, $"{source.Author} · {source.Version}\n{source.ManifestId}\n{source.Description}",
                                 source.Sources.Select(x => x.Name).Concat(source.AudioSources.Select(x => x.Name)).Concat(source.MaskSources.Select(x => x.Name)),
                                 source.Loaded, source.Error, !IsStandaloneJsonMode, IsStandaloneJsonMode || !parent.IsReadonly,
-                                () => ProjectExternalSourceService.SetLoadedAsync(parent.WorkingPath, source.ImportId, true),
-                                () => ProjectExternalSourceService.SetLoadedAsync(parent.WorkingPath, source.ImportId, false),
-                                () => IsStandaloneJsonMode ? ProjectExternalSourceDatabase.RemoveAsync(ResolveJsonProjectRoot(), source.ImportId)
-                                    : ProjectExternalSourceService.RemoveAsync(parent, source.ImportId),
+                                () => SetSourceLoadedAsync(source, true),
+                                () => SetSourceLoadedAsync(source, false),
+                                () => RemoveSourceAsync(source),
                                 Localized.DraftSettingPage_ExternalSources_RemoveAssembly);
                         }
                     }
@@ -249,10 +253,12 @@ public partial class DraftSettingPage
                     }
                 }
 
-                if (ProjectExternalSourceService.AllowRpcSources)
+                if (!IsStandaloneJsonMode && parent.IsRemoteProject || ProjectExternalSourceService.AllowRpcSources)
                 {
                     rows.Add(new Label { Text = Localized.DraftSettingPage_ExternalSources_Rpc, FontSize = 18, FontAttributes = FontAttributes.Bold });
-                    if (!IsStandaloneJsonMode && RenderRpcBootstrap.TryGetClient(out var client) && client is not null)
+                    var client = IsStandaloneJsonMode ? null : parent.RenderClient;
+                    if (!IsStandaloneJsonMode && !parent.IsRemoteProject && client is null) RenderRpcBootstrap.TryGetClient(out client);
+                    if (client is not null)
                     {
                         try
                         {
@@ -262,9 +268,9 @@ public partial class DraftSettingPage
                                 AddCard(rpc.ClientName, rpc.ClientId.ToString(),
                                     rpc.Sources.Select(x => x.Name).Concat(rpc.AudioSources.Select(x => x.Name)).Concat(rpc.MaskSources.Select(x => x.Name)),
                                     rpc.Loaded, string.Empty, true, true,
-                                    () => ProjectExternalSourceService.ManageRpcClientAsync(rpc.ClientId, ExternalVideoSourceClientAction.Load),
-                                    () => ProjectExternalSourceService.ManageRpcClientAsync(rpc.ClientId, ExternalVideoSourceClientAction.Unload),
-                                    () => ProjectExternalSourceService.ManageRpcClientAsync(rpc.ClientId, ExternalVideoSourceClientAction.Remove),
+                                    () => ManageRpcClientAsync(client, rpc.ClientId, ExternalVideoSourceClientAction.Load),
+                                    () => ManageRpcClientAsync(client, rpc.ClientId, ExternalVideoSourceClientAction.Unload),
+                                    () => ManageRpcClientAsync(client, rpc.ClientId, ExternalVideoSourceClientAction.Remove),
                                     Localized.DraftSettingPage_ExternalSources_RemoveRpc);
                         }
                         catch (Exception ex)
@@ -292,7 +298,7 @@ public partial class DraftSettingPage
                 await action();
                 if (!IsStandaloneJsonMode)
                 {
-                    await parent.AddClipView.RefreshExternalSourcesAsync();
+                    if (!parent.IsRemoteProject) await parent.AddClipView.RefreshExternalSourcesAsync();
                     await parent.RefreshPreviewFromCurrentProviderAsync();
                 }
             }
@@ -306,6 +312,47 @@ public partial class DraftSettingPage
                 await RefreshAsync();
                 panel.IsEnabled = true;
             }
+        }
+
+        async Task SetSourceLoadedAsync(ProjectExternalSourceStatus source, bool loaded)
+        {
+            if (!parent.IsRemoteProject)
+            {
+                await ProjectExternalSourceService.SetLoadedAsync(parent.WorkingPath, source.ImportId, loaded, source.ManifestSha256);
+                return;
+            }
+            var client = parent.RenderClient ?? throw new InvalidOperationException("Rendering RPC is unavailable.");
+            var catalog = await client.ListProjectExternalSourcesAsync(new() { ProjectRoot = parent.WorkingPath });
+            var selection = catalog.Sources.Where(s => s.Loaded && s.ImportId != source.ImportId)
+                .Select(s => new ProjectExternalSourceApproval { ImportId = s.ImportId, ManifestSha256 = s.ManifestSha256 }).ToList();
+            if (loaded) selection.Add(new() { ImportId = source.ImportId, ManifestSha256 = source.ManifestSha256 });
+            await client.SetProjectExternalSourcesAsync(new() { ProjectRoot = parent.WorkingPath, AllowedSources = selection });
+        }
+
+        async Task RemoveSourceAsync(ProjectExternalSourceStatus source)
+        {
+            if (!IsStandaloneJsonMode && !parent.IsRemoteProject)
+            {
+                await ProjectExternalSourceService.RemoveAsync(parent, source.ImportId);
+                return;
+            }
+            if (!IsStandaloneJsonMode && source.Loaded) await SetSourceLoadedAsync(source, false);
+            try
+            {
+                await MaintenanceClient.MaintainProjectAsync(new() { Operation = ProjectMaintenanceOperation.RemoveExternalSource, Id = source.ImportId });
+            }
+            catch
+            {
+                if (!IsStandaloneJsonMode && source.Loaded) await SetSourceLoadedAsync(source, true);
+                throw;
+            }
+        }
+
+        async Task ManageRpcClientAsync(IRenderClient client, Guid id, ExternalVideoSourceClientAction action)
+        {
+            if (!parent.IsRemoteProject && action == ExternalVideoSourceClientAction.Load)
+                ExternalSourceSettings.EnsureRpcSourcesAllowed(MauiProgram.BasicDataPath);
+            await client.ManageExternalVideoSourceClientAsync(new() { ClientId = id, Action = action });
         }
 
         void AddCard(string name, string description, IEnumerable<string> sources, bool loaded, string error,
@@ -346,7 +393,7 @@ public partial class DraftSettingPage
     public ScrollView BuildGeneralTab()
     {
         var enableHDR = parent.ProjectInfo.Properties.TryGetValue("EnableHDR", out var eh) && bool.TryParse(eh, out var result) ? result : false;
-        var hasCover = !string.IsNullOrWhiteSpace(parent.ProjectInfo.ThumbPath) && File.Exists(parent.ProjectInfo.ThumbPath);
+        var hasCover = !string.IsNullOrWhiteSpace(parent.ProjectInfo.ThumbPath);
         var writeCoverAsFirstFrame = parent.ProjectInfo.Properties.TryGetValue(WriteCoverAsFirstFrameProperty, out var wcaff) && bool.TryParse(wcaff, out var writeCover) && writeCover;
         PropertyPanelBuilder ppb = new();
         ppb.AddText(new TitleAndDescriptionLineLabel(Localized.DraftSettingPage_General_TargetSize, Localized.DraftSettingPage_General_TargetSize_Description));
@@ -385,29 +432,6 @@ public partial class DraftSettingPage
 
     private View BuildCoverPicker()
     {
-        if (!string.IsNullOrWhiteSpace(parent.ProjectInfo.ThumbPath) && File.Exists(parent.ProjectInfo.ThumbPath))
-        {
-            try
-            {
-                var data = File.ReadAllBytes(parent.ProjectInfo.ThumbPath);
-                var cover = new ImageButton
-                {
-                    Source = ImageSource.FromStream(() => new MemoryStream(data, writable: false)),
-                    Aspect = Aspect.AspectFit,
-                    HeightRequest = 240,
-                    Padding = 0,
-                    HorizontalOptions = LayoutOptions.Fill,
-                    AutomationId = "ProjectCover"
-                };
-                cover.Clicked += async (_, _) => await SelectCoverAsync();
-                return cover;
-            }
-            catch (Exception ex)
-            {
-                Logger.Log(ex, $"Load custom project cover {parent.ProjectInfo.ThumbPath}", this);
-            }
-        }
-
         var placeholder = new Button
         {
             Text = $"＋\n{Localized.DraftSettingPage_General_Cover_Select}",
@@ -415,8 +439,40 @@ public partial class DraftSettingPage
             HorizontalOptions = LayoutOptions.Fill,
             AutomationId = "ProjectCoverPlaceholder"
         };
-        placeholder.Clicked += async (_, _) => await SelectCoverAsync();
-        return placeholder;
+        placeholder.IsEnabled = !parent.IsReadonly;
+        var panel = new ContentView { Content = placeholder };
+        var cancel = new Button { Text = Localized._Cancel, IsVisible = false };
+        placeholder.Clicked += async (_, _) => await PickAsync();
+        cancel.Clicked += (_, _) => _uploadCancellation?.Cancel();
+        View container = parent.IsRemoteProject ? new VerticalStackLayout { Children = { panel, cancel } } : panel;
+        if (!string.IsNullOrWhiteSpace(parent.ProjectInfo.ThumbPath)) panel.Loaded += LoadCover;
+        return container;
+
+        async void LoadCover(object? sender, EventArgs e)
+        {
+            panel.Loaded -= LoadCover;
+            try
+            {
+                var cover = await MaintainAsync(ProjectMaintenanceOperation.ReadCover);
+                if (cover.Content.Length == 0) return;
+                var image = new ImageButton
+                {
+                    Source = ImageSource.FromStream(() => new MemoryStream(cover.Content, writable: false)),
+                    Aspect = Aspect.AspectFit, HeightRequest = 240, Padding = 0,
+                    AutomationId = "ProjectCover", IsEnabled = !parent.IsReadonly
+                };
+                image.Clicked += async (_, _) => await PickAsync();
+                panel.Content = image;
+            }
+            catch (Exception ex) { Logger.Log(ex, "Load project cover", this); }
+        }
+
+        async Task PickAsync()
+        {
+            cancel.IsVisible = parent.IsRemoteProject;
+            try { await SelectCoverAsync(); }
+            finally { cancel.IsVisible = false; }
+        }
     }
 
     private async Task SelectCoverAsync()
@@ -434,12 +490,14 @@ public partial class DraftSettingPage
                     { DevicePlatform.MacCatalyst, ["public.image"] }
                 })
             });
-            if (file is null || string.IsNullOrWhiteSpace(file.FullPath)) return;
-
-            await parent.ApplyProjectSettingsAsync(JsonSerializer.SerializeToElement(new { CoverFilePath = file.FullPath }));
-            Logger.LogDiagnostic($"Selected custom project cover: {file.FullPath}");
+            if (file is null) return;
+            if (parent.IsRemoteProject)
+                await ApplyUploadedFileAsync(file, (id, ct) => parent.ApplyProjectSettingsAsync(JsonSerializer.SerializeToElement(new { }), id, ct));
+            else
+                await parent.ApplyProjectSettingsAsync(JsonSerializer.SerializeToElement(new { CoverFilePath = file.FullPath }));
             tabView.SelectedItem.Content = BuildGeneralTab();
         }
+        catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             Logger.Log(ex, "Select project cover", this);
@@ -463,9 +521,9 @@ public partial class DraftSettingPage
         ppb.AddButton(Localized.DraftSettingPage_Advanced_UserDefinedProperties_Add, async (s, e) =>
         {
             var key = await parent.DisplayPromptAsync(Localized._Info, Localized.DraftSettingPage_Advanced_UserDefinedProperties_Add_InputKey, Localized._Confirm, Localized._Cancel);
-            ppb.AddEntry($"CustomOption,{key}", key, "", Localized.DraftSettingPage_Advanced_UserDefinedProperties_KeepBlankToRemove, null, default);
-            if (string.IsNullOrWhiteSpace(key)) return;
-            parent.ProjectInfo.UserDefinedProperties.Add(key, "");
+            if (string.IsNullOrWhiteSpace(key) || parent.ProjectInfo.UserDefinedProperties.ContainsKey(key)) return;
+            await parent.ApplyProjectSettingsAsync(JsonSerializer.SerializeToElement(new
+            { UserDefinedProperties = new Dictionary<string, string> { [key] = "" } }));
             tabView.SelectedItem.Content = BuildAdvancedTab();
         });
         ppb.AddButton("SaveCustomOption", Localized._Save);
@@ -510,72 +568,14 @@ public partial class DraftSettingPage
                 info.LastOpenAppVersion = Assembly.GetExecutingAssembly()?.GetName()?.Version?.ToString() ?? "Unknown";
                 info.LastOpenAppName = MauiProgram.AssemblyName;
                 info.LastOpenAppIdentifier = MauiProgram.AppIdentifier;
-                await SaveStandaloneProjectInfo(info);
+                await MaintainAsync(ProjectMaintenanceOperation.UpdateVersionMetadata, JsonSerializer.Serialize(info, DraftPage.DraftJSONOption));
             }
         })
         .AddButton(Localized.DraftSettingPage_Advanced_ReloadHistory, async (s, e) =>
         {
             try
             {
-                string saveSlotsPath = System.IO.Path.Combine(ResolveJsonProjectRoot(), SaveSlotDirectoryName);
-                if (!System.IO.Directory.Exists(saveSlotsPath))
-                {
-                    await ShowInfoAsync("SaveSlots directory does not exist.");
-                    return;
-                }
-
-                var newMapping = new Dictionary<Guid, ProjectJSONStructure.SnapshotIDMappingStructure>();
-
-                // Read all save slots and create mapping entries with Previous pointers
-                foreach (var slotPath in System.IO.Directory.GetDirectories(saveSlotsPath, "slot_*"))
-                {
-                    string timelinePath = System.IO.Path.Combine(slotPath, "timeline.json");
-                    if (!System.IO.File.Exists(timelinePath))
-                        continue;
-
-                    try
-                    {
-                        string json = System.IO.File.ReadAllText(timelinePath);
-                        var draft = System.Text.Json.JsonSerializer.Deserialize<DraftStructureJSON>(json, DraftPage.DraftJSONOption);
-                        if (draft is null || draft.SnapshotID == Guid.Empty)
-                            continue;
-
-                        if (!newMapping.ContainsKey(draft.SnapshotID))
-                        {
-                            newMapping[draft.SnapshotID] = new ProjectJSONStructure.SnapshotIDMappingStructure
-                            {
-                                Previous = draft.PreviousSnapshot
-                            };
-                        }
-                    }
-                    catch { }
-                }
-
-                if (newMapping.Count == 0)
-                {
-                    await ShowInfoAsync("No valid save slots found.");
-                    return;
-                }
-
-                // Link Next pointers: for each entry, point its Previous to this entry
-                foreach (var kv in newMapping)
-                {
-                    if (kv.Value.Previous != Guid.Empty && newMapping.TryGetValue(kv.Value.Previous, out var prevEntry) && !prevEntry.Next.Contains(kv.Key))
-                    {
-                        prevEntry.Next.Add(kv.Key);
-                    }
-                }
-
-                info.SnapshotIDMapping = newMapping;
-
-                // Set LastSnapshotID to the head (no Next)
-                var head = newMapping.FirstOrDefault(kv => kv.Value.Next.Count == 0);
-                if (head.Key != Guid.Empty)
-                {
-                    info.LastSnapshotID = head.Key;
-                }
-
-                await SaveStandaloneProjectInfo(info);
+                await MaintainAsync(ProjectMaintenanceOperation.RebuildHistory);
                 tabView.SelectedItem.Content = BuildAdvancedTab();
                 await ShowInfoAsync(Localized._Done);
             }
@@ -591,21 +591,18 @@ public partial class DraftSettingPage
             {
                 try
                 {
-                    Directory.Delete(System.IO.Path.Combine(ResolveJsonProjectRoot(), "saveSlots"), true);
-                    File.Delete(System.IO.Path.Combine(ResolveJsonProjectRoot(), "snapshot_mapping.json"));
-                    Directory.CreateDirectory(System.IO.Path.Combine(ResolveJsonProjectRoot(), "saveSlots"));
+                    await MaintainAsync(ProjectMaintenanceOperation.ClearHistory);
                     await ShowInfoAsync(Localized._Done);
                 }
-                catch { }
+                catch (Exception ex) { await ShowInfoAsync(ex.Message); }
             }
         })
         .AddButton(Localized.DraftSettingPage_Advanced_DiscardSystemOptions, async (s, e) =>
         {
             if ((await (GetHostPage()?.DisplayPromptAsync(Localized._Warn, Localized.DraftSettingPage_Advanced_Warn, Localized._OK, Localized._Cancel) ?? Task.FromResult("")))?.Trim() == "yes")
             {
-                info.UserDefinedProperties = new();
-                info.Properties = new();
-                await SaveStandaloneProjectInfo(info);
+                await MaintainAsync(ProjectMaintenanceOperation.ResetProperties);
+                tabView.SelectedItem.Content = BuildAdvancedTab();
                 await ShowInfoAsync(Localized._Done);
             }
         })
@@ -620,7 +617,7 @@ public partial class DraftSettingPage
             if (!info.UserDefinedProperties.ContainsKey(key))
             {
                 info.UserDefinedProperties[key] = string.Empty;
-                await SaveStandaloneProjectInfo(info);
+                await MaintainAsync(ProjectMaintenanceOperation.ApplySettings, JsonSerializer.Serialize(new { UserDefinedProperties = new Dictionary<string, string> { [key] = "" } }));
             }
 
             tabView.SelectedItem.Content = BuildAdvancedTab();
@@ -698,7 +695,8 @@ public partial class DraftSettingPage
             }
         }
 
-        var view = new DraftStatisticsView(projectPath, currentSnapshotId, frameRate);
+        var view = new DraftStatisticsView(projectPath, currentSnapshotId, frameRate,
+            async () => ReadResult<ProjectStatisticsInput>((await MaintainAsync(ProjectMaintenanceOperation.ReadStatistics)).Json));
         await view.LoadAsync();
         return view;
     }
@@ -980,8 +978,6 @@ public partial class DraftSettingPage
         Guid currentSnapshotId;
         Dictionary<Guid, ProjectJSONStructure.SnapshotIDMappingStructure> mapping;
         List<SaveSlotHistoryItem> historyItems;
-        ProjectJSONStructure? standaloneProjectInfo = null;
-        string projectRoot = ResolveJsonProjectRoot();
 
         if (IsStandaloneJsonMode)
         {
@@ -991,7 +987,6 @@ public partial class DraftSettingPage
                 return;
             }
 
-            standaloneProjectInfo = info;
             mapping = info.SnapshotIDMapping ?? [];
             currentSnapshotId = info.LastSnapshotID;
         }
@@ -1057,37 +1052,11 @@ public partial class DraftSettingPage
                 tabView.SelectedItem.Content = BuildHistoryGraphTab();
                 return;
             }
-            foreach (var snapshotId in snapshotIdsToDelete)
+            await MaintenanceClient.MaintainProjectAsync(new()
             {
-                DeleteSaveSlotDirectory(projectRoot, snapshotId);
-
-                if (mapping.TryGetValue(snapshotId, out var entry))
-                {
-                    if (entry.Previous != Guid.Empty && mapping.TryGetValue(entry.Previous, out var prevEntry))
-                    {
-                        prevEntry.Next.Remove(snapshotId);
-                        foreach (var nextId in entry.Next)
-                        {
-                            if (!prevEntry.Next.Contains(nextId))
-                                prevEntry.Next.Add(nextId);
-                        }
-                    }
-                    foreach (var nextId in entry.Next)
-                    {
-                        if (mapping.TryGetValue(nextId, out var nextEntry))
-                            mapping[nextId] = nextEntry with { Previous = entry.Previous };
-                    }
-                }
-
-                mapping.Remove(snapshotId);
-            }
-
-            if (IsStandaloneJsonMode && standaloneProjectInfo is not null)
-            {
-                standaloneProjectInfo.SnapshotIDMapping = mapping;
-                await SaveStandaloneProjectInfo(standaloneProjectInfo);
-                await ShowInfoAsync(Localized._Done);
-            }
+                Operation = ProjectMaintenanceOperation.DeleteSnapshots, SnapshotIds = snapshotIdsToDelete
+            });
+            await ShowInfoAsync(Localized._Done);
             tabView.SelectedItem.Content = BuildHistoryGraphTab();
         }
         catch (Exception ex)
@@ -1108,8 +1077,6 @@ public partial class DraftSettingPage
     {
         Guid currentSnapshotId;
         Dictionary<Guid, ProjectJSONStructure.SnapshotIDMappingStructure> mapping;
-        ProjectJSONStructure? standaloneProjectInfo = null;
-        string projectRoot = ResolveJsonProjectRoot();
 
         if (IsStandaloneJsonMode)
         {
@@ -1119,7 +1086,6 @@ public partial class DraftSettingPage
                 return;
             }
 
-            standaloneProjectInfo = info;
             mapping = info.SnapshotIDMapping ?? [];
             currentSnapshotId = info.LastSnapshotID;
         }
@@ -1166,23 +1132,11 @@ public partial class DraftSettingPage
                 tabView.SelectedItem.Content = BuildHistoryGraphTab();
                 return;
             }
-            foreach (var snapshotId in pastSnapshotIds)
+            await MaintenanceClient.MaintainProjectAsync(new()
             {
-                DeleteSaveSlotDirectory(projectRoot, snapshotId);
-                mapping.Remove(snapshotId);
-            }
-
-            if (mapping.TryGetValue(currentSnapshotId, out var entryAfterCleanup))
-            {
-                mapping[currentSnapshotId] = entryAfterCleanup with { Previous = Guid.Empty };
-            }
-
-            if (IsStandaloneJsonMode && standaloneProjectInfo is not null)
-            {
-                standaloneProjectInfo.SnapshotIDMapping = mapping;
-                await SaveStandaloneProjectInfo(standaloneProjectInfo);
-                await ShowInfoAsync(Localized._Done);
-            }
+                Operation = ProjectMaintenanceOperation.DeleteSnapshots, SnapshotIds = pastSnapshotIds
+            });
+            await ShowInfoAsync(Localized._Done);
             tabView.SelectedItem.Content = BuildHistoryGraphTab();
         }
         catch (Exception ex)
@@ -1220,67 +1174,19 @@ public partial class DraftSettingPage
         return result;
     }
 
-    private static void DeleteSaveSlotDirectory(string projectRoot, Guid snapshotId)
-    {
-        if (string.IsNullOrWhiteSpace(projectRoot) || snapshotId == Guid.Empty)
-        {
-            return;
-        }
-
-        string slotPath = System.IO.Path.Combine(projectRoot, SaveSlotDirectoryName, $"slot_{snapshotId}");
-        if (System.IO.Directory.Exists(slotPath))
-        {
-            System.IO.Directory.Delete(slotPath, true);
-        }
-    }
-
     private async Task RestoreSlotStandalone(Guid snapshotId, string date)
     {
-        if (string.IsNullOrWhiteSpace(standaloneProjectPath)) return;
-
-        string slotDir = System.IO.Path.Combine(standaloneProjectPath, SaveSlotDirectoryName, $"slot_{snapshotId}");
-        string srcTimeline = System.IO.Path.Combine(slotDir, "timeline.json");
-        string srcAssets = System.IO.Path.Combine(slotDir, "assets.json");
-
-        if (!System.IO.File.Exists(srcTimeline))
-        {
-            await ShowInfoAsync("Snapshot data not found on disk.");
-            return;
-        }
-
-        bool confirm = await ConfirmAsync(Localized._Warn, Localized.DraftSettingPage_Tab_History_ApplyWarn(date));
-        if (!confirm) return;
-
+        if (!await ConfirmAsync(Localized._Warn, Localized.DraftSettingPage_Tab_History_ApplyWarn(date))) return;
         try
         {
-            string dstTimeline = System.IO.Path.Combine(standaloneProjectPath, "timeline.json");
-            string dstAssets = System.IO.Path.Combine(standaloneProjectPath, "assets.json");
-
-            if (System.IO.File.Exists(dstTimeline))
+            await MaintenanceClient.MaintainProjectAsync(new()
             {
-                string backupTimeline = dstTimeline + ".backup";
-                System.IO.File.Copy(dstTimeline, backupTimeline, overwrite: true);
-            }
-            if (System.IO.File.Exists(dstAssets))
-            {
-                string backupAssets = dstAssets + ".backup";
-                System.IO.File.Copy(dstAssets, backupAssets, overwrite: true);
-            }
-
-            System.IO.File.Copy(srcTimeline, dstTimeline, overwrite: true);
-            if (System.IO.File.Exists(srcAssets))
-            {
-                System.IO.File.Copy(srcAssets, dstAssets, overwrite: true);
-            }
-
-            DraftImportAndExportHelper.EnsureProjectDirectoryShellIntegration(standaloneProjectPath);
+                Operation = ProjectMaintenanceOperation.RestoreSnapshot, Id = snapshotId, Reason = Localized.DraftSettingPage_Tab_History,
+            });
             await ShowInfoAsync(Localized._Done);
             tabView.SelectedItem.Content = BuildHistoryGraphTab();
         }
-        catch (Exception ex)
-        {
-            await ShowInfoAsync($"Failed to restore snapshot: {ex.Message}");
-        }
+        catch (Exception ex) { await ShowInfoAsync(ex.Message); }
     }
 
     internal List<SaveSlotHistoryItem> ReadSaveSlotHistory()
@@ -1288,7 +1194,7 @@ public partial class DraftSettingPage
         try
         {
             return HistoryGraphDataBuilder.SlotHistory(IsStandaloneJsonMode
-                ? ProjectHistoryReader.Read(ResolveJsonProjectRoot())
+                ? MaintainAsync(ProjectMaintenanceOperation.ReadHistory).AsTask().GetAwaiter().GetResult().History!
                 : parent.GetEditingHistoryGraphAsync().GetAwaiter().GetResult());
         }
         catch (Exception ex)
@@ -1330,7 +1236,7 @@ public partial class DraftSettingPage
             return new ScrollView { Content = errorLayout };
         }
 
-        var missingFiles = ProjectAssetFile.Collect(draft, assets, projectRoot, AssetDatabase.Assets).Where(f => f.IsMissing).ToArray();
+        var missingFiles = ReadAssetFilesAsync(CancellationToken.None).ConfigureAwait(false).GetAwaiter().GetResult().Where(f => f.IsMissing).ToArray();
         var clips = GetEditableClipDtos(draft)
             .Where(c => IsRealClipId(c.Id))
             .OrderByDescending(c => missingFiles.Any(f => f.Matches(c.FilePath
@@ -1579,7 +1485,7 @@ public partial class DraftSettingPage
                     }
 
                     SetEditableClipDtos(draft, clips);
-                    await SaveJsonProjectDataAsync(projectRoot, draft, assets, Localized._Done);
+                    await SaveJsonProjectDataAsync(draft, assets, Localized._Done);
                     tabView.SelectedItem.Content = BuildClipAndAssetManageTab();
                 };
 
@@ -1659,7 +1565,7 @@ public partial class DraftSettingPage
                     }
 
                     SetEditableClipDtos(draft, clips);
-                    await SaveJsonProjectDataAsync(projectRoot, draft, assets, Localized._Done);
+                    await SaveJsonProjectDataAsync(draft, assets, Localized._Done);
                     tabView.SelectedItem.Content = BuildClipAndAssetManageTab();
                 };
 
@@ -1714,7 +1620,7 @@ public partial class DraftSettingPage
             clip.TargetHeight = Math.Max(0, newTargetH);
 
             SetEditableClipDtos(draft, clips);
-            await SaveJsonProjectDataAsync(projectRoot, draft, assets, $"Clip updated: {clip.Name}");
+            await SaveJsonProjectDataAsync(draft, assets, $"Clip updated: {clip.Name}");
             tabView.SelectedItem.Content = BuildClipAndAssetManageTab();
         };
 
@@ -1737,7 +1643,7 @@ public partial class DraftSettingPage
                 return;
             }
 
-            await SaveJsonProjectDataAsync(projectRoot, draft, assets, $"Deleted clip: {clip.Name}");
+            await SaveJsonProjectDataAsync(draft, assets, $"Deleted clip: {clip.Name}");
             tabView.SelectedItem.Content = BuildClipAndAssetManageTab();
         };
 
@@ -1931,9 +1837,8 @@ public partial class DraftSettingPage
             }
 
             assets.RemoveAll(a => string.Equals(a.AssetId, assetId, StringComparison.OrdinalIgnoreCase));
-            TryDeleteProjectLocalAssetFile(asset, projectRoot);
 
-            await SaveJsonProjectDataAsync(projectRoot, draft, assets, $"Deleted asset: {asset.Name}");
+            await SaveJsonProjectDataAsync(draft, assets, $"Deleted asset: {asset.Name}");
             tabView.SelectedItem.Content = BuildClipAndAssetManageTab();
         };
 
@@ -1977,8 +1882,7 @@ public partial class DraftSettingPage
             rows.Clear();
             try
             {
-                var (draft, assets) = ReadAssetFileData();
-                var files = await Task.Run(() => ProjectAssetFile.Collect(draft, assets, ResolveJsonProjectRoot(), AssetDatabase.Assets));
+                var files = await ReadAssetFilesAsync(CancellationToken.None);
                 status.Text = Localized.DraftSettingPage_AssetFiles_Summary(files.Count, files.Count(f => f.IsMissing));
                 foreach (var file in files.Where(f => !missingOnly.IsChecked || f.IsMissing))
                 {
@@ -2030,22 +1934,24 @@ public partial class DraftSettingPage
         {
             if (busy || !IsStandaloneJsonMode && parent.IsReadonly) return;
             busy = true;
-            panel.IsEnabled = false;
+            rows.IsEnabled = false;
             try
             {
                 var selected = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = Localized.DraftSettingPage_AssetFiles_Relink });
                 if (selected is null) return;
                 status.Text = Localized.DraftPage_ApplyingChanges;
                 if (IsStandaloneJsonMode)
-                {
-                    var replacement = await Task.Run(() => projectFrameCut.Render.RPCProtocol.EditingEffectRuntime.Instance.ProbeReplacement(file, selected.FullPath));
-                    var (draft, assets) = ReadAssetFileData();
-                    file.Remap(draft, assets, replacement, ResolveJsonProjectRoot(), AssetDatabase.Assets);
-                    await StandaloneProjectEditing.SaveRelinkAsync(ResolveJsonProjectRoot(), ResolveStandaloneProjectFilePath(), draft, assets, Localized.DraftSettingPage_AssetFiles_Relink, DraftPage.DraftJSONOption);
-                    Log($"Relinked project asset file '{file.Path}' to '{replacement.Path}' ({file.ReferenceCount} references).");
-                }
+                    await MaintenanceClient.MaintainProjectAsync(new()
+                    {
+                        Operation = ProjectMaintenanceOperation.RelinkAsset, Path = file.Path, ReplacementPath = selected.FullPath,
+                        Reason = Localized.DraftSettingPage_AssetFiles_Relink,
+                    });
+                else if (parent.IsRemoteProject)
+                    await AssetImportUi.UploadReplacementAsync(panel.Window?.Page ?? parent, MaintenanceClient, selected,
+                        (id, ct) => parent.RelinkAssetFileAsync(file, "", id, ct));
                 else await parent.RelinkAssetFileAsync(file, selected.FullPath);
             }
+            catch (OperationCanceledException) { }
             catch (Exception ex)
             {
                 Log(ex, "Relink project asset file", this);
@@ -2054,6 +1960,7 @@ public partial class DraftSettingPage
             }
             finally
             {
+                rows.IsEnabled = true;
                 busy = false;
                 panel.IsEnabled = true;
                 await RefreshAsync();
@@ -2066,14 +1973,31 @@ public partial class DraftSettingPage
         return panel;
     }
 
-    private (DraftStructureJSON Draft, List<AssetItem> Assets) ReadAssetFileData()
+    private async Task<List<ProjectAssetFile>> ReadAssetFilesAsync(CancellationToken ct)
+        => ReadResult<List<ProjectAssetFile>>((await MaintenanceClient.MaintainProjectAsync(new()
+        { Operation = ProjectMaintenanceOperation.ListAssetFiles }, ct).ConfigureAwait(false)).Json);
+
+    private ValueTask<ProjectMaintenanceResponse> MaintainAsync(ProjectMaintenanceOperation operation, string json = "")
+        => MaintenanceClient.MaintainProjectAsync(new() { Operation = operation, Json = json });
+
+    private static T ReadResult<T>(string json) => JsonSerializer.Deserialize<T>(json, DraftPage.DraftJSONOption)
+        ?? throw new InvalidDataException("Invalid project response.");
+
+    private async Task ApplyUploadedFileAsync(FileResult file, Func<Guid, CancellationToken, Task> apply)
     {
-        if (!IsStandaloneJsonMode)
-            return (DraftImportAndExportHelper.ExportFromDraftPage(parent, rebuildEffects: false), parent.Assets.Values.ToList());
-        string root = ResolveJsonProjectRoot();
-        var project = JsonSerializer.Deserialize<ProjectJSONStructure>(File.ReadAllText(ResolveStandaloneProjectFilePath()), DraftPage.DraftJSONOption)
-            ?? throw new InvalidDataException("Project metadata is invalid.");
-        return ProjectSnapshotStore.ReadForRender(root, project, DraftPage.DraftJSONOption, "latest");
+        if (_uploadCancellation is not null) return;
+        using var cancellation = new CancellationTokenSource();
+        _uploadCancellation = cancellation;
+        var ct = cancellation.Token;
+        var editing = MaintenanceClient;
+        try
+        {
+            await Task.Run(() => AssetImportUi.ApplyUploadedProjectFileAsync(editing, file, apply, ct), ct);
+        }
+        finally
+        {
+            _uploadCancellation = null;
+        }
     }
 
     #endregion
@@ -2099,16 +2023,10 @@ public partial class DraftSettingPage
 
     private async void OnStandaloneAdvancedPropertiesChanged(object? sender, PropertyPanelPropertyChangedEventArgs e)
     {
-        if (!TryLoadStandaloneProjectInfo(out var info, out _))
-        {
-            await ShowInfoAsync("Failed to read project file.");
-            return;
-        }
         try
         {
             if (await ReadProjectSettingsPatchAsync(sender, e) is not { } patch) return;
-            ProjectSettingsEditing.Apply(info, ResolveJsonProjectRoot(), patch);
-            await SaveStandaloneProjectInfo(info);
+            await MaintainAsync(ProjectMaintenanceOperation.ApplySettings, patch.GetRawText());
             if (e.Id == "SaveCustomOption") tabView.SelectedItem.Content = BuildAdvancedTab();
         }
         catch (Exception ex)
@@ -2161,81 +2079,35 @@ public partial class DraftSettingPage
 
     private bool TryLoadJsonProjectData(out ProjectJSONStructure project, out DraftStructureJSON draft, out List<AssetItem> assets, out string projectRoot, out string error)
     {
-        project = new ProjectJSONStructure { ProjectName = "Unknown Project" };
-        draft = new DraftStructureJSON();
-        assets = [];
         projectRoot = ResolveJsonProjectRoot();
-        error = string.Empty;
-
-        if (string.IsNullOrWhiteSpace(projectRoot))
-        {
-            error = "Project path is empty.";
-            return false;
-        }
-
-        string projectPath = System.IO.Path.Combine(projectRoot, "project.pjfc");
-        string timelinePath = System.IO.Path.Combine(projectRoot, "timeline.json");
-        string assetsPath = System.IO.Path.Combine(projectRoot, "assets.json");
-
-        if (!System.IO.File.Exists(timelinePath) || !System.IO.File.Exists(assetsPath))
-        {
-            error = $"timeline.json or assets.json not found in {projectRoot}.";
-            return false;
-        }
-        if (!File.Exists(projectPath))
-        {
-            if (File.Exists(System.IO.Path.Combine(projectRoot, "project.json")))
-            {
-                projectPath = System.IO.Path.Combine(projectRoot, "project.json");
-            }
-            else
-            {
-                error = $"project.json or project.pjfc not found in {projectRoot}.";
-                return false;
-            }
-        }
-
         try
         {
-            project = System.Text.Json.JsonSerializer.Deserialize<ProjectJSONStructure>(System.IO.File.ReadAllText(projectPath), DraftPage.DraftJSONOption) ?? new ProjectJSONStructure { ProjectName = "Unknown Project" };
-            project.SnapshotIDMapping = ProjectJSONStructure.LoadSnapshotMapping(projectRoot, DraftPage.DraftJSONOption);
-            if (project.SnapshotIDMapping.Count == 0)
-            {
-                project.SnapshotIDMapping = ProjectJSONStructure.RebuildSnapshotMappingFromSlots(projectRoot, DraftPage.DraftJSONOption);
-            }
-            draft = System.Text.Json.JsonSerializer.Deserialize<DraftStructureJSON>(System.IO.File.ReadAllText(timelinePath), DraftPage.DraftJSONOption) ?? new DraftStructureJSON();
-            assets = System.Text.Json.JsonSerializer.Deserialize<List<AssetItem>>(System.IO.File.ReadAllText(assetsPath), DraftPage.DraftJSONOption) ?? [];
+            var result = MaintainAsync(ProjectMaintenanceOperation.ReadWorkspace).AsTask().GetAwaiter().GetResult();
+            project = ReadResult<ProjectJSONStructure>(result.State!.ProjectJson);
+            draft = ReadResult<DraftStructureJSON>(result.State.TimelineJson);
+            assets = ReadResult<List<AssetItem>>(result.State.AssetsJson);
+            _workspaceRevision = result.Revision;
+            error = "";
             return true;
         }
         catch (Exception ex)
         {
+            project = null!;
+            draft = null!;
+            assets = [];
             error = ex.Message;
             return false;
         }
     }
 
-    private async Task SaveJsonProjectDataAsync(string projectRoot, DraftStructureJSON draft, List<AssetItem> assets, string changeReason)
+    private async Task SaveJsonProjectDataAsync(DraftStructureJSON draft, List<AssetItem> assets, string changeReason)
     {
-        if (string.IsNullOrWhiteSpace(projectRoot))
+        await MaintenanceClient.MaintainProjectAsync(new()
         {
-            return;
-        }
-
-        draft.ChangeReason = changeReason;
-        draft.SavedAt = DateTime.Now;
-
-        string timelinePath = System.IO.Path.Combine(projectRoot, "timeline.json");
-        string assetsPath = System.IO.Path.Combine(projectRoot, "assets.json");
-
-        await System.IO.File.WriteAllTextAsync(timelinePath, System.Text.Json.JsonSerializer.Serialize(draft, DraftPage.DraftJSONOption));
-        await System.IO.File.WriteAllTextAsync(assetsPath, System.Text.Json.JsonSerializer.Serialize(assets, DraftPage.DraftJSONOption));
-        DraftImportAndExportHelper.EnsureProjectDirectoryShellIntegration(projectRoot);
-
-        if (!IsStandaloneJsonMode)
-        {
-            ApplyJsonProjectDataToDraftPage(draft, assets);
-            await RefreshDraftAfterManualMutate(changeReason);
-        }
+            Operation = ProjectMaintenanceOperation.SaveWorkspace, ExpectedRevision = _workspaceRevision,
+            Json = JsonSerializer.Serialize(draft, DraftPage.DraftJSONOption),
+            AssetsJson = JsonSerializer.Serialize(assets, DraftPage.DraftJSONOption), Reason = changeReason
+        });
     }
 
     private static List<ClipDraftDTO> GetEditableClipDtos(DraftStructureJSON draft)
@@ -2261,68 +2133,15 @@ public partial class DraftSettingPage
 
     private bool TryLoadStandaloneProjectInfo(out ProjectJSONStructure info, out string error)
     {
-        info = new ProjectJSONStructure();
-        error = string.Empty;
-
-        if (string.IsNullOrWhiteSpace(standaloneProjectPath))
-        {
-            error = "Project path is empty.";
-            return false;
-        }
-
-        string projectFilePath = ResolveStandaloneProjectFilePath();
-        if (!System.IO.File.Exists(projectFilePath))
-        {
-            error = $"Project file not found: {projectFilePath}";
-            return false;
-        }
-
         try
         {
-            info = System.Text.Json.JsonSerializer.Deserialize<ProjectJSONStructure>(System.IO.File.ReadAllText(projectFilePath), DraftPage.DraftJSONOption) ?? new ProjectJSONStructure();
-            info.UserDefinedProperties ??= new Dictionary<string, string>();
-            info.Properties ??= new Dictionary<string, string>();
-            info.SnapshotIDMapping = ProjectJSONStructure.LoadSnapshotMapping(standaloneProjectPath, DraftPage.DraftJSONOption);
-            if (info.SnapshotIDMapping.Count == 0)
-            {
-                info.SnapshotIDMapping = ProjectJSONStructure.RebuildSnapshotMappingFromSlots(standaloneProjectPath, DraftPage.DraftJSONOption);
-            }
+            info = ReadResult<ProjectJSONStructure>(MaintainAsync(ProjectMaintenanceOperation.ReadMetadata).AsTask().GetAwaiter().GetResult().Json);
+            error = "";
             return true;
         }
-        catch (Exception ex)
-        {
-            error = ex.Message;
-            return false;
-        }
+        catch (Exception ex) { info = new(); error = ex.Message; return false; }
     }
 
-    private async Task SaveStandaloneProjectInfo(ProjectJSONStructure info)
-    {
-        if (string.IsNullOrWhiteSpace(standaloneProjectPath))
-        {
-            return;
-        }
-
-        string projectFilePath = ResolveStandaloneProjectFilePath();
-        await StandaloneProjectEditing.SaveSettingsAsync(standaloneProjectPath, projectFilePath, info, DraftPage.DraftJSONOption);
-        DraftImportAndExportHelper.EnsureProjectDirectoryShellIntegration(standaloneProjectPath);
-    }
-
-    private string ResolveStandaloneProjectFilePath()
-    {
-        if (string.IsNullOrWhiteSpace(standaloneProjectPath))
-        {
-            return string.Empty;
-        }
-
-        string pjfcPath = System.IO.Path.Combine(standaloneProjectPath, "project.pjfc");
-        if (System.IO.File.Exists(pjfcPath))
-        {
-            return pjfcPath;
-        }
-
-        return System.IO.Path.Combine(standaloneProjectPath, "project.json");
-    }
     #endregion
 
     #region misc
@@ -2334,58 +2153,6 @@ public partial class DraftSettingPage
 
     private string ResolveJsonProjectRoot()
         => IsStandaloneJsonMode ? standaloneProjectPath ?? string.Empty : parent.WorkingPath;
-
-    private void ApplyJsonProjectDataToDraftPage(DraftStructureJSON draft, List<AssetItem> assets)
-    {
-        if (IsStandaloneJsonMode)
-        {
-            return;
-        }
-
-        (var clips, _) = DraftImportAndExportHelper.ImportFromJSON(draft, parent.ProjectInfo);
-        parent.Clips = new System.Collections.Concurrent.ConcurrentDictionary<Guid, ClipElementUI>(clips);
-        parent.Assets = CreateAssetDictionary(assets);
-
-        foreach (var item in parent.Tracks)
-        {
-            while (item.Value.Children.Count > 0)
-            {
-                item.Value.Children.RemoveAt(0);
-            }
-        }
-
-        foreach (var kv in parent.Clips.OrderBy(kv => kv.Value.origTrack ?? 0).ThenBy(kv => kv.Value.origX))
-        {
-            var item = kv.Value;
-            int trackIndex = item.origTrack ?? 0;
-            if (!parent.Tracks.ContainsKey(trackIndex))
-            {
-                parent.AddATrack(trackIndex);
-            }
-
-            parent.RegisterClip(item, false);
-            parent.AddAClip(item, false);
-        }
-        parent.RestoreMutedTracks(draft);
-        parent.NormalizeLoadedClipFrameSemantics();
-        _ = parent.UpdateAdjacencyForTrack();
-        parent.UpdateTimelineWidth();
-        _ = parent.RefreshRestoredSelectionAsync();
-    }
-
-    private static System.Collections.Concurrent.ConcurrentDictionary<string, AssetItem> CreateAssetDictionary(IEnumerable<AssetItem> assets)
-    {
-        var result = new System.Collections.Concurrent.ConcurrentDictionary<string, AssetItem>();
-        foreach (var asset in assets)
-        {
-            string key = string.IsNullOrWhiteSpace(asset.AssetId)
-                ? $"unknown+{Guid.NewGuid()}"
-                : asset.AssetId;
-            result[key] = asset;
-        }
-
-        return result;
-    }
 
     private static bool IsRealClipId(Guid clipId)
         => clipId != Guid.Empty;
@@ -2473,33 +2240,6 @@ public partial class DraftSettingPage
         }
     }
 
-    private void TryDeleteProjectLocalAssetFile(AssetItem asset, string projectRoot)
-    {
-        try
-        {
-            if (asset is null || string.IsNullOrWhiteSpace(asset.Path) || string.IsNullOrWhiteSpace(projectRoot))
-            {
-                return;
-            }
-
-            string projectAssetsDir = System.IO.Path.GetFullPath(System.IO.Path.Combine(projectRoot, "assets"));
-            string fullPath = asset.Path;
-            if (!System.IO.Path.IsPathRooted(fullPath))
-            {
-                fullPath = System.IO.Path.GetFullPath(System.IO.Path.Combine(projectRoot, fullPath));
-            }
-
-            if (fullPath.StartsWith(projectAssetsDir, StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(fullPath))
-            {
-                System.IO.File.Delete(fullPath);
-            }
-        }
-        catch
-        {
-            // Ignore file system failure because json updates are already complete.
-        }
-    }
-
     private async Task<bool> ConfirmAsync(string title, string message)
     {
         if (!IsStandaloneJsonMode)
@@ -2539,19 +2279,6 @@ public partial class DraftSettingPage
     private static bool TryReadEntryUInt(string? text, out uint value)
         => uint.TryParse((text ?? string.Empty).Trim(), out value);
 
-
-    private async Task RefreshDraftAfterManualMutate(string successText)
-    {
-        var draft = DraftImportAndExportHelper.ExportFromDraftPage(parent, includeUiOnlyClips: false);
-        parent.ProjectDuration = Math.Max(draft.Duration, draft.AudioDuration);
-
-        await parent.ClipEditor.UpdateClips(parent.Clips);
-        parent.ClipEditor.SetCurrentFrame((uint)Math.Max(0, parent.CurrentFrame));
-        await parent.UpdatePreviewDraftAsync(draft);
-        parent.DynamicPreviewProvider.SetClips(parent.previewer.Clips);
-        await parent.Save();
-        parent.SetStateOK(successText);
-    }
 
     private async void UpgradePlaceResizeButton_Clicked(object? sender, EventArgs e)
     {

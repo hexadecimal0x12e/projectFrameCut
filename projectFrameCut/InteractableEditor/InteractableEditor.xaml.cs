@@ -1,4 +1,5 @@
-﻿using projectFrameCut.Render.Text;
+﻿using projectFrameCut.Services;
+using projectFrameCut.Render.Text;
 using projectFrameCut.Render.RenderAPIBase.Text;
 using projectFrameCut.ApplicationAPIBase.Interaction;
 using projectFrameCut.ApplicationPluginBase.Text;
@@ -2750,7 +2751,7 @@ namespace projectFrameCut.InteractableEditor
             if (clip is null)
                 return;
 
-            if (!ClipInfoBuilder.TryGetSourceAspectRatio(clip, [AssetDatabase.Assets, _assets ?? []], out var assetAspect)) return;
+            if (!ClipInfoBuilder.TryGetSourceAspectRatio(clip, [_assets ?? [], LocalAssetLibrary.Snapshot], out var assetAspect)) return;
             var projectAspect = videoWidth / videoHeight;
 
             if (assetAspect > projectAspect)

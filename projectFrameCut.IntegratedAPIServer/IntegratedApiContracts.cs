@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using System.Security.Cryptography.X509Certificates;
 using projectFrameCut.Render.Contracts;
+using projectFrameCut.Editing;
 
 namespace projectFrameCut.IntegratedAPIServer;
 
@@ -10,6 +11,10 @@ public sealed class IntegratedApiServerOptions
     public required Uri ListenUri { get; init; }
 
     public string? RpcToken { get; init; }
+    public ManagedProjectSessions? ProjectSessions { get; init; }
+    public ProjectServerManifest? ServerManifest { get; init; }
+    public string? UserDataRoot { get; init; }
+    public IEffectEditingRuntime? EditingRuntime { get; init; }
 
     /// <summary>
     /// Project to load before a headless RPC server starts accepting requests.
@@ -49,7 +54,8 @@ internal sealed record HealthResponse(string Status, bool ProjectReady);
 
 internal sealed record EchoResponse(string Message);
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(HealthResponse))]
 [JsonSerializable(typeof(EchoResponse))]
+[JsonSerializable(typeof(ProjectServerManifest))]
 internal sealed partial class IntegratedApiJsonContext : JsonSerializerContext;

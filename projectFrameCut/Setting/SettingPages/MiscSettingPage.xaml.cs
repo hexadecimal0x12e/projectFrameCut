@@ -28,6 +28,11 @@ public partial class MiscSettingPage : ContentPage
             .AddEntry("UserName", SettingLocalizedResources.Misc_UserDisplayName, GetSetting("UserName", Environment.UserName), Environment.UserName)
             .AddCustomChild(SettingLocalizedResources.Misc_UserID, new Label { Text = GetSetting("UserID") })
             .AddSeparator()
+            .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.Misc_Remote, SettingLocalizedResources.Misc_Remote_Subtitle))
+            .AddCheckbox(nameof(MauiProgram.ShowRemoteSources), SettingLocalizedResources.Misc_Remote_ShowRemoteSources, IsBoolSettingTrue(nameof(MauiProgram.ShowRemoteSources)))
+            .AddCheckbox("remote_EnableRemoteRPC", SettingLocalizedResources.Misc_Remote_EnableRemoteRPC, IsBoolSettingTrue("remote_EnableRemoteRPC"))
+            .AddCheckbox("remote_EnableAssetDropServices", SettingLocalizedResources.Misc_Remote_EnableAssetDropServices, IsBoolSettingTrue("remote_EnableAssetDropServices"))
+            .AddSeparator()
             .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.Misc_DiagOptions, SettingLocalizedResources.Misc_DiagOptions_Desc()))
             .AddCheckbox("LogDiagnostics", SettingLocalizedResources.Misc_LogDiagnostics, SettingsManager.IsBoolSettingTrue("LogDiagnostics"), null)
             .AddButton(Localized.BenchmarkPage_Title, async (s, e) => await Navigation.PushAsync(new BenchmarkPage()))
@@ -175,6 +180,7 @@ public partial class MiscSettingPage : ContentPage
                     break;
                 case "DeveloperMode":
                 case "DisablePluginEngine":
+                case nameof(MauiProgram.ShowRemoteSources):
                     needReboot = true;
                     break;
                 case "LogDiagnostics":
@@ -200,6 +206,7 @@ public partial class MiscSettingPage : ContentPage
         catch (Exception ex)
         {
             // 处理异常并通知用户
+            Log(ex, $"Change miscellaneous setting '{args.Id}'", this);
             await DisplayAlertAsync(Localized._Warn, Localized._ExceptionTemplate(ex), Localized._OK);
         }
     }

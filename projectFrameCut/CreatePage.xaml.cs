@@ -9,6 +9,7 @@ using System.Text.Json.Nodes;
 using System.Windows.Input;
 using projectFrameCut.ApplicationAPIBase.Plugins;
 using projectFrameCut.DraftStuff;
+using projectFrameCut.Editing;
 using projectFrameCut.Render;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.Plugins;
@@ -17,6 +18,7 @@ using projectFrameCut.Render.TemplateSystem;
 using projectFrameCut.Services;
 using projectFrameCut.Setting.SettingManager;
 using projectFrameCut.Template;
+using projectFrameCut.ViewModels;
 
 namespace projectFrameCut;
 
@@ -32,6 +34,13 @@ public partial class CreatePage : ContentPage
     public CreatePage()
     {
         InitializeComponent();
+        if (!MauiProgram.ShowRemoteSources)
+        {
+            QuickStartForm.Children.Remove(ProjectSourceLabel);
+            QuickStartForm.Children.Remove(ProjectSourcePicker);
+            QuickStartForm.RowDefinitions.RemoveAt(3);
+        }
+
         _viewModel = new CreatePageViewModel();
         BindingContext = _viewModel;
         _viewModel.CreateProjectRequested = CreateAndOpenProjectAsync;
@@ -99,6 +108,7 @@ public partial class CreatePage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        ProjectSourcePicker.Refresh(Localized.TemplateViewPage_TemplateTag_Local);
         _viewModel.ReloadTemplates();
     }
 
@@ -109,6 +119,30 @@ public partial class CreatePage : ContentPage
         uint frameRate,
         JSONBasedTemplateStructure? template)
     {
+        if (ProjectSourcePicker.Source is { } source)
+        {
+            try
+            {
+                var server = await RemoteSources.ConnectAsync(source);
+                await using var client = new ProjectManagementClient(server.Connect("projects", "create-project"));
+                var entry = await client.SendAsync<ProjectCatalogEntry>(ProjectManagementOperation.CreateProject, new()
+                {
+                    Name = projectName, Width = width, Height = height, FrameRate = frameRate
+                });
+                await Navigation.PushAsync(new HomePage(new ProjectsViewModel(entry.Name, entry.LastChanged, string.Empty)
+                {
+                    RemoteSource = source,
+                    ProjectId = entry.Id
+                }));
+            }
+            catch (Exception ex)
+            {
+                Log(ex, "Create remote project", this);
+                await DisplayAlertAsync(Localized._Error, HomePage.RemoteProjectError(ex), Localized._OK);
+            }
+            return;
+        }
+
         var draftRoot = Path.Combine(MauiProgram.DataPath, "My Drafts");
         Directory.CreateDirectory(draftRoot);
         var projectDir = Path.Combine(draftRoot, projectName + ".pjfc");
@@ -127,18 +161,6 @@ public partial class CreatePage : ContentPage
         {
             await DisplayAlertAsync(Localized._Info,
                 Localized.HomePage_CreateAProject_Exists,
-                Localized._OK);
-            return;
-        }
-
-        try
-        {
-            Directory.CreateDirectory(projectDir);
-        }
-        catch (Exception ex)
-        {
-            await DisplayAlertAsync(Localized._Error,
-                HomePage.GetInvalidFileNameWarn(),
                 Localized._OK);
             return;
         }
@@ -194,16 +216,12 @@ public partial class CreatePage : ContentPage
 
         draft.SavedAt = DateTime.Now;
 
-        File.WriteAllText(
-            Path.Combine(projectDir, "project.pjfc"),
-            JsonSerializer.Serialize(projectInfo, DraftPage.DraftJSONOption));
-        File.WriteAllText(
-            Path.Combine(projectDir, "timeline.json"),
-            JsonSerializer.Serialize(draft, DraftPage.DraftJSONOption));
-        File.WriteAllText(
-            Path.Combine(projectDir, "assets.json"),
-            JsonSerializer.Serialize(projectAssets, DraftPage.DraftJSONOption));
-        DraftImportAndExportHelper.EnsureProjectDirectoryShellIntegration(projectDir);
+        try { projectDir = await LocalProjectManagement.CreateAsync(projectInfo, draft, projectAssets); }
+        catch (Exception ex)
+        {
+            await DisplayAlertAsync(Localized._Error, ex.Message, Localized._OK);
+            return;
+        }
 
         await Navigation.PushAsync(new HomePage(Path.Combine(projectDir, "project.pjfc"), true));
     }

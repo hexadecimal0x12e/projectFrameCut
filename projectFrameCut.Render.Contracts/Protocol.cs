@@ -198,6 +198,7 @@ public enum RenderErrorCode
     [ProtoEnum] ProjectNotFound = 10,
     [ProtoEnum] VersionConflict = 11,
     [ProtoEnum] HeadlessUnsupported = 12,
+    [ProtoEnum] ProjectInUse = 13,
 }
 
 [ProtoContract]
@@ -343,6 +344,7 @@ public sealed class OpenProjectRequest
     [ProtoMember(13)] public Guid EditingSessionId { get; set; }
     [ProtoMember(14)] public long EditingRevision { get; set; }
     [ProtoMember(15)] public bool UseSuppliedState { get; set; }
+    [ProtoMember(16)] public bool ResolveEditingMedia { get; set; }
 }
 
 [ProtoContract]
@@ -359,6 +361,7 @@ public sealed class RenderSession
     [ProtoMember(9)] public FrameHashIndex HashIndex { get; set; } = new();
     [ProtoMember(10)] public List<Guid> CacheableClipIds { get; set; } = [];
     [ProtoMember(11)] public string CacheRoot { get; set; } = string.Empty;
+    [ProtoMember(12)] public bool HasAudio { get; set; }
 }
 
 [ProtoContract]
@@ -683,6 +686,10 @@ public sealed class RenderProjectRequest
     [ProtoMember(14)] public uint StartFrame { get; set; }
     [ProtoMember(15)] public uint FrameCount { get; set; }
     [ProtoMember(16)] public FrameSequenceRenderOptions? FrameSequenceOptions { get; set; }
+    [ProtoMember(17)] public bool PreserveAlpha { get; set; }
+    [ProtoMember(18)] public bool PreserveHdrBrightness { get; set; }
+    [ProtoMember(19)] public bool ReuseDynamicPreviewCache { get; set; }
+    [ProtoMember(20)] public int MaxParallelWorkers { get; set; }
 }
 
 [ProtoContract]

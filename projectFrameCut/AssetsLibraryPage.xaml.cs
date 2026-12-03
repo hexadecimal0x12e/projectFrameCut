@@ -6,19 +6,15 @@ using Microsoft.Maui.Controls;
 using projectFrameCut.ApplicationAPIBase.Helpers;
 using projectFrameCut.Asset;
 using projectFrameCut.Controls;
-using projectFrameCut.Render.EncodeAndDecode;
-using projectFrameCut.Render.Plugin;
+using projectFrameCut.Editing;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Services;
+using projectFrameCut.Setting.SettingPages;
 using projectFrameCut.Shared;
 using projectFrameCut.ViewModels;
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
-using System.Text.Json;
 using System.Threading.Tasks;
-using projectFrameCut.Drawing.Processing.Resizing;
-using projectFrameCut.Drawing.Base;
 
 
 #if WINDOWS
@@ -41,17 +37,22 @@ public partial class AssetsLibraryPage : ContentPage
     private readonly int ItemSpacing = 5;
     private bool _isAddingAsset;
 
-    internal static readonly ConcurrentDictionary<string, CancellationTokenSource> perAssetThumbCts = new();
-    private const int AssetThumbIntervalFrames = 30;
-    private const int AssetThumbMaxCount = 60;
-    private const int AssetThumbTargetWidth = 320;
+    private RemoteSource? Source => SourcePicker.Source;
+    private CancellationTokenSource? _loadCancellation;
+    private AssetViewModel ViewModel => (AssetViewModel)BindingContext;
 
     public AssetsLibraryPage()
     {
         InitializeComponent();
+        SourceSelector.IsVisible = MauiProgram.ShowRemoteSources;
+        if (!MauiProgram.ShowRemoteSources) ToolbarItems.Remove(ManageSourcesButton);
+
         instance = this;
-        SourcePicker.ItemsSource = new string[] { OperatingSystem.IsWindows() ? Environment.MachineName : "Your devices",/* Localized.AssetPage_AddASource */};
-        SourcePicker.SelectedIndex = 0;
+        SourcePicker.SourceChanged += async (_, _) =>
+        {
+            ClearSelection();
+            await LoadAssetsAsync();
+        };
 
         var orderOpt = SettingsManager.GetSetting("Edit_AddView_DefaultOrderOption", "date");
         OrderOptionPicker.SelectedIndex = orderOpt switch
@@ -64,11 +65,55 @@ public partial class AssetsLibraryPage : ContentPage
 
     internal static void RefreshAssets()
     {
-        if (instance?.BindingContext is not AssetViewModel vm) return;
-        var selected = vm.SelectedAsset;
-        vm.SelectedAsset = null;
-        vm.LoadAssets();
-        vm.SelectedAsset = selected;
+        if (instance is { Source: null } page) page.Dispatcher.Dispatch(() => _ = page.LoadAssetsAsync());
+    }
+
+    private void ClearSelection()
+    {
+        lastClick = "";
+        ViewModel.SelectedAsset = null;
+        ViewModel.Assets.Clear();
+        ViewModel.SetAssets([]);
+    }
+
+    private async Task LoadAssetsAsync()
+    {
+        _loadCancellation?.Cancel();
+        using var lifetime = new CancellationTokenSource();
+        _loadCancellation = lifetime;
+        var source = Source;
+        try
+        {
+            if (source is null)
+            {
+                var assets = await LocalAssetLibrary.RefreshAsync(ct: lifetime.Token);
+                if (!lifetime.IsCancellationRequested) ViewModel.SetAssets(assets.Values);
+                return;
+            }
+            var remote = await RemoteAssetSources.ConnectAsync(source, lifetime.Token);
+            var listed = await remote.ListAsync(ct: lifetime.Token);
+            if (lifetime.IsCancellationRequested) return;
+            var items = listed.Select(a => a with { ThumbnailPath = null }).ToArray();
+            ViewModel.SetAssets(items);
+            await Parallel.ForEachAsync(Enumerable.Range(0, items.Length),
+                new ParallelOptions { CancellationToken = lifetime.Token, MaxDegreeOfParallelism = 4 },
+                async (i, ct) =>
+                {
+                    if (string.IsNullOrWhiteSpace(listed[i].ThumbnailPath) || items[i].AssetId is not { } id) return;
+                    try { items[i] = items[i] with { ThumbnailPath = await remote.ResolveAsync(id, thumbnail: true, ct) }; }
+                    catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { }
+                    catch (Exception ex) when (ex is not OperationCanceledException) { Log(ex, $"Load remote thumbnail for {id}"); }
+                });
+            if (!lifetime.IsCancellationRequested) ViewModel.SetAssets(items);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Log(ex, "Load asset library", this);
+            if (!lifetime.IsCancellationRequested)
+                await DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
+        }
+        finally { if (ReferenceEquals(_loadCancellation, lifetime)) _loadCancellation = null; }
     }
 
     private void OnCollectionViewSizeChanged(object sender, EventArgs e)
@@ -91,6 +136,7 @@ public partial class AssetsLibraryPage : ContentPage
     {
         if (_isAddingAsset) return;
         _isAddingAsset = true;
+        SourcePicker.IsEnabled = false;
 #if WINDOWS
         if (e.PlatformArgs?.DragEventArgs is { } args) args.Handled = true;
         var deferral = e.PlatformArgs?.DragEventArgs?.GetDeferral();
@@ -102,11 +148,16 @@ public partial class AssetsLibraryPage : ContentPage
 #endif
             var paths = (await FileDropHelper.GetFilePathsFromDrop(e)).Where(p => !string.IsNullOrWhiteSpace(p))
                 .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToList();
+#if WINDOWS
+            deferral?.Complete();
+            deferral = null;
+#endif
             if (paths.Count == 0) return;
-            var copyToLibrary = await AssetDatabase.PickImportModeAsync(this);
+            var copyToLibrary = Source is null ? await AssetImportUi.PickImportModeAsync(this) : true;
             if (copyToLibrary is null) return;
             foreach (var path in paths) await AddAsset(path, copyToLibrary.Value);
         }
+        catch (AssetTransferCanceledException) { }
         catch (Exception ex)
         {
             Log(ex, "Import dropped shared assets", this);
@@ -115,6 +166,7 @@ public partial class AssetsLibraryPage : ContentPage
         finally
         {
             _isAddingAsset = false;
+            SourcePicker.IsEnabled = true;
 #if WINDOWS
             deferral?.Complete();
 #endif
@@ -125,6 +177,7 @@ public partial class AssetsLibraryPage : ContentPage
     {
         if (_isAddingAsset) return;
         _isAddingAsset = true;
+        SourcePicker.IsEnabled = false;
         try
         {
             var result = await FilePicker.Default.PickAsync();
@@ -133,6 +186,7 @@ public partial class AssetsLibraryPage : ContentPage
                 await AddAsset(result.FullPath);
             }
         }
+        catch (AssetTransferCanceledException) { }
         catch (Exception ex)
         {
             Log(ex, "Add a asset", this);
@@ -141,31 +195,22 @@ public partial class AssetsLibraryPage : ContentPage
         finally
         {
             _isAddingAsset = false;
+            SourcePicker.IsEnabled = true;
         }
     }
 
     public async Task AddAsset(string path, bool? copyToLibrary = null)
     {
-        var asset = await AssetDatabase.Add(path, this, copyToLibrary);
-        if (asset?.AssetType == AssetType.Font)
-        {
+        var source = Source;
+        var asset = await AssetImportUi.ImportGlobalAsync(path, this, copyToLibrary,
+            source is null ? null : await RemoteAssetSources.ConnectAsync(source));
+        if (asset?.AssetType == AssetType.Font && source is null)
             await MainSettingsPage.RebootApp(this);
-        }
-        if (BindingContext is AssetViewModel vm)
-        {
-            vm.LoadAssets();
-        }
-        if (asset != null)
-        {
-            StartPerAssetThumbGeneration(asset);
-        }
+        if (asset is not null && source == Source) await LoadAssetsAsync();
     }
-
 
     DateTime pointerDownTime = DateTime.MinValue;
     string lastClick = "";
-
-    public bool Modified { get; private set; }
 
     private void Border_Loaded(object sender, EventArgs e)
     {
@@ -254,192 +299,98 @@ public partial class AssetsLibraryPage : ContentPage
 
     private async void ShowPreview(AssetItem currentAsset)
     {
+        var source = Source;
         try
         {
-            if (/*(OperatingSystem.IsAndroid() && (currentAsset.AssetType is AssetType.Video) || (currentAsset.AssetType is AssetType.Audio)) ||*/ (currentAsset.AssetType is AssetType.Font) || (currentAsset.AssetType is AssetType.Other))
-            {
-                if (!string.IsNullOrWhiteSpace(currentAsset.Path) && File.Exists(currentAsset.Path))
-                {
-                    await FileSystemService.OpenFileAsync(currentAsset.Path);
-                }
-            }
+            var path = await ResolveFileAsync(currentAsset, source);
+            if (source != Source) return;
+            if (currentAsset.AssetType is AssetType.Font or AssetType.Other)
+                await FileSystemService.OpenFileAsync(path);
             else
-            {
-                await Dispatcher.DispatchAsync(async () =>
-                {
-                    await Navigation.PushAsync(new AssetPlaybackPage(currentAsset));
-                });
-            }
-
+                await Navigation.PushAsync(new AssetPlaybackPage(currentAsset with { Path = path }));
         }
+        catch (AssetTransferCanceledException) { }
         catch (Exception ex)
         {
-            Log(ex, "Showing asset playback popup", this);
+            Log(ex, "Show asset preview", this);
             await DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
         }
-
-
-
     }
 
-    public static void StartPerAssetThumbGeneration(AssetItem asset)
+    private async Task<string> ResolveFileAsync(AssetItem asset, RemoteSource? source)
     {
-        if (asset.AssetType != AssetType.Video) return;
-        if (string.IsNullOrWhiteSpace(asset.Path)) return;
-        if (string.IsNullOrWhiteSpace(asset.AssetId)) return;
-        if (asset.isInfiniteLength) return;
-
-        var assetId = asset.AssetId;
-        var outDir = Path.Combine(MauiProgram.DataPath, "My Assets", ".perAssetThumb", assetId);
-
-        if (Directory.Exists(outDir) && Directory.GetFiles(outDir, "*.png").Length > 0)
-            return;
-
-        if (perAssetThumbCts.TryRemove(assetId, out var existingCts))
-        {
-            try { existingCts.Cancel(); } catch { }
-        }
-
-        var cts = new CancellationTokenSource();
-        perAssetThumbCts[assetId] = cts;
-
-        var sourcePath = asset.Path;
-        var totalFrames = asset.Duration > 0 ? (int)asset.Duration : 0;
-        if (totalFrames <= 0) return;
-
-        Log($"Start generating per-asset thumbnails for {assetId} - {asset.Name}");
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                Directory.CreateDirectory(outDir);
-
-                using var vidSrc = PluginManager.CreateVideoSource(sourcePath);
-                vidSrc.Initialize();
-
-                var interval = Math.Max(1, AssetThumbIntervalFrames);
-                var frameCount = 0;
-
-                for (int f = 0; f < totalFrames && frameCount < AssetThumbMaxCount; f += interval, frameCount++)
-                {
-                    cts.Token.ThrowIfCancellationRequested();
-
-                    var outPath = Path.Combine(outDir, $"{f}.png");
-                    if (File.Exists(outPath)) continue;
-
-                    try
-                    {
-                        var frame = vidSrc.GetFrame((uint)f);
-                        var aspect = (double)frame.Height / frame.Width;
-                        var targetHeight = (int)(AssetThumbTargetWidth * aspect);
-                        var resized = frame.Resize(AssetThumbTargetWidth, targetHeight, false);
-                        resized.SaveToPng(outPath);
-                        resized.Dispose();
-                        frame.Dispose();
-                        LogDiagnostic($"Generated per-asset thumb for {assetId} at frame {f}.");
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        Log(ex, $"per-asset thumb gen asset={assetId} frame={f}");
-                    }
-                }
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception ex)
-            {
-                Log(ex, $"per-asset thumb gen failed for {assetId}");
-            }
-            finally
-            {
-                perAssetThumbCts.TryRemove(assetId, out _);
-                cts.Dispose();
-            }
-        }, cts.Token);
+        if (source is not null && asset.AssetId is { } id)
+            return await AssetTransferPage.RunAsync(this, Localized.AssetPage_Downloading, asset.Name, async (progress, ct) =>
+                await (await RemoteAssetSources.ConnectAsync(source, ct)).ResolveAsync(id, ct: ct, progress: progress));
+        if (asset.Path is { } path && File.Exists(path)) return path;
+        throw new FileNotFoundException(asset.Name, asset.Path);
     }
 
-    protected override void OnAppearing()
+    protected override async void OnAppearing()
     {
         base.OnAppearing();
-        try
-        {
-            AssetPlaybackPage.StopMedia();
-        }
-        catch (Exception ex)
-        {
-            Log(ex, "Stopping media on AssetsLibraryPage appearing", this);
-        }
-        if (Modified)
-        {
-            if (BindingContext is AssetViewModel vm)
-            {
-                vm.LoadAssets();
-            }
-        }
+        try { AssetPlaybackPage.StopMedia(); }
+        catch (Exception ex) { Log(ex, "Stop asset playback", this); }
+        if (SourcePicker.Refresh(Environment.MachineName)) ClearSelection();
+        await LoadAssetsAsync();
     }
 
     protected override void OnDisappearing()
     {
+        _loadCancellation?.Cancel();
         base.OnDisappearing();
-        foreach (var (_, cts) in perAssetThumbCts)
-        {
-            try { cts.Cancel(); } catch { }
-        }
-        perAssetThumbCts.Clear();
+    }
+
+    private async Task EditAssetAsync(AssetLibraryRequest request, RemoteSource? source)
+    {
+        await using var remote = source is null ? null : (await RemoteAssetSources.ConnectAsync(source)).Connect();
+        var client = remote ?? LocalAssetLibrary.Client;
+        await LocalAssetLibrary.ManageAsync(client, request);
+        if (source is null) await LocalAssetLibrary.RefreshAsync(client);
+        if (Source == source) await LoadAssetsAsync();
     }
 
     private async Task ShowContextMenu(AssetItem asset)
     {
-        if (BindingContext is AssetViewModel vm)
+        if (asset.AssetId is not { } id) return;
+        var source = Source;
+        var verbs = new[] { Localized.AssetPage_ShowPreview, Localized.AssetPage_OpenInSystem,
+            Localized.HomePage_ProjectContextMenu_Rename, Localized.HomePage_ProjectContextMenu_Delete };
+        try
         {
-            var verbs = new List<string>
+            var action = await DisplayActionSheetAsync(asset.Name, Localized._Cancel, null, verbs);
+            switch (Array.IndexOf(verbs, action))
             {
-                Localized.AssetPage_ShowPreview,
-                Localized.AssetPage_OpenInSystem,
-                Localized.HomePage_ProjectContextMenu_Rename,
-                Localized.HomePage_ProjectContextMenu_Delete
-            };
-            var action = await DisplayActionSheetAsync(asset.Name, Localized._Cancel, null, verbs.ToArray());
-            await Dispatcher.DispatchAsync(async () =>
-            {
-                switch (verbs.IndexOf(action))
-                {
-                    case 0:
-                        ShowPreview(asset);
-                        break;
-                    case 1:
-                        if (!string.IsNullOrWhiteSpace(asset.Path) && File.Exists(asset.Path))
-                        {
-                            await FileSystemService.OpenFileAsync(asset.Path);
-                        }
-                        break;
-                    case 2:
-                        var newName = await DisplayPromptAsync(Localized._Info, Localized.AssetPage_InputNewName, initialValue: asset.Name);
-                        if (!string.IsNullOrWhiteSpace(newName) && newName != asset.Name)
-                        {
-                            vm.RenameAsset(asset, newName);
-                        }
-                        break;
-
-                    case 3:
-                        var confirm0 = await DisplayAlertAsync(Localized._Warn, Localized.HomePage_ProjectContextMenu_Delete_Confirm0(asset.Name), Localized._Confirm, Localized._Cancel);
-                        if (!confirm0) return;
-                        var confirm1 = await DisplayAlertAsync(Localized._Warn, Localized.HomePage_ProjectContextMenu_Delete_Confirm1(asset.Name), Localized._Confirm, Localized._Cancel);
-                        if (!confirm1) return;
-                        var confirm2 = await DisplayPromptAsync(Localized._Warn, Localized.HomePage_ProjectContextMenu_Delete_Confirm2Input(asset.Name), Localized.HomePage_ProjectContextMenu_Delete_Confirm3(asset.Name), Localized._Cancel, "no");
-
-                        if (confirm2 != "yes") return;
-                        vm.DeleteAsset(asset);
-                        await DisplayAlertAsync(Localized._Info, Localized.HomePage_ProjectContextMenu_Delete_Deleted(asset.Name), Localized._OK);
-                        break;
-                    default:
-                        break;
-                }
-            });
+                case 0:
+                    if (Source == source) ShowPreview(asset);
+                    break;
+                case 1:
+                    await FileSystemService.OpenFileAsync(await ResolveFileAsync(asset, source));
+                    break;
+                case 2:
+                    var name = await DisplayPromptAsync(Localized._Info, Localized.AssetPage_InputNewName, initialValue: asset.Name);
+                    if (!string.IsNullOrWhiteSpace(name) && name != asset.Name)
+                        await EditAssetAsync(new() { Operation = AssetLibraryOperation.Rename, AssetId = id, Name = name }, source);
+                    break;
+                case 3:
+                    if (!await DisplayAlertAsync(Localized._Warn, Localized.HomePage_ProjectContextMenu_Delete_Confirm0(asset.Name), Localized._Confirm, Localized._Cancel)) return;
+                    if (!await DisplayAlertAsync(Localized._Warn, Localized.HomePage_ProjectContextMenu_Delete_Confirm1(asset.Name), Localized._Confirm, Localized._Cancel)) return;
+                    if (await DisplayPromptAsync(Localized._Warn, Localized.HomePage_ProjectContextMenu_Delete_Confirm2Input(asset.Name),
+                        Localized.HomePage_ProjectContextMenu_Delete_Confirm3(asset.Name), Localized._Cancel, "no") != "yes") return;
+                    await EditAssetAsync(new() { Operation = AssetLibraryOperation.Remove, AssetId = id, DeleteFile = true }, source);
+                    await DisplayAlertAsync(Localized._Info, Localized.HomePage_ProjectContextMenu_Delete_Deleted(asset.Name), Localized._OK);
+                    break;
+            }
+        }
+        catch (AssetTransferCanceledException) { }
+        catch (Exception ex)
+        {
+            Log(ex, $"Manage asset {asset.Name}", this);
+            await DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
         }
     }
 
-    private async void OnAssetPreviewDoubleClicked(object sender, TappedEventArgs e)
+    private void OnAssetPreviewDoubleClicked(object sender, TappedEventArgs e)
     {
         if (sender is Image i)
         {
@@ -458,8 +409,6 @@ public partial class AssetsLibraryPage : ContentPage
         }
     }
 
-    private void SourcePicker_SelectedIndexChanged(object sender, EventArgs e)
-    {
-
-    }
+    private async void ManageSources_Clicked(object sender, EventArgs e)
+        => await Navigation.PushAsync(new RemoteSourcesSettingPage());
 }

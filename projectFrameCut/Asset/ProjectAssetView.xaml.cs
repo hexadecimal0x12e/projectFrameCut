@@ -1,12 +1,14 @@
 using projectFrameCut.Editing;
 using projectFrameCut.ApplicationAPIBase.Project;
 using projectFrameCut.ApplicationAPIBase.Workspace.Modules;
+using projectFrameCut.Controls;
 using projectFrameCut.DraftStuff;
 using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Services;
 using projectFrameCut.Setting.SettingManager;
 using projectFrameCut.Shared;
+using System.Text.Json;
 using Path = System.IO.Path;
 
 namespace projectFrameCut.Asset;
@@ -47,14 +49,16 @@ public partial class ProjectAssetView : ContentView
         int version = ++_loadVersion;
         try
         {
-            var assets = workingDraft.Assets.ToArray();
-            var draft = DraftImportAndExportHelper.ExportFromDraftPage(workingDraft, rebuildEffects: false);
-            var files = await Task.Run(() => ProjectAssetFile.Collect(draft, assets.Select(a => a.Value), workingDraft.WorkingPath, AssetDatabase.Assets));
+            var assets = LocalAssetLibrary.ToIndex(await workingDraft.LoadProjectAssetsAsync()).ToArray();
+            var editing = workingDraft.EditingClient ?? throw new InvalidOperationException("Editing RPC is unavailable.");
+            var result = await editing.MaintainProjectAsync(new() { Operation = ProjectMaintenanceOperation.ListAssetFiles });
+            var files = JsonSerializer.Deserialize<List<ProjectAssetFile>>(result.Json, DraftPage.DraftJSONOption) ?? [];
             if (version != _loadVersion) return;
             _viewModel.LocalAssets.Clear();
             foreach (var asset in assets)
                 _viewModel.LocalAssets.Add(new AssetItemViewModel(asset.Key, asset.Value,
-                    files.FirstOrDefault(f => f.AssetIds.Contains(asset.Value.AssetId ?? asset.Key)), workingDraft.WorkingPath, _viewModel));
+                    files.FirstOrDefault(f => f.AssetIds.Contains(asset.Value.AssetId ?? asset.Key)), workingDraft.WorkingPath, _viewModel,
+                    workingDraft.IsRemoteProject));
             _viewModel.Summary = Localized.DraftSettingPage_AssetFiles_Summary(assets.Length, _viewModel.LocalAssets.Count(a => a.IsMissing));
             await _viewModel.FilterAssets();
         }
@@ -73,6 +77,7 @@ public partial class ProjectAssetView : ContentView
         {
             await action();
         }
+        catch (AssetTransferCanceledException) { workingDraft.SetStateOK(); }
         catch (Exception ex)
         {
             Log(ex, "Edit project asset", workingDraft);
@@ -86,12 +91,6 @@ public partial class ProjectAssetView : ContentView
         }
     }
 
-    private async Task SaveAssetsAsync(string detail)
-    {
-        await workingDraft.Save(args: new ClipUpdateEventArgs { Reason = ClipUpdateReason.PropertyChanged, DetailInfo = detail }, throwOnFailure: true);
-        await workingDraft.AddClipView.RefreshAssetsAsync();
-    }
-
     private async void OnRefreshClicked(object sender, EventArgs e) => await LoadAssetsAsync();
     private async void OnAddAssetClicked(object sender, EventArgs e) => await AddAAsset();
 
@@ -99,7 +98,7 @@ public partial class ProjectAssetView : ContentView
     {
         var path = assetSource ?? (await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = Localized.AssetPage_AddAAsset }))?.FullPath;
         if (path is null) return;
-        if (await workingDraft.AddAsset(path) is not null) await SaveAssetsAsync(Localized.AssetPage_AddAAsset);
+        await workingDraft.AddAsset(path, transferOwner: Window?.Page);
     });
 
     private async void OnRenameAssetClicked(object sender, EventArgs e)
@@ -110,8 +109,8 @@ public partial class ProjectAssetView : ContentView
             var name = await workingDraft.DisplayPromptAsync(Localized.HomePage_ProjectContextMenu_Rename,
                 Localized.AssetPage_InputNewName, Localized._Confirm, Localized._Cancel, initialValue: asset.Name);
             if (string.IsNullOrWhiteSpace(name) || name.Trim() == asset.Name) return;
-            asset.OriginalAsset.Name = name.Trim();
-            await SaveAssetsAsync(Localized.HomePage_ProjectContextMenu_Rename);
+            await workingDraft.MutateProjectAssetAsync(new() { Operation = AssetLibraryOperation.Rename, AssetId = asset.Id, Name = name });
+            await workingDraft.AddClipView.RefreshAssetsAsync();
         });
     }
 
@@ -123,14 +122,17 @@ public partial class ProjectAssetView : ContentView
             var selected = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = Localized.DraftSettingPage_AssetFiles_Relink });
             if (selected is null) return;
             workingDraft.SetStateBusy(Localized.DraftPage_ApplyingChanges);
-            await workingDraft.RelinkAssetFileAsync(file, selected.FullPath);
+            if (workingDraft.IsRemoteProject && workingDraft.EditingClient is { } editing)
+                await AssetImportUi.UploadReplacementAsync(Window?.Page ?? workingDraft, editing, selected,
+                    (id, ct) => workingDraft.RelinkAssetFileAsync(file, "", id, ct));
+            else await workingDraft.RelinkAssetFileAsync(file, selected.FullPath);
         });
     }
 
     private async void OnCreateProxyClicked(object sender, EventArgs e)
     {
         if (sender is not Button { BindingContext: AssetItemViewModel { CanCreateProxy: true } asset }) return;
-        await EditAssetAsync(() => workingDraft.UpdateAssetProxyAsync(asset.OriginalAsset, remove: false));
+        await EditAssetAsync(() => workingDraft.UpdateAssetProxyAsync(asset.OriginalAsset, remove: false, transferOwner: Window?.Page));
     }
 
     private async void OnRemoveProxyClicked(object sender, EventArgs e)
@@ -147,8 +149,8 @@ public partial class ProjectAssetView : ContentView
             if (!await workingDraft.DisplayAlertAsync(Localized._Warn, Localized.DraftPage_AssetPanel_Remove_Confirm0(asset.Name), Localized._Confirm, Localized._Cancel)) return;
             if (!await workingDraft.DisplayAlertAsync(Localized._Warn, Localized.DraftPage_AssetPanel_Remove_Confirm1(asset.Name), Localized._Confirm, Localized._Cancel)) return;
             if (await workingDraft.DisplayPromptAsync(Localized._Warn, Localized.DraftPage_AssetPanel_Remove_Confirm2Input(asset.Name), Localized._Remove, Localized._Cancel, "no") != "yes") return;
-            workingDraft.Assets.TryRemove(asset.Id, out _);
-            await SaveAssetsAsync(Localized._Remove);
+            await workingDraft.MutateProjectAssetAsync(new() { Operation = AssetLibraryOperation.Remove, AssetId = asset.Id });
+            await workingDraft.AddClipView.RefreshAssetsAsync();
         });
     }
 
@@ -157,11 +159,12 @@ public partial class ProjectAssetView : ContentView
         if (sender is not Button { BindingContext: AssetItemViewModel { IsAddable: true } assetVM }) return;
         await EditAssetAsync(async () =>
         {
-            var asset = assetVM.OriginalAsset;
+            var asset = await workingDraft.PrepareAssetForUseAsync(assetVM.OriginalAsset, project: true,
+                localRead: assetVM.OriginalAsset.GetClipMode() is ClipMode.SubtitleClip or ClipMode.VectorComponentClip, transferOwner: Window?.Page ?? workingDraft);
             if (asset.GetClipMode() == ClipMode.VectorComponentClip)
             {
                 if (!workingDraft.Tracks.ContainsKey(0)) workingDraft.AddATrack(0);
-                VectorClipServices.AddClip(workingDraft, VectorClipServices.Import(assetVM.Path), 0, 0,
+                VectorClipServices.AddClip(workingDraft, VectorClipServices.Import(asset.Path!), 0, 0,
                     Math.Max(1u, SettingsManager.GetSettingAs<uint>("Edit_DefaultInfLengthClipLength", 300, 300)));
                 workingDraft.NotifyVectorAssetChanged();
                 return;
@@ -177,9 +180,7 @@ public partial class ProjectAssetView : ContentView
                 trackIndex = workingDraft.Tracks.Keys.Where(k => k < DraftPage.SubTrackOffset).DefaultIfEmpty(0).Max();
                 if (!workingDraft.Tracks.ContainsKey(trackIndex)) workingDraft.AddATrack(trackIndex);
             }
-            var path = Path.GetRelativePath(workingDraft.WorkingPath, assetVM.Path);
-            if (asset.GetClipMode() == ClipMode.SubtitleClip || path.StartsWith("..") || Path.IsPathRooted(path)) path = assetVM.Path;
-            var clip = workingDraft.CreateFromAsset(asset, trackIndex, InternalPluginBase.InternalPluginBaseID, path);
+            var clip = workingDraft.CreateFromAsset(asset, trackIndex, InternalPluginBase.InternalPluginBaseID);
             workingDraft.RegisterClip(clip, true);
             workingDraft.AddAClip(clip);
             await workingDraft.UpdateAdjacencyForTrack();

@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="projectFrameCut.CreatePage"
              xmlns:l="clr-namespace:LocalizedResources"
+             xmlns:controls="clr-namespace:projectFrameCut.Controls"
              x:Name="CreateProjectPage"
              Title="{l:Localized Key=AppShell_CreateTab}">
     <Grid
@@ -22,8 +23,8 @@
                            FontSize="20"
                            FontAttributes="Bold" />
 
-                    <Grid ColumnDefinitions="Auto,*"
-                          RowDefinitions="Auto,Auto,Auto"
+                    <Grid x:Name="QuickStartForm" ColumnDefinitions="Auto,*"
+                          RowDefinitions="Auto,Auto,Auto,Auto"
                           ColumnSpacing="12"
                           RowSpacing="10">
                         <Label Grid.Row="0"
@@ -51,6 +52,15 @@
                                 Grid.Column="1"
                                 ItemsSource="{Binding FrameRateOptions}"
                                 SelectedItem="{Binding SelectedFrameRate}" />
+
+                        <Label Grid.Row="3" x:Name="ProjectSourceLabel"
+                               Text="{l:SettingLocalized Key=RemoteSources_Source}"
+                               VerticalOptions="Center" />
+                        <controls:RemoteSourcePicker Grid.Row="3"
+                                                     Grid.Column="1"
+                                                     x:Name="ProjectSourcePicker"
+                                                     IsEnabled="{Binding IsNotBusy}"
+                                                     SemanticProperties.Description="{l:SettingLocalized Key=RemoteSources_Source}" />
                     </Grid>
 
                     <Label Text="{Binding StatusText}"

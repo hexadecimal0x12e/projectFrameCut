@@ -2,7 +2,6 @@
 using projectFrameCut.ApplicationAPIBase.Effect;
 #endif
 
-using projectFrameCut.Asset;
 using projectFrameCut.Drawing.Text.Entry;
 using projectFrameCut.DraftStuff;
 using projectFrameCut.Render.ClipsAndTracks;
@@ -509,7 +508,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                         var id = clipInstance.FilePath.Substring(1);
                         clipInstance.FilePath = projectAssets is not null && projectAssets.TryGetValue(id, out var asset)
                             ? asset.Path
-                            : AssetDatabase.Assets.TryGetValue(id, out var globalAsset) ? globalAsset.Path : clipInstance.FilePath;
+                            : LocalAssetLibrary.Snapshot.TryGetValue(id, out var globalAsset) ? globalAsset.Path : clipInstance.FilePath;
                     }
                     catch (InvalidOperationException)
                     {
@@ -596,7 +595,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                     if (track.FilePath.StartsWith('$'))
                         track.FilePath = projectAssets is not null && projectAssets.TryGetValue(track.FilePath[1..], out var asset)
                             ? asset.Path
-                            : AssetDatabase.Assets.TryGetValue(track.FilePath[1..], out var globalAsset) ? globalAsset.Path : track.FilePath;
+                            : LocalAssetLibrary.Snapshot.TryGetValue(track.FilePath[1..], out var globalAsset) ? globalAsset.Path : track.FilePath;
                     else if (!track.FilePath.StartsWith('#')) track.FilePath = Path.GetFullPath(track.FilePath);
                 }
                 var trackJson = JsonSerializer.SerializeToElement(track);
@@ -623,7 +622,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                         var id = trackInstance.FilePath.Substring(1);
                         trackInstance.FilePath = projectAssets is not null && projectAssets.TryGetValue(id, out var asset)
                             ? asset.Path
-                            : AssetDatabase.Assets.TryGetValue(id, out var globalAsset) ? globalAsset.Path : trackInstance.FilePath;
+                            : LocalAssetLibrary.Snapshot.TryGetValue(id, out var globalAsset) ? globalAsset.Path : trackInstance.FilePath;
                     }
                     catch (InvalidOperationException)
                     {
@@ -856,12 +855,22 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
 
 #if !HEADLESS
         public static (ConcurrentDictionary<Guid, ClipElementUI>, int) ImportFromJSON(DraftStructureJSON draft, ProjectJSONStructure proj)
+            => ImportFromJsonCoreAsync(draft, proj, yieldToDispatcher: false, CancellationToken.None).GetAwaiter().GetResult();
+
+        internal static Task<(ConcurrentDictionary<Guid, ClipElementUI>, int)> ImportFromJSONAsync(
+            DraftStructureJSON draft, ProjectJSONStructure proj, CancellationToken cancellationToken)
+            => ImportFromJsonCoreAsync(draft, proj, yieldToDispatcher: true, cancellationToken);
+
+        private static async Task<(ConcurrentDictionary<Guid, ClipElementUI>, int)> ImportFromJsonCoreAsync(
+            DraftStructureJSON draft, ProjectJSONStructure proj, bool yieldToDispatcher, CancellationToken cancellationToken)
         {
             if (draft == null) throw new ArgumentNullException(nameof(draft));
 
+            int processed = 0;
             var dtos = new List<ClipDraftDTO>();
             foreach (var obj in draft.Clips ?? Array.Empty<object>())
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 switch (obj)
                 {
                     case JsonElement je:
@@ -876,11 +885,14 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                         dtos.Add(dto);
                         break;
                 }
+                if (yieldToDispatcher && ++processed % 16 == 0) await Task.Delay(1, cancellationToken);
             }
 
             foreach (var dto in dtos)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 MigrateLegacyPlaceResizeToTargetRect(dto, proj);
+                if (yieldToDispatcher && ++processed % 16 == 0) await Task.Delay(1, cancellationToken);
             }
 
             int trackCount = dtos.Count == 0 ? 1 : (int)(dtos.Max(d => (int)d.LayerIndex) + 1);
@@ -889,6 +901,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
 
             foreach (var dto in dtos.OrderBy(d => d.LayerIndex).ThenBy(d => d.StartFrame))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 double startPx = dto.StartFrame;
                 double widthPx = Math.Max(1, (double)dto.Duration);
 
@@ -944,12 +957,14 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                 }
 
                 clipsDict.AddOrUpdate(element.Id, element, (_, _) => element);
+                if (yieldToDispatcher && ++processed % 16 == 0) await Task.Delay(1, cancellationToken);
             }
 
             // Import SoundTracks
             var soundtrackDtos = new List<SoundtrackDTO>();
             foreach (var obj in draft.SoundTracks ?? Array.Empty<object>())
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 switch (obj)
                 {
                     case JsonElement je:
@@ -964,6 +979,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                         soundtrackDtos.Add(dto);
                         break;
                 }
+                if (yieldToDispatcher && ++processed % 16 == 0) await Task.Delay(1, cancellationToken);
             }
 
             // Update trackCount to include soundtrack layers
@@ -974,6 +990,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
 
             foreach (var dto in soundtrackDtos.OrderBy(d => d.LayerIndex).ThenBy(d => d.StartFrame))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 double startPx = dto.StartFrame;
                 double widthPx = Math.Max(1, (double)dto.Duration);
 
@@ -1012,6 +1029,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                 element.ApplySpeedRatio();
 
                 clipsDict.AddOrUpdate(element.Id, element, (_, _) => element);
+                if (yieldToDispatcher && ++processed % 16 == 0) await Task.Delay(1, cancellationToken);
             }
 
             return (clipsDict, trackCount);

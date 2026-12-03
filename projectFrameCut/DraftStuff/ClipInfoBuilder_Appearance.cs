@@ -265,7 +265,7 @@ namespace projectFrameCut.DraftStuff
 
                 void SnapSizeBackToSourceAspectIfNeeded()
                 {
-                    if (!TryGetSourceAspectRatio(clip, [page.Assets, AssetDatabase.Assets], out var sourceAspect) || sourceAspect <= 0)
+                    if (!TryGetSourceAspectRatio(clip, [page.Assets, page.GlobalAssetSnapshot], out var sourceAspect) || sourceAspect <= 0)
                     {
                         return;
                     }

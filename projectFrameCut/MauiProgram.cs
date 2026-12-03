@@ -68,6 +68,7 @@ namespace projectFrameCut
     public static partial class MauiProgram
     {
         internal static string LaunchWorkingDirectory { get; } = Environment.CurrentDirectory;
+        internal static bool ShowRemoteSources { get; private set; }
 
         public static MauiApp CreateMauiApp()
         {
@@ -101,7 +102,8 @@ namespace projectFrameCut
                     Task.Delay(10000).ContinueWith((_) => Task.Run(() => Environment.Exit(32767)));
                     try
                     {
-                        if (AppShell.instance?.CurrentPage is DraftPage pg)
+                        var page = AppShell.instance?.CurrentPage;
+                        if (page is DraftPage pg)
                         {
                             try
                             {
@@ -116,6 +118,8 @@ namespace projectFrameCut
                         RenderRpcBootstrap.DetachActiveCliRender();
                         try { await RenderRpcBootstrap.DisposeAsync(); }
                         finally { await EditingRpcBootstrap.DisposeAsync(); }
+                        var remote = (page as DraftPage)?.RemoteAssetsSession ?? (page as RenderPage)?.RemoteSession;
+                        if (remote is not null) await remote.CloseAsync();
                     }
                     catch { }
                     Environment.Exit(32767);
@@ -357,6 +361,7 @@ namespace projectFrameCut
                 SettingsManager.WriteSetting("_SettingFailLoad", "True");
                 SettingsManager.WriteSetting("_SettingFailLoadMsg", $"An unhandled {ex.GetType().Name} exception: {ex.Message}");
             }
+            ShowRemoteSources = SettingsManager.IsBoolSettingTrue(nameof(ShowRemoteSources));
             var locate = SettingsManager.GetSetting("locate", "default");
 #if !ANDROID
             CultureInfo culture = CultureInfo.CurrentCulture;
@@ -1051,15 +1056,7 @@ namespace projectFrameCut
                         WARNING: Do not modify or delete any files in this folder manually, or your assets may be corrupted!
                         """);
                 }
-                if (!File.Exists(Path.Combine(DataPath, "My Assets", ".database", "database.json")))
-                {
-                    AssetDatabase.Initialize("{}");
-                }
-                else
-                {
-                    AssetDatabase.Initialize(File.ReadAllText(Path.Combine(DataPath, "My Assets", ".database", "database.json")));
-                }
-
+                LocalAssetLibrary.RefreshAsync().GetAwaiter().GetResult();
             }
             catch (Exception ex)
             {

@@ -22,6 +22,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using projectFrameCut.Editing;
 
 namespace projectFrameCut.Render.RPCProtocol;
 
@@ -231,6 +232,12 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         HasAudio = state.HasAudio,
     };
 
+    public async ValueTask VerifyEditingProjectAsync(string root, CancellationToken ct)
+    {
+        var editing = Editing ?? throw new InvalidOperationException("No editing state source is attached.");
+        _ = await editing.GetStateAsync(new() { ProjectRoot = root }, ct).ConfigureAwait(false);
+    }
+
     private async ValueTask<RenderSession> OpenProjectAsync(OpenProjectRequest request, CancellationToken cancellationToken)
     {
         await _projectLifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -246,12 +253,18 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(request.ProjectRoot);
         bool useEditing = Editing is not null && !request.UseSuppliedState;
-        if (useEditing)
+        CachedRenderMedia? cachedMedia = null;
+        if (useEditing || request.ResolveEditingMedia)
         {
-            var state = await Editing!.GetStateAsync(request, cancellationToken).ConfigureAwait(false);
-            request.ProjectJson = state.ProjectJson;
-            request.TimelineJson = state.TimelineJson;
-            request.Assets = state.Assets;
+            var editingState = Editing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
+            var state = await editingState.GetStateAsync(request, cancellationToken).ConfigureAwait(false);
+            if (useEditing)
+            {
+                request.ProjectJson = state.ProjectJson;
+                request.TimelineJson = state.TimelineJson;
+                request.Assets = state.Assets;
+            }
+            cachedMedia = state.CachedMedia;
         }
         ArgumentException.ThrowIfNullOrWhiteSpace(request.TimelineJson);
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.ProjectRoot));
@@ -287,6 +300,13 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
 
         var draft = JsonSerializer.Deserialize<DraftStructureJSON>(request.TimelineJson, _jsonOptions)
             ?? throw new ArgumentException("Timeline JSON is invalid.");
+        if (cachedMedia is not null)
+        {
+            ApplyCachedMedia(draft, cachedMedia, root);
+            request.TimelineJson = JsonSerializer.Serialize(draft, _jsonOptions);
+            request.Assets = cachedMedia.Paths.Where(pair => pair.Key.StartsWith('$'))
+                .Select(pair => new AssetPathEntry { AssetId = pair.Key[1..], Path = pair.Value }).ToList();
+        }
         var externalSources = GetSourceHost(root);
         try { await externalSources.SetAsync(new() { ProjectRoot = root, AllowedSources = request.AllowedExternalSources }, cancellationToken).ConfigureAwait(false); }
         catch { await ReleaseUnusedSourcesAsync(root).ConfigureAwait(false); throw; }
@@ -391,6 +411,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
             hashIndex,
             cacheNamespace, sourceConfiguration, sourceReuseConfiguration, clipSignatures, trackSignatures);
         backendSession.ExternalSources = externalSources;
+        backendSession.CachedMedia = cachedMedia;
         backendSession.AudioSamples.Revision = () => backendSession.CacheNamespace;
 
         if (previous is not null)
@@ -915,6 +936,8 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         if (savedClip.ClipType != ClipMode.VectorComponentClip || dto.ClipType != savedClip.ClipType
             || dto.Id != savedClip.Id || dto.FromPlugin != savedClip.FromPlugin || dto.TypeName != savedClip.TypeName)
             throw new InvalidDataException("The vector preview snapshot does not match the session clip.");
+        if (session.CachedMedia is { } media)
+            dto.FilePath = ApplyCachedSource(dto.FilePath, dto.MetaData, media, session.ProjectRoot);
         var clip = PluginManager.CreateClip(JsonSerializer.SerializeToElement(dto, _jsonOptions));
         try
         {
@@ -1110,7 +1133,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                         job.EstimatedRemainingTicks = eta.Ticks;
                     });
                     ReportProgress(entry);
-                }, request.Encoder, request.PixelFormat).ConfigureAwait(false);
+                }, request.Encoder, request.PixelFormat, session.CachedMedia is null ? null : request).ConfigureAwait(false);
             entry.Update(job =>
             {
                 job.State = RenderJobState.Completed;
@@ -1142,33 +1165,49 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         }
     }
 
-    private async ValueTask<RenderArtifact> RenderSegmentInternalAsync(BackendSession session, TimelineSegmentRequest request, string relativePath, bool isPreview, CancellationToken cancellationToken, Action<double, TimeSpan>? progress = null, string encoder = "libx264", string pixelFormat = "AV_PIX_FMT_YUV420P")
+    private async ValueTask<RenderArtifact> RenderSegmentInternalAsync(BackendSession session, TimelineSegmentRequest request, string relativePath, bool isPreview, CancellationToken cancellationToken, Action<double, TimeSpan>? progress = null, string encoder = "libx264", string pixelFormat = "AV_PIX_FMT_YUV420P", RenderProjectRequest? localExport = null)
     {
         var width = Math.Max(2, request.Width + (request.Width & 1));
         var height = Math.Max(2, request.Height + (request.Height & 1));
         var frameRate = Math.Max(1, request.FrameRate);
         var length = request.Length > 0 ? request.Length : session.Duration;
         var finalPath = _artifacts.ResolveProjectPath(session.ProjectRoot, relativePath);
+        var contentType = localExport is not null && Path.GetExtension(finalPath).Equals(".mkv", StringComparison.OrdinalIgnoreCase)
+            ? "video/x-matroska" : "video/mp4";
         var cacheHit = File.Exists(finalPath);
-        if (cacheHit) return _artifacts.Register(session.Id, session.ProjectRoot, relativePath, "video/mp4", true, isPreview, width, height, frameRate);
+        if (cacheHit) return _artifacts.Register(session.Id, session.ProjectRoot, relativePath, contentType, true, isPreview, width, height, frameRate);
 
         await session.RenderGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (File.Exists(finalPath)) return _artifacts.Register(session.Id, session.ProjectRoot, relativePath, "video/mp4", true, isPreview, width, height, frameRate);
+            if (File.Exists(finalPath)) return _artifacts.Register(session.Id, session.ProjectRoot, relativePath, contentType, true, isPreview, width, height, frameRate);
 
             var outputTemporaryPath = _artifacts.CreateTemporaryPath(finalPath);
-            var videoTemporaryPath = Path.Combine(Path.GetDirectoryName(outputTemporaryPath)!, $".video-{Guid.NewGuid():N}.mp4");
+            var extension = localExport is null ? ".mp4" : Path.GetExtension(finalPath);
+            var videoTemporaryPath = Path.Combine(Path.GetDirectoryName(outputTemporaryPath)!, $".video-{Guid.NewGuid():N}{extension}");
             var audioTemporaryPath = Path.Combine(Path.GetDirectoryName(outputTemporaryPath)!, $".audio-{Guid.NewGuid():N}.wav");
             VideoBuilder? builder = null;
             try
             {
-                builder = new VideoBuilder(videoTemporaryPath, width, height, frameRate, encoder, pixelFormat)
-                {
-                    DiskCacheDirectory = Path.Combine(ProjectCachePaths.GetTemporaryRoot(session.ProjectRoot, GlobalPluginHelper.GetCacheRoot()), "RenderingCache"),
-                    Duration = uint.MaxValue,
-                    BlockWrite = true,
-                };
+                var project = localExport is null ? null : JsonSerializer.Deserialize<ProjectJSONStructure>(session.ProjectJson, _jsonOptions);
+                var properties = project?.Properties;
+                bool hdr = bool.TryParse(properties?.GetValueOrDefault("EnableHDR"), out var enabled) && enabled;
+                var channels = (localExport?.PreserveAlpha == true ? AuxiliaryVideoChannels.Alpha : AuxiliaryVideoChannels.None)
+                    | (localExport?.PreserveHdrBrightness == true ? AuxiliaryVideoChannels.Brightness : AuxiliaryVideoChannels.None);
+                builder = channels != AuxiliaryVideoChannels.None
+                    ? new VideoBuilder(new AlphaBrightnessVideoWriter
+                    {
+                        OutputPath = videoTemporaryPath, Width = width, Height = height, FramePerSecond = frameRate,
+                        CodecName = encoder, PixelFormat = pixelFormat, Channels = channels,
+                    })
+                    : new VideoBuilder(videoTemporaryPath, width, height, frameRate, encoder, pixelFormat,
+                        localExport is null ? null : hdr ? "HDRVideoWriterFP16" :
+                        FFmpegHelper.IsHardwareVideoEncoder(encoder) ? "VideoWriterHWAccelFP16" : "VideoWriterFP16");
+                builder.DiskCacheDirectory = Path.Combine(localExport is null
+                    ? ProjectCachePaths.GetTemporaryRoot(session.ProjectRoot, GlobalPluginHelper.GetCacheRoot())
+                    : ProjectCachePaths.ResolvePath(session.ProjectRoot, "cache/render"), "RenderingCache");
+                builder.Duration = uint.MaxValue;
+                builder.BlockWrite = true;
                 var renderer = new Renderer
                 {
                     AudioSamples = new AudioSampleSource(session.Clips, session.SoundTracks, frameRate,
@@ -1178,9 +1217,14 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                     TotalProjectFrames = session.Duration,
                     builder = builder,
                     Clips = GetVisualClips(session.Clips),
-                    Use16Bit = false,
+                    Use16Bit = localExport is not null && pixelFormat != "AV_PIX_FMT_YUV420P",
+                    UseHDR = hdr,
+                    MaximumHDRBrightness = int.TryParse(properties?.GetValueOrDefault("HdrMaximumBrightness"), out var peak) ? peak : 1000,
+                    SDRClipsBrightnessInHDRMode = int.TryParse(properties?.GetValueOrDefault("SdrClipBrightness") ?? properties?.GetValueOrDefault("sdrClipBrightness"), out var sdr) ? sdr : 203,
                     AutoCenterImplicitClip = true,
-                    MaxThreads = 1,
+                    MaxThreads = Math.Clamp(localExport?.MaxParallelWorkers ?? 1, 1, Environment.ProcessorCount),
+                    ReuseDynamicPreviewCache = localExport?.ReuseDynamicPreviewCache == true,
+                    DynamicPreviewCacheProjectRoot = localExport is null ? null : session.ProjectRoot,
                     ProjectRelativeWidth = session.Width,
                     ProjectRelativeHeight = session.Height,
                 };
@@ -1193,7 +1237,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                 builder.Dispose();
                 builder = null;
 
-                var hasAudio = request.IncludeAudio && HasAudio(session);
+                var hasAudio = channels == AuxiliaryVideoChannels.None && request.IncludeAudio && HasAudio(session);
                 if (hasAudio)
                 {
                     using var writer = new AudioWriter(audioTemporaryPath, Math.Max(8000, request.AudioSampleRate), Math.Clamp(request.AudioChannels, 1, 8), "pcm_s16le");
@@ -1224,7 +1268,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                 try { File.Delete(videoTemporaryPath); } catch { }
                 try { File.Delete(audioTemporaryPath); } catch { }
             }
-            return _artifacts.Register(session.Id, session.ProjectRoot, relativePath, "video/mp4", false, isPreview, width, height, frameRate);
+            return _artifacts.Register(session.Id, session.ProjectRoot, relativePath, contentType, false, isPreview, width, height, frameRate);
         }
         finally
         {
@@ -1330,6 +1374,28 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         return (content, path);
     }
 
+    public (long Length, string Path, byte[] Content) ReadArtifactChunk(ArtifactRequest request, long offset, int count)
+    {
+        var session = GetSession(request.SessionId);
+        using var operation = session.BeginOperation();
+        if (!_artifacts.TryGetPath(request.SessionId, request.ArtifactId, out var path))
+            throw new FileNotFoundException("The artifact was not found for this render session.");
+        long length;
+        byte[] content;
+        lock (PreviewFrameContainer.Gate(path))
+        {
+            using var stream = File.OpenRead(path);
+            length = stream.Length;
+            if (offset < 0 || offset > length || count < 0 || count > 1024 * 1024)
+                throw new ArgumentOutOfRangeException(nameof(offset));
+            stream.Position = offset;
+            content = new byte[(int)Math.Min(length - offset, count)];
+            stream.ReadExactly(content);
+        }
+        if (offset == 0) TouchTrackedPreviewCache(session.ProjectRoot, path);
+        return (length, path, content);
+    }
+
     private BackendSession GetSession(Guid sessionId)
     {
         ThrowIfClosing();
@@ -1360,7 +1426,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                     dto.FilePath = ResolveProjectSourcePath(projectRoot, path);
                 }
                 if (dto.ClipType == ClipMode.ProjectReferenceClip && ProjectReference.Read(dto.MetaData) is { } reference)
-                    dto.FilePath = Path.GetFullPath(Path.Combine(projectRoot, reference.SnapshotPath));
+                    dto.FilePath = projectFrameCut.Render.ProjectReferences.ProjectReferenceStore.Resolve(projectRoot, reference.SnapshotPath);
                 if (previous is not null && previous.ClipSignatures.TryGetValue(dto.Id, out var signature)
                     && signature == signatures[dto.Id] && oldClips!.TryGetValue(dto.Id, out var oldClip)
                     && !ClipInitializationFailure.IsMarked(oldClip))
@@ -1788,6 +1854,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         public ISoundTrack[] SoundTracks { get; } = soundTracks;
         public AudioSampleSource AudioSamples { get; } = new(clips, soundTracks, frameRate) { TotalProjectFrames = duration };
         public IReadOnlyDictionary<string, string> Assets { get; } = assets;
+        public CachedRenderMedia? CachedMedia { get; set; }
         public string SnapshotHash { get; } = snapshotHash;
         public FrameHashIndex HashIndex { get; } = hashIndex;
         public string SourceConfiguration { get; } = sourceConfiguration;
@@ -1836,6 +1903,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         {
             SessionId = Id, ProjectName = ProjectName, ProjectWidth = Width, ProjectHeight = Height,
             CacheRoot = ProjectCachePaths.GetRoot(ProjectRoot),
+            HasAudio = RenderBackendService.HasAudio(this),
             FrameRate = FrameRate, Duration = Duration, ClipCount = Clips.Length, SnapshotHash = SnapshotHash,
             HashIndex = HashIndex,
             CacheableClipIds = Clips.Where(clip => Timeline.CanCacheClipFrame(Clips, clip)).Select(clip => clip.Id).ToList(),

@@ -18,6 +18,7 @@
                     <Button x:Name="EditSettingButton" Text="{l:Localized Key=MainSettingsPage_Tab_Edit}" FontSize="24" Clicked="OnEditSettingClicked" />
                     <Button x:Name="RenderSettingButton" Text="{l:Localized Key=MainSettingsPage_Tab_Render}" FontSize="24" Clicked="OnRenderSettingClicked" />
                     <Button x:Name="ExtensibilitySettingButton" Text="{l:Localized Key=MainSettingsPage_Tab_Extensibility}" FontSize="24" Clicked="OnExtensibilitySettingClicked" />
+                    <Button x:Name="RemoteSourcesSettingButton" Text="{l:SettingLocalized Key=RemoteSources_Title}" FontSize="24" Clicked="OnRemoteSourcesSettingClicked" />
                     <Button x:Name="SecuritySettingButton" Text="{l:Localized Key=MainSettingsPage_Tab_Security}" FontSize="24" Clicked="OnSecuritySettingClicked" />
                     <Button x:Name="MiscSettingButton" Text="{l:Localized Key=MainSettingsPage_Tab_Misc}" FontSize="24" Clicked="OnMiscSettingClicked" />
                     <Button x:Name="AboutSettingButton" Text="{l:Localized Key=MainSettingsPage_Tab_About}" FontSize="24" Clicked="OnAboutSettingClicked" />

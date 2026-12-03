@@ -245,7 +245,7 @@ public partial class DraftPage
         previewer.PreviewVolume = (float)e.NewValue;
         try
         {
-            if (IsRemoteProject) RemotePreviewAudioPlayer.Volume = e.NewValue;
+            if (!UsesLocalRenderBackend) RemotePreviewAudioPlayer.Volume = e.NewValue;
             else if (isPlaying && previewer.HasAudioSources()) await previewer.SyncPreviewAudioVolumeAsync();
         }
         catch (Exception ex)

@@ -274,7 +274,13 @@ public partial class DraftPage
                 or GuiProjectOperation.AddExternalSource or GuiProjectOperation.SetExternalSource or GuiProjectOperation.RemoveExternalSource)
                 throw new InvalidOperationException("Complete or cancel the batch before running this operation.");
 
-            if (GetProjectEditKind(operation) is { } kind)
+            var editKind = operation switch
+            {
+                GuiProjectOperation.AddAsset => ProjectEditKind.ImportProjectAsset,
+                GuiProjectOperation.RemoveAsset => ProjectEditKind.RemoveProjectAsset,
+                _ => GetProjectEditKind(operation)
+            };
+            if (editKind is { } kind)
             {
                 var updated = await client.ExecuteProjectEditAsync(new()
                 {
@@ -341,14 +347,15 @@ public partial class DraftPage
         };
 
     private async Task<ProjectEditResponse> ExecutePageEditAsync(ProjectEditKind kind, string parameters,
-        ClipUpdateEventArgs change, CancellationToken ct = default, bool refreshContent = true)
+        ClipUpdateEventArgs change, CancellationToken ct = default, bool refreshContent = true, Guid uploadId = default)
     {
         var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
         var result = await editing.ExecuteProjectEditAsync(new()
         {
             Kind = kind, ParametersJson = parameters, Tracks = Tracks.Keys.ToList(),
             Change = CaptureEditingChange(change),
-            SessionId = _editingVersion?.SessionId ?? Guid.Empty
+            SessionId = _editingVersion?.SessionId ?? Guid.Empty, UploadId = uploadId,
+            ExpectedRevision = kind is ProjectEditKind.SetSettings or ProjectEditKind.RelinkAsset ? _editingVersion?.Revision ?? 0 : 0
         }, ct);
         await ApplyProjectEditResultAsync(result, change, ct, refreshContent);
         _ = RefreshHistoryAfterSaveAsync(editing, result.State.Version, 600);
@@ -356,21 +363,16 @@ public partial class DraftPage
     }
 
     private async Task<ProjectEditResponse> ExecuteUserEditAsync(ProjectEditKind kind, object parameters,
-        ClipUpdateEventArgs change, bool refreshContent = true)
+        ClipUpdateEventArgs change, bool refreshContent = true, Guid uploadId = default, CancellationToken ct = default)
     {
-        await _guiEditGate.WaitAsync();
-        try { return await ExecutePageEditAsync(kind, JsonSerializer.Serialize(parameters, savingOpts), change, refreshContent: refreshContent); }
+        await _guiEditGate.WaitAsync(ct);
+        try { return await ExecutePageEditAsync(kind, JsonSerializer.Serialize(parameters, savingOpts), change, ct, refreshContent, uploadId); }
         finally { _guiEditGate.Release(); }
     }
 
-    internal Task ApplyProjectSettingsAsync(JsonElement patch)
-    {
-        if (ProjectEditing is not null)
-            return ExecuteUserEditAsync(ProjectEditKind.SetSettings, patch, new() { Reason = ClipUpdateReason.PropertyChanged },
-                refreshContent: false);
-        ProjectSettingsEditing.Apply(ProjectInfo, WorkingPath, patch);
-        return Task.CompletedTask;
-    }
+    internal Task ApplyProjectSettingsAsync(JsonElement patch, Guid uploadId = default, CancellationToken ct = default)
+        => ExecuteUserEditAsync(ProjectEditKind.SetSettings, patch, new() { Reason = ClipUpdateReason.PropertyChanged },
+            refreshContent: false, uploadId: uploadId, ct: ct);
 
     private async Task SelectAfterUngroupAsync(string clipIdsJson)
     {
@@ -529,6 +531,17 @@ public partial class DraftPage
                     if (a.Has("FilePath") && a.Has("AssetId")) throw new ArgumentException("Choose FilePath or AssetId.");
                     var asset = a.Has("AssetId") ? batch.Assets.GetValueOrDefault(a.String("AssetId")!)
                         ?? throw new KeyNotFoundException("Asset not found.") : a.Has("FilePath") ? ProbeGuiBatchAsset(a.String("FilePath")!, a.String("Name")) : null;
+                    if (asset?.RemoteSource is { } reference)
+                    {
+                        var path = await RemoteAssetSources.ResolveAsync(reference, ct);
+                        if (asset.Path != path)
+                        {
+                            asset = asset with { Path = path, ThumbnailPath = null, SourceHash = null };
+                            projectFrameCut.Render.RPCProtocol.EditingEffectRuntime.Instance.ProbeAsset(asset);
+                            asset.SourceHash = await HashServices.ComputeFileHashAsync(path, null, ct);
+                            batch.Assets[asset.AssetId!] = asset;
+                        }
+                    }
                     if (asset?.AssetType == AssetType.Subtitle && a.Has("AssetId"))
                     {
                         var parameters = JsonNode.Parse(a.Json.GetRawText())!.AsObject();
@@ -556,7 +569,7 @@ public partial class DraftPage
                         clip.FrameTime = asset.SecondPerFrame > 0 ? asset.SecondPerFrame : clip.FrameTime;
                         if (a.Has("AssetId") && !a.Has("DurationFrames")) clip.Duration = asset.isInfiniteLength
                             ? SettingsManager.GetSettingAs<uint>("Edit_DefaultInfLengthClipLength", 300, 300)
-                            : Math.Max(1u, AssetDatabase.DetermineLengthInFrame(asset, batch.Project.TargetFrameRate));
+                            : Math.Max(1u, asset.GetLengthInFrames(batch.Project.TargetFrameRate));
                         if ((ulong)clip.StartFrame + clip.Duration > int.MaxValue) throw new ArgumentException("Clip exceeds the timeline range.");
                         if (!a.Has("WidthPixels") && asset.Width > 0) clip.TargetWidth = asset.Width;
                         if (!a.Has("HeightPixels") && asset.Height > 0) clip.TargetHeight = asset.Height;
@@ -597,23 +610,6 @@ public partial class DraftPage
                 return batch.Assets.Values.Where(v => (!a.Has("AssetId") || v.AssetId == a.String("AssetId"))
                     && (!a.Has("Name") || v.Name.Contains(a.String("Name")!, StringComparison.OrdinalIgnoreCase)))
                     .Select(v => new { v.AssetId, v.Name, v.Path, Type = v.AssetType.ToString(), v.Width, v.Height, v.Duration }).ToArray();
-            case GuiProjectOperation.AddAsset:
-                {
-                    var copyToProject = a.Has("CopyToProject") ? a.Bool("CopyToProject") : false;
-                    var asset = ProbeGuiBatchAsset(a.String("FilePath")!, a.String("Name"));
-                    asset.IsReference = !copyToProject;
-                    if (!asset.IsReference)
-                    {
-                        string destination = Path.Combine(WorkingPath, "asset", asset.AssetId + Path.GetExtension(asset.Path));
-                        batch.PendingFiles.Add(destination, asset.Path!);
-                        asset.Path = destination;
-                    }
-                    batch.Assets.Add(asset.AssetId!, asset);
-                    return new { asset.AssetId, asset.Name, asset.Path };
-                }
-            case GuiProjectOperation.RemoveAsset:
-                if (!batch.Assets.Remove(a.String("AssetId")!)) throw new KeyNotFoundException("Asset not found.");
-                return null;
             case GuiProjectOperation.AddTextClip:
             case GuiProjectOperation.SetTextClipStyle:
                 {
@@ -668,17 +664,7 @@ public partial class DraftPage
         var asset = new AssetItem { AssetId = Guid.NewGuid().ToString(), Name = name ?? Path.GetFileNameWithoutExtension(path), Path = path,
             AssetType = AssetItem.GetAssetType(path), CreatedAt = DateTime.Now, IsReference = true };
         asset.ClipType = asset.GetClipMode();
-        if (asset.AssetType == AssetType.Video)
-        {
-            using var source = PluginManager.CreateVideoSource(path);
-            asset.Duration = source.TotalFrames; asset.SecondPerFrame = (float)(1 / source.Fps);
-            asset.Width = source.Width; asset.Height = source.Height;
-        }
-        else if (asset.AssetType == AssetType.Audio)
-        {
-            using var source = PluginManager.CreateAudioSource(path);
-            asset.Duration = source.Duration; asset.SecondPerFrame = 1;
-        }
+        projectFrameCut.Render.RPCProtocol.EditingEffectRuntime.Instance.ProbeAsset(asset);
         return asset;
     }
 

@@ -3,6 +3,7 @@ using projectFrameCut.Rpc;
 using System.Diagnostics;
 using System.Net.Sockets;
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FFmpeg.AutoGen;
@@ -37,6 +38,8 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
     private IRenderTransport? _transport;
     private IRenderClient? _client;
     private RenderServiceHost? _directHost;
+    private CancellationTokenSource? _editingRelayLifetime;
+    private Task? _editingRelay;
     private Guid? _jobId;
 #if ANDROID
     private AndroidRenderWorkerController? _androidWorker;
@@ -119,7 +122,8 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
     /// <param name="projectName">
     /// The name of the project. This is used to identify the project in the UI.
     /// </param>
-    public void Start(string? projectRoot = null, bool independentWorker = false, string? projectName = null, CancellationToken cancellationToken = default, bool useEditing = false)
+    public void Start(string? projectRoot = null, bool independentWorker = false, string? projectName = null, CancellationToken cancellationToken = default,
+        bool useEditing = false, IRpcDispatcher? editingRelay = null)
     {
         if (_client is not null) return;
         cancellationToken.ThrowIfCancellationRequested();
@@ -134,17 +138,33 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
 
         if (!SupportsCliRenderProcess)
         {
+            var client = editingRelay is null ? editing?.CreateRenderClient() : new EditingClient(new DirectRenderTransport(editingRelay), _clientId);
             _directHost = new RenderServiceHost(_clientId, previewAudioSinkFactory: PreviewAudioSinkFactory.Instance,
-                editing: editing is null ? null : new EditingStateClient(editing.CreateRenderClient()));
+                editing: client is null ? null : new EditingStateClient(client));
             _client = _directHost.Client;
             return;
         }
 
+        if (editingRelay is not null)
+        {
+            _editingRelayLifetime = new();
+            var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 #if ANDROID
-        StartAndroidEditorWorker(cancellationToken, editingEndpoint);
+            editingEndpoint = new(AndroidRenderWorkerController.CreateSocketPath(), token, UnixSocket: true);
+            _editingRelay = new UnixSocketRenderServer(editingRelay).RunAsync(editingEndpoint.PipeName, token, _editingRelayLifetime.Token);
+#else
+            editingEndpoint = new($"projectFrameCut-remote-state-{Guid.NewGuid():N}", token);
+            _editingRelay = new NamedPipeRpcServer(editingRelay, (ex, message) => Log(ex, message))
+                .ListenAsync(editingEndpoint.PipeName, token, cancellationToken: _editingRelayLifetime.Token);
+#endif
+            if (_editingRelay.IsCompleted) _editingRelay.GetAwaiter().GetResult();
+        }
+
+#if ANDROID
+        StartAndroidEditorWorker(cancellationToken, editingEndpoint, privateRender: editingRelay is not null);
 #else
         if (_independentWorker && TryConnectRegisteredWorker()) return;
-        var enableHttp = SettingsManager.IsBoolSettingTrue("render_RpcServerEnableHttp");
+        var enableHttp = editingRelay is null && SettingsManager.IsBoolSettingTrue("render_RpcServerEnableHttp");
 #if WINDOWS || MACOS || LINUX || HEADLESS
         List<Exception> failures = [];
         foreach (var executable in CliProcessLauncher.GetExecutableCandidates("render"))
@@ -181,6 +201,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
             startInfo.ArgumentList.Add("rpc_server");
             startInfo.ArgumentList.Add($"--pipe={_pipeName}");
             startInfo.ArgumentList.Add($"--token={_token}");
+            if (editingRelay is not null) startInfo.ArgumentList.Add("--privateRender");
             if (editingEndpoint is not null)
             {
                 startInfo.ArgumentList.Add($"--editingPipe={editingEndpoint.PipeName}");
@@ -225,7 +246,10 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
             ApplyAdditionalBackendOptions(startInfo);
             try
             {
-                LogDiagnostic($"Starting worker {startInfo.FileName} with args: {JsonSerializer.Serialize(startInfo.ArgumentList.Select(arg => arg.StartsWith("--editingToken=", StringComparison.OrdinalIgnoreCase) ? "--editingToken=<redacted>" : arg))}");
+                var loggedArgs = startInfo.ArgumentList.Select(arg => arg.StartsWith("--editingToken=", StringComparison.OrdinalIgnoreCase)
+                    ? "--editingToken=<redacted>"
+                    : editingRelay is not null && arg.StartsWith("--token=", StringComparison.OrdinalIgnoreCase) ? "--token=<redacted>" : arg);
+                LogDiagnostic($"Starting worker {startInfo.FileName} with args: {JsonSerializer.Serialize(loggedArgs)}");
                 _process = Process.Start(startInfo)
                     ?? throw new InvalidOperationException("Unable to start pjfc-cli.exe RPC server.");
                 ProcessPriorityBoost.RaiseToHighest(_process);
@@ -250,7 +274,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
 
                 }
 
-                var transport = new NamedPipeRenderClientTransport(_pipeName, _token, _clientId, GetPersistentAuthorizations());
+                var transport = new NamedPipeRenderClientTransport(_pipeName, _token, _clientId, editingRelay is null ? GetPersistentAuthorizations() : []);
                 var client = new RenderClient(transport, _clientId);
                 _transport = transport;
                 _client = client;
@@ -344,7 +368,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
     }
 
 #if ANDROID
-    private void StartAndroidEditorWorker(CancellationToken cancellationToken, EditingPipeEndpoint? editingEndpoint)
+    private void StartAndroidEditorWorker(CancellationToken cancellationToken, EditingPipeEndpoint? editingEndpoint, bool privateRender)
     {
         _pipeName = AndroidRenderWorkerController.CreateSocketPath();
         var dataRoot = MauiProgram.BasicDataPath;
@@ -356,8 +380,8 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
                 dataRoot,
                 _projectRoot,
                 _projectName,
-                ffmpeg.RootPath, editingEndpoint);
-            ConnectAndroidTransport(cancellationToken);
+                ffmpeg.RootPath, editingEndpoint, privateRender);
+            ConnectAndroidTransport(cancellationToken, privateRender);
         }
         catch
         {
@@ -426,9 +450,9 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
         }
     }
 
-    private void ConnectAndroidTransport(CancellationToken cancellationToken = default)
+    private void ConnectAndroidTransport(CancellationToken cancellationToken = default, bool privateRender = false)
     {
-        var transport = new UnixSocketRenderClientTransport(_pipeName, _token, _clientId, GetPersistentAuthorizations());
+        var transport = new UnixSocketRenderClientTransport(_pipeName, _token, _clientId, privateRender ? [] : GetPersistentAuthorizations());
         var client = new RenderClient(transport, _clientId);
         _transport = transport;
         _client = client;
@@ -453,7 +477,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
                 Add("output_options", $"{options.Width},{options.Height},{options.FrameRate},{options.PixelFormat},{options.Encoder}");
                 if (options.FinalVideoBitRate is long bitRate) Add("finalVideoBitRate", bitRate.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 Add("target", options.WriteToVoid ? "void" : "all");
-                Add("assetDbFile", options.AssetDatabasePath);
+                Add("userDataRoot", options.UserDataRoot);
                 Add("dataRoot", MauiProgram.BasicDataPath);
 #if WINDOWS || LINUX || HEADLESS
                 var accelerators = AcceleratorsManager.GetConfiguration();
@@ -743,6 +767,18 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
         _projectRoot = null;
         _independentWorker = false;
         _jobId = null;
+        if (_editingRelayLifetime is { } relayLifetime)
+        {
+            using (relayLifetime)
+            {
+                await relayLifetime.CancelAsync().ConfigureAwait(false);
+                try { await _editingRelay!.ConfigureAwait(false); }
+                catch (OperationCanceledException) when (relayLifetime.IsCancellationRequested) { }
+                catch (Exception ex) { Log(ex, "Close remote render state relay", this); }
+            }
+            _editingRelayLifetime = null;
+            _editingRelay = null;
+        }
     }
 
 #if WINDOWS && DEBUG
@@ -850,7 +886,7 @@ internal sealed record CliRenderProcessOptions
     public string CacheRoot { get; init; } = string.Empty;
     public required string ProjectName { get; init; }
     public required string OutputPath { get; init; }
-    public required string AssetDatabasePath { get; init; }
+    public required string UserDataRoot { get; init; }
     public required string FFmpegLibraryPath { get; init; }
     public required int Width { get; init; }
     public required int Height { get; init; }

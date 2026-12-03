@@ -1,0 +1,414 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.RenderAPIBase.Project;
+using projectFrameCut.Shared;
+
+namespace projectFrameCut.Editing;
+
+public sealed class ProjectManagementService(string projectsRoot,
+    Func<string, bool, CancellationToken, Task<OpenEditingProjectResponse>>? startLocal = null) : IRpcDispatcher
+{
+    private readonly string _root = Path.GetFullPath(projectsRoot);
+    private const string StagingName = ".projectFrameCut-staging";
+
+    public ProjectCatalog List(bool local)
+    {
+        var catalog = new ProjectCatalog();
+        if (!Directory.Exists(_root)) return catalog;
+        foreach (var path in Directory.EnumerateDirectories(_root))
+        {
+            if (IsInternal(path) || IsLink(path)) continue;
+            var entry = Describe(path, local);
+            if (local || !entry.IsBroken) catalog.Projects.Add(entry);
+        }
+        return catalog;
+    }
+
+    public string Resolve(string projectId, bool local = true)
+    {
+        if (projectId.Length != 64 || !projectId.All(Uri.IsHexDigit))
+            throw new ArgumentException("Invalid project identifier.");
+        if (Directory.Exists(_root))
+            foreach (var path in Directory.EnumerateDirectories(_root))
+                if (!IsInternal(path) && !IsLink(path) && Id(path) == projectId &&
+                    (local || !Describe(path, false).IsBroken))
+                    return path;
+        throw new DirectoryNotFoundException("The project was not found.");
+    }
+
+    public async ValueTask<RenderResponseEnvelope> DispatchAsync(RenderRequestEnvelope request, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var args = RenderRpcSerializer.Deserialize<ProjectManagementRequest>(request.Payload);
+            var operation = (ProjectManagementOperation)request.OperationCode;
+            cancellationToken.ThrowIfCancellationRequested();
+            return operation switch
+            {
+                ProjectManagementOperation.ListProjects => Reply(request, List(true)),
+                ProjectManagementOperation.ReadProject => Reply(request, Describe(LocalPath(args), true)),
+                ProjectManagementOperation.OpenProjectSession when startLocal is not null =>
+                    Reply(request, await startLocal(LocalPath(args), args.ReadOnly, cancellationToken).ConfigureAwait(false)),
+                ProjectManagementOperation.ReadRenderSnapshot => Reply(request, ReadRenderSnapshot(LocalPath(args))),
+                ProjectManagementOperation.CreateProject => Reply(request, Create(args, cancellationToken)),
+                ProjectManagementOperation.ImportProject => Reply(request, Import(args.LocalPath, cancellationToken)),
+                ProjectManagementOperation.CloneProject => Reply(request, Clone(Resolve(args.ProjectId), args.Name, cancellationToken)),
+                ProjectManagementOperation.RenameProject => Reply(request, Rename(Resolve(args.ProjectId), args.Name)),
+                ProjectManagementOperation.DeleteProject => Reply(request, Delete(Resolve(args.ProjectId))),
+                ProjectManagementOperation.ExportProject => Reply(request, Export(Resolve(args.ProjectId), args.LocalPath, cancellationToken)),
+                _ => Error(request, RenderErrorCode.Unsupported, "Unsupported project management operation.")
+            };
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            if (ex is not (ProjectInUseException or FileNotFoundException or DirectoryNotFoundException or ArgumentException))
+                Logger.Log(ex, $"Project management operation {request.OperationCode}");
+            return Failure(request, ex);
+        }
+    }
+
+    public static RenderResponseEnvelope Reply<T>(RenderRequestEnvelope request, T value) => new()
+    {
+        RequestId = request.RequestId, Payload = RenderRpcSerializer.Serialize(value)
+    };
+
+    public static RenderResponseEnvelope Error(RenderRequestEnvelope request, RenderErrorCode code, string message) => new()
+    {
+        RequestId = request.RequestId, Error = new RemoteError { Code = code, Message = message }
+    };
+
+    public static RenderResponseEnvelope Failure(RenderRequestEnvelope request, Exception ex)
+    {
+        if (ex is RenderRpcException rpc) return Error(request, rpc.Error.Code, rpc.Error.Message);
+        var code = ex switch
+        {
+            ProjectInUseException => RenderErrorCode.ProjectInUse,
+            FileNotFoundException or DirectoryNotFoundException => RenderErrorCode.ProjectNotFound,
+            UnauthorizedAccessException => RenderErrorCode.Unauthorized,
+            ArgumentException or JsonException => RenderErrorCode.InvalidRequest,
+            OperationCanceledException => RenderErrorCode.Canceled,
+            _ => RenderErrorCode.BackendFailure
+        };
+        return Error(request, code, ex.Message);
+    }
+
+    private string LocalPath(ProjectManagementRequest request) => string.IsNullOrEmpty(request.ProjectId)
+        ? ProjectOpenLock.Canonicalize(request.LocalPath) : Resolve(request.ProjectId);
+
+    private static bool IsInternal(string path) => Path.GetFileName(path) is ProjectOpenLock.DirectoryName or StagingName or ".projectFrameCut-uploads";
+    private static bool IsLink(string path) => File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
+    private static string Id(string path)
+    {
+        string name = Path.GetFileName(path);
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()) name = name.ToUpperInvariant();
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name)));
+    }
+
+    private static string MetadataPath(string root)
+    {
+        var path = Path.Combine(root, "project.pjfc");
+        return File.Exists(path) ? path : Path.Combine(root, "project.json");
+    }
+
+    private static ProjectCatalogEntry Describe(string path, bool local)
+    {
+        var file = MetadataPath(path);
+        ProjectJSONStructure? project = null;
+        try
+        {
+            if (File.Exists(file) && (local || !IsLink(file))) project = ProjectPersistenceService.Read<ProjectJSONStructure>(file);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            if (MyLoggerExtensions.LoggingDiagnosticInfo) Logger.Log(ex, "Read project metadata");
+        }
+        return new()
+        {
+            Id = Id(path), Name = project?.ProjectName ?? Path.GetFileName(path), LastChanged = project?.LastChanged,
+            LocalPath = local ? path : "", Thumbnail = local && project is not null ? Path.Combine(path, "thumbs", "_project.png") : "",
+            IsBroken = project is null
+        };
+    }
+
+    private static EditingProjectState ReadRenderSnapshot(string path)
+    {
+        using var openLock = ProjectOpenLock.Acquire(path);
+        var storage = new ProjectPersistenceService(path);
+        var project = storage.ReadProject();
+        var (draft, assets) = ProjectSnapshotStore.ReadForRender(path, project, ProjectPersistenceService.Options);
+        return new()
+        {
+            ProjectRoot = path, ProjectJson = ProjectPersistenceService.Encode(project),
+            TimelineJson = ProjectPersistenceService.Encode(draft), AssetsJson = ProjectPersistenceService.Encode(assets)
+        };
+    }
+
+    private string Destination(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (name is "." or ".." || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+            || name.Contains('/') || name.Contains('\\') || name.EndsWith('.') || name.EndsWith(' '))
+            throw new ArgumentException("Invalid project name.");
+        return Path.Combine(_root, name + ".pjfc");
+    }
+
+    private ProjectCatalogEntry Create(ProjectManagementRequest args, CancellationToken ct)
+    {
+        var project = ProjectPersistenceService.Decode<ProjectJSONStructure>(args.ProjectJson);
+        var draft = ProjectPersistenceService.Decode<DraftStructureJSON>(args.TimelineJson);
+        var assets = ProjectPersistenceService.Decode<List<AssetItem>>(args.AssetsJson);
+        project.ProjectName = args.Name;
+        if (project.ProjectUniqueId == Guid.Empty) project.ProjectUniqueId = Guid.CreateVersion7();
+        return Publish(Destination(string.IsNullOrEmpty(args.LocalPath) ? args.Name : args.LocalPath), stage =>
+        {
+            foreach (var (relative, source) in args.PackagedFiles)
+            {
+                var destination = Path.GetFullPath(Path.Combine(stage, relative));
+                if (!destination.StartsWith(Path.Combine(stage, "assets") + Path.DirectorySeparatorChar, ProjectOpenLock.PathComparison))
+                    throw new ArgumentException("Invalid template asset path.");
+                ct.ThrowIfCancellationRequested();
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                File.Copy(source, destination);
+            }
+            WriteNewProject(stage, project, draft, assets);
+        }, ct);
+    }
+
+    internal ProjectCatalogEntry CreateRemote(ProjectManagementRequest args, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (args.Width <= 0 || args.Height <= 0 || args.FrameRate == 0)
+            throw new ArgumentException("Project dimensions and frame rate must be positive.");
+
+        var now = DateTime.Now;
+        var project = new ProjectJSONStructure
+        {
+            ProjectName = args.Name,
+            ProjectUniqueId = Guid.CreateVersion7(),
+            RelativeWidth = args.Width,
+            RelativeHeight = args.Height,
+            TargetFrameRate = args.FrameRate,
+            LastChanged = now,
+            NormallyExited = true
+        };
+        return Publish(Destination(args.Name), stage => WriteNewProject(stage, project, new() { SavedAt = now }, []),
+            ct, local: false);
+    }
+
+    private static void WriteNewProject(string stage, ProjectJSONStructure project, DraftStructureJSON draft, List<AssetItem> assets)
+    {
+        File.WriteAllText(Path.Combine(stage, "project.pjfc"), ProjectPersistenceService.Encode(project));
+        File.WriteAllText(Path.Combine(stage, "timeline.json"), ProjectPersistenceService.Encode(draft));
+        File.WriteAllText(Path.Combine(stage, "assets.json"), ProjectPersistenceService.Encode(assets));
+    }
+
+    private ProjectCatalogEntry Import(string file, CancellationToken ct)
+    {
+        var name = Path.GetFileNameWithoutExtension(file);
+        var target = Path.Combine(_root, name);
+        if (Directory.Exists(target) || File.Exists(target))
+            target = Path.Combine(_root, $"Imported - {name} {Guid.NewGuid():N}");
+        return Publish(target, stage =>
+        {
+            ZipFile.ExtractToDirectory(file, stage);
+            _ = ProjectPersistenceService.Read<ProjectJSONStructure>(MetadataPath(stage));
+        }, ct);
+    }
+
+    private ProjectCatalogEntry Clone(string source, string name, CancellationToken ct)
+    {
+        var target = Destination(name);
+        if (string.Equals(source, target, ProjectOpenLock.PathComparison)) throw new IOException("The project already exists.");
+        using var _ = ProjectOpenLock.Acquire(source);
+        return Publish(target, stage =>
+        {
+            Copy(source, stage, ct);
+            RewriteProject(stage, source, target, name, true);
+        }, ct);
+    }
+
+    private ProjectCatalogEntry Rename(string source, string name)
+    {
+        var target = Destination(name);
+        using var _ = ProjectOpenLock.Acquire(source);
+        var same = string.Equals(source, target, ProjectOpenLock.PathComparison);
+        using var targetLock = same ? null : ProjectOpenLock.Acquire(target);
+        if (!same && (Directory.Exists(target) || File.Exists(target))) throw new IOException("The project already exists.");
+        if (same)
+        {
+            RewriteProject(source, source, source, name, false);
+            return Describe(source, true);
+        }
+        Directory.Move(source, target);
+        try { RewriteProject(target, source, target, name, false); }
+        catch
+        {
+            Directory.Move(target, source);
+            throw;
+        }
+        return Describe(target, true);
+    }
+
+    private EmptyResponse Delete(string source)
+    {
+        using var _ = ProjectOpenLock.Acquire(source);
+        var pending = CreateStagingPath();
+        Directory.Move(source, pending);
+        try { RemoveTree(pending); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Logger.Log(ex, $"Clean deleted project at {pending}"); }
+        return new();
+    }
+
+    private static EmptyResponse Export(string source, string path, CancellationToken ct)
+    {
+        using var _ = ProjectOpenLock.Acquire(source);
+        var temporary = path + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            ZipFile.CreateFromDirectory(source, temporary, CompressionLevel.SmallestSize, includeBaseDirectory: false);
+            ct.ThrowIfCancellationRequested();
+            File.Move(temporary, path);
+            return new();
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
+    private string CreateStagingPath()
+    {
+        var parent = Path.Combine(_root, StagingName);
+        Directory.CreateDirectory(parent);
+        if (IsLink(parent)) throw new IOException("The project staging directory is a link.");
+        return Path.Combine(parent, Guid.NewGuid().ToString("N"));
+    }
+
+    private ProjectCatalogEntry Publish(string destination, Action<string> write, CancellationToken ct, bool local = true)
+    {
+        using var _ = ProjectOpenLock.Acquire(destination);
+        if (Directory.Exists(destination) || File.Exists(destination)) throw new IOException("The project already exists.");
+        var stage = CreateStagingPath();
+        Directory.CreateDirectory(stage);
+        try
+        {
+            write(stage);
+            ct.ThrowIfCancellationRequested();
+            Directory.Move(stage, destination);
+            return Describe(destination, local);
+        }
+        finally { if (Directory.Exists(stage)) RemoveTree(stage); }
+    }
+
+    private static void Copy(string source, string target, CancellationToken ct)
+    {
+        foreach (var entry in Directory.EnumerateFileSystemEntries(source))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (IsLink(entry) || IsInternal(entry)) continue;
+            var destination = Path.Combine(target, Path.GetFileName(entry));
+            if (Directory.Exists(entry))
+            {
+                Directory.CreateDirectory(destination);
+                Copy(entry, destination, ct);
+            }
+            else File.Copy(entry, destination);
+        }
+    }
+
+    private static void RemoveTree(string path)
+    {
+        foreach (var entry in Directory.EnumerateFileSystemEntries(path))
+        {
+            var attributes = File.GetAttributes(entry);
+            if (attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                if (attributes.HasFlag(FileAttributes.Directory)) Directory.Delete(entry);
+                else File.Delete(entry);
+            }
+            else if (attributes.HasFlag(FileAttributes.Directory)) RemoveTree(entry);
+            else
+            {
+                if (attributes.HasFlag(FileAttributes.ReadOnly)) File.SetAttributes(entry, attributes & ~FileAttributes.ReadOnly);
+                File.Delete(entry);
+            }
+        }
+        var directoryAttributes = File.GetAttributes(path);
+        if (directoryAttributes.HasFlag(FileAttributes.ReadOnly)) File.SetAttributes(path, directoryAttributes & ~FileAttributes.ReadOnly);
+        Directory.Delete(path);
+    }
+
+    private static void RewriteProject(string directory, string source, string target, string name, bool clone)
+    {
+        var metadata = MetadataPath(directory);
+        var project = JsonNode.Parse(File.ReadAllText(metadata))?.AsObject() ?? throw new InvalidDataException("Invalid project metadata.");
+        project[nameof(ProjectJSONStructure.ProjectName)] = name;
+        if (clone) project[nameof(ProjectJSONStructure.ProjectUniqueId)] = Guid.CreateVersion7();
+        List<(string Path, string Original, JsonNode Value)> changes = [];
+        foreach (var path in ProjectDocuments(directory, metadata))
+        {
+            var original = File.ReadAllText(path);
+            JsonNode? document;
+            try { document = path == metadata ? project : JsonNode.Parse(original); }
+            catch (JsonException ex)
+            {
+                Logger.Log(ex, $"Read project references in {path}");
+                continue;
+            }
+            if (document is null) continue;
+            if (Rebase(document) || path == metadata) changes.Add((path, original, document));
+        }
+        var written = new List<(string Path, string Original)>();
+        try
+        {
+            foreach (var change in changes)
+            {
+                ProjectPersistenceService.WriteAsync(change.Path, change.Value).GetAwaiter().GetResult();
+                written.Add((change.Path, change.Original));
+            }
+        }
+        catch
+        {
+            foreach (var change in written) File.WriteAllText(change.Path, change.Original);
+            throw;
+        }
+
+        bool Rebase(JsonNode document)
+        {
+            var changed = false;
+            if (document is JsonObject obj)
+            {
+                foreach (var (key, value) in obj.ToArray())
+                {
+                    if (value is JsonValue scalar && scalar.TryGetValue<string>(out var text) &&
+                        key.Contains("path", StringComparison.OrdinalIgnoreCase) && text.StartsWith(source + Path.DirectorySeparatorChar, ProjectOpenLock.PathComparison))
+                    {
+                        obj[key] = target + text[source.Length..];
+                        changed = true;
+                    }
+                    else if (value is JsonObject or JsonArray) changed |= Rebase(value);
+                }
+            }
+            else if (document is JsonArray array)
+                foreach (var node in array)
+                    if (node is JsonObject or JsonArray) changed |= Rebase(node);
+            return changed;
+        }
+    }
+
+    private static IEnumerable<string> ProjectDocuments(string directory, string metadata)
+    {
+        yield return metadata;
+        var slots = Path.Combine(directory, "saveSlots");
+        var paths = Directory.Exists(slots) && !IsLink(slots)
+            ? Directory.EnumerateDirectories(slots, "slot_*").Where(p => !IsLink(p)).Prepend(directory) : [directory];
+        foreach (var path in paths)
+            foreach (var name in new[] { "timeline.json", "assets.json" })
+            {
+                var file = Path.Combine(path, name);
+                if (File.Exists(file) && !IsLink(file)) yield return file;
+            }
+    }
+}

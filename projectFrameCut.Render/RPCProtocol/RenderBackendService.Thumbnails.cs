@@ -14,9 +14,11 @@ public sealed partial class RenderBackendService
             || request.MaxCount is <= 0 or > 60 || request.Width is <= 0 or > 4096
             || request.FrameIndices.Count > request.MaxCount || request.FrameIndices.Any(f => f < 0 || f >= request.TotalFrames))
             throw new ArgumentException("Invalid timeline thumbnail parameters.");
-        ArgumentException.ThrowIfNullOrWhiteSpace(request.SourcePath);
         var session = GetSession(request.SessionId);
         using var operation = session.BeginOperation(cancellationToken);
+        var sourcePath = session.CachedMedia is null ? request.SourcePath : session.Clips.FirstOrDefault(c => c.Id == request.ClipId)?.FilePath;
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+        var directory = projectFrameCut.Shared.ProjectCachePaths.TimelineThumbnailPath(request.ClipId, session.CachedMedia is null ? null : sourcePath);
         cancellationToken = operation.Token;
         using var sourceScope = ProjectExternalSourceRuntime.Use(session.ExternalSources);
         return await Task.Run(() =>
@@ -24,7 +26,7 @@ public sealed partial class RenderBackendService
             var result = new TimelineThumbnailsResponse();
             using var effects = new EffectRuntimeContext();
             using var effectScope = effects.Enter();
-            using var source = PluginManager.CreateVideoSource(ResolveProjectSourcePath(session.ProjectRoot, request.SourcePath)!);
+            using var source = PluginManager.CreateVideoSource(ResolveProjectSourcePath(session.ProjectRoot, sourcePath)!);
             cancellationToken.ThrowIfCancellationRequested();
             source.Initialize();
             try
@@ -37,7 +39,7 @@ public sealed partial class RenderBackendService
                     if (frameIndex >= request.TotalFrames) break;
                     if (source.TotalFrames > 0 && frameIndex >= source.TotalFrames) break;
                     cancellationToken.ThrowIfCancellationRequested();
-                    var relativePath = $"thumbs/perClip/{request.ClipId}/timeline/{frameIndex}.png";
+                    var relativePath = $"{directory}/{frameIndex}.png";
                     var path = _artifacts.ResolveProjectPath(session.ProjectRoot, relativePath);
                     string? temporaryPath = null;
                     try

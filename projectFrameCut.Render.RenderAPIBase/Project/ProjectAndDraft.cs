@@ -441,12 +441,15 @@ namespace projectFrameCut.Render.RenderAPIBase.Project
     /// Represents an asset item in the project. 
     /// </summary>
     [DebuggerDisplay("{Name}: {DurationDisplay}")]
+    public sealed record RemoteAssetReference(Guid SourceId, string AssetId);
+
     public record AssetItem
     {
         public string Name { get; set; } = string.Empty;
         public string? Path { get; set; }
         public bool IsReference { get; set; }
         public string? SourceHash { get; set; }
+        public RemoteAssetReference? RemoteSource { get; set; }
         private AssetType assetType = AssetType.Other;
         public AssetType AssetType
         {
@@ -479,6 +482,18 @@ namespace projectFrameCut.Render.RenderAPIBase.Project
                 AssetType.Subtitle => ClipMode.SubtitleClip,
                 _ => ClipType
             };
+        }
+
+        public uint GetLengthInFrames(uint targetFps)
+        {
+            if (isInfiniteLength || AssetType == AssetType.Image) return 0;
+            double frames = AssetType switch
+            {
+                AssetType.Video when targetFps > 0 => Math.Max(1d, Duration!.Value * SecondPerFrame * (double)targetFps),
+                AssetType.Audio => Duration!.Value * (double)targetFps,
+                _ => Duration!.Value
+            };
+            return (uint)Math.Clamp(Math.Round(frames, MidpointRounding.AwayFromZero), 0, uint.MaxValue);
         }
 
         [JsonIgnore]

@@ -162,13 +162,13 @@ public partial class DraftPage
         return Task.CompletedTask;
     }
 
-    internal Task<string?> RenderTransformPreviewAsync(ClipElementUI center, TransformSide side, TransformInputMode mode,
+    internal async Task<string?> RenderTransformPreviewAsync(ClipElementUI center, TransformSide side, TransformInputMode mode,
         IEffectProvider provider, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var neighbor = side == TransformSide.Left ? FindNeighbors(center).left : FindNeighbors(center).right;
         if (!SupportsPictureTransform(center) || mode == TransformInputMode.TwoInput &&
-            (neighbor is null || !SupportsPictureTransform(neighbor))) return Task.FromResult<string?>(null);
+            (neighbor is null || !SupportsPictureTransform(neighbor))) return null;
         var owner = mode == TransformInputMode.TwoInput && side == TransformSide.Left ? neighbor! : center;
         uint duration = TransformProcessing.ReadDuration(provider.MetaData);
         var order = TransformProcessing.ReadEnum(provider.MetaData, TransformProcessing.OrderKey, TransformServices.DefaultRenderOrder);
@@ -186,25 +186,31 @@ public partial class DraftPage
         var proposed = infos.Select(c => c with { Providers = c.Providers.Where(p => !replaced.Contains(p.Id))
             .Concat(c.Id == owner.Id ? new[] { candidate } : []).ToArray() }).ToArray();
         var resolved = TransformProcessing.Resolve(proposed, center.Id, side);
-        if (resolved is not { Duration: > 0 }) return Task.FromResult<string?>(null);
+        if (resolved is not { Duration: > 0 }) return null;
         candidate.MetaData[TransformProcessing.DurationKey] = resolved.Duration;
         var clips = (mode == TransformInputMode.TwoInput ? new[] { center, neighbor! } : new[] { center })
             .Select(c => DraftImportAndExportHelper.ExportClipElementFromDraftPage(this, c, false, rebuildEffects: false)).ToArray();
         foreach (var clip in clips)
             clip.EffectProviders = (clip.EffectProviders ?? []).Where(p => !replaced.Contains(p.Id))
                 .Concat(clip.Id == owner.Id ? new[] { candidate } : []).ToArray();
+        var draft = new DraftStructureJSON { Clips = clips };
+        await RefreshRemoteAssetsAsync(draft, token);
         var request = new OpenProjectRequest
         {
             SessionId = Guid.NewGuid(),
             ProjectRoot = previewer.RenderProjectRoot ?? previewer.ProjectRoot,
-            CacheRoot = previewer.RpcClient is null ? ProjectCachePaths.GetRoot(previewer.ProjectRoot) : string.Empty,
+            CacheRoot = previewer.RpcClient is null || IsSplitRendering ? ProjectCachePaths.GetRoot(previewer.ProjectRoot) : string.Empty,
+            UseSuppliedState = IsSplitRendering,
+            ResolveEditingMedia = IsSplitRendering,
+            EditingSessionId = _editingVersion?.SessionId ?? Guid.Empty,
+            EditingRevision = _editingVersion?.Revision ?? 0,
             ProjectJson = JsonSerializer.Serialize(ProjectInfo, DraftJSONOption),
-            TimelineJson = JsonSerializer.Serialize(new DraftStructureJSON { Clips = clips }, DraftJSONOption),
+            TimelineJson = JsonSerializer.Serialize(draft, DraftJSONOption),
             ProxyRoot = string.Empty,
             ProjectWidth = Math.Max(1, ProjectInfo.RelativeWidth),
             ProjectHeight = Math.Max(1, ProjectInfo.RelativeHeight),
             FrameRate = Math.Max(1, (int)ProjectInfo.TargetFrameRate),
-            Assets = previewer.RemoteAssets?.ToList() ?? AssetDatabase.Assets.Select(a => new AssetPathEntry
+            Assets = Assets.Concat(GlobalAssetSnapshot.Where(a => !Assets.ContainsKey(a.Key))).Select(a => new AssetPathEntry
             {
                 AssetId = a.Key, Path = a.Value.Path ?? string.Empty
             }).Where(a => !string.IsNullOrWhiteSpace(a.Path)).ToList()
@@ -222,7 +228,7 @@ public partial class DraftPage
             Height = Math.Max(2, (int)Math.Round(request.ProjectHeight * scale / 2) * 2),
             FrameRate = request.FrameRate, IncludeAudio = false
         };
-        return Task.Run<string?>(async () =>
+        return await Task.Run<string?>(async () =>
         {
             try
             {

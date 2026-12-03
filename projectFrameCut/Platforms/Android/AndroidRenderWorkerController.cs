@@ -16,6 +16,7 @@ internal sealed class AndroidRenderWorkerController : Java.Lang.Object, IService
     internal const string ExtraToken = "token";
     internal const string ExtraEditingPipe = "editingPipe";
     internal const string ExtraEditingToken = "editingToken";
+    internal const string ExtraPrivateRender = "privateRender";
     internal const string ExtraDataRoot = "dataRoot";
     internal const string ExtraProjectRoot = "projectRoot";
     internal const string ExtraFfmpegRoot = "ffmpegRoot";
@@ -56,12 +57,13 @@ internal sealed class AndroidRenderWorkerController : Java.Lang.Object, IService
         string dataRoot,
         string? projectRoot,
         string projectName,
-        string ffmpegRoot, EditingPipeEndpoint? editing)
+        string ffmpegRoot, EditingPipeEndpoint? editing, bool privateRender)
     {
         var context = global::Android.App.Application.Context;
         var processIdPath = $"{socketPath}.pid";
         var controller = new AndroidRenderWorkerController(context, typeof(RenderRpcService), socketPath, processIdPath, stopOnDispose: true);
         var intent = CreateIntent(context, typeof(RenderRpcService), socketPath, token, dataRoot, projectRoot, ffmpegRoot, independent: false, projectName, options: null, locale: Localized._LocaleId_, processIdPath);
+        intent.PutExtra(ExtraPrivateRender, privateRender);
         if (editing is not null)
         {
             intent.PutExtra(ExtraEditingPipe, editing.PipeName);

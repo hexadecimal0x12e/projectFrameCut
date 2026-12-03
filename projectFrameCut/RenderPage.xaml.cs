@@ -69,7 +69,9 @@ public enum PostRenderAction
 
 public partial class RenderPage : ContentPage
 {
-    private string RenderCacheDirectory => ProjectCachePaths.GetTemporaryRoot(_workingPath, Path.Combine(MauiProgram.DataPath, "RenderCache"));
+    private string RenderCacheDirectory => RemoteSession?.LocalRenderRoot is { } root ? Path.Combine(root, "cache", "render")
+        : _isRemoteProject ? Path.Combine(MauiProgram.DataPath, "RenderCache")
+        : ProjectCachePaths.GetTemporaryRoot(_workingPath, Path.Combine(MauiProgram.DataPath, "RenderCache"));
     public string _workingPath;
     ProjectJSONStructure _project;
     DraftStructureJSON _draft;
@@ -562,9 +564,16 @@ public partial class RenderPage : ContentPage
     }
 
 
-    protected override void OnNavigatingFrom(NavigatingFromEventArgs e)
+    protected override async void OnNavigatingFrom(NavigatingFromEventArgs e)
     {
         base.OnNavigatingFrom(e);
+        if (RemoteSession is { } remote)
+        {
+            try { _cts.Cancel(); } catch (ObjectDisposedException) { }
+            try { await remote.CloseAsync(); }
+            catch (Exception ex) { Log(ex, "Close remote project after export", this); }
+            return;
+        }
         // The export page always returns to HomePage, which closes the project.
         // Tear down this project's render backend so the render process cannot
         // leak memory after the project is gone.
@@ -654,7 +663,7 @@ public partial class RenderPage : ContentPage
     }
 
     #region rendering
-    private void ReloadSavedTimeline()
+    private async Task ReloadSavedTimelineAsync()
     {
         if (_isRemoteProject) return;
         var (draft, assets) = ProjectSnapshotStore.ReadForRender(_workingPath, _project, DraftPage.DraftJSONOption);
@@ -665,6 +674,7 @@ public partial class RenderPage : ContentPage
         _projectAssets.Clear();
         foreach (var asset in assets)
             if (!string.IsNullOrWhiteSpace(asset.AssetId)) _projectAssets[asset.AssetId] = asset;
+        await RefreshRenderAssetsAsync(_cts.Token);
     }
 
     [DebuggerNonUserCode]
@@ -707,7 +717,7 @@ public partial class RenderPage : ContentPage
                     throw new IOException($"Output file already exists: '{outputPath}'. Use --overwrite=true to replace it.");
                 Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
             }
-            ReloadSavedTimeline();
+            await ReloadSavedTimelineAsync();
             var cacheDir = RenderCacheDirectory;
             Directory.CreateDirectory(cacheDir);
             await PrepareUIForRender();
@@ -751,6 +761,25 @@ public partial class RenderPage : ContentPage
                     { "encoder", $"{MauiProgram.AssemblyName} v{Assembly.GetExecutingAssembly().GetName().Version} ({MauiProgram.ProgramConfig}@{MauiProgram.ProgramCommit})" },
                     { "copyright", $"Made by {Localized.AppBrand}" }
                 };
+
+                if (RemoteSession is { } remote)
+                {
+                    await RenderProjectViaSessionAsync(remote, vm, resultPath, enc, fmt, includeAudio: true, _cts.Token);
+                    if (finalBitRate is long remoteBitRate)
+                    {
+                        SetSubProg("FinalEncoding");
+                        await Task.Run(() => VideoResizer.ReencodeToBitRate(resultPath, resultPath, enc, remoteBitRate, _cts.Token), _cts.Token);
+                    }
+                    completed = true;
+                    if (_launchOptions?.OutputPath is not null) return;
+#if ANDROID
+                    await MediaStoreSaver.SaveMediaFileAsync(resultPath, Path.GetFileName(resultPath), "video/mp4",
+                        subFolder: Localized.AppBrand, mediaType: MediaStoreSaver.MediaType.Video);
+#elif WINDOWS
+                    await FileSystemService.ShowFileInFolderAsync(resultPath);
+#endif
+                    return;
+                }
 
                 if (!vm.UseAlphaBrightnessPackage && RenderRpcBootstrap.SupportsCliRenderProcess && !string.IsNullOrWhiteSpace(_workingPath))
                 {
@@ -921,7 +950,7 @@ public partial class RenderPage : ContentPage
             AllowedExternalSources = ProjectExternalSourceService.GetApprovals(_workingPath),
             ProjectName = _project.ProjectName ?? Path.GetFileName(_workingPath),
             OutputPath = resultPath,
-            AssetDatabasePath = Path.Combine(MauiProgram.DataPath, "My Assets", ".database", "database.json"),
+            UserDataRoot = MauiProgram.DataPath,
             FFmpegLibraryPath = FFmpeg.AutoGen.ffmpeg.RootPath,
             Width = int.Parse(vm.Width),
             Height = int.Parse(vm.Height),
@@ -1180,7 +1209,7 @@ public partial class RenderPage : ContentPage
     {
         try
         {
-            ReloadSavedTimeline();
+            await ReloadSavedTimelineAsync();
             await PrepareUIForRender();
 
             if (BindingContext is RenderPageViewModel vm)
@@ -1234,7 +1263,7 @@ public partial class RenderPage : ContentPage
     {
         try
         {
-            ReloadSavedTimeline();
+            await ReloadSavedTimelineAsync();
             await PrepareUIForRender();
 
             if (BindingContext is RenderPageViewModel vm)
@@ -1655,7 +1684,8 @@ public partial class RenderPage : ContentPage
                 EnableDeferredComposition = vm.IncrementalRendering,
                 ResumeInterruptedRender = SettingsManager.IsBoolSettingTrueOrDefault("render_chunkResume", true),
                 RenderResumeSignature = vm.IncrementalRendering
-                    ? FrameHashHelper.CreateRenderResumeSignature(_project, draftSrc, Asset.AssetDatabase.Assets.Values) : null,
+                    ? FrameHashHelper.CreateRenderResumeSignature(_project, draftSrc,
+                        _projectAssets.Values.Concat(LocalAssetLibrary.Snapshot.Values)) : null,
                 DynamicPreviewCacheProjectRoot = _workingPath,
                 UseHDR = ProjectUsesHDR,
                 MaximumHDRBrightness = _project.Properties.TryGetValue("HdrMaximumBrightness", out var maxHdrBrightness) && int.TryParse(maxHdrBrightness, out var maxHdrBrightnessInt) ? maxHdrBrightnessInt : 1000,
@@ -2228,8 +2258,8 @@ public partial class RenderPage : ContentPage
 #endif
         try
         {
-            ReloadSavedTimeline();
-            if (RenderRpcBootstrap.SupportsCliRenderProcess)
+            await ReloadSavedTimelineAsync();
+            if (RemoteSession is not null || RenderRpcBootstrap.SupportsCliRenderProcess)
                 await RenderAudioViaRpcAsync(vm, resultPath);
             else
                 await ComposeAudio(vm, resultPath);
@@ -2279,6 +2309,21 @@ public partial class RenderPage : ContentPage
 
     private async Task RenderAudioViaRpcAsync(RenderPageViewModel vm, string resultPath)
     {
+        if (RemoteSession is { } remote)
+        {
+            var session = await OpenRemoteRenderAsync(remote, _renderRpcSessionId, _cts.Token);
+            try
+            {
+                var audio = await remote.Client.RenderAudioSegmentAsync(new()
+                {
+                    SessionId = session.SessionId, Length = session.Duration, SampleRate = 96000, Channels = 2,
+                    FrameRate = Math.Max(1, (int)Math.Round(double.Parse(vm.Framerate, CultureInfo.InvariantCulture)))
+                }, _cts.Token);
+                await CopyRenderArtifactAsync(remote, audio, resultPath, _cts.Token);
+            }
+            finally { await remote.Client.CloseProjectAsync(session.SessionId); }
+            return;
+        }
         RenderRpcBootstrap.Initialize(_workingPath, projectName: _project.ProjectName,
             useEditing: EditingRpcBootstrap.ForProject(_workingPath) is not null);
         await RenderRpcBootstrap.Client.OpenProjectAsync(new OpenProjectRequest
@@ -2294,7 +2339,7 @@ public partial class RenderPage : ContentPage
             ProjectHeight = Math.Max(1, _project.RelativeHeight),
             FrameRate = Math.Max(1, (int)_project.TargetFrameRate),
             ProxyRoot = ProjectCachePaths.ResolvePath(_workingPath, "proxy"),
-            Assets = Asset.AssetDatabase.Assets.Concat(_projectAssets).GroupBy(item => item.Key)
+            Assets = LocalAssetLibrary.Snapshot.Concat(_projectAssets).GroupBy(item => item.Key)
                 .Select(group => group.Last()).Select(static item => new AssetPathEntry { AssetId = item.Key, Path = item.Value.Path ?? string.Empty })
                 .Where(static item => !string.IsNullOrWhiteSpace(item.Path)).ToList(),
         }, _cts.Token);
@@ -2336,9 +2381,15 @@ public partial class RenderPage : ContentPage
 #endif
         try
         {
-            ReloadSavedTimeline();
+            await ReloadSavedTimelineAsync();
             await PrepareUIForRender();
-            await DoCompute(vm, resultPath);
+            if (RemoteSession is { } remote)
+            {
+                var encoder = ResolveEncoderOptions(vm);
+                await RenderProjectViaSessionAsync(remote, vm, resultPath, encoder.Encoder,
+                    vm.BitDepth == "10bit" ? "AV_PIX_FMT_YUV420P10LE" : "AV_PIX_FMT_YUV420P", includeAudio: false, _cts.Token);
+            }
+            else await DoCompute(vm, resultPath);
             if (finalBitRate is long bitRate)
             {
                 SetSubProg("FinalEncoding");
@@ -2391,7 +2442,7 @@ public partial class RenderPage : ContentPage
         try
         {
             await PrepareUIForRender();
-            await DoCompute(new RenderPageViewModel(ProjectUsesHDR)
+            var options = new RenderPageViewModel(ProjectUsesHDR)
             {
                 Encoding = vm.Encoding,
                 BitDepth = "10bit",
@@ -2400,7 +2451,11 @@ public partial class RenderPage : ContentPage
                 Framerate = vm.Framerate,
                 PreserveAlpha = true,
                 PreserveHdrBrightness = ProjectUsesHDR
-            }, resultPath);
+            };
+            if (RemoteSession is { LocalRenderRoot: not null } remote)
+                await RenderProjectViaSessionAsync(remote, options, resultPath, ResolveEncoderOptions(options).Encoder,
+                    "AV_PIX_FMT_YUV420P10LE", includeAudio: false, _cts.Token);
+            else await DoCompute(options, resultPath);
             if (finalBitRate is long bitRate)
             {
                 SetSubProg("FinalEncoding");
@@ -2431,7 +2486,10 @@ public partial class RenderPage : ContentPage
         try
         {
             await PrepareUIForRender();
-            await DoCompute(new RenderPageViewModel { Encoding = "ffv1", BitDepth = "16bit", Width = vm.Width, Height = vm.Height, Framerate = vm.Framerate }, resultPath);
+            var options = new RenderPageViewModel { Encoding = "ffv1", BitDepth = "16bit", Width = vm.Width, Height = vm.Height, Framerate = vm.Framerate };
+            if (RemoteSession is { LocalRenderRoot: not null } remote)
+                await RenderProjectViaSessionAsync(remote, options, resultPath, "ffv1", "AV_PIX_FMT_GBRP16LE", includeAudio: false, _cts.Token);
+            else await DoCompute(options, resultPath);
         }
         catch (Exception ex)
         {

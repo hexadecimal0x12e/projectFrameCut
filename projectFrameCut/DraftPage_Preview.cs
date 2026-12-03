@@ -251,6 +251,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
         try
         {
+            await PrepareRemotePreviewAssetsAsync(token);
             var frame = (uint)_currentFrame;
             var editor = ActivePreviewEditor;
             var view = (VisualElement)editor;
@@ -429,6 +430,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
             // Always keep a hard timeout (even in DEBUG) so a wedged render can never hold the lock
             // forever — otherwise every later playhead click would silently block on WaitAsync.
+            if (!UseDynamicPreviewForCurrentForm) await PrepareRemotePreviewAssetsAsync(cts.Token);
 #if DEBUG
             cts.CancelAfter(60000);
 #else
@@ -804,10 +806,11 @@ public partial class DraftPage : ContentPage, IDraftPage
             StopNonRealtimePlayheadSyncLoop();
             Dispatcher.Dispatch(() => ClearSelectionInternal());
             SetStateBusy(Localized.DraftPage_LivePreview_Preparing);
+            await PrepareRemotePreviewAssetsAsync(token);
             _playbackStartFrame = _currentFrame;
             _nextPlaybackPath = null;
             var continuousAudioReady = false;
-            var useWorkerAudio = UseDynamicPreviewForCurrentForm && !IsRemoteProject;
+            var useWorkerAudio = UseDynamicPreviewForCurrentForm && UsesLocalRenderBackend;
             _continuousAudioStartFrame = _currentFrame;
 
             if (!useWorkerAudio)
@@ -1094,7 +1097,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         {
             CancelDynamicPreview();
             DynamicPreviewProvider.CancelClipWarmups();
-            if (!IsRemoteProject)
+            if (UsesLocalRenderBackend)
             {
                 bool buffering = true;
                 var developerMode = SettingsManager.IsBoolSettingTrue("DeveloperMode");
@@ -1393,6 +1396,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             throw new ArgumentOutOfRangeException("FrameIndex", "The frame is outside the project timeline.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(request.TimeoutSeconds, 1, 3600)));
+        await PrepareRemotePreviewAssetsAsync(timeout.Token);
         var (artifact, path) = await previewer.RenderPngPreviewAsync(frameIndex,
             parameters.TryGetProperty("WidthPixels", out var width) ? width.GetInt32() : ProjectInfo.RelativeWidth,
             parameters.TryGetProperty("HeightPixels", out var height) ? height.GetInt32() : ProjectInfo.RelativeHeight,

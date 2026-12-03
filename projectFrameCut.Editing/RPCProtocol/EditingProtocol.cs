@@ -12,10 +12,10 @@ public enum EditingOperation
     ListTextStyles, SaveTextStyle, DeleteTextStyle, ImportTextStyle,
     GetClipEffectPanel, ApplyClipEffectEdit,
     StartProjectEditBatch, ReadProjectEditBatch, StageProjectEditBatch, CompleteProjectEditBatch, CancelProjectEditBatch,
-    ExecuteProjectEdit, ValidateEffectGraph
+    ExecuteProjectEdit, ValidateEffectGraph, ProjectMaintenance, ManageAssets
 }
 
-public enum ProjectEditKind { SplitClip, PatchClip, RemoveClip, RemoveTrack, JoinClips, UngroupClips, SetTrackMuted, SetSettings, RelinkAsset, SetVectorDefinition, SetEffectGraph }
+public enum ProjectEditKind { SplitClip, PatchClip, RemoveClip, RemoveTrack, JoinClips, UngroupClips, SetTrackMuted, SetSettings, RelinkAsset, SetVectorDefinition, SetEffectGraph, ImportProjectAsset, RemoveProjectAsset }
 
 [ProtoContract]
 public sealed class ProjectEditRequest
@@ -29,6 +29,7 @@ public sealed class ProjectEditRequest
     [ProtoMember(7)] public long ExpectedRevision { get; set; }
     [ProtoMember(8)] public Guid SessionId { get; set; }
     [ProtoMember(9)] public EditingChange? Change { get; set; }
+    [ProtoMember(10)] public Guid UploadId { get; set; }
 }
 
 [ProtoContract]
@@ -161,6 +162,7 @@ public sealed class ApplyDraftStateRequest
     [ProtoMember(10)] public List<AssetPathEntry> GlobalAssets { get; set; } = [];
     [ProtoMember(11)] public List<EditingClipLength> ClipLengths { get; set; } = [];
     [ProtoMember(12)] public uint? RenderDuration { get; set; }
+    [ProtoMember(13)] public bool UseServerAssets { get; set; }
 }
 
 [ProtoContract]
@@ -198,6 +200,24 @@ public sealed class RenderProjectStateResponse
     [ProtoMember(3)] public List<AssetPathEntry> Assets { get; set; } = [];
     [ProtoMember(4)] public long Revision { get; set; }
     [ProtoMember(5)] public Guid SessionId { get; set; }
+    [ProtoMember(6)] public List<RenderMediaFile> Media { get; set; } = [];
+    [ProtoMember(7)] public CachedRenderMedia? CachedMedia { get; set; }
+}
+
+[ProtoContract]
+public sealed class RenderMediaFile
+{
+    [ProtoMember(1)] public string Id { get; set; } = "";
+    [ProtoMember(2)] public string ETag { get; set; } = "";
+    [ProtoMember(3)] public string Source { get; set; } = "";
+    [ProtoMember(4)] public string ProjectRelativePath { get; set; } = "";
+}
+
+[ProtoContract]
+public sealed class CachedRenderMedia
+{
+    [ProtoMember(1)] public Dictionary<string, string> Paths { get; set; } = new(StringComparer.Ordinal);
+    [ProtoMember(2)] public string SnapshotVersion { get; set; } = "";
 }
 
 [ProtoContract]
@@ -207,6 +227,7 @@ public sealed class RenderProjectStateRequest
     [ProtoMember(2)] public long MinimumRevision { get; set; }
     [ProtoMember(3)] public long KnownRevision { get; set; }
     [ProtoMember(4)] public string ProjectRoot { get; set; } = "";
+    [ProtoMember(5)] public bool IncludeMedia { get; set; }
 }
 
 [ProtoContract]
@@ -272,6 +293,7 @@ public sealed class TemplateCatalogResponse
 public sealed class GetTemplateRequest
 {
     [ProtoMember(1)] public Guid TemplateId { get; set; }
+    [ProtoMember(2)] public string ETag { get; set; } = "";
 }
 
 [ProtoContract]
@@ -280,6 +302,8 @@ public sealed class TemplatePackageResponse
     [ProtoMember(1)] public byte[] PackageContent { get; set; } = [];
     [ProtoMember(2)] public string FileName { get; set; } = "";
     [ProtoMember(3)] public string Error { get; set; } = "";
+    [ProtoMember(4)] public string ETag { get; set; } = "";
+    [ProtoMember(5)] public bool NotModified { get; set; }
 }
 
 [ProtoContract]

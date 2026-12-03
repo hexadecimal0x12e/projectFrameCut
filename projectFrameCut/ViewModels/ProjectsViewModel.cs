@@ -1,5 +1,6 @@
 ﻿using Microsoft.Maui.Handlers;
 using projectFrameCut.ApplicationAPIBase.Helpers;
+using projectFrameCut.Services;
 using projectFrameCut.Shared;
 using System;
 using System.Collections.Generic;
@@ -17,6 +18,9 @@ namespace projectFrameCut.ViewModels
         public DateTime? _lastChanged;
         public string _thumbPath = string.Empty;
         public string _projectPath = string.Empty;
+        internal string ProjectId { get; set; } = string.Empty;
+        internal RemoteSource? RemoteSource { get; init; }
+        internal bool IsCreateButton => RemoteSource is null && _name == "!!CreateButton!!";
         private ImageSource? _thumbImage;
         private bool _thumbImageLoaded;
 
@@ -33,13 +37,13 @@ namespace projectFrameCut.ViewModels
 
         public string Name
         {
-            get => _name == "!!CreateButton!!" ? Localized.HomePage_CreateAProject : _name;
+            get => IsCreateButton ? Localized.HomePage_CreateAProject : _name;
         }
 
         public string LastChangedDisplay
         {
             get =>
-                _name == "!!CreateButton!!" ?
+                IsCreateButton ?
 #if WINDOWS || MACCATALYST
                 Localized.HomePage_CreateAProject_Hint
 #else

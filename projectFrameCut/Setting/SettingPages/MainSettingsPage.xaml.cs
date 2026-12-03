@@ -34,6 +34,7 @@ namespace projectFrameCut
         public MainSettingsPage()
         {
             InitializeComponent();
+            RemoteSourcesSettingButton.IsVisible = MauiProgram.ShowRemoteSources;
 
             instance = this;
             HintLabel.Text = SettingLocalizedResources.General_SelectAPageToGo;
@@ -74,6 +75,10 @@ namespace projectFrameCut
         private async void OnExtensibilitySettingClicked(object sender, EventArgs e)
         {
             await NavigateAsync(new ExtensibilitySettingPage());
+        }
+        private async void OnRemoteSourcesSettingClicked(object sender, EventArgs e)
+        {
+            await NavigateAsync(new RemoteSourcesSettingPage());
         }
         private async void OnAboutSettingClicked(object sender, EventArgs e)
         {

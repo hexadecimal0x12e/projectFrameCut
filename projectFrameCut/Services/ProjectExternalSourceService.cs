@@ -181,13 +181,14 @@ public static class ProjectExternalSourceService
 #endif
     }
 
-    public static async Task SetLoadedAsync(string root, Guid importId, bool loaded)
+    public static async Task SetLoadedAsync(string root, Guid importId, bool loaded, string? manifestHash = null)
     {
         if (loaded) ExternalSourceSettings.EnsureAssemblySourcesAllowed(MauiProgram.BasicDataPath);
-        var asset = ProjectExternalSourceDatabase.Read(root).Assets.Single(x => x.ImportId == importId);
+        if (loaded && manifestHash is null)
+            manifestHash = ProjectExternalSourceDatabase.Read(root).Assets.Single(x => x.ImportId == importId).ManifestSha256;
         var previous = GetApprovals(root);
         var selected = previous.Where(x => x.ImportId != importId).ToList();
-        if (loaded) selected.Add(new() { ImportId = importId, ManifestSha256 = asset.ManifestSha256 });
+        if (loaded) selected.Add(new() { ImportId = importId, ManifestSha256 = manifestHash! });
         lock (Selections) Selections[Path.TrimEndingDirectorySeparator(Path.GetFullPath(root))] = selected;
         try { await ApplyAsync(root); }
         catch
@@ -206,7 +207,12 @@ public static class ProjectExternalSourceService
         if (page.IsReadonly) throw new InvalidOperationException("Project is read-only.");
         var previous = GetApprovals(page.WorkingPath);
         await SetLoadedAsync(page.WorkingPath, importId, false);
-        try { await ProjectExternalSourceDatabase.RemoveAsync(page.WorkingPath, importId); }
+        try
+        {
+            var editing = page.EditingClient ?? throw new InvalidOperationException("Editing RPC is unavailable.");
+            await editing.MaintainProjectAsync(new()
+            { Operation = projectFrameCut.Editing.ProjectMaintenanceOperation.RemoveExternalSource, Id = importId });
+        }
         catch
         {
             lock (Selections) Selections[Path.TrimEndingDirectorySeparator(Path.GetFullPath(page.WorkingPath))] = previous;
@@ -237,7 +243,7 @@ public static class ProjectExternalSourceService
     {
         if (page.IsReadonly) throw new InvalidOperationException("Project is read-only.");
         ExternalSourceSettings.EnsureAssemblySourcesAllowed(MauiProgram.BasicDataPath);
-        copyToProject ??= await Asset.AssetDatabase.PickImportModeAsync(page);
+        copyToProject ??= await Asset.AssetImportUi.PickImportModeAsync(page);
         if (copyToProject is null) return;
         if (File.Exists(directory))
         {

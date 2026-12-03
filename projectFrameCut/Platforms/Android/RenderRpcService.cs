@@ -103,10 +103,10 @@ public sealed class RenderRpcService : Service
         var editingToken = intent.GetStringExtra(AndroidRenderWorkerController.ExtraEditingToken);
         var editing = string.IsNullOrEmpty(editingPath) || string.IsNullOrEmpty(editingToken)
             ? null : new EditingPipeEndpoint(editingPath, editingToken, UnixSocket: true);
-        _ = ReplaceWorkerAsync(socketPath, token, dataRoot, ffmpegRoot, editing);
+        _ = ReplaceWorkerAsync(socketPath, token, dataRoot, ffmpegRoot, editing, intent.GetBooleanExtra(AndroidRenderWorkerController.ExtraPrivateRender, false));
     }
 
-    private async Task ReplaceWorkerAsync(string socketPath, string token, string dataRoot, string ffmpegRoot, EditingPipeEndpoint? editing)
+    private async Task ReplaceWorkerAsync(string socketPath, string token, string dataRoot, string ffmpegRoot, EditingPipeEndpoint? editing, bool privateRender)
     {
         await _lifecycleGate.WaitAsync().ConfigureAwait(false);
         try
@@ -119,7 +119,7 @@ public sealed class RenderRpcService : Service
             _workerCancellation = cancellation;
             _socketPath = socketPath;
             _workerTask = Task.Run(
-                () => RunWorkerAsync(socketPath, token, dataRoot, ffmpegRoot, editing, cancellation.Token),
+                () => RunWorkerAsync(socketPath, token, dataRoot, ffmpegRoot, editing, privateRender, cancellation.Token),
                 CancellationToken.None);
         }
         catch (Exception ex)
@@ -138,6 +138,7 @@ public sealed class RenderRpcService : Service
         string dataRoot,
         string ffmpegRoot,
         EditingPipeEndpoint? editing,
+        bool privateRender,
         CancellationToken cancellationToken)
     {
         try
@@ -145,7 +146,7 @@ public sealed class RenderRpcService : Service
             CLIProgram.InitializeRenderRuntime(dataRoot, ffmpegRoot);
             await using var editingState = editing is null ? null : new EditingStateClient(EditingClient.Connect(editing, "projectFrameCut-render"));
             await using var backend = new RenderBackendService(
-                stateRoot: dataRoot,
+                stateRoot: privateRender ? null : dataRoot,
                 completionSink: RenderCompletionNotifier.Notify,
                 progressSink: RenderCompletionNotifier.NotifyProgress,
                 previewAudioSinkFactory: PreviewAudioSinkFactory.Instance, editing: editingState);

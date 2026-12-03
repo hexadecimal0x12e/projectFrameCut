@@ -413,6 +413,8 @@ public partial class DraftPage
                     if (Has("AssetId"))
                     {
                         if (!Assets.TryGetValue(S("AssetId")!, out var asset)) throw new KeyNotFoundException("Asset not found.");
+                        asset = await PrepareAssetForUseAsync(asset, project: true,
+                            localRead: asset.GetClipMode() is ClipMode.SubtitleClip or ClipMode.VectorComponentClip, ct: cancellationToken);
                         c = CreateFromAsset(asset, I("TrackId"), FrameToPixel(U("StartFrame")));
                         RegisterClip(c, true);
                         AddAClip(c);
@@ -482,7 +484,7 @@ public partial class DraftPage
                     result = new { asset.AssetId, asset.Name, asset.Path }; break;
                 }
             case GuiProjectOperation.RemoveAsset:
-                if (!Assets.TryRemove(S("AssetId") ?? "", out _)) throw new KeyNotFoundException("Asset not found.");
+                await MutateProjectAssetAsync(new() { Operation = AssetLibraryOperation.Remove, AssetId = S("AssetId") ?? "" }, cancellationToken);
                 result = null; break;
             case GuiProjectOperation.GetTextStyle:
                 return PluginManager.LoadedPlugins.Values.OfType<IApplicationPluginBase>().SelectMany(x => x.TextClipStyleProvider)
@@ -1200,7 +1202,7 @@ public partial class DraftPage
             dto.FrameTime = asset.SecondPerFrame > 0 ? asset.SecondPerFrame : dto.FrameTime;
             if (!asset.isInfiniteLength)
             {
-                uint length = AssetDatabase.DetermineLengthInFrame(asset, batch.Project.TargetFrameRate);
+                uint length = asset.GetLengthInFrames(batch.Project.TargetFrameRate);
                 if (dto.RelativeStartFrame >= length) throw new ArgumentException("SourceStartFrame is outside the source.");
                 if (!a.Has("DurationFrames")) dto.Duration = length - dto.RelativeStartFrame;
                 if (dto.Duration > length - dto.RelativeStartFrame) throw new ArgumentException("Clip duration exceeds the available source frames.");
@@ -1647,6 +1649,7 @@ public partial class DraftPage
             }
             else options.ChunkFrames = (uint)Math.Max(1, SettingsManager.GetSettingAs("render_chunkFrames", fps * 60, fps * 60));
         }
+        await PrepareRemotePreviewAssetsAsync(timeout.Token);
         var paths = await previewer.ExportFrameSequenceAsync(start, count, width, height, options, async job =>
         {
             await _guiClient!.CompleteGuiProjectWorkAsync(new()
@@ -1684,6 +1687,7 @@ public partial class DraftPage
         timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(request.TimeoutSeconds, 1, 3600)));
         var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: false, rebuildEffects: false);
         await UpdatePreviewDraftAsync(draft, timeout.Token);
+        await PrepareRemotePreviewAssetsAsync(timeout.Token);
         var path = await previewer.ExportAudioSamplesAsync(start, count, sampleRate, channels, timeout.Token);
         return new
         {

@@ -1,3 +1,4 @@
+using projectFrameCut.Editing;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Project;
@@ -46,6 +47,7 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
 
     /// <summary>Whether a startup project has already been loaded into this service.</summary>
     public bool IsInitialized => _defaultSessionId != Guid.Empty;
+    internal ProjectOpenLock? StartupLock => _sessions.TryGetValue(_defaultSessionId, out var session) ? session.OpenLock : null;
 
     /// <summary>Whether the shared render backend resolves state from an editing backend.</summary>
     public bool HasEditingState => _renderService.HasEditing;
@@ -58,7 +60,8 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
     public void AttachEditingState(EditingStateClient editingState)
         => _renderService.AttachEditing(editingState ?? throw new ArgumentNullException(nameof(editingState)));
 
-    public async ValueTask InitializeAsync(string projectRoot, CancellationToken cancellationToken = default, IReadOnlyList<ProjectExternalSourceApproval>? allowedExternalSources = null)
+    public async ValueTask InitializeAsync(string projectRoot, CancellationToken cancellationToken = default,
+        IReadOnlyList<ProjectExternalSourceApproval>? allowedExternalSources = null, ProjectOpenLock? sharedLock = null, bool borrowEditingLock = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
         if (_defaultSessionId != Guid.Empty)
@@ -66,7 +69,7 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
 
         HeadlessProjectSnapshot snapshot = await OpenAsync(
             new OpenHeadlessProjectRequest { ProjectRoot = projectRoot, AllowedExternalSources = allowedExternalSources?.ToList() ?? [] },
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken, sharedLock, borrowEditingLock).ConfigureAwait(false);
         _defaultSessionId = snapshot.SessionId;
     }
 
@@ -135,6 +138,7 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
         {
             return Failure(request, ex.Error.Code, ex.Error.Message, ex.Error.Details);
         }
+        catch (ProjectInUseException ex) { return Failure(request, RenderErrorCode.ProjectInUse, ex.Message); }
         catch (Exception ex) when (ex.Data[nameof(RemoteError.Code)] is RenderErrorCode code)
         {
             return Failure(request, code, ex, customDetails: ex.Data[nameof(RemoteError.Details)] as string);
@@ -223,7 +227,7 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(request.TimelineJson);
         string projectRoot = Path.GetFullPath(request.ProjectRoot);
         DraftStructureJSON draft = Deserialize<DraftStructureJSON>(request.TimelineJson);
-        List<AssetPathEntry> renderAssets = BuildRenderAssets(projectRoot, draft, request.Assets);
+        var renderAssets = await BuildRenderAssetsAsync(projectRoot, draft, request.Assets, cancellationToken).ConfigureAwait(false);
 
         request.Assets = renderAssets;
         request.UseSuppliedState = true;
@@ -245,15 +249,29 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
         return RenderRpcSerializer.Deserialize<RenderSession>(response.Payload);
     }
 
-    private async ValueTask<HeadlessProjectSnapshot> OpenAsync(OpenHeadlessProjectRequest request, CancellationToken cancellationToken)
+    private async ValueTask<HeadlessProjectSnapshot> OpenAsync(OpenHeadlessProjectRequest request, CancellationToken cancellationToken,
+        ProjectOpenLock? sharedLock = null, bool borrowEditingLock = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(request.ProjectRoot);
         string root = Path.GetFullPath(request.ProjectRoot);
         if (!Directory.Exists(root)) throw new DirectoryNotFoundException($"Project root '{root}' does not exist.");
 
+        if (_sessions.TryGetValue(_defaultSessionId, out var startup)
+            && string.Equals(startup.Workspace.ProjectRoot, root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+            && (request.SessionId == Guid.Empty || request.SessionId == startup.Id))
+            return await ReadSnapshotAsync(startup.Id, cancellationToken).ConfigureAwait(false);
         var sessionId = request.SessionId == Guid.Empty ? Guid.NewGuid() : request.SessionId;
-        var session = new HeadlessSession(sessionId, TimelineProjectWorkspace.Load(root)) { AllowedExternalSources = request.AllowedExternalSources.Select(x => RenderRpcSerializer.Clone(x)).ToList() };
-        await session.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (borrowEditingLock) await _renderService.VerifyEditingProjectAsync(root, cancellationToken).ConfigureAwait(false);
+        var openLock = sharedLock?.Protects(root) == true || borrowEditingLock ? null : ProjectOpenLock.Acquire(root);
+        HeadlessSession session;
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            session = new HeadlessSession(sessionId, TimelineProjectWorkspace.Load(root), openLock)
+            { AllowedExternalSources = request.AllowedExternalSources.Select(x => RenderRpcSerializer.Clone(x)).ToList() };
+        }
+        catch { openLock?.Dispose(); throw; }
+        await session.Gate.WaitAsync().ConfigureAwait(false);
         if (!_sessions.TryAdd(sessionId, session))
         {
             session.Gate.Release();
@@ -292,7 +310,7 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
 
         if (_sessions.TryRemove(sessionId, out var session))
         {
-            await session.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await session.Gate.WaitAsync().ConfigureAwait(false);
             try
             {
                 RenderResponseEnvelope renderResponse = await _renderService.DispatchAsync(originalRequest, cancellationToken).ConfigureAwait(false);
@@ -464,7 +482,7 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
     {
         string projectJson = Serialize(session.Workspace.ProjectInfo);
         string timelineJson = Serialize(session.Workspace.Draft);
-        var assets = BuildRenderAssets(session.Workspace);
+        var assets = await BuildRenderAssetsAsync(session.Workspace, cancellationToken).ConfigureAwait(false);
         string renderCacheNamespace = ComputeSnapshotHash(projectJson, timelineJson, Serialize(assets));
 
         var response = await _renderService.DispatchAsync(new RenderRequestEnvelope
@@ -494,20 +512,21 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
         session.SnapshotHash = ComputeSnapshotHash(projectJson, timelineJson, Serialize(session.Workspace.Assets));
     }
 
-    private List<AssetPathEntry> BuildRenderAssets(TimelineProjectWorkspace workspace)
+    private Task<List<AssetPathEntry>> BuildRenderAssetsAsync(TimelineProjectWorkspace workspace, CancellationToken ct)
     {
         IEnumerable<AssetPathEntry> projectAssets = workspace.Assets.Select(static asset => new AssetPathEntry
         {
             AssetId = asset.AssetId ?? string.Empty,
             Path = asset.Path ?? string.Empty,
         });
-        return BuildRenderAssets(workspace.ProjectRoot, workspace.Draft, projectAssets);
+        return BuildRenderAssetsAsync(workspace.ProjectRoot, workspace.Draft, projectAssets, ct);
     }
 
-    private List<AssetPathEntry> BuildRenderAssets(
+    private async Task<List<AssetPathEntry>> BuildRenderAssetsAsync(
         string projectRoot,
         DraftStructureJSON draft,
-        IEnumerable<AssetPathEntry> projectAssets)
+        IEnumerable<AssetPathEntry> projectAssets,
+        CancellationToken ct)
     {
         var assets = new Dictionary<string, AssetPathEntry>(StringComparer.Ordinal);
         foreach (AssetPathEntry asset in projectAssets)
@@ -515,30 +534,27 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
             AddRenderAsset(assets, asset.AssetId, asset.Path, projectRoot);
         }
 
-        var referencedAssetIds = draft.Clips
-            .Select(static clip => clip.FilePath)
-            .Concat(draft.SoundTracks.Select(static track => track.FilePath))
-            .Where(static path => path?.StartsWith('$') == true && path.Length > 1)
-            .Select(static path => path![1..])
-            .ToHashSet(StringComparer.Ordinal);
+        var referencedAssetIds = ProjectAssetFile.ReferencedAssetIds(draft);
         referencedAssetIds.ExceptWith(assets.Keys);
 
         foreach (string databasePath in GetGlobalAssetDatabaseCandidates(projectRoot))
         {
             if (referencedAssetIds.Count == 0 || !File.Exists(databasePath)) continue;
 
-            Dictionary<string, AssetItem>? globalAssets;
+            Dictionary<string, AssetItem> globalAssets;
+            await using var host = new EditingServerHost(globalAssetsDatabasePath: databasePath);
+            await using var client = host.ConnectGui("headless-assets");
             try
             {
-                globalAssets = JsonSerializer.Deserialize<Dictionary<string, AssetItem>>(
-                    File.ReadAllText(databasePath), TimelineProjectWorkspace.JsonOptions);
+                var result = await client.ManageAssetsAsync(new() { Operation = AssetLibraryOperation.List }, ct).ConfigureAwait(false);
+                globalAssets = Deserialize<List<AssetItem>>(result.Json).Where(a => a.AssetId is not null).ToDictionary(a => a.AssetId!);
             }
-            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+            catch (RenderRpcException ex) when (ex.Error.Code != RenderErrorCode.Canceled)
             {
+                projectFrameCut.Shared.Logger.Log(ex, "Read headless global asset library");
                 continue;
             }
 
-            if (globalAssets is null) continue;
             string globalAssetsRoot = Directory.GetParent(Path.GetDirectoryName(databasePath)!)?.FullName
                 ?? Path.GetDirectoryName(databasePath)!;
             foreach (string assetId in referencedAssetIds.ToArray())
@@ -702,10 +718,11 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
         if (_ownsRenderService) await _renderService.DisposeAsync().ConfigureAwait(false);
     }
 
-    private sealed class HeadlessSession(Guid id, TimelineProjectWorkspace workspace) : IDisposable
+    private sealed class HeadlessSession(Guid id, TimelineProjectWorkspace workspace, ProjectOpenLock? openLock) : IDisposable
     {
         public List<ProjectExternalSourceApproval> AllowedExternalSources { get; set; } = [];
         public Guid Id { get; } = id;
+        public ProjectOpenLock? OpenLock { get; } = openLock;
         public TimelineProjectWorkspace Workspace { get; private set; } = workspace;
         public TimelineProjectEditor Editor { get; private set; } = new(workspace);
         public SemaphoreSlim Gate { get; } = new(1, 1);
@@ -719,7 +736,7 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
             Editor = new TimelineProjectEditor(replacement);
         }
 
-        public void Dispose() => Gate.Dispose();
+        public void Dispose() { OpenLock?.Dispose(); Gate.Dispose(); }
     }
 
     private sealed class HeadlessVersionConflictException(string message, string details) : Exception(message)

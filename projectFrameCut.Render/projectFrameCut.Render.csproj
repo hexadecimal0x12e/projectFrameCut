@@ -55,4 +55,7 @@
 	  <EmbeddedResource Include="Resource\Error_SourceNotFound.png" LogicalName="projectFrameCut.Render.Resource.Error_SourceNotFound.png" />
 	  <EmbeddedResource Include="Resource\Error_ExternalSource.png" LogicalName="projectFrameCut.Render.Resource.Error_ExternalSource.png" />
 	</ItemGroup>
+	<ItemGroup>
+		<EmbeddedResource Include="../projectFrameCut/Resources/Raw/Images/unknown_music.png" LogicalName="projectFrameCut.Render.Resource.UnknownMusic.png" />
+	</ItemGroup>
 </Project>

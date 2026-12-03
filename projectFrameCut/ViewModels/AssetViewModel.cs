@@ -1,19 +1,12 @@
 ﻿using Microsoft.Maui.Controls;
-using Microsoft.Maui.Storage;
 using projectFrameCut.ApplicationAPIBase.Helpers;
-using projectFrameCut.Asset;
-using projectFrameCut.Render.EncodeAndDecode;
-using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Services;
-using projectFrameCut.Shared;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.IO;
 using System.Runtime.CompilerServices;
-using System.Threading.Tasks;
 using System.Windows.Input;
 
 namespace projectFrameCut.ViewModels
@@ -68,84 +61,31 @@ namespace projectFrameCut.ViewModels
         }
 
         public ICommand SelectAssetCommand { get; }
-        public ICommand RefreshCommand { get; }
+        private int _filterVersion;
 
         public AssetViewModel()
         {
             SelectAssetCommand = new Command<AssetItem>(OnSelectAsset);
-            RefreshCommand = new Command(LoadAssets);
-            LoadAssets();
         }
 
-        public void LoadAssets()
+        internal void SetAssets(IEnumerable<AssetItem> assets)
         {
-            _allAssets.Clear();
-            Assets.Clear();
-            if (AssetDatabase.Assets != null)
-            {
-                foreach (var currentAsset in AssetDatabase.Assets.Values)
-                {
-                    if (FixAsset(currentAsset, false, out var modified)) AssetDatabase.Assets.AddOrUpdate(modified.AssetId, (_) => modified, (_, _) => modified);
-                    _allAssets.Add(modified);
-                }
-            }
+            var selectedId = SelectedAsset?.AssetId;
+            _allAssets = assets.ToList();
+            SelectedAsset = _allAssets.FirstOrDefault(asset => asset.AssetId == selectedId);
             FilterAssets();
-        }
-
-        public static bool FixAsset(AssetItem input, bool force, out AssetItem result)
-        {
-            result = input;
-            if (input.AssetType == AssetType.Video)
-            {
-                if (force || input.Duration is null || input.Duration <= 0 || input.Width * input.Height <= 0 || input.SecondPerFrame == 0 || input.BitPerPixel <= 0)
-                {
-                    if (Guid.TryParse(input.AssetId ?? "", out var id) && !string.IsNullOrWhiteSpace(input.Path) && File.Exists(input.Path))
-                    {
-                        try
-                        {
-                            var vid = PluginManager.CreateVideoSource(input.Path, 8);
-                            var bpp = FFmpegHelper.DetectVideoBitDepth(input.Path);
-                            result = input with { Duration = vid.TotalFrames, Width = vid.Width, Height = vid.Height, SecondPerFrame = (float)(1 / vid.Fps), BitPerPixel = bpp };
-                            return true;
-                        }
-                        catch (Exception ex)
-                        {
-                            Log(ex, $"Auto fix asset info for {input}");
-                        }
-                    }
-                }
-            }
-            else if (input.AssetType == AssetType.Audio)
-            {
-                if (force || input.Duration is null || input.Duration <= 0)
-                {
-                    if (Guid.TryParse(input.AssetId ?? "", out var id) && !string.IsNullOrWhiteSpace(input.Path) && File.Exists(input.Path))
-                    {
-                        try
-                        {
-                            var aud = PluginManager.CreateAudioSource(input.Path);
-                            result = input with { Duration = aud.Duration, SecondPerFrame = 1 };
-                            return true;
-                        }
-                        catch (Exception ex)
-                        {
-                            Log(ex, $"Auto fix asset info for {input}");
-                        }
-                    }
-                }
-            }
-            return false;
         }
 
         public async void FilterAssets()
         {
-            Assets.Clear();
+            int version = ++_filterVersion;
+            var source = _allAssets;
             var query = _searchText?.Trim() ?? string.Empty;
 
             List<AssetItem> filtered = new();
             if (string.IsNullOrEmpty(query))
             {
-                filtered = _allAssets.ToList();
+                filtered = source.ToList();
             }
             else
             {
@@ -154,7 +94,7 @@ namespace projectFrameCut.ViewModels
                 var searchLower = SearchText.ToLower();
 
 
-                foreach (var asset in _allAssets)
+                foreach (var asset in source)
                 {
                     var assetPron = (await TextServices.GetHowToPronuce(asset.Name, default)).ToLower();
                     var assetPronInLocate = (await TextServices.GetHowToPronuce(asset.Name, TextHelper.FromLanguageCode(Localized._LocaleId_))).ToLower();
@@ -180,29 +120,11 @@ namespace projectFrameCut.ViewModels
                                  .ToList();
             }
 
+            if (version != _filterVersion) return;
+            Assets.Clear();
             foreach (var asset in filtered)
             {
                 Assets.Add(asset);
-            }
-        }
-
-
-
-        public void DeleteAsset(AssetItem asset)
-        {
-            if (asset == null || string.IsNullOrEmpty(asset.AssetId)) return;
-            if (AssetDatabase.Remove(asset.AssetId))
-            {
-                LoadAssets();
-            }
-        }
-
-        public void RenameAsset(AssetItem asset, string newName)
-        {
-            if (asset == null || string.IsNullOrEmpty(asset.AssetId) || string.IsNullOrWhiteSpace(newName)) return;
-            if (AssetDatabase.Rename(asset.AssetId, newName))
-            {
-                LoadAssets();
             }
         }
 

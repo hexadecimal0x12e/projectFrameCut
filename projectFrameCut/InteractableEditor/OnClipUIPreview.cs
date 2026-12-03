@@ -39,6 +39,7 @@ namespace projectFrameCut.InteractableEditor
                 || _sourcePath != clip.SourcePath || _previewRoot is null || _previewRoot.Parent != clip.Clip.Content)
                 return false;
             if (_clipType == ClipMode.PhotoClip && _photoSourcePath != ResolvePhotoPath()) return false;
+            if (_clipType == ClipMode.VideoClip && _videoLocalThumbDir != page.GetTimelineThumbnailDirectory(clip)) return false;
             if (_clipType == ClipMode.VideoClip && Math.Abs(_videoPreviewHeight - VideoPreviewHeight) > 0.1
                 || _clipType == ClipMode.PhotoClip && Math.Abs(_photoThumbHeight - Math.Max(28, clip.Clip.HeightRequest - 14)) > 0.1) return false;
             foreach (var label in _previewRoot.Children.OfType<Label>())
@@ -234,13 +235,12 @@ namespace projectFrameCut.InteractableEditor
 
         private View? BuildVideoPreview()
         {
-            var clipId = clip.Id;
-            var legacyThumbDir = Path.Combine(ProjectCachePaths.GetRoot(page.WorkingPath), "thumbs", "perClip", clipId.ToString());
-            var thumbDir = Path.Combine(legacyThumbDir, "timeline");
-            if (clip.SourcePath?.StartsWith('$') ?? false)
+            var thumbDir = page.GetTimelineThumbnailDirectory(clip);
+            var legacyThumbDir = page.IsSplitRendering ? thumbDir : Path.GetDirectoryName(thumbDir)!;
+            if (!page.IsRemoteProject && (clip.SourcePath?.StartsWith('$') ?? false))
             {
                 var assetId = clip.SourcePath[1..];
-                if (!page.Assets.ContainsKey(assetId) && AssetDatabase.Assets.TryGetValue(assetId, out var asset))
+                if (!page.Assets.ContainsKey(assetId) && page.GlobalAssetSnapshot.TryGetValue(assetId, out var asset))
                 {
                     legacyThumbDir = Path.Combine(MauiProgram.DataPath, "My Assets", ".perAssetThumb", assetId);
                 }
@@ -544,11 +544,13 @@ namespace projectFrameCut.InteractableEditor
             if (_videoFrameCancellation is not null || _videoLocalThumbDir is null) return;
             var sourcePath = clip.SourcePath;
             if (string.IsNullOrWhiteSpace(sourcePath)) return;
-            if (sourcePath.StartsWith('$'))
+            projectFrameCut.Render.RenderAPIBase.Project.RemoteAssetReference? remoteSource = null;
+            if (!page.IsSplitRendering && sourcePath.StartsWith('$'))
             {
                 if (!page.Assets.TryGetValue(sourcePath[1..], out var asset)
-                    && !AssetDatabase.Assets.TryGetValue(sourcePath[1..], out asset)) return;
+                    && !page.GlobalAssetSnapshot.TryGetValue(sourcePath[1..], out asset)) return;
                 sourcePath = asset.Path;
+                remoteSource = asset.RemoteSource;
             }
             if (string.IsNullOrWhiteSpace(sourcePath)) return;
 
@@ -563,7 +565,8 @@ namespace projectFrameCut.InteractableEditor
                 try
                 {
                     await Task.Delay(100, token).ConfigureAwait(false);
-                    await page.previewer.GenerateTimelineThumbnailsAsync(clip.Id, sourcePath, totalFrames,
+                    var source = remoteSource is null || page.IsRemoteProject ? sourcePath : await Services.RemoteAssetSources.ResolveAsync(remoteSource, token);
+                    await page.previewer.GenerateTimelineThumbnailsAsync(clip.Id, source, totalFrames,
                         1, MaxVideoFrameBatch, DraftPage.ThumbTargetWidth, token, frames).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -661,6 +664,7 @@ namespace projectFrameCut.InteractableEditor
         private string? ResolvePhotoPath()
         {
             var sourcePath = clip.SourcePath;
+            if (page.IsSplitRendering) return page.FindCachedRenderSource(sourcePath);
             if (string.IsNullOrWhiteSpace(sourcePath))
                 return null;
 

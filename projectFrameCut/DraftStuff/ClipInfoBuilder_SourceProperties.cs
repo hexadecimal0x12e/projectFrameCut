@@ -101,7 +101,7 @@ public partial class ClipInfoBuilder
 
             if (clip.SourcePath.StartsWith("$"))
             {
-                return AssetDatabase.Assets.TryGetValue(clip.SourcePath.Substring(1), out var asset)
+                return page.GlobalAssetSnapshot.TryGetValue(clip.SourcePath.Substring(1), out var asset)
                     ? $"{Localized.DraftPage_CenterMenuBar_Asset}: {asset.Name}({asset.Path})"
                     : $"Unknown asset: {clip.SourcePath.Substring(1)}";
             }

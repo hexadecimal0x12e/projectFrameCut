@@ -77,9 +77,10 @@ namespace projectFrameCut.ApplicationAPIBase.Helpers
                                 catch { }
                                 try
                                 {
-                                    using var inStream = resolver.OpenInputStream(uri);
-                                    if (inStream != null)
+                                    var dest = await Task.Run(async () =>
                                     {
+                                        using var input = resolver.OpenInputStream(uri);
+                                        if (input is null) return null;
                                         string? fileName = null;
                                         try
                                         {
@@ -97,11 +98,12 @@ namespace projectFrameCut.ApplicationAPIBase.Helpers
                                             fileName = $"dropped_{Guid.NewGuid()}";
 
                                         var cacheDir = System.IO.Directory.CreateDirectory(GlobalPluginHelper.GetCacheRoot()).FullName;
-                                        var dest = System.IO.Path.Combine(cacheDir, fileName);
-                                        using var outStream = System.IO.File.Create(dest);
-                                        inStream.CopyTo(outStream);
-                                        filePaths.Add(dest);
-                                    }
+                                        var path = System.IO.Path.Combine(cacheDir, System.IO.Path.GetFileName(fileName));
+                                        await using var output = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true);
+                                        await input.CopyToAsync(output).ConfigureAwait(false);
+                                        return path;
+                                    });
+                                    if (dest is not null) filePaths.Add(dest);
                                 }
                                 catch (Exception ex)
                                 {

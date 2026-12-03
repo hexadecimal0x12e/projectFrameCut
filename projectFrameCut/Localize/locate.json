@@ -12,6 +12,94 @@
   "Values": {
     "zh-CN": [
       {
+        "Id": "AssetPage_Uploading",
+        "Value": "正在上传素材",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AssetPage_Downloading",
+        "Value": "正在下载素材",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ConnectRemote",
+        "Value": "连接远程服务器",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerAddress",
+        "Value": "输入服务器的 HTTP 或 HTTPS 地址。",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerToken",
+        "Value": "输入服务器的访问令牌。",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode",
+        "Value": "选择渲染模式",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Remote",
+        "Value": "服务器渲染",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Split",
+        "Value": "拆分渲染（本机）",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteNoProjects",
+        "Value": "服务器没有可打开的项目。",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteAuthenticationFailed",
+        "Value": "服务器拒绝了访问令牌。",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ProjectInUse",
+        "Value": "此项目已在其他实例或会话中打开。",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "DraftPage_Track_Mute",
         "Value": "\u9759\u97f3\u8f68\u9053",
         "Mode": "ConstString",
@@ -11863,6 +11951,94 @@
       }
     ],
     "en-US": [
+      {
+        "Id": "AssetPage_Uploading",
+        "Value": "Uploading asset",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AssetPage_Downloading",
+        "Value": "Downloading asset",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ConnectRemote",
+        "Value": "Connect to remote server",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerAddress",
+        "Value": "Enter the HTTP or HTTPS server address.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerToken",
+        "Value": "Enter the server access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode",
+        "Value": "Choose rendering mode",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Remote",
+        "Value": "Server rendering",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Split",
+        "Value": "Split rendering (local)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteNoProjects",
+        "Value": "The server has no projects to open.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteAuthenticationFailed",
+        "Value": "The server rejected the access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ProjectInUse",
+        "Value": "This project is already open in another instance or session.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "DraftPage_Track_Mute",
         "Value": "Mute track",
@@ -24482,6 +24658,94 @@
       }
     ],
     "zh-TW": [
+      {
+        "Id": "AssetPage_Uploading",
+        "Value": "正在上傳素材",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AssetPage_Downloading",
+        "Value": "正在下載素材",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ConnectRemote",
+        "Value": "連線到遠端伺服器",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerAddress",
+        "Value": "輸入伺服器的 HTTP 或 HTTPS 位址。",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerToken",
+        "Value": "輸入伺服器的存取權杖。",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode",
+        "Value": "選擇算圖模式",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Remote",
+        "Value": "伺服器算圖",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Split",
+        "Value": "分離算圖（本機）",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteNoProjects",
+        "Value": "伺服器沒有可開啟的專案。",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteAuthenticationFailed",
+        "Value": "伺服器拒絕了存取權杖。",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ProjectInUse",
+        "Value": "此專案已在其他執行個體或工作階段中開啟。",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "DraftPage_Track_Mute",
         "Value": "\u5c07\u8ecc\u9053\u975c\u97f3",
@@ -37116,6 +37380,94 @@
       }
     ],
     "ja-JP": [
+      {
+        "Id": "AssetPage_Uploading",
+        "Value": "素材をアップロード中",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AssetPage_Downloading",
+        "Value": "素材をダウンロード中",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ConnectRemote",
+        "Value": "リモートサーバーに接続",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerAddress",
+        "Value": "サーバーの HTTP または HTTPS アドレスを入力してください。",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerToken",
+        "Value": "サーバーのアクセストークンを入力してください。",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode",
+        "Value": "レンダリング方式を選択",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Remote",
+        "Value": "サーバーでレンダリング",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Split",
+        "Value": "分割レンダリング（ローカル）",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteNoProjects",
+        "Value": "サーバーに開けるプロジェクトがありません。",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteAuthenticationFailed",
+        "Value": "サーバーがアクセストークンを拒否しました。",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ProjectInUse",
+        "Value": "このプロジェクトは別のインスタンスまたはセッションで開かれています。",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "DraftPage_Track_Mute",
         "Value": "\u30c8\u30e9\u30c3\u30af\u3092\u30df\u30e5\u30fc\u30c8",
@@ -49757,6 +50109,94 @@
     ],
     "ko-KR": [
       {
+        "Id": "AssetPage_Uploading",
+        "Value": "소재 업로드 중",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AssetPage_Downloading",
+        "Value": "소재 다운로드 중",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ConnectRemote",
+        "Value": "Connect to remote server",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerAddress",
+        "Value": "Enter the HTTP or HTTPS server address.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerToken",
+        "Value": "Enter the server access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode",
+        "Value": "렌더링 모드 선택",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Remote",
+        "Value": "서버 렌더링",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Split",
+        "Value": "분리 렌더링(로컬)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteNoProjects",
+        "Value": "The server has no projects to open.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteAuthenticationFailed",
+        "Value": "The server rejected the access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ProjectInUse",
+        "Value": "This project is already open in another instance or session.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "DraftPage_Track_Mute",
         "Value": "\ud2b8\ub799 \uc74c\uc18c\uac70",
         "Mode": "ConstString",
@@ -62383,6 +62823,94 @@
     ],
     "fr-FR": [
       {
+        "Id": "AssetPage_Uploading",
+        "Value": "Envoi du média",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AssetPage_Downloading",
+        "Value": "Téléchargement du média",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ConnectRemote",
+        "Value": "Connect to remote server",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerAddress",
+        "Value": "Enter the HTTP or HTTPS server address.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerToken",
+        "Value": "Enter the server access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode",
+        "Value": "Choisir le mode de rendu",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Remote",
+        "Value": "Rendu sur le serveur",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Split",
+        "Value": "Rendu séparé (local)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteNoProjects",
+        "Value": "The server has no projects to open.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteAuthenticationFailed",
+        "Value": "The server rejected the access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ProjectInUse",
+        "Value": "This project is already open in another instance or session.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "DraftPage_Track_Mute",
         "Value": "Couper le son de la piste",
         "Mode": "ConstString",
@@ -75005,6 +75533,94 @@
       }
     ],
     "ar-SA": [
+      {
+        "Id": "AssetPage_Uploading",
+        "Value": "جارٍ رفع الوسائط",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AssetPage_Downloading",
+        "Value": "جارٍ تنزيل الوسائط",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ConnectRemote",
+        "Value": "Connect to remote server",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerAddress",
+        "Value": "Enter the HTTP or HTTPS server address.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerToken",
+        "Value": "Enter the server access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode",
+        "Value": "اختر وضع التصيير",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Remote",
+        "Value": "التصيير على الخادم",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Split",
+        "Value": "تصيير منفصل (محلي)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteNoProjects",
+        "Value": "The server has no projects to open.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteAuthenticationFailed",
+        "Value": "The server rejected the access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ProjectInUse",
+        "Value": "This project is already open in another instance or session.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "DraftPage_Track_Mute",
         "Value": "\u0643\u062a\u0645 \u0635\u0648\u062a \u0627\u0644\u0645\u0633\u0627\u0631",
@@ -87638,6 +88254,94 @@
     ],
     "de-DE": [
       {
+        "Id": "AssetPage_Uploading",
+        "Value": "Medium wird hochgeladen",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AssetPage_Downloading",
+        "Value": "Medium wird heruntergeladen",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ConnectRemote",
+        "Value": "Connect to remote server",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerAddress",
+        "Value": "Enter the HTTP or HTTPS server address.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerToken",
+        "Value": "Enter the server access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode",
+        "Value": "Rendermodus auswählen",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Remote",
+        "Value": "Auf dem Server rendern",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Split",
+        "Value": "Getrenntes Rendern (lokal)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteNoProjects",
+        "Value": "The server has no projects to open.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteAuthenticationFailed",
+        "Value": "The server rejected the access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ProjectInUse",
+        "Value": "This project is already open in another instance or session.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "DraftPage_Track_Mute",
         "Value": "Spur stummschalten",
         "Mode": "ConstString",
@@ -100269,6 +100973,94 @@
     ],
     "es-ES": [
       {
+        "Id": "AssetPage_Uploading",
+        "Value": "Subiendo recurso",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AssetPage_Downloading",
+        "Value": "Descargando recurso",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ConnectRemote",
+        "Value": "Connect to remote server",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerAddress",
+        "Value": "Enter the HTTP or HTTPS server address.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerToken",
+        "Value": "Enter the server access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode",
+        "Value": "Elegir modo de renderizado",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Remote",
+        "Value": "Renderizado en el servidor",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Split",
+        "Value": "Renderizado dividido (local)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteNoProjects",
+        "Value": "The server has no projects to open.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteAuthenticationFailed",
+        "Value": "The server rejected the access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ProjectInUse",
+        "Value": "This project is already open in another instance or session.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "DraftPage_Track_Mute",
         "Value": "Silenciar pista",
         "Mode": "ConstString",
@@ -112896,6 +113688,94 @@
       }
     ],
     "it-IT": [
+      {
+        "Id": "AssetPage_Uploading",
+        "Value": "Caricamento del contenuto multimediale",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AssetPage_Downloading",
+        "Value": "Download del contenuto multimediale",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ConnectRemote",
+        "Value": "Connect to remote server",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerAddress",
+        "Value": "Enter the HTTP or HTTPS server address.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerToken",
+        "Value": "Enter the server access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode",
+        "Value": "Scegli la modalità di rendering",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Remote",
+        "Value": "Rendering sul server",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Split",
+        "Value": "Rendering separato (locale)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteNoProjects",
+        "Value": "The server has no projects to open.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteAuthenticationFailed",
+        "Value": "The server rejected the access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ProjectInUse",
+        "Value": "This project is already open in another instance or session.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "DraftPage_Track_Mute",
         "Value": "Disattiva audio della traccia",
@@ -125529,6 +126409,94 @@
     ],
     "pl-PL": [
       {
+        "Id": "AssetPage_Uploading",
+        "Value": "Przesyłanie materiału",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AssetPage_Downloading",
+        "Value": "Pobieranie materiału",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ConnectRemote",
+        "Value": "Connect to remote server",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerAddress",
+        "Value": "Enter the HTTP or HTTPS server address.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerToken",
+        "Value": "Enter the server access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode",
+        "Value": "Wybierz tryb renderowania",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Remote",
+        "Value": "Renderowanie na serwerze",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Split",
+        "Value": "Renderowanie rozdzielone (lokalne)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteNoProjects",
+        "Value": "The server has no projects to open.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteAuthenticationFailed",
+        "Value": "The server rejected the access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ProjectInUse",
+        "Value": "This project is already open in another instance or session.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "DraftPage_Track_Mute",
         "Value": "Wycisz \u015bcie\u017ck\u0119",
         "Mode": "ConstString",
@@ -138154,6 +139122,94 @@
       }
     ],
     "pt-BR": [
+      {
+        "Id": "AssetPage_Uploading",
+        "Value": "Enviando mídia",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AssetPage_Downloading",
+        "Value": "Baixando mídia",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ConnectRemote",
+        "Value": "Connect to remote server",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerAddress",
+        "Value": "Enter the HTTP or HTTPS server address.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerToken",
+        "Value": "Enter the server access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode",
+        "Value": "Escolher modo de renderização",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Remote",
+        "Value": "Renderização no servidor",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Split",
+        "Value": "Renderização dividida (local)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteNoProjects",
+        "Value": "The server has no projects to open.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteAuthenticationFailed",
+        "Value": "The server rejected the access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ProjectInUse",
+        "Value": "This project is already open in another instance or session.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "DraftPage_Track_Mute",
         "Value": "Silenciar faixa",
@@ -150781,6 +151837,94 @@
       }
     ],
     "ru-RU": [
+      {
+        "Id": "AssetPage_Uploading",
+        "Value": "Отправка материала",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AssetPage_Downloading",
+        "Value": "Скачивание материала",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ConnectRemote",
+        "Value": "Connect to remote server",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerAddress",
+        "Value": "Enter the HTTP or HTTPS server address.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerToken",
+        "Value": "Enter the server access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode",
+        "Value": "Выберите режим рендеринга",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Remote",
+        "Value": "Рендеринг на сервере",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Split",
+        "Value": "Раздельный рендеринг (локально)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteNoProjects",
+        "Value": "The server has no projects to open.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteAuthenticationFailed",
+        "Value": "The server rejected the access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ProjectInUse",
+        "Value": "This project is already open in another instance or session.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "DraftPage_Track_Mute",
         "Value": "\u0412\u044b\u043a\u043b\u044e\u0447\u0438\u0442\u044c \u0437\u0432\u0443\u043a \u0434\u043e\u0440\u043e\u0436\u043a\u0438",
@@ -163411,6 +164555,94 @@
       }
     ],
     "tr-TR": [
+      {
+        "Id": "AssetPage_Uploading",
+        "Value": "Medya yükleniyor",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AssetPage_Downloading",
+        "Value": "Medya indiriliyor",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ConnectRemote",
+        "Value": "Connect to remote server",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerAddress",
+        "Value": "Enter the HTTP or HTTPS server address.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteServerToken",
+        "Value": "Enter the server access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode",
+        "Value": "İşleme modunu seçin",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Remote",
+        "Value": "Sunucuda işleme",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RenderMode_Split",
+        "Value": "Ayrı işleme (yerel)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteNoProjects",
+        "Value": "The server has no projects to open.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_RemoteAuthenticationFailed",
+        "Value": "The server rejected the access token.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "HomePage_ProjectInUse",
+        "Value": "This project is already open in another instance or session.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "DraftPage_Track_Mute",
         "Value": "Par\u00e7an\u0131n sesini kapat",

@@ -311,7 +311,7 @@
 		<UseMaui>false</UseMaui>
 		<SingleProject>false</SingleProject>
 		<DefineConstants>$(DefineConstants);HEADLESS</DefineConstants>
-		<StartupObject>projectFrameCut.HeadlessProgramClass</StartupObject>
+		<StartupObject>projectFrameCut.HeadlessProgram</StartupObject>
 		<Description>projectFrameCut Headless client</Description>
 		<AssemblyTitle>projectFrameCut Headless client</AssemblyTitle>
 		<AssemblyDescription>projectFrameCut Headless client</AssemblyDescription>
@@ -323,8 +323,8 @@
 		<Compile Remove="DraftStuff\**\*.cs" />
 		<Compile Include="DraftStuff\DraftImportAndExportHelper.cs" />
 		<Compile Remove="Localize\MAUILocalizedHelper.cs;Template\TemplateVariableItem.cs" />
-		<Compile Remove="Services\EffectServices.cs;Services\TextServices.cs;Services\TextStyleServices.cs;Services\UIServices.cs;Services\UIThreadWatchdogService*.cs;Services\ScreenReaderService.cs;Services\TimelineEditingService.cs;Services\RemoteProjectSession.cs;Services\VectorComponentHandlerServices.cs;Services\VectorClipServices*.cs;Services\TransformServices.cs;Services\FileSystemService.cs" />
-		<Compile Remove="Services\SubtitleServices.cs" />
+		<Compile Remove="Services\EffectServices.cs;Services\TextServices.cs;Services\TextStyleServices.cs;Services\UIServices.cs;Services\UIThreadWatchdogService*.cs;Services\ScreenReaderService.cs;Services\TimelineEditingService.cs;Services\RemoteProjectSession.cs;Services\LocalProjectManagement.cs;Services\VectorComponentHandlerServices.cs;Services\VectorClipServices*.cs;Services\TransformServices.cs;Services\FileSystemService.cs" />
+		<Compile Remove="Services\SubtitleServices.cs;Services\RenderCapabilityCatalogService.cs" />
 		<MauiXaml Remove="**\*.xaml" />
 		<MauiIcon Remove="@(MauiIcon)" />
 		<MauiSplashScreen Remove="@(MauiSplashScreen)" />

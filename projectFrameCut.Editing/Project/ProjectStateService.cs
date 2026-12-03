@@ -6,8 +6,11 @@ using static projectFrameCut.Editing.ProjectPersistenceService;
 
 namespace projectFrameCut.Editing;
 
-internal sealed partial class ProjectStateService(string? expectedRoot, AssetLibraryService? assetLibrary = null)
+internal sealed partial class ProjectStateService(string? expectedRoot, AssetLibraryService? assetLibrary = null,
+    ProjectOpenLock? hostLock = null, bool restrictedFiles = false)
 {
+    private ProjectOpenLock? _projectLock;
+    private readonly bool _restrictedFiles = restrictedFiles;
     private readonly AssetLibraryService? _assetLibrary = assetLibrary;
     internal SemaphoreSlim Gate { get; } = new(1, 1);
 
@@ -41,11 +44,24 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
     internal async Task<OpenEditingProjectResponse> OpenAsync(OpenEditingProjectRequest request)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(request.ProjectRoot);
-        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.ProjectRoot));
-        if (expectedRoot is not null && !string.Equals(root, expectedRoot,
-            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        var root = ProjectOpenLock.Canonicalize(request.ProjectRoot);
+        if (expectedRoot is not null && !string.Equals(root, expectedRoot, ProjectOpenLock.PathComparison))
             throw new UnauthorizedAccessException("The editing worker is bound to a different project.");
 
+        if (!Directory.Exists(root)) throw new DirectoryNotFoundException("The project directory was not found.");
+        var acquired = _projectLock?.Protects(root) != true && hostLock?.Protects(root) != true
+            ? ProjectOpenLock.Acquire(root) : null;
+        try { return await OpenCoreAsync(root, request, acquired).ConfigureAwait(false); }
+        catch
+        {
+            if (ReferenceEquals(_projectLock, acquired) && acquired is not null) Close();
+            else acquired?.Dispose();
+            throw;
+        }
+    }
+
+    private async Task<OpenEditingProjectResponse> OpenCoreAsync(string root, OpenEditingProjectRequest request, ProjectOpenLock? acquired)
+    {
         var storage = new ProjectPersistenceService(root);
         var project = storage.ReadProject();
         if (project.ProjectUniqueId == Guid.Empty && !request.ReadOnly)
@@ -98,7 +114,10 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
             }
         }
         var (draft, assets) = selected ?? throw new InvalidDataException("No readable project timeline was found.");
+        var retainedLock = acquired ?? (_projectLock?.Protects(root) == true ? _projectLock : null);
+        if (ReferenceEquals(_projectLock, retainedLock)) _projectLock = null;
         Close();
+        _projectLock = retainedLock;
         _storage = storage;
         _history = history;
         _project = project;
@@ -131,18 +150,23 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
     internal void Close()
     {
         CancelScheduledSave();
+        _projectAssetUploads.Clear();
         _pendingChange = null;
         _batch = null;
         _projectEditBatch = null;
         _completedProjectEditBatch = null;
         _storage = null;
+        _assets = [];
         _preview = null;
         _renderDuration = null;
         _globalAssets = [];
         _history = null;
         _renderState = null;
+        _renderMedia.Clear();
         _sessionId = Guid.Empty;
         _maximum = 8;
+        _projectLock?.Dispose();
+        _projectLock = null;
     }
 
     private void RequireProject()
@@ -164,6 +188,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
     internal EditingRevision GetRevision()
     {
         RequireProject();
+        RefreshGlobalAssetRevision();
         return Version();
     }
 
@@ -173,33 +198,46 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         return new() { ProjectJson = Encode(_project), TimelineJson = Encode(_draft), AssetsJson = Encode(_assets), Version = Version(changed), ProjectRoot = _storage!.Root };
     }
 
-    internal RenderProjectStateResponse GetRenderState(RenderProjectStateRequest request)
+    internal RenderProjectStateResponse GetRenderState(RenderProjectStateRequest request, CancellationToken ct)
     {
         RequireProject();
+        RefreshGlobalAssetRevision();
         if ((!string.IsNullOrEmpty(request.ProjectRoot) && !string.Equals(_storage!.Root,
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.ProjectRoot)),
-            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            ProjectOpenLock.Canonicalize(request.ProjectRoot), ProjectOpenLock.PathComparison))
             || request.SessionId != Guid.Empty && request.SessionId != _sessionId)
             throw new KeyNotFoundException("The editing session has changed.");
         if (_revision < request.MinimumRevision)
             throw new InvalidOperationException("The requested editing revision is unavailable.");
-        if (request.KnownRevision == _revision)
+        bool unchanged = request.KnownRevision == _revision;
+        if (unchanged && !request.IncludeMedia)
             return new() { SessionId = _sessionId, Revision = _revision };
 
         var (project, draft, assets) = _preview ?? (_project, _draft, _assets);
+        var state = _renderState ??= BuildRenderState(project, draft, assets);
+        if (!request.IncludeMedia) return state;
+        return new()
+        {
+            SessionId = _sessionId, Revision = _revision,
+            ProjectJson = unchanged ? "" : state.ProjectJson, TimelineJson = unchanged ? "" : state.TimelineJson,
+            Media = BuildRenderMedia(draft, state.Assets, ct)
+        };
+    }
+
+    private RenderProjectStateResponse BuildRenderState(ProjectJSONStructure project, DraftStructureJSON draft, List<AssetItem> assets)
+    {
         var clips = draft.Clips.Where(c => c.ClipType != ClipMode.MarkingClip).ToArray();
         var duration = (_preview is null ? _renderDuration : _previewDuration) ?? draft.Duration;
         var projectPaths = assets.Where(a => !string.IsNullOrWhiteSpace(a.AssetId))
             .ToDictionary(a => a.AssetId!, a => a.Path ?? string.Empty, StringComparer.Ordinal);
         var globalAssets = _globalAssets;
         if (_assetLibrary is not null)
-            globalAssets = globalAssets
-                .Concat(_assetLibrary.ReadGlobalAssets()
-                    .Where(a => !string.IsNullOrWhiteSpace(a.AssetId) && !string.IsNullOrWhiteSpace(a.Path))
-                    .Select(a => new AssetPathEntry { AssetId = a.AssetId!, Path = a.Path! }))
+            globalAssets = _assetLibrary.ReadGlobalAssets()
+                .Where(a => !string.IsNullOrWhiteSpace(a.AssetId) && !string.IsNullOrWhiteSpace(a.Path))
+                .Select(a => new AssetPathEntry { AssetId = a.AssetId!, Path = a.Path! })
+                .Concat(globalAssets)
                 .DistinctBy(a => a.AssetId, StringComparer.Ordinal)
                 .ToList();
-        return _renderState ??= new()
+        return new()
         {
             SessionId = _sessionId, Revision = _revision, ProjectJson = Encode(project),
             TimelineJson = Encode(new DraftStructureJSON

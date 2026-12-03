@@ -8,6 +8,7 @@ using projectFrameCut.ApplicationAPIBase.Helpers;
 using projectFrameCut.ApplicationAPIBase.Text;
 using projectFrameCut.ApplicationAPIBase.Views.Pickers;
 using projectFrameCut.Asset;
+using projectFrameCut.Controls;
 using projectFrameCut.DraftStuff;
 using projectFrameCut.Drawing.Base;
 using projectFrameCut.Editing;
@@ -393,6 +394,22 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
             || string.Equals(template.Scope, TemplateScope.Clips.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 
+    private int _assetLoadVersion;
+    private RemoteSource? _assetSource;
+    internal bool BrowsingExternalAssetSource => _assetSource is not null;
+
+    internal Task SelectAssetSourceAsync(RemoteSource? source)
+    {
+        source = _draftPage.IsRemoteProject ? null : source;
+        if (source != _assetSource)
+        {
+            _assetSource = source;
+            SharedAssets.Clear();
+            FilteredSharedAssets.Clear();
+        }
+        return LoadAssets();
+    }
+
     public async Task LoadAssets()
     {
         if (!MainThread.IsMainThread)
@@ -400,97 +417,70 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
             await MainThread.InvokeOnMainThreadAsync(LoadAssets);
             return;
         }
-        _filterVersion++;
-        LocalAssets.Clear();
-        SharedAssets.Clear();
-        ReuseableAssets.Clear();
 
-        List<AssetItem>? projectAssets = null;
-        List<AssetItem>? globalAssets = null;
-        if (_draftPage.EditingClient is { } editing)
-        {
-            try
-            {
-                var libraries = await editing.GetAssetLibrariesAsync();
-                projectAssets = JsonSerializer.Deserialize<List<AssetItem>>(libraries.ProjectAssetsJson, DraftPage.DraftJSONOption);
-                var global = JsonSerializer.Deserialize<Dictionary<string, AssetItem>>(libraries.GlobalAssetsJson, DraftPage.DraftJSONOption);
-                globalAssets = global?.Values.ToList();
-            }
-            catch (Exception ex) { Log(ex, "Load asset libraries from editing server", this); }
-        }
-        var projectSource = projectAssets ?? _draftPage.Assets.Values.ToList();
-        var globalSource = globalAssets ?? AssetDatabase.Assets.Values.ToList();
-        if (globalAssets is { Count: > 0 })
-            AssetDatabase.Assets = new System.Collections.Concurrent.ConcurrentDictionary<string, AssetItem>(
-                globalAssets.Where(a => !string.IsNullOrWhiteSpace(a.AssetId)).ToDictionary(a => a.AssetId));
-
-        foreach (var asset in projectSource.Where(c => c.AssetType != AssetType.Font).OrderBy(a => a.Name))
-        {
-            LocalAssets.Add(new AssetItemViewModel(this)
-            {
-                Id = asset.AssetId,
-                Name = asset.Name,
-                Type = asset.AssetType.ToString(),
-                DurationDisplay = asset.DurationDisplay,
-                SourcePath = asset.Path,
-                ThumbPath = asset.ThumbnailPath,
-                OriginalAsset = asset,
-                BackgroundBrush = ClipElementUI.DetermineAssetColor(asset.AssetType)
-            });
-        }
-
-        foreach (var asset in globalSource.Where(c => c.AssetType != AssetType.Font).OrderBy(a => a.Name))
-        {
-            SharedAssets.Add(new AssetItemViewModel(this)
-            {
-                Id = asset.AssetId,
-                Name = asset.Name,
-                Type = asset.AssetType.ToString(),
-                DurationDisplay = asset.DurationDisplay,
-                SourcePath = asset.Path,
-                ThumbPath = asset.ThumbnailPath,
-                OriginalAsset = asset,
-                BackgroundBrush = ClipElementUI.DetermineAssetColor(asset.AssetType)
-
-            });
-        }
-        await FilterAssets();
-
-        // ???????????????
-        /*
-        // ?????????????????
+        int version = ++_assetLoadVersion;
+        var source = _assetSource;
         try
         {
-            var multiServerService = MultiServerRemoteAssetService.Instance;
-            var assetsWithServerInfo = await multiServerService.GetAllAssetsFromAllServersAsync();
-
-            foreach (var assetInfo in assetsWithServerInfo.OrderBy(a => a.Asset.Name))
+            var projectAssets = await _draftPage.LoadProjectAssetsAsync();
+            RemoteAssetEndpoint? endpoint = _draftPage.RemoteAssetsSession?.GlobalAssetEndpoint;
+            IReadOnlyCollection<AssetItem> shared;
+            if (source is null)
+                shared = (await _draftPage.LoadGlobalAssetsAsync()).Values.ToList();
+            else
             {
-                ReuseableAssets.Add(new AssetItemViewModel
-                {
-                    Id = assetInfo.Asset.AssetId,
-                    Name = assetInfo.Asset.Name,
-                    Type = assetInfo.Asset.AssetType.ToString(),
-                    SourcePath = assetInfo.Asset.Path,
-                    DurationDisplay = "?",
-                    ThumbPath = assetInfo.Asset.ThumbnailPath,
-                    OriginalAsset = assetInfo.Asset,
-                    IsRemote = true,
-                    ServerId = assetInfo.ServerId,
-                    ServerName = assetInfo.ServerName,
-                    ServerUrl = assetInfo.ServerUrl
-                });
+                endpoint = await RemoteAssetSources.ConnectAsync(source);
+                shared = await endpoint.ListAsync();
             }
+
+            if (_assetLoadVersion != version) return;
+            LocalAssets.Clear();
+            SharedAssets.Clear();
+            AddItems(LocalAssets, projectAssets, project: true, _draftPage.RemoteAssetsSession?.ProjectAssetEndpoint);
+            AddItems(SharedAssets, shared, project: false, endpoint);
+            await FilterAssets();
         }
         catch (Exception ex)
         {
-            Log(ex, "load reuseable asset", this);
+            Log(ex, "Load asset libraries", this);
+            if (_assetLoadVersion == version && source is not null)
+                await _draftPage.DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
         }
 
-        // ???????
-        await FilterAssets();
-        */
+        void AddItems(ObservableCollection<AssetItemViewModel> target, IEnumerable<AssetItem> items, bool project, RemoteAssetEndpoint? endpoint)
+        {
+            foreach (var asset in items.Where(a => a.AssetType != AssetType.Font && a.AssetId is not null).OrderBy(a => a.Name))
+            {
+                var item = new AssetItemViewModel(this)
+                {
+                    Id = asset.AssetId!, Name = asset.Name, Type = asset.AssetType.ToString(),
+                    DurationDisplay = asset.DurationDisplay, SourcePath = asset.Path,
+                    ThumbPath = endpoint is null && !_draftPage.IsRemoteProject ? asset.ThumbnailPath : null,
+                    OriginalAsset = asset, InProject = project, RemoteSource = project ? null : source,
+                    BackgroundBrush = ClipElementUI.DetermineAssetColor(asset.AssetType)
+                };
+                target.Add(item);
+                if (endpoint is not null && !string.IsNullOrEmpty(asset.ThumbnailPath))
+                    _ = LoadThumbnailAsync(item, endpoint, version);
+            }
+        }
     }
+
+    private async Task LoadThumbnailAsync(AssetItemViewModel item, RemoteAssetEndpoint endpoint, int version)
+    {
+        await _thumbnailRequests.WaitAsync();
+        try
+        {
+            if (version != _assetLoadVersion) return;
+            var path = await endpoint.ResolveAsync(item.Id, thumbnail: true);
+            if (version == _assetLoadVersion) item.ThumbPath = path;
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { }
+        catch (Exception ex) { Log(ex, $"Load remote thumbnail for {item.Id}"); }
+        finally { _thumbnailRequests.Release(); }
+    }
+
+    private readonly SemaphoreSlim _thumbnailRequests = new(4, 4);
 
     public async Task LoadRpcVideoSources()
     {
@@ -551,48 +541,44 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
     #endregion
 
     #region asset
-    public async Task AddAssetClip(AssetItemViewModel? assetViewModel)
+    public async Task AddAssetClip(AssetItemViewModel? item)
     {
-        if (assetViewModel?.OriginalAsset == null) return;
-
-        if (assetViewModel.OriginalAsset.Path is string subtitlePath && projectFrameCut.Render.Subtitles.SubtitleImporter.Supports(subtitlePath))
+        if (item?.OriginalAsset is not { } asset || _draftPage.IsReadonly) return;
+        try
         {
-            if (_draftPage.IsReadonly) return;
-            try
+            bool localRead = asset.GetClipMode() is ClipMode.SubtitleClip or ClipMode.VectorComponentClip;
+            var owner = _draftPage.AddClipView.Window?.Page ?? _draftPage;
+            asset = item.RemoteSource is { } source
+                ? await _draftPage.AddRemoteAssetAsync(source, asset, owner)
+                : await _draftPage.PrepareAssetForUseAsync(asset, item.InProject, localRead, transferOwner: owner);
+            if (asset.GetClipMode() == ClipMode.SubtitleClip)
             {
-                var imported = await SubtitleServices.ReadAsync(subtitlePath, _draftPage);
-                if (imported is not null) AddSubtitle(imported.Data, assetViewModel.Name);
+                var imported = await SubtitleServices.ReadAsync(asset.Path!, _draftPage);
+                if (imported is not null) AddSubtitle(imported.Data, asset.Name);
+                return;
             }
-            catch (Exception ex)
+            if (asset.GetClipMode() == ClipMode.VectorComponentClip)
             {
-                Log(ex, "Add subtitle asset", _draftPage);
-                await _draftPage.DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
+                AddVectorComponent(VectorClipServices.Import(asset.Path!));
+                return;
             }
-            return;
+
+            BeginTimelineClipPlacement((trackIndex, startX) =>
+            {
+                var clip = _draftPage.CreateFromAsset(asset, trackIndex, startX, InternalPluginBase.InternalPluginBaseID);
+                _draftPage.RegisterClip(clip, true);
+                _draftPage.AddAClip(clip);
+                return clip;
+            }, name: asset.Name, useSubTrack: asset.AssetType == AssetType.Audio);
+
+            ClipAdded?.Invoke(this, EventArgs.Empty);
         }
-
-        if (assetViewModel.OriginalAsset.GetClipMode() == ClipMode.VectorComponentClip)
+        catch (AssetTransferCanceledException) { }
+        catch (Exception ex)
         {
-            AddVectorComponent(VectorClipServices.Import(assetViewModel.OriginalAsset.Path!));
-            return;
+            Log(ex, "Add asset to timeline", _draftPage);
+            await _draftPage.DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
         }
-
-        var sourcePath = _draftPage.Assets.ContainsKey(assetViewModel.Id) ? assetViewModel.SourcePath : null;
-        BeginTimelineClipPlacement((trackIndex, startX) =>
-        {
-            var clip = _draftPage.CreateFromAsset(
-                assetViewModel.OriginalAsset,
-                trackIndex,
-                startX,
-                InternalPluginBase.InternalPluginBaseID,
-                sourcePath);
-
-            _draftPage.RegisterClip(clip, true);
-            _draftPage.AddAClip(clip);
-            return clip;
-        }, name: assetViewModel.Name, useSubTrack: assetViewModel.OriginalAsset.AssetType == AssetType.Audio);
-
-        ClipAdded?.Invoke(this, EventArgs.Empty);
     }
 
     public async Task AddRpcVideoSource(RpcVideoSourceItemViewModel? item)
@@ -652,7 +638,13 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
         {
             _draftPage.CancelPendingClipPlacement();
             var template = templateViewModel.Template;
-            if (_draftPage.EditingClient is { } editing)
+            if (_draftPage.RemoteAssetsSession is { } remote)
+            {
+                if (await TemplatePackageIO.ExtractRemoteTemplateAsync(remote.Editing, remote.CacheServerId, template.TemplateID,
+                    DraftPage.DraftJSONOption, _draftPage.ScriptTemplateLifetime.Token) is { } extracted)
+                    (template, temp) = extracted;
+            }
+            else if (_draftPage.EditingClient is { } editing)
             {
                 var response = await editing.GetTemplateAsync(new GetTemplateRequest { TemplateId = template.TemplateID });
                 if (response.PackageContent.Length > 0)
@@ -1175,7 +1167,6 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
             return true;
         }
 
-        var projectAssetsDir = Path.Combine(_draftPage.WorkingPath, "assets");
         bool? copyToProject = null;
 
         var resolvedAssetPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1197,53 +1188,19 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
                 continue;
             }
 
-            var extension = Path.GetExtension(packagedSourcePath);
-            if (string.IsNullOrWhiteSpace(extension))
-            {
-                extension = ".bin";
-            }
-
-            copyToProject ??= await AssetDatabase.PickImportModeAsync(_draftPage);
+            if (_draftPage.IsRemoteProject)
+                throw new InvalidOperationException(Localized.HomePage_RemoteServerAddress);
+            copyToProject ??= await AssetImportUi.PickImportModeAsync(_draftPage);
             if (copyToProject is null) return false;
-            var assetPath = Path.GetFullPath(packagedSourcePath);
-            if (copyToProject.Value)
+            var projectAsset = await _draftPage.MutateProjectAssetAsync(new()
             {
-                Directory.CreateDirectory(projectAssetsDir);
-                assetPath = Path.Combine(projectAssetsDir, assetId + extension);
-                await Task.Run(() => File.Copy(packagedSourcePath, assetPath, overwrite: true));
-            }
-
-            var projectAsset = AssetDatabase.Assets.TryGetValue(assetId, out var sharedAsset)
-                ? JsonSerializer.Deserialize<AssetItem>(
-                    JsonSerializer.Serialize(sharedAsset, DraftPage.DraftJSONOption),
-                    DraftPage.DraftJSONOption)
-                : null;
-
-            projectAsset ??= new AssetItem();
-            projectAsset.AssetId = assetId;
-            projectAsset.Path = assetPath;
-            projectAsset.IsReference = !copyToProject.Value;
-            if (projectAsset.AssetType == AssetType.Other)
-            {
-                projectAsset.AssetType = AssetItem.GetAssetType(assetPath);
-            }
-            if (projectAsset.AssetType == AssetType.Image) projectAsset.ThumbnailPath = assetPath;
-
-            if (string.IsNullOrWhiteSpace(projectAsset.Name))
-            {
-                projectAsset.Name = Path.GetFileNameWithoutExtension(packagedSourcePath);
-                if (string.IsNullOrWhiteSpace(projectAsset.Name))
-                {
-                    projectAsset.Name = $"Asset@{assetId[..Math.Min(assetId.Length, 8)]}";
-                }
-            }
-
-            if (projectAsset.CreatedAt == default)
-            {
-                projectAsset.CreatedAt = DateTime.Now;
-            }
-
-            _draftPage.Assets[assetId] = projectAsset;
+                Operation = AssetLibraryOperation.Import, SourcePath = packagedSourcePath,
+                Name = _draftPage.GlobalAssetSnapshot.GetValueOrDefault(assetId)?.Name ?? Path.GetFileNameWithoutExtension(packagedSourcePath),
+                AssetType = _draftPage.GlobalAssetSnapshot.GetValueOrDefault(assetId)?.AssetType ?? AssetItem.GetAssetType(packagedSourcePath),
+                Copy = copyToProject.Value, ProjectAssetId = assetId,
+                ReplaceId = _draftPage.Assets.ContainsKey(assetId) ? assetId : ""
+            });
+            var assetPath = projectAsset.Path!;
             resolvedAssetPaths[assetId] = assetPath;
         }
 
@@ -1681,7 +1638,8 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
             foreach (var source in rpcFiltered.Where(x => x.ProjectAsset is null ? externalSources.AllowRpcSources : externalSources.AllowAssemblySources))
                 FilteredRpcVideoSources.Add(source);
             FilteredLocalAssets.Add(new AddSourceCardViewModel("LocalAssets", Localized.AssetPage_AddAAsset));
-            FilteredSharedAssets.Add(new AddSourceCardViewModel("SharedAssets", Localized.AssetPage_AddAAsset));
+            if (!BrowsingExternalAssetSource)
+                FilteredSharedAssets.Add(new AddSourceCardViewModel("SharedAssets", Localized.AssetPage_AddAAsset));
             if (externalSources.AllowAssemblySources)
                 FilteredRpcVideoSources.Add(new AddSourceCardViewModel("RpcSources", Localized.ProjectExternalSource_Add));
             OnPropertyChanged(nameof(HasNoExternalSources));
@@ -2008,15 +1966,29 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
 
 #region child vm
 
-public class AssetItemViewModel
+public class AssetItemViewModel : INotifyPropertyChanged
 {
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string Type { get; set; } = string.Empty;
     public string DurationDisplay { get; set; } = string.Empty;
     public string SourcePath { get; set; } = string.Empty;
-    public string? ThumbPath { get; set; }
+    private string? _thumbPath;
+    public string? ThumbPath
+    {
+        get => _thumbPath;
+        set
+        {
+            if (_thumbPath == value) return;
+            _thumbPath = value;
+            PropertyChanged?.Invoke(this, new(nameof(ThumbPath)));
+            PropertyChanged?.Invoke(this, new(nameof(HasThumbnail)));
+        }
+    }
+    public event PropertyChangedEventHandler? PropertyChanged;
     public AssetItem? OriginalAsset { get; set; }
+    internal bool InProject { get; set; }
+    internal RemoteSource? RemoteSource { get; set; }
     public bool IsRemote { get; set; } = false;
 
     /// <summary>

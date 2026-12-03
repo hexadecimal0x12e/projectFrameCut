@@ -87,7 +87,7 @@ public partial class GeneralSettingPage : ContentPage
             .AddPicker("ui_defaultTheme", SettingLocalizedResources.GeneralUI_DefaultTheme, themeOpts.Values.ToArray(), themeOpts[GetSetting("ui_defaultTheme", "default")])
             .AddSlider("ui_defaultWidthOfContent", SettingLocalizedResources.GeneralUI_DefaultWidthOfContent, -10, 10, PropertyPanelBuilder.DefaultWidthOfContent)
             .AddPicker("Edit_AddView_DefaultOrderOption", SettingLocalizedResources.Edit_AddView_DefaultOrderOption, OrderOptionStringMapping.Keys.ToArray(), OrderOptionStringMapping.FirstOrDefault(k => k.Value == GetSetting("Edit_AddView_DefaultOrderOption", "date"), new KeyValuePair<string, string>(Localized.AssetPage_OrderBy_AddDate, "date")).Key, null)
-            .AddPicker(AssetDatabase.ImportModeSetting, SettingLocalizedResources.General_AssetImportMode, assetImportModeOpts.Values.ToArray(), assetImportModeOpts.GetValueOrDefault(GetSetting(AssetDatabase.ImportModeSetting, "ask"), assetImportModeOpts["ask"]))
+            .AddPicker(AssetImportUi.ImportModeSetting, SettingLocalizedResources.General_AssetImportMode, assetImportModeOpts.Values.ToArray(), assetImportModeOpts.GetValueOrDefault(GetSetting(AssetImportUi.ImportModeSetting, "ask"), assetImportModeOpts["ask"]))
             .AddCheckbox("render_EnableScreenSaver", SettingLocalizedResources.Render_EnableScreenSaver, IsBoolSettingTrue("render_EnableScreenSaver"), null)
 #if WINDOWS
             .AddCheckbox("General_NoRebootAfterCrash", SettingLocalizedResources.General_NoRebootAfterCrash(), IsBoolSettingTrue("General_NoRebootAfterCrash"), null)
@@ -374,7 +374,7 @@ public partial class GeneralSettingPage : ContentPage
                         WriteSetting("Edit_AddView_DefaultOrderOption", mode);
                         return;
                     }
-                case AssetDatabase.ImportModeSetting:
+                case AssetImportUi.ImportModeSetting:
                     WriteSetting(args.Id, assetImportModeOpts.FirstOrDefault(x => x.Value == args.Value as string).Key ?? "ask");
                     return;
                 case "ui_defaultWidthOfContent":

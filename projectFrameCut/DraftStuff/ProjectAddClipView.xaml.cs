@@ -1,5 +1,7 @@
 using projectFrameCut.ApplicationAPIBase.Helpers;
+using projectFrameCut.Controls;
 using projectFrameCut.ViewModels;
+using projectFrameCut.Services;
 
 namespace projectFrameCut.DraftStuff;
 
@@ -12,6 +14,8 @@ public partial class ProjectAddClipView : ContentView
     private readonly int ItemSpacing = 8;
     private bool _isAddingAsset;
     private readonly int _rpcSourcesTabIndex;
+    private IReadOnlyList<RemoteSource> _assetSources = [];
+    private bool _updatingAssetSourcePicker;
 
     public ProjectAddClipView(ref DraftPage draftPage)
     {
@@ -81,10 +85,38 @@ public partial class ProjectAddClipView : ContentView
 
         OrderOptionContainer.IsVisible = e.Tag is "LocalAssets" or "SharedAssets" or "RpcSources" or "Templates";
         SearchContainer.IsEnabled = e.Tag is not ("Subtitles" or "More");
+        SharedAssetSourcePicker.IsVisible = MauiProgram.ShowRemoteSources && e.Tag == "SharedAssets" && !_page.IsRemoteProject;
+        if (SharedAssetSourcePicker.IsVisible)
+        {
+            UpdateAssetSources();
+            var index = SharedAssetSourcePicker.SelectedIndex;
+            _ = _viewModel.SelectAssetSourceAsync(index > 0 ? _assetSources[index - 1] : null);
+        }
+        else if (e.Tag is "LocalAssets" or "SharedAssets") _ = _viewModel.LoadAssets();
         if (e.Tag == "RpcSources") _ = _viewModel.LoadRpcVideoSources();
         if (e.Tag == "Graphics") _ = _viewModel.LoadVectorComponentsAsync();
         if (e.Tag == "Masks") _ = _viewModel.LoadMaskSources();
         if (e.Tag == "Text") RefreshTextStyles();
+    }
+
+    private void UpdateAssetSources()
+    {
+        var sources = RemoteSources.Read();
+        if (SharedAssetSourcePicker.ItemsSource is not null && sources.SequenceEqual(_assetSources)) return;
+        _updatingAssetSourcePicker = true;
+        int index = SharedAssetSourcePicker.SelectedIndex;
+        Guid? selected = index > 0 ? _assetSources[index - 1].Id : null;
+        _assetSources = sources;
+        SharedAssetSourcePicker.ItemsSource = new[] { Environment.MachineName }.Concat(sources.Select(s => s.Name)).ToList();
+        SharedAssetSourcePicker.SelectedIndex = sources.FindIndex(s => s.Id == selected) + 1;
+        _updatingAssetSourcePicker = false;
+    }
+
+    private async void OnSharedAssetSourceChanged(object? sender, EventArgs e)
+    {
+        int index = SharedAssetSourcePicker.SelectedIndex;
+        if (_updatingAssetSourcePicker || index < 0) return;
+        await _viewModel.SelectAssetSourceAsync(index == 0 ? null : _assetSources[index - 1]);
     }
 
     private async void OnAddAssetClicked(object? sender, EventArgs e)
@@ -112,10 +144,11 @@ public partial class ProjectAddClipView : ContentView
             });
             if (file is null) return;
 
-            var copyToProject = await Asset.AssetDatabase.PickImportModeAsync(_page);
+            var copyToProject = _page.IsRemoteProject ? true : await Asset.AssetImportUi.PickImportModeAsync(_page);
             if (copyToProject is null) return;
             await AddAssetPathAsync(file.FullPath, sourceType, copyToProject.Value);
         }
+        catch (AssetTransferCanceledException) { }
         catch (Exception ex)
         {
             Log(ex, "Add asset from clip panel", _page);
@@ -131,6 +164,7 @@ public partial class ProjectAddClipView : ContentView
     }
 
     private bool CanAddAsset(string sourceType) => !_isAddingAsset && (!_page.IsReadonly || sourceType == "SharedAssets")
+        && (sourceType != "SharedAssets" || !_viewModel.BrowsingExternalAssetSource)
         && (sourceType != "RpcSources" || Services.ProjectExternalSourceService.AllowAssemblySources);
 
     private async Task AddAssetPathAsync(string path, string sourceType, bool copyToProject)
@@ -139,9 +173,9 @@ public partial class ProjectAddClipView : ContentView
         if (sourceType == "RpcSources")
             await Services.ProjectExternalSourceService.AddAsync(_page, path, copyToProject);
         else if (sourceType == "SharedAssets")
-            await Asset.AssetDatabase.Add(path, _page, copyToLibrary: copyToProject);
+            await Asset.AssetImportUi.ImportGlobalAsync(path, _page, copy: copyToProject, transferOwner: Window?.Page);
         else
-            await _page.AddAsset(path, false, copyToProject: copyToProject);
+            await _page.AddAsset(path, copyToProject: copyToProject, transferOwner: Window?.Page);
     }
 
     private async Task RefreshSourceAssetsAsync(string sourceType)
@@ -214,8 +248,12 @@ public partial class ProjectAddClipView : ContentView
                 .Where(p => !string.IsNullOrWhiteSpace(p))
                 .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
                 .ToList();
+#if WINDOWS
+            deferral?.Complete();
+            deferral = null;
+#endif
             if (paths.Count == 0) return;
-            var copyToProject = await Asset.AssetDatabase.PickImportModeAsync(_page);
+            var copyToProject = _page.IsRemoteProject ? true : await Asset.AssetImportUi.PickImportModeAsync(_page);
             if (copyToProject is null) return;
             foreach (var path in paths)
             {
@@ -223,6 +261,7 @@ public partial class ProjectAddClipView : ContentView
                 {
                     await AddAssetPathAsync(path, source.SourceType, copyToProject.Value);
                 }
+                catch (AssetTransferCanceledException) { break; }
                 catch (Exception ex)
                 {
                     Log(ex, $"Drop asset '{path}' into {source.SourceType}", _page);

@@ -552,7 +552,7 @@ public partial class TemplateCreatePage : ContentView
             ReplacePlaceholders(draftClone, values, defaults, _variableDefinitions);
 
             var referencedAssetIds = CollectReferencedAssetIds(projectClone, draftClone);
-            var projectAssets = BuildProjectAssetList(referencedAssetIds, _template, projectDir, out var resolvedPackagedAssetPaths);
+            var projectAssets = BuildProjectAssetList(referencedAssetIds, _template, projectDir, out var resolvedPackagedAssetPaths, out var packagedFiles);
             ReplaceAssetReferencesWithResolvedPaths(projectClone, resolvedPackagedAssetPaths);
             ReplaceAssetReferencesWithResolvedPaths(draftClone, resolvedPackagedAssetPaths);
 
@@ -573,11 +573,7 @@ public partial class TemplateCreatePage : ContentView
 
             draft.SavedAt = DateTime.Now;
 
-            Directory.CreateDirectory(projectDir);
-            File.WriteAllText(Path.Combine(projectDir, "project.pjfc"), JsonSerializer.Serialize(project, DraftPage.DraftJSONOption));
-            File.WriteAllText(Path.Combine(projectDir, "timeline.json"), JsonSerializer.Serialize(draft, DraftPage.DraftJSONOption));
-            File.WriteAllText(Path.Combine(projectDir, "assets.json"), JsonSerializer.Serialize(projectAssets, DraftPage.DraftJSONOption));
-            DraftImportAndExportHelper.EnsureProjectDirectoryShellIntegration(projectDir);
+            projectDir = await LocalProjectManagement.CreateAsync(project, draft, projectAssets, packagedFiles, _scriptPreparationCts.Token);
 
             var host = FindHostPage();
             var home = host?.Navigation.NavigationStack.OfType<HomePage>().FirstOrDefault();
@@ -722,7 +718,7 @@ public partial class TemplateCreatePage : ContentView
         IEnumerable<string> assetIds,
         ITemplateStructure template,
         string projectDir,
-        out Dictionary<string, string> resolvedPackagedAssetPaths)
+        out Dictionary<string, string> resolvedPackagedAssetPaths, out Dictionary<string, string> packagedFiles)
     {
         resolvedPackagedAssetPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var assets = new List<AssetItem>();
@@ -730,7 +726,7 @@ public partial class TemplateCreatePage : ContentView
 
         var templateAssetMap = template.AssetHashTable;
         var projectAssetsDir = Path.Combine(projectDir, "assets");
-        Directory.CreateDirectory(projectAssetsDir);
+        packagedFiles = new(StringComparer.OrdinalIgnoreCase);
 
         foreach (var assetId in assetIds)
         {
@@ -739,7 +735,7 @@ public partial class TemplateCreatePage : ContentView
                 continue;
             }
 
-            if (!AssetDatabase.Assets.TryGetValue(assetId, out var asset))
+            if (!LocalAssetLibrary.Snapshot.TryGetValue(assetId, out var asset))
             {
                 if (templateAssetMap is null
                     || !templateAssetMap.TryGetValue(assetId, out var packagedAssetPath)
@@ -756,7 +752,7 @@ public partial class TemplateCreatePage : ContentView
                 }
 
                 var copiedPath = Path.Combine(projectAssetsDir, assetId + extension);
-                File.Copy(packagedAssetPath, copiedPath, overwrite: true);
+                packagedFiles.Add(Path.GetRelativePath(projectDir, copiedPath), packagedAssetPath);
 
                 var packagedAsset = new AssetItem
                 {

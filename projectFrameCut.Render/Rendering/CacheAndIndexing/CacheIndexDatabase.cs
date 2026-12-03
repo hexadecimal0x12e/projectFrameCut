@@ -12,18 +12,26 @@ internal sealed class CacheIndexDatabase : IDisposable
     public CacheIndexDatabase(string directory, string schema, bool readOnly = false, bool keepOpen = false)
     {
         this.readOnly = readOnly;
-        string path = Path.Combine(directory, FileName);
-        connectionString = new SqliteConnectionStringBuilder
+        string path = Path.GetFullPath(Path.Combine(directory, FileName));
+        var options = new SqliteConnectionStringBuilder
         {
             DataSource = path, Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWrite,
             Pooling = false, DefaultTimeout = 5,
-        }.ToString();
+        };
+        // SQLite adds sidecar suffixes to the database path.
+        if (OperatingSystem.IsWindows() && path.Length + "-journal".Length >= 260)
+        {
+            options.Vfs = "win32-longpath";
+            if (!path.StartsWith(@"\\?\", StringComparison.Ordinal) && !path.StartsWith(@"\\.\", StringComparison.Ordinal))
+                options.DataSource = path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
+        }
+        connectionString = options.ToString();
         if (readOnly) return;
         try
         {
             Directory.CreateDirectory(directory);
-            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder(connectionString)
-                { Mode = SqliteOpenMode.ReadWriteCreate }.ToString());
+            options.Mode = SqliteOpenMode.ReadWriteCreate;
+            using var connection = new SqliteConnection(options.ToString());
             connection.Open();
             using var command = Command(connection, "PRAGMA journal_mode=WAL;" + schema);
             command.ExecuteNonQuery();

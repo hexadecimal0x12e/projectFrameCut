@@ -97,7 +97,7 @@ internal sealed class ScriptTemplateRunner : IAsyncDisposable
                     {
                         var id = value[1..];
                         if (template.AssetHashTable?.TryGetValue(id, out var path) == true) value = path;
-                        else if (AssetDatabase.Assets.TryGetValue(id, out var asset)) value = asset.Path;
+                        else if (LocalAssetLibrary.Snapshot.TryGetValue(id, out var asset)) value = asset.Path;
                         else throw new FileNotFoundException("The template parameter asset was not found.");
                     }
                     value = Path.GetFullPath(value);

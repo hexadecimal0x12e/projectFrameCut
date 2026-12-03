@@ -34,7 +34,7 @@
                 </Picker>
             </HorizontalStackLayout>
 
-            <Grid Grid.Column="1" ColumnDefinitions="Auto,Auto">
+            <Grid x:Name="SourceSelector" Grid.Column="1" ColumnDefinitions="Auto,Auto">
                 <Label Grid.Column="0"
                        Text="{l:Localized Key=AssetPage_Source}"
                        VerticalOptions="Center"

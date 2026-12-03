@@ -1,0 +1,109 @@
+using projectFrameCut.Render.Contracts;
+using ProtoBuf;
+
+namespace projectFrameCut.Editing;
+
+public enum ProjectManagementOperation
+{
+    ListProjects = 3000,
+    OpenProjectSession,
+    RenewProjectSession,
+    CloseProjectSession,
+    ReadProject,
+    CreateProject,
+    ImportProject,
+    CloneProject,
+    RenameProject,
+    DeleteProject,
+    ReadRenderSnapshot,
+    ReadArtifactChunk,
+    ExportProject,
+    OpenEditingSession,
+}
+
+[ProtoContract]
+public sealed class ProjectCatalogEntry
+{
+    [ProtoMember(1)] public string Id { get; set; } = "";
+    [ProtoMember(2)] public string Name { get; set; } = "";
+    [ProtoMember(3)] public DateTime? LastChanged { get; set; }
+    [ProtoMember(4)] public string LocalPath { get; set; } = "";
+    [ProtoMember(5)] public string Thumbnail { get; set; } = "";
+    [ProtoMember(6)] public bool IsBroken { get; set; }
+}
+
+[ProtoContract]
+public sealed class ProjectCatalog
+{
+    [ProtoMember(1)] public List<ProjectCatalogEntry> Projects { get; set; } = [];
+}
+
+[ProtoContract]
+public sealed class ProjectManagementRequest
+{
+    [ProtoMember(1)] public string ProjectId { get; set; } = "";
+    [ProtoMember(2)] public string LocalPath { get; set; } = "";
+    [ProtoMember(3)] public string Name { get; set; } = "";
+    [ProtoMember(4)] public string ProjectJson { get; set; } = "";
+    [ProtoMember(5)] public string TimelineJson { get; set; } = "";
+    [ProtoMember(6)] public string AssetsJson { get; set; } = "";
+    [ProtoMember(7)] public bool ReadOnly { get; set; }
+    [ProtoMember(8)] public Dictionary<string, string> PackagedFiles { get; set; } = [];
+    [ProtoMember(9)] public int Width { get; set; }
+    [ProtoMember(10)] public int Height { get; set; }
+    [ProtoMember(11)] public uint FrameRate { get; set; }
+}
+
+[ProtoContract]
+public sealed class ManagedProjectSessionInfo
+{
+    [ProtoMember(1)] public Guid SessionId { get; set; }
+    [ProtoMember(2)] public string RelativeAddress { get; set; } = "";
+    [ProtoMember(3)] public string Token { get; set; } = "";
+    [ProtoMember(4)] public int TimeoutSeconds { get; set; }
+}
+
+[ProtoContract]
+public sealed class ProjectArtifactChunkRequest
+{
+    public const int MaxBytes = 1024 * 1024;
+    [ProtoMember(1)] public ArtifactRequest Artifact { get; set; } = new();
+    [ProtoMember(2)] public long Offset { get; set; }
+    [ProtoMember(3)] public int Count { get; set; }
+}
+
+[ProtoContract]
+public sealed class ProjectArtifactChunk
+{
+    [ProtoMember(1)] public long Length { get; set; }
+    [ProtoMember(2)] public string ContentType { get; set; } = "";
+    [ProtoMember(3)] public byte[] Content { get; set; } = [];
+}
+
+public sealed class ProjectManagementClient(IRenderTransport transport) : IAsyncDisposable
+{
+    public async ValueTask<T> SendAsync<T>(ProjectManagementOperation operation, ProjectManagementRequest? request = null,
+        CancellationToken cancellationToken = default)
+    {
+        var envelope = CreateRequest(operation, request ?? new ProjectManagementRequest());
+        var response = await transport.SendAsync(envelope, cancellationToken).ConfigureAwait(false);
+        ThrowIfError(response);
+        if (response.RequestId != envelope.RequestId) throw new IOException("Project management response request ID mismatch.");
+        return RenderRpcSerializer.Deserialize<T>(response.Payload);
+    }
+
+    public static RenderRequestEnvelope CreateRequest<T>(ProjectManagementOperation operation, T request) => new()
+    {
+        RequestId = Guid.NewGuid(),
+        ClientId = "project-management",
+        OperationCode = (int)operation,
+        Payload = RenderRpcSerializer.Serialize(request)
+    };
+
+    public static void ThrowIfError(RenderResponseEnvelope response)
+    {
+        if (response.Error is { } error) throw new RenderRpcException(error);
+    }
+
+    public ValueTask DisposeAsync() => transport.DisposeAsync();
+}

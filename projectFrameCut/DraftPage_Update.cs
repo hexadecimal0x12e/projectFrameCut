@@ -127,15 +127,29 @@ public partial class DraftPage : ContentPage, IDraftPage
         CurrentPlayheadLabel.Text = $"{TimeSpan.FromSeconds(_currentFrame * SecondsPerFrame):mm\\:ss\\.ff} / {TimeSpan.FromSeconds(ProjectDuration * SecondsPerFrame):mm\\:ss\\.ff}";
     }
 
-    private bool IsRenderBackendRecovering => !IsRemoteProject &&
-        (Volatile.Read(ref _renderBackendRecoveryPending) != 0 || RenderRpcBootstrap.WorkerExitTask?.IsCompletedSuccessfully == true);
+    private Task? RenderWorkerExit => IsRemoteProject ? _remoteProjectSession?.LocalRendererExit : RenderRpcBootstrap.WorkerExitTask;
 
-    private bool IsRenderBackendConnectionFailure(Exception ex) => !IsRemoteProject &&
+    private IRenderClient? GetRenderWorkerClient()
+        => IsRemoteProject ? _remoteProjectSession?.Client : RenderRpcBootstrap.TryGetClient(out var client) ? client : null;
+
+    private async Task<bool> RestartRenderWorkerAsync(IRenderClient? client, CancellationToken ct)
+    {
+        if (_remoteProjectSession is not { } remote)
+            return await Task.Run(() => RenderRpcBootstrap.Restart(WorkingPath, ProjectName, client, ct), ct).ConfigureAwait(false);
+        if (!await remote.RestartLocalRendererAsync(client, ProjectName, ct).ConfigureAwait(false)) return false;
+        previewer.RpcClient = remote.Client;
+        return true;
+    }
+
+    private bool IsRenderBackendRecovering => UsesLocalRenderBackend &&
+        (Volatile.Read(ref _renderBackendRecoveryPending) != 0 || RenderWorkerExit?.IsCompletedSuccessfully == true);
+
+    private bool IsRenderBackendConnectionFailure(Exception ex) => UsesLocalRenderBackend &&
         (ex is RenderPipeException || ((ex is IOException or ObjectDisposedException) && IsRenderBackendRecovering));
 
     private void StartRenderBackendWatchdog()
     {
-        if (IsRemoteProject || _renderBackendWatchdogCts is not null) return;
+        if (!UsesLocalRenderBackend || _renderBackendWatchdogCts is not null) return;
 
         var cts = new CancellationTokenSource();
         _renderBackendWatchdogCts = cts;
@@ -143,6 +157,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         var token = cts.Token;
         _ = Task.Run(() => MonitorRenderBackendAsync(token));
         _ = Task.Run(() => MonitorRenderBackendExitAsync(token));
+        if (IsRemoteProject) return;
         if (EditingRpcBootstrap.ForProject(WorkingPath)?.WorkerExitTask is { } editingExit)
             _ = Task.Run(() => MonitorEditingWorkerExitAsync(editingExit, token));
         _ = Task.Run(() => MonitorExternalRpcRequestsAsync(token));
@@ -181,7 +196,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 await Task.Delay(RenderBackendHealthCheckIntervalMs, cancellationToken).ConfigureAwait(false);
                 if (AlreadyDisappeared || _renderBackendRestartLock.CurrentCount == 0) continue;
 
-                RenderRpcBootstrap.TryGetClient(out var client);
+                var client = GetRenderWorkerClient();
                 if (Volatile.Read(ref _renderBackendRecoveryPending) != 0)
                 {
                     if (Environment.TickCount64 < Volatile.Read(ref _renderBackendRetryAfter)) continue;
@@ -238,7 +253,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         {
             try
             {
-                var exitedWorker = RenderRpcBootstrap.WorkerExitTask;
+                var exitedWorker = RenderWorkerExit;
                 if (exitedWorker is null)
                 {
                     await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
@@ -246,7 +261,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 }
                 await exitedWorker.WaitAsync(cancellationToken).ConfigureAwait(false);
                 if (AlreadyDisappeared) return;
-                if (!ReferenceEquals(exitedWorker, RenderRpcBootstrap.WorkerExitTask)) continue;
+                if (!ReferenceEquals(exitedWorker, RenderWorkerExit)) continue;
                 var delay = Math.Max((long)(nextRestart - DateTime.UtcNow).TotalMilliseconds,
                     Volatile.Read(ref _renderBackendRetryAfter) - Environment.TickCount64);
                 if (delay > 0) await Task.Delay(TimeSpan.FromMilliseconds(delay), cancellationToken).ConfigureAwait(false);
@@ -268,7 +283,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         Task? exitedWorker = null, IRenderClient? expectedClient = null, bool checkCurrentClient = false,
         CancellationToken cancellationToken = default)
     {
-        if (IsRemoteProject)
+        if (!UsesLocalRenderBackend)
         {
             if (showErrorDialog)
                 await DisplayAlertAsync(Localized._Info, Localized.DraftPage_RestartBackend_RemoteUnavailable, Localized._OK);
@@ -285,13 +300,13 @@ public partial class DraftPage : ContentPage, IDraftPage
         try
         {
             if (AlreadyDisappeared || cancellationToken.IsCancellationRequested) return;
-            RenderRpcBootstrap.TryGetClient(out var currentClient);
+            var currentClient = GetRenderWorkerClient();
             if (checkCurrentClient && !ReferenceEquals(currentClient, expectedClient)) return;
-            if (exitedWorker is not null && !ReferenceEquals(exitedWorker, RenderRpcBootstrap.WorkerExitTask)) return;
+            if (exitedWorker is not null && !ReferenceEquals(exitedWorker, RenderWorkerExit)) return;
             Volatile.Write(ref _renderBackendRecoveryPending, 1);
             if (exitedWorker is not null) Log("Render RPC backend exited unexpectedly; restarting.", "warning");
 #if WINDOWS && DEBUG
-            if (captureThreadStacks)
+            if (captureThreadStacks && !IsRemoteProject)
                 await Task.Run(RenderRpcBootstrap.CaptureThreadStacksBeforeRestart).ConfigureAwait(false);
 #endif
             await Dispatcher.DispatchAsync(() =>
@@ -305,7 +320,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             cancellationToken.ThrowIfCancellationRequested();
 
             var pause = isPlaying || previewer.HasDynamicPreview ? PauseLivePreview(refreshPreview: false) : Task.CompletedTask;
-            var restart = Task.Run(() => RenderRpcBootstrap.Restart(WorkingPath, ProjectName, currentClient, cancellationToken));
+            var restart = RestartRenderWorkerAsync(currentClient, cancellationToken);
             await Task.WhenAll(pause, restart).ConfigureAwait(false);
             if (!await restart.ConfigureAwait(false))
             {
@@ -590,10 +605,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     {
         ProjectJson = JsonSerializer.Serialize(ProjectInfo, savingOpts),
         TimelineJson = JsonSerializer.Serialize(draft, savingOpts),
-        AssetsJson = JsonSerializer.Serialize(Assets.Values.ToList(), savingOpts),
-        GlobalAssets = IsRemoteProject
-            ? []
-            : AssetDatabase.Assets.Select(a => new AssetPathEntry { AssetId = a.Key, Path = a.Value.Path ?? string.Empty }).ToList(),
+        UseServerAssets = true,
         ClipLengths = Clips.Values.Where(c => !c.isInfiniteLength && !c.IsGhost && !c.IsShadow)
             .Select(c => new EditingClipLength { Id = c.Id, Length = c.lengthInFrame, Maximum = c.maxFrameCount }).ToList(),
         NoSave = noSave, AutoSave = autoSave, PreviewOnly = previewOnly, MaximumSaveSlot = MaximumSaveSlot, BatchId = batchId,
@@ -668,15 +680,28 @@ public partial class DraftPage : ContentPage, IDraftPage
         return (uint)Math.Min(duration, uint.MaxValue);
     }
 
-    private Task SyncPreviewFromEditingAsync(EditingRevision version, DraftStructureJSON draft, CancellationToken ct)
+    private async Task SyncPreviewFromEditingAsync(EditingRevision version, DraftStructureJSON draft, CancellationToken ct)
     {
+        var previousSources = _remoteProjectSession?.CachedSources;
         var renderDraft = new DraftStructureJSON
         {
             Clips = draft.Clips.Where(c => c.ClipType != ClipMode.MarkingClip).ToArray(),
             SoundTracks = draft.SoundTracks, MutedTracks = draft.MutedTracks, AudioDuration = draft.AudioDuration,
             Duration = GetEditingRenderDuration(draft), ProjectSettings = draft.ProjectSettings
         };
-        return previewer.SyncFromEditingAsync(version, renderDraft, ct);
+        await previewer.SyncFromEditingAsync(version, renderDraft, ct);
+        if (_remoteProjectSession?.CachedSources is not { } sources || ReferenceEquals(previousSources, sources)) return;
+        await Dispatcher.DispatchAsync(() =>
+        {
+            if (AlreadyDisappeared) return;
+            foreach (var clip in Clips.Values)
+            {
+                if (clip.ClipType is not (ClipMode.VideoClip or ClipMode.PhotoClip) || clip.SourcePath is not { } source ||
+                    previousSources?.GetValueOrDefault(source) == sources.GetValueOrDefault(source)) continue;
+                ApplyClipPreview(clip);
+                StartPerClipThumbGeneration(clip);
+            }
+        });
     }
 
     private async Task RefreshHistoryAfterSaveAsync(EditingClient editing, EditingRevision applied, int delay)

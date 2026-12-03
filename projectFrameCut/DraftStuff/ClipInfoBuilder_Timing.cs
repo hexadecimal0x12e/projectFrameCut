@@ -121,7 +121,7 @@ namespace projectFrameCut.DraftStuff
                     if (sourcePath.StartsWith('$'))
                     {
                         var assetId = sourcePath[1..];
-                        if (page.Assets.TryGetValue(assetId, out var asset) || AssetDatabase.Assets.TryGetValue(assetId, out asset))
+                        if (page.Assets.TryGetValue(assetId, out var asset) || page.GlobalAssetSnapshot.TryGetValue(assetId, out asset))
                             thumbPath = asset.ThumbnailPath;
                     }
                     else if (clip.ClipType == ClipMode.PhotoClip)
@@ -130,7 +130,7 @@ namespace projectFrameCut.DraftStuff
                     }
                 }
                 if (clip.ClipType == ClipMode.VideoClip && !File.Exists(thumbPath) && !string.IsNullOrEmpty(page.WorkingPath))
-                    thumbPath = Path.Combine(ProjectCachePaths.GetRoot(page.WorkingPath), "thumbs", "perClip", clip.Id.ToString(), "timeline", "0.png");
+                    thumbPath = Path.Combine(page.GetTimelineThumbnailDirectory(clip), "0.png");
 
                 rangeSlider = new ClipRangeSlider
                 {

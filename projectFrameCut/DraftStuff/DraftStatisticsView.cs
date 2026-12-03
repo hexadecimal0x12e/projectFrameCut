@@ -1,3 +1,4 @@
+using projectFrameCut.Editing;
 using LocalizedResources;
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Layouts;
@@ -10,21 +11,6 @@ using System.Text.RegularExpressions;
 using Path = System.IO.Path;
 
 namespace projectFrameCut.DraftStuff;
-
-internal sealed class DraftStatisticsSnapshot
-{
-    public Guid SnapshotId { get; init; }
-    public Guid PreviousSnapshotId { get; init; }
-    public DateTime SavedAt { get; init; }
-    public string ChangeReason { get; init; } = string.Empty;
-    public string ChangedBy { get; init; } = string.Empty;
-    public Guid ChangedByUserId { get; init; }
-    public ClipChangeOperatorKind Operator { get; init; } = ClipChangeOperatorKind.User;
-    public string OperatorDetailName { get; init; } = string.Empty;
-    public int ClipCount { get; init; }
-    public int SoundtrackCount { get; init; }
-    public uint Duration { get; init; }
-}
 
 internal sealed class DraftStatisticsContributor
 {
@@ -55,72 +41,9 @@ internal static partial class DraftStatisticsBuilder
     [GeneratedRegex("[「『‘'][^」』’']*[」』’']|\\\"[^\\\"]*\\\"|\\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\\b|\\b\\d+(?:\\.\\d+)?\\b")]
     private static partial Regex DynamicReasonPartRegex();
 
-    public static DraftStatisticsData Build(string projectPath, Guid currentSnapshotId)
+    public static DraftStatisticsData Build(ProjectStatisticsInput input, Guid currentSnapshotId)
     {
-        var snapshots = new List<DraftStatisticsSnapshot>();
-        int invalidCount = 0;
-        if (string.IsNullOrWhiteSpace(projectPath))
-        {
-            return new DraftStatisticsData();
-        }
-
-        string saveSlotsPath = Path.Combine(projectPath, "saveSlots");
-
-        if (!Directory.Exists(saveSlotsPath))
-        {
-            return new DraftStatisticsData();
-        }
-
-        string[] slotPaths;
-        try
-        {
-            slotPaths = Directory.GetDirectories(saveSlotsPath, "slot_*");
-        }
-        catch (Exception ex)
-        {
-            projectFrameCut.Shared.Logger.Log(ex, $"enumerate statistics snapshots in {saveSlotsPath}", nameof(DraftStatisticsBuilder));
-            return new DraftStatisticsData { InvalidSnapshotCount = 1 };
-        }
-
-        foreach (string slotPath in slotPaths)
-        {
-            string timelinePath = Path.Combine(slotPath, "timeline.json");
-            if (!File.Exists(timelinePath))
-            {
-                invalidCount++;
-                continue;
-            }
-
-            try
-            {
-                var draft = System.Text.Json.JsonSerializer.Deserialize<DraftStructureJSON>(File.ReadAllText(timelinePath), DraftPage.DraftJSONOption);
-                if (draft is null || draft.SnapshotID == Guid.Empty)
-                {
-                    invalidCount++;
-                    continue;
-                }
-
-                snapshots.Add(new DraftStatisticsSnapshot
-                {
-                    SnapshotId = draft.SnapshotID,
-                    PreviousSnapshotId = draft.PreviousSnapshot,
-                    SavedAt = NormalizeTime(draft.SavedAt),
-                    ChangeReason = draft.ChangeReason?.Trim() ?? string.Empty,
-                    ChangedBy = draft.ChangedByUserDisplayName?.Trim() ?? string.Empty,
-                    ChangedByUserId = draft.ChangedByUser,
-                    Operator = draft.Operator,
-                    OperatorDetailName = draft.OperatorDetailName?.Trim() ?? string.Empty,
-                    ClipCount = draft.Clips?.Length ?? 0,
-                    SoundtrackCount = draft.SoundTracks?.Length ?? 0,
-                    Duration = Math.Max(draft.Duration, draft.AudioDuration),
-                });
-            }
-            catch (Exception ex)
-            {
-                invalidCount++;
-                projectFrameCut.Shared.Logger.Log(ex, $"read statistics snapshot {timelinePath}", nameof(DraftStatisticsBuilder));
-            }
-        }
+        var snapshots = input.Snapshots;
 
         snapshots = snapshots
             .OrderBy(x => x.SavedAt)
@@ -134,16 +57,14 @@ internal static partial class DraftStatisticsBuilder
         DateTime created = DateTime.MinValue;
         try
         {
-            if (File.Exists(Path.Combine(projectPath, "project.pjfc")) && JsonSerializer.Deserialize<ProjectJSONStructure>(File.ReadAllText(Path.Combine(projectPath, "project.pjfc")))?.ProjectUniqueId is Guid pid)
+            var pid = input.ProjectId;
+            if (pid.Version == 7)
             {
-                if (pid.Version == 7)
-                {
-                    Span<byte> uuidBytes = stackalloc byte[16];
-                    pid.TryWriteBytes(uuidBytes, bigEndian: true, out _);
-                    long unixMs = ((long)uuidBytes[0] << 40) | ((long)uuidBytes[1] << 32) | ((long)uuidBytes[2] << 24)
-                        | ((long)uuidBytes[3] << 16) | ((long)uuidBytes[4] << 8) | uuidBytes[5];
-                    created = DateTimeOffset.FromUnixTimeMilliseconds(unixMs).LocalDateTime;
-                }
+                Span<byte> uuidBytes = stackalloc byte[16];
+                pid.TryWriteBytes(uuidBytes, bigEndian: true, out _);
+                long unixMs = ((long)uuidBytes[0] << 40) | ((long)uuidBytes[1] << 32) | ((long)uuidBytes[2] << 24)
+                    | ((long)uuidBytes[3] << 16) | ((long)uuidBytes[4] << 8) | uuidBytes[5];
+                created = DateTimeOffset.FromUnixTimeMilliseconds(unixMs).LocalDateTime;
             }
         }
         catch { }
@@ -152,7 +73,7 @@ internal static partial class DraftStatisticsBuilder
         {
             Snapshots = snapshots,
             CurrentSnapshot = current,
-            InvalidSnapshotCount = invalidCount,
+            InvalidSnapshotCount = input.InvalidSnapshotCount,
             DailyActivity = snapshots
                 .Where(x => x.SavedAt != DateTime.MinValue)
                 .GroupBy(x => x.SavedAt.Date)
@@ -168,7 +89,7 @@ internal static partial class DraftStatisticsBuilder
             Contributors = BuildContributors(snapshots),
             ContributorCount = snapshots.Select(GetContributorIdentity).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
             CreatedOn = created,
-            EstimatedCreatedOn = created == DateTime.MinValue ? Directory.GetCreationTime(projectPath) : DateTime.MinValue
+            EstimatedCreatedOn = created == DateTime.MinValue ? input.EstimatedCreatedOn : DateTime.MinValue
         };
     }
 
@@ -244,11 +165,13 @@ internal sealed class DraftStatisticsView : ContentView
     private readonly string _projectPath;
     private readonly Guid _currentSnapshotId;
     private readonly double _frameRate;
+    private readonly Func<Task<ProjectStatisticsInput>> _readStatistics;
     private bool _loading;
 
-    public DraftStatisticsView(string projectPath, Guid currentSnapshotId, double frameRate)
+    public DraftStatisticsView(string projectPath, Guid currentSnapshotId, double frameRate, Func<Task<ProjectStatisticsInput>> readStatistics)
     {
         _projectPath = projectPath;
+        _readStatistics = readStatistics;
         _currentSnapshotId = currentSnapshotId;
         _frameRate = frameRate > 0 ? frameRate : 30;
     }
@@ -267,7 +190,7 @@ internal sealed class DraftStatisticsView : ContentView
         };
         try
         {
-            var data = await Task.Run(() => DraftStatisticsBuilder.Build(_projectPath, _currentSnapshotId));
+            var data = DraftStatisticsBuilder.Build(await _readStatistics(), _currentSnapshotId);
             Content = BuildContent(data);
             Logger.LogDiagnostic($"Loaded draft statistics: {_projectPath}, snapshots={data.Snapshots.Count}, invalid={data.InvalidSnapshotCount}, elapsed={timer.ElapsedMilliseconds}ms.");
         }

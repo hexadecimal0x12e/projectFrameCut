@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using projectFrameCut.Shared;
 
@@ -32,16 +33,21 @@ internal sealed class TemplateLibraryService(string? userDataRoot)
         return Task.FromResult(items);
     }
 
-    internal async Task<TemplatePackageResponse> GetPackageAsync(Guid templateId)
+    internal async Task<TemplatePackageResponse> GetPackageAsync(GetTemplateRequest request, CancellationToken ct)
     {
+        var templateId = request.TemplateId;
         if (templateId == Guid.Empty) throw new ArgumentException("TemplateId is required.");
         var root = TemplatesRoot ?? throw new InvalidOperationException("The editing server does not have a template library root.");
         var path = Path.Combine(root, $"{templateId:N}.pjfcTemplate");
         if (!File.Exists(path)) return new() { Error = $"Template package not found: {templateId}" };
+        var content = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
+        var etag = Convert.ToHexString(SHA256.HashData(content));
+        if (request.ETag == etag) return new() { NotModified = true };
         return new()
         {
-            PackageContent = await File.ReadAllBytesAsync(path).ConfigureAwait(false),
-            FileName = Path.GetFileName(path)
+            PackageContent = content,
+            FileName = Path.GetFileName(path),
+            ETag = etag
         };
     }
 }

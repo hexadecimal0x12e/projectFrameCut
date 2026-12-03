@@ -112,6 +112,7 @@ internal sealed partial class ProjectStateService
         IProjectEditingRuntime? runtime, CancellationToken ct)
     {
         RequireWritable();
+        ResolveAssetState(request.Basis);
         using var parameters = JsonDocument.Parse(request.ParametersJson);
         var globalAssets = _assetLibrary?.ReadGlobalAssets().Where(a => !string.IsNullOrWhiteSpace(a.AssetId))
             .DistinctBy(a => a.AssetId).ToDictionary(a => a.AssetId!) ?? [];
@@ -119,7 +120,9 @@ internal sealed partial class ProjectStateService
         {
             var batch = RequireProjectEditBatch(request.BatchId, request.Owner);
             var workspace = batch.Workspace.Copy();
-            var result = workspace.Execute(request.Kind, parameters.RootElement, _storage!.Root, runtime, globalAssets, effects);
+            var result = request.Kind is ProjectEditKind.ImportProjectAsset or ProjectEditKind.RemoveProjectAsset
+                ? await EditStagedAssetAsync(workspace, request.Kind, parameters.RootElement, ct).ConfigureAwait(false)
+                : workspace.Execute(request.Kind, parameters.RootElement, _storage!.Root, runtime, globalAssets, effects);
             workspace.WrapSoundtracks();
             ct.ThrowIfCancellationRequested();
             batch.Workspace = workspace;
@@ -132,7 +135,7 @@ internal sealed partial class ProjectStateService
         if (_projectEditBatch is not null || _batch is not null) throw new InvalidOperationException("A project batch is active.");
         if (request.SessionId != Guid.Empty && request.SessionId != _sessionId
             || request.ExpectedRevision > 0 && request.ExpectedRevision != _revision)
-            throw new InvalidOperationException("The project revision has changed.");
+            throw new RenderRpcException(new() { Code = RenderErrorCode.VersionConflict, Message = "The project revision has changed." });
 
         var edit = CreateEditWorkspace(request.Basis, request.Tracks);
         foreach (var clip in edit.Draft.Clips) TimelineEditing.NormalizeFrameSemantics(clip, edit.Project.TargetFrameRate);
@@ -179,6 +182,7 @@ internal sealed partial class ProjectStateService
             RequireWritable();
             if (_projectEditBatch is not null || _batch is not null) throw new InvalidOperationException("A project batch is active.");
         }
+        ResolveAssetState(request.Basis);
         var workspace = request.Basis is not null
             ? CreateEditWorkspace(request.Basis, [])
             : edit ? CreateEditWorkspace(null, []) : new ProjectEditWorkspace(_project, _draft, _assets, []);

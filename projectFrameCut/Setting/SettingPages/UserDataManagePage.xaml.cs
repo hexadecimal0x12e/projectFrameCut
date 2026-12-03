@@ -244,7 +244,7 @@ public partial class UserDataManagePage : ContentPage
 
         try
         {
-            var snapshot = await Task.Run(() => BuildSnapshot(cts.Token), cts.Token);
+            var snapshot = await Task.Run(() => BuildSnapshotAsync(cts.Token), cts.Token);
             if (cts.IsCancellationRequested) return;
             _lastSnapshot = snapshot;
             ApplySnapshot(snapshot);
@@ -265,7 +265,7 @@ public partial class UserDataManagePage : ContentPage
         }
     }
 
-    private UserDataSnapshot BuildSnapshot(CancellationToken cancellationToken)
+    private async Task<UserDataSnapshot> BuildSnapshotAsync(CancellationToken cancellationToken)
     {
         var projects = GetDirectoriesSafe(_draftPath).Select(p => new ProjectSizeBuilder(Path.GetFileName(p), p)).ToList();
         _projectCacheDirectories = projects.SelectMany(p => p.CacheRoots)
@@ -299,11 +299,11 @@ public partial class UserDataManagePage : ContentPage
             }, cancellationToken);
         }
 
-        var assetItems = AssetDatabase.Assets.Values
+        var assetItems = (await LocalAssetLibrary.RefreshAsync(ct: cancellationToken)).Values
             .Where(a => !string.IsNullOrWhiteSpace(a.Path) && File.Exists(a.Path))
             .Select(a => new UserDataEntry
             {
-                Name = string.IsNullOrWhiteSpace(a.Name) ? Path.GetFileName(a.Path) : a.Name,
+                Name = string.IsNullOrWhiteSpace(a.Name) ? Path.GetFileName(a.Path) ?? a.AssetId ?? "unknown asset" : a.Name,
                 FullPath = a.Path!,
                 SizeInBytes = GetFileSize(a.Path!),
                 AssetId = a.AssetId
@@ -706,11 +706,20 @@ public partial class UserDataManagePage : ContentPage
     private async void OnDeleteAssetItemClicked(object sender, EventArgs e)
     {
         if (sender is not Button { BindingContext: UserDataEntry entry } || !await ConfirmDeleteItemAsync(entry.Name)) return;
-        await DeleteAndRefreshAsync(entry.Name, progress => RunTrackedAction(entry.SizeInBytes, progress, () =>
+        await DeleteAndRefreshAsync(entry.Name, async progress =>
         {
-            bool removed = !string.IsNullOrWhiteSpace(entry.AssetId) && AssetDatabase.Remove(entry.AssetId);
-            if (!removed && File.Exists(entry.FullPath)) File.Delete(entry.FullPath);
-        }));
+            if (string.IsNullOrWhiteSpace(entry.AssetId)) throw new InvalidOperationException(Localized.AssetPage_Info);
+            progress.Report(new CleanupProgress(0, 1, 0, entry.SizeInBytes));
+            var client = LocalAssetLibrary.Client;
+            await LocalAssetLibrary.ManageAsync(client, new()
+            {
+                Operation = projectFrameCut.Editing.AssetLibraryOperation.Remove, AssetId = entry.AssetId, DeleteFile = true
+            });
+            await LocalAssetLibrary.RefreshAsync(client);
+            AssetsLibraryPage.RefreshAssets();
+            progress.Report(new CleanupProgress(1, 1, entry.SizeInBytes, entry.SizeInBytes));
+            return new CleanupResult(entry.SizeInBytes, 0);
+        });
     }
 
     private async void OnDeleteTemplateItemClicked(object sender, EventArgs e)
@@ -747,7 +756,10 @@ public partial class UserDataManagePage : ContentPage
         return new CleanupResult(size, 0);
     }
 
-    private async Task DeleteAndRefreshAsync(string name, Func<IProgress<CleanupProgress>, CleanupResult> action)
+    private Task DeleteAndRefreshAsync(string name, Func<IProgress<CleanupProgress>, CleanupResult> action)
+        => DeleteAndRefreshAsync(name, progress => Task.Run(() => action(progress)));
+
+    private async Task DeleteAndRefreshAsync(string name, Func<IProgress<CleanupProgress>, Task<CleanupResult>> action)
     {
         if (_operationRunning) return;
         _operationRunning = true;
@@ -755,7 +767,7 @@ public partial class UserDataManagePage : ContentPage
         try
         {
             var progress = new Progress<CleanupProgress>(UpdateCleanupProgress);
-            await Task.Run(() => action(progress));
+            await action(progress);
             await RefreshStatsAsync();
         }
         catch (Exception ex)

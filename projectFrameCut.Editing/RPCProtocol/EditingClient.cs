@@ -26,6 +26,48 @@ public sealed class EditingClient(IRenderTransport transport, string clientId) :
         => SendAsync<EditingRevision>(EditingOperation.GetRevision, ct);
     public ValueTask<EditingProjectState> GetProjectStateAsync(CancellationToken ct = default)
         => SendAsync<EditingProjectState>(EditingOperation.GetProjectState, ct);
+    public ValueTask<ProjectMaintenanceResponse> MaintainProjectAsync(ProjectMaintenanceRequest request, CancellationToken ct = default)
+        => SendAsync<ProjectMaintenanceRequest, ProjectMaintenanceResponse>(EditingOperation.ProjectMaintenance, request, ct);
+
+    public Task ApplyUploadedProjectFileAsync(Stream input, string fileName, Func<Guid, CancellationToken, Task> apply, CancellationToken ct)
+        => ApplyUploadedProjectFileAsync(input, fileName, apply, ct, null);
+
+    public async Task ApplyUploadedProjectFileAsync(Stream input, string fileName, Func<Guid, CancellationToken, Task> apply,
+        CancellationToken ct, IProgress<AssetTransferProgress>? progress)
+    {
+        long length = input.Length;
+        progress?.Report(new(0, length));
+        var upload = await MaintainProjectAsync(new()
+        {
+            Operation = ProjectMaintenanceOperation.BeginUpload, Path = fileName, Length = length
+        }, ct).ConfigureAwait(false);
+        try
+        {
+            var buffer = new byte[AssetLibraryRequest.ChunkBytes];
+            long offset = 0;
+            int count;
+            while ((count = await input.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+            {
+                await MaintainProjectAsync(new()
+                {
+                    Operation = ProjectMaintenanceOperation.AppendUpload, Id = upload.Id, Offset = offset,
+                    Content = count == buffer.Length ? buffer : buffer[..count]
+                }, ct).ConfigureAwait(false);
+                offset += count;
+                progress?.Report(new(offset, length));
+            }
+            progress?.Report(new(offset, length, IsFinalizing: true));
+            ct.ThrowIfCancellationRequested();
+            await apply(upload.Id, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try { await MaintainProjectAsync(new() { Operation = ProjectMaintenanceOperation.CancelUpload, Id = upload.Id }, cleanup.Token).ConfigureAwait(false); }
+            catch (Exception ex) { projectFrameCut.Shared.Logger.Log(ex, "Cancel project file upload"); }
+            throw;
+        }
+    }
     public ValueTask<EditingRevision> ApplyDraftStateAsync(ApplyDraftStateRequest request, CancellationToken ct = default)
         => SendAsync<ApplyDraftStateRequest, EditingRevision>(EditingOperation.ApplyDraftState, request, ct);
     public ValueTask<EditingRevision> SaveProjectAsync(SaveEditingProjectRequest request, CancellationToken ct = default)
@@ -56,6 +98,58 @@ public sealed class EditingClient(IRenderTransport transport, string clientId) :
         => SnapshotAsync(EditingOperation.FinalizeBatch, id, ct);
     public ValueTask<AssetLibrariesResponse> GetAssetLibrariesAsync(CancellationToken ct = default)
         => SendAsync<AssetLibrariesResponse>(EditingOperation.GetAssetLibraries, ct);
+    public ValueTask<AssetLibraryResponse> ManageAssetsAsync(AssetLibraryRequest request, CancellationToken ct = default)
+        => SendAsync<AssetLibraryRequest, AssetLibraryResponse>(EditingOperation.ManageAssets, request, ct);
+
+    public Task<AssetLibraryResponse> UploadAssetAsync(string path, AssetLibraryRequest request, CancellationToken ct = default)
+        => UploadAssetAsync(path, request, ct, null);
+
+    public async Task<AssetLibraryResponse> UploadAssetAsync(string path, AssetLibraryRequest request, CancellationToken ct,
+        IProgress<AssetTransferProgress>? progress)
+    {
+        await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true);
+        long length = file.Length;
+        progress?.Report(new(0, length));
+        var upload = await ManageAssetsAsync(new()
+        {
+            Operation = AssetLibraryOperation.BeginUpload, Project = request.Project,
+            Name = Path.GetFileName(path), Length = length
+        }, ct).ConfigureAwait(false);
+        try
+        {
+            var buffer = new byte[AssetLibraryRequest.ChunkBytes];
+            long offset = 0;
+            int count;
+            while ((count = await file.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+            {
+                await ManageAssetsAsync(new()
+                {
+                    Operation = AssetLibraryOperation.AppendUpload, Project = request.Project, UploadId = upload.UploadId,
+                    Offset = offset, Content = count == buffer.Length ? buffer : buffer[..count]
+                }, ct).ConfigureAwait(false);
+                offset += count;
+                progress?.Report(new(offset, length));
+            }
+            progress?.Report(new(offset, length, IsFinalizing: true));
+            request.Operation = AssetLibraryOperation.Import;
+            request.UploadId = upload.UploadId;
+            request.SourcePath = "";
+            return await ManageAssetsAsync(request, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try
+            {
+                await ManageAssetsAsync(new()
+                {
+                    Operation = AssetLibraryOperation.CancelUpload, Project = request.Project, UploadId = upload.UploadId
+                }, cleanup.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) { projectFrameCut.Shared.Logger.Log(ex, "Cancel asset upload"); }
+            throw;
+        }
+    }
     public ValueTask<AssetEntryResponse> ImportGlobalAssetAsync(ImportGlobalAssetRequest request, CancellationToken ct = default)
         => SendAsync<ImportGlobalAssetRequest, AssetEntryResponse>(EditingOperation.ImportGlobalAsset, request, ct);
     public ValueTask<EmptyResponse> DeleteGlobalAssetAsync(DeleteGlobalAssetRequest request, CancellationToken ct = default)
@@ -118,6 +212,8 @@ public sealed class EditingClient(IRenderTransport transport, string clientId) :
                 RequestId = requestId, ProtocolVersion = RenderProtocol.CurrentVersion, ClientId = clientId,
                 OperationCode = (int)operation, Payload = RenderRpcSerializer.Serialize(payload)
             }, ct).ConfigureAwait(false);
+            if (response.RequestId == Guid.Empty && response.Error is { Code: RenderErrorCode.Unauthorized } unauthorized)
+                throw new RenderRpcException(unauthorized);
             if (response.RequestId != requestId) throw new RenderPipeException("Editing RPC response request ID mismatch.");
             if (response.Error is { } error) throw new RenderRpcException(error);
             return RenderRpcSerializer.Deserialize<TResponse>(response.Payload);
