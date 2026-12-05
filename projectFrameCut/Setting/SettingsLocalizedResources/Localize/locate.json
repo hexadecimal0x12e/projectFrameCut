@@ -337,6 +337,86 @@
         "DontTranslate": false
       },
       {
+        "Id": "AndroidProjectWorker_BuiltIn",
+        "Value": "\u5185\u7F6E Worker",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_DefaultLaunchMethod",
+        "Value": "Worker \u9996\u9009\u542F\u52A8\u65B9\u5F0F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Desc",
+        "Value": "\u914D\u7F6E\u591A\u8FDB\u7A0B Worker \u7684\u5DE5\u4F5C\u6A21\u5F0F\u3002\r\u5728\u4E00\u90E8\u5206\u8BBE\u5907/\u7CFB\u7EDF\u4E0A\uFF0C\u4F7F\u7528\u591A\u8FDB\u7A0B Worker \u9700\u8981\u989D\u5916\u7684\u7CFB\u7EDF\u914D\u7F6E\uFF0C\u53C2\u9605\u6587\u6863\u6765\u4E86\u89E3\u66F4\u591A\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_InProcess",
+        "Value": "\u8FDB\u7A0B\u5185 RPC (\u4E0D\u9694\u79BB)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Mode",
+        "Value": "\u6E32\u67D3\u548C\u7F16\u8F91 Worker \u6A21\u5F0F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_MultiProcess",
+        "Value": "\u591A\u8FDB\u7A0B\u9694\u79BB",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RequiresExternalHost",
+        "Value": "\u5DF2\u542F\u7528\u7684\u7B2C\u4E09\u65B9\u63D2\u4EF6\u6216\u7A0B\u5E8F\u96C6\u6E90\u9700\u8981\u901A\u8FC7\u72EC\u7ACB Worker \u5BBF\u4E3B\u8FD0\u884C\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Restart",
+        "Value": "\u91CD\u542F\u5E94\u7528\u540E\u751F\u6548\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Service",
+        "Value": "\u591A\u670D\u52A1\u9694\u79BB",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Title",
+        "Value": "\u591A\u8FDB\u7A0B Worker",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "CommonStr_Go",
         "Value": "\u524D\u5F80\u9875\u9762",
         "Mode": "ConstString",
@@ -1697,6 +1777,46 @@
         "DontTranslate": false
       },
       {
+        "Id": "Misc_Remote",
+        "Value": "\u8FDC\u7A0B\u529F\u80FD",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_EnableAssetDropServices",
+        "Value": "\u53EF\u7528\u65F6\uFF0C\u81EA\u52A8\u542F\u52A8\u7D20\u6750\u6295\u9012\u63A5\u6536\u7AEF\u670D\u52A1",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_EnableRemoteRPC",
+        "Value": "\u5141\u8BB8\u4F7F\u7528\u5185\u5D4C\u8FDC\u7A0B RPC \u670D\u52A1",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_ShowRemoteSources",
+        "Value": "\u663E\u793A\u8FDC\u7A0B\u6765\u6E90\uFF0C\u5E76\u542F\u7528\u76F8\u5173\u529F\u80FD",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_Subtitle",
+        "Value": "\u63A7\u5236\u8FDC\u7A0B\u548C\u4E92\u8054\u529F\u80FD\u7684\u53EF\u7528\u6027",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Misc_Reset",
         "Value": "\u91CD\u7F6E\u914D\u7F6E\u548C\u8D44\u6E90",
         "Mode": "ConstString",
@@ -1724,14 +1844,6 @@
       {
         "Id": "Misc_ResetSettings_Warn2",
         "Value": "\u8B66\u544A\uFF1A\u6B64\u64CD\u4F5C\u4E0D\u80FD\u64A4\u9500\u3002\r\u6240\u6709\u7684\u8BBE\u7F6E\u3001\u5B89\u5168\u5B58\u50A8\u5185\u5BB9\u3001\u63D2\u4EF6\u548C\u65E5\u5FD7\u5C06\u4F1A\u6C38\u4E45\u7684\u6D88\u5931\u3002\r\u4F60\u7684\u8349\u7A3F\u548C\u7D20\u6750\u4E0D\u4F1A\u88AB\u79FB\u9664\uFF0C\u4F46\u662F\u7528\u6237\u5B58\u50A8\u76EE\u5F55\u4F1A\u88AB\u91CD\u7F6E\u4E3A\u9ED8\u8BA4\u503C\u3002\r\u4F60\u7684\u7528\u6237ID\u4E5F\u4F1A\u88AB\u91CD\u7F6E\u3002",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "Misc_Remote_ShowRemoteSources",
-        "Value": "\u663E\u793A\u8FDC\u7A0B\u6765\u6E90\uFF0C\u5E76\u542F\u7528\u76F8\u5173\u529F\u80FD",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -1801,6 +1913,94 @@
             "Value": ""
           }
         ],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_AdbInstructions",
+        "Value": "\u5728\u7535\u8111\u6267\u884C\u4E0B\u65B9 ADB \u547D\u4EE4\uFF1A",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connect",
+        "Value": "\u8FDE\u63A5\u5E76\u91CD\u8BD5\u52A0\u8F7D",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connected",
+        "Value": "\u63D2\u4EF6\u670D\u52A1\u5DF2\u8FDE\u63A5",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_CopyAdb",
+        "Value": "\u590D\u5236 ADB \u547D\u4EE4",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_LaunchTitle",
+        "Value": "\u9009\u62E9 Android Worker \u542F\u52A8\u65B9\u5F0F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ManualAdb",
+        "Value": "ADB / Shell",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Retry",
+        "Value": "\u91CD\u8BD5\u52A0\u8F7D\u63D2\u4EF6",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ShellInstructions",
+        "Value": "\u5982\u679C\u4F60\u5E0C\u671B\u4F7F\u7528 Shell (\u4F8B\u5982\uFF0C\u4F60\u62E5\u6709\u4F60\u7684\u8BBE\u5907\u7684Root Shell) \u6765\u542F\u52A8 Worker\uFF0C\u4E5F\u53EF\u4EE5\u4F7F\u7528 bash \u6267\u884C\u4E0B\u5217\u6587\u4EF6\uFF1A",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ShellWarning",
+        "Value": "\u6B64\u63D2\u4EF6\u4F1A\u5728\u72EC\u7ACB\u8FDB\u7A0B\u4E2D\u7EE7\u627F ADB \u6216 Shizuku \u7684\u6743\u9650\u3002\u786E\u5B9A\u8981\u4E3A\u6B64\u53EF\u4FE1\u63D2\u4EF6\u542F\u7528\u8FDB\u7A0B\u9694\u79BB\u5417\uFF1F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Timeout",
+        "Value": "Android Worker \u542F\u52A8\u8D85\u65F6\u3002\u8BF7\u67E5\u770B worker-host.log\uFF0C\u6216\u9009\u62E9\u5176\u4ED6\u542F\u52A8\u65B9\u5F0F\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Waiting",
+        "Value": "\u63D2\u4EF6 worker \u670D\u52A1\u672A\u8FDE\u63A5",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
         "DontTranslate": false
       },
       {
@@ -3313,6 +3513,22 @@
         "DontTranslate": false
       },
       {
+        "Id": "Security_AndroidWorker_AllowNonShell",
+        "Value": "\u5141\u8BB8\u4EE5\u975E Shell \u8EAB\u4EFD\u8FD0\u884C Android Worker",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell_Description",
+        "Value": "Worker \u53CA\u5176\u63D2\u4EF6\u53EF\u4EE5\u7EE7\u627F ADB \u6216 Shizuku \u7684\u8EAB\u4EFD\u548C\u6743\u9650\uFF0C\u5305\u62EC root\u3002\u4E0B\u6B21\u542F\u52A8 Worker \u670D\u52A1\u65F6\u751F\u6548\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Security_ExternalRpcPipe",
         "Value": "\u5916\u90E8 RPC \u7BA1\u9053\u6743\u9650",
         "Mode": "ConstString",
@@ -3642,32 +3858,8 @@
         "DontTranslate": false
       },
       {
-        "Id": "Misc_Remote",
-        "Value": "\u8FDC\u7A0B\u529F\u80FD",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "Misc_Remote_Subtitle",
-        "Value": "\u63A7\u5236\u8FDC\u7A0B\u548C\u4E92\u8054\u529F\u80FD\u7684\u53EF\u7528\u6027",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "Misc_Remote_EnableRemoteRPC",
-        "Value": "\u5141\u8BB8\u4F7F\u7528\u5185\u5D4C\u8FDC\u7A0B RPC \u670D\u52A1",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "Misc_Remote_EnableAssetDropServices",
-        "Value": "\u53EF\u7528\u65F6\uFF0C\u81EA\u52A8\u542F\u52A8\u7D20\u6750\u6295\u9012\u63A5\u6536\u7AEF\u670D\u52A1",
+        "Id": "AndroidProjectWorker_RetryBuiltIn",
+        "Value": "\u4F7F\u7528\u5185\u7F6E Worker \u91CD\u8BD5",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -3675,6 +3867,126 @@
       }
     ],
     "en-US": [
+      {
+        "Id": "AndroidProjectWorker_DefaultLaunchMethod",
+        "Value": "Default launch method for multiprocess workers",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_BuiltIn",
+        "Value": "Built-in worker",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RequiresExternalHost",
+        "Value": "Enabled third-party plugins or assembly sources require a separate worker host.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Mode",
+        "Value": "Render and editing worker mode",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Restart",
+        "Value": "Applies after restarting the app.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_MultiProcess",
+        "Value": "Multiprocess isolation (ADB / Shizuku)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Service",
+        "Value": "Service process isolation (:renderworker)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_InProcess",
+        "Value": "In-process RPC",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Waiting",
+        "Value": "Plugin worker service disconnected",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_AdbInstructions",
+        "Value": "Run the ADB command below on your computer, then return here to connect and retry loading plugins.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_CopyAdb",
+        "Value": "Copy ADB command",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connect",
+        "Value": "Connect and retry loading",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connected",
+        "Value": "Plugin worker service connected",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Retry",
+        "Value": "Retry loading plugin",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ShellWarning",
+        "Value": "This plugin will run in a separate process with the permissions of the ADB or Shizuku launcher. Enable process isolation for this trusted plugin?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "RemoteSources_Title",
         "Value": "Remote sources",
@@ -7567,9 +7879,177 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell",
+        "Value": "Allow non-shell Android workers",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell_Description",
+        "Value": "Workers and their plugins can inherit the identity and permissions of ADB or Shizuku, including root. Applies the next time the worker service starts.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_LaunchTitle",
+        "Value": "Choose how to start the Android worker",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ManualAdb",
+        "Value": "Manual ADB",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Timeout",
+        "Value": "The Android worker timed out. Check worker-host.log or choose another launch method.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RetryBuiltIn",
+        "Value": "Retry with the built-in worker",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "zh-TW": [
+      {
+        "Id": "AndroidProjectWorker_DefaultLaunchMethod",
+        "Value": "\u591A\u8655\u7406\u7A0B\u5E8F Worker \u7684\u9810\u8A2D\u555F\u52D5\u65B9\u5F0F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_BuiltIn",
+        "Value": "\u5167\u5EFA Worker",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RequiresExternalHost",
+        "Value": "\u5DF2\u555F\u7528\u7684\u7B2C\u4E09\u65B9\u5916\u639B\u7A0B\u5F0F\u6216\u7D44\u4EF6\u4F86\u6E90\u9700\u8981\u900F\u904E\u7368\u7ACB\u7684 Worker \u4E3B\u6A5F\u57F7\u884C\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Mode",
+        "Value": "\u6E32\u67D3\u8207\u7DE8\u8F2F Worker \u6A21\u5F0F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Restart",
+        "Value": "\u91CD\u65B0\u555F\u52D5\u61C9\u7528\u7A0B\u5F0F\u5F8C\u751F\u6548\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_MultiProcess",
+        "Value": "\u591A\u7A0B\u5E8F\u9694\u96E2\uFF08ADB / Shizuku\uFF09",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Service",
+        "Value": "\u670D\u52D9\u7A0B\u5E8F\u9694\u96E2\uFF08:renderworker\uFF09",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_InProcess",
+        "Value": "\u7A0B\u5E8F\u5167 RPC",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Waiting",
+        "Value": "\u5916\u639B worker \u670D\u52D9\u672A\u9023\u7DDA",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_AdbInstructions",
+        "Value": "\u5728\u96FB\u8166\u57F7\u884C\u4E0B\u65B9\u7684 ADB \u6307\u4EE4\uFF0C\u7136\u5F8C\u8FD4\u56DE\u9023\u7DDA\u4E26\u91CD\u8A66\u8F09\u5165\u5916\u639B\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_CopyAdb",
+        "Value": "\u8907\u88FD ADB \u6307\u4EE4",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connect",
+        "Value": "\u9023\u7DDA\u4E26\u91CD\u8A66\u8F09\u5165",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connected",
+        "Value": "\u5916\u639B worker \u670D\u52D9\u5DF2\u9023\u7DDA",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Retry",
+        "Value": "\u91CD\u8A66\u8F09\u5165\u5916\u639B",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ShellWarning",
+        "Value": "\u6B64\u5916\u639B\u6703\u5728\u7368\u7ACB\u7A0B\u5E8F\u4E2D\u7E7C\u627F ADB \u6216 Shizuku \u7684\u6B0A\u9650\u3002\u78BA\u5B9A\u8981\u70BA\u9019\u500B\u53EF\u4FE1\u4EFB\u7684\u5916\u639B\u555F\u7528\u7A0B\u5E8F\u9694\u96E2\u55CE\uFF1F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "RemoteSources_Title",
         "Value": "\u9060\u7AEF\u4F86\u6E90",
@@ -11463,9 +11943,177 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell",
+        "Value": "\u5141\u8A31\u4EE5\u975E Shell \u8EAB\u5206\u57F7\u884C Android Worker",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell_Description",
+        "Value": "Worker \u53CA\u5176\u5916\u639B\u53EF\u4EE5\u7E7C\u627F ADB \u6216 Shizuku \u7684\u8EAB\u5206\u8207\u6B0A\u9650\uFF0C\u5305\u62EC root\u3002\u4E0B\u6B21\u555F\u52D5 Worker \u670D\u52D9\u6642\u751F\u6548\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_LaunchTitle",
+        "Value": "\u9078\u64C7 Android Worker \u555F\u52D5\u65B9\u5F0F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ManualAdb",
+        "Value": "\u624B\u52D5 ADB",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Timeout",
+        "Value": "Android Worker \u555F\u52D5\u903E\u6642\u3002\u8ACB\u67E5\u770B worker-host.log\uFF0C\u6216\u9078\u64C7\u5176\u4ED6\u555F\u52D5\u65B9\u5F0F\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RetryBuiltIn",
+        "Value": "\u4F7F\u7528\u5167\u5EFA Worker \u91CD\u8A66",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "ja-JP": [
+      {
+        "Id": "AndroidProjectWorker_DefaultLaunchMethod",
+        "Value": "\u30DE\u30EB\u30C1\u30D7\u30ED\u30BB\u30B9\u30EF\u30FC\u30AB\u30FC\u306E\u65E2\u5B9A\u306E\u8D77\u52D5\u65B9\u6CD5",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_BuiltIn",
+        "Value": "\u7D44\u307F\u8FBC\u307F\u30EF\u30FC\u30AB\u30FC",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RequiresExternalHost",
+        "Value": "\u6709\u52B9\u306A\u30B5\u30FC\u30C9\u30D1\u30FC\u30C6\u30A3\u88FD\u30D7\u30E9\u30B0\u30A4\u30F3\u307E\u305F\u306F\u30A2\u30BB\u30F3\u30D6\u30EA\u30BD\u30FC\u30B9\u306B\u306F\u3001\u5225\u306E\u30EF\u30FC\u30AB\u30FC\u30DB\u30B9\u30C8\u304C\u5FC5\u8981\u3067\u3059\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Mode",
+        "Value": "\u30EC\u30F3\u30C0\u30FC\u3068\u7DE8\u96C6\u306E\u30EF\u30FC\u30AB\u30FC\u30E2\u30FC\u30C9",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Restart",
+        "Value": "\u30A2\u30D7\u30EA\u306E\u518D\u8D77\u52D5\u5F8C\u306B\u9069\u7528\u3055\u308C\u307E\u3059\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_MultiProcess",
+        "Value": "\u30DE\u30EB\u30C1\u30D7\u30ED\u30BB\u30B9\u5206\u96E2\uFF08ADB / Shizuku\uFF09",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Service",
+        "Value": "\u30B5\u30FC\u30D3\u30B9\u30D7\u30ED\u30BB\u30B9\u5206\u96E2\uFF08:renderworker\uFF09",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_InProcess",
+        "Value": "\u30D7\u30ED\u30BB\u30B9\u5185 RPC",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Waiting",
+        "Value": "\u30D7\u30E9\u30B0\u30A4\u30F3\u30EF\u30FC\u30AB\u30FC\u30B5\u30FC\u30D3\u30B9\u306B\u672A\u63A5\u7D9A",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_AdbInstructions",
+        "Value": "\u30D1\u30BD\u30B3\u30F3\u3067\u4E0B\u306E ADB \u30B3\u30DE\u30F3\u30C9\u3092\u5B9F\u884C\u3057\u3001\u3053\u3053\u306B\u623B\u3063\u3066\u63A5\u7D9A\u3057\u3001\u30D7\u30E9\u30B0\u30A4\u30F3\u306E\u8AAD\u307F\u8FBC\u307F\u3092\u518D\u8A66\u884C\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_CopyAdb",
+        "Value": "ADB \u30B3\u30DE\u30F3\u30C9\u3092\u30B3\u30D4\u30FC",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connect",
+        "Value": "\u63A5\u7D9A\u3057\u3066\u8AAD\u307F\u8FBC\u307F\u3092\u518D\u8A66\u884C",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connected",
+        "Value": "\u30D7\u30E9\u30B0\u30A4\u30F3\u30EF\u30FC\u30AB\u30FC\u30B5\u30FC\u30D3\u30B9\u306B\u63A5\u7D9A\u6E08\u307F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Retry",
+        "Value": "\u30D7\u30E9\u30B0\u30A4\u30F3\u306E\u8AAD\u307F\u8FBC\u307F\u3092\u518D\u8A66\u884C",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ShellWarning",
+        "Value": "\u3053\u306E\u30D7\u30E9\u30B0\u30A4\u30F3\u306F\u3001ADB \u307E\u305F\u306F Shizuku \u306E\u6A29\u9650\u3092\u7D99\u627F\u3057\u3066\u5225\u306E\u30D7\u30ED\u30BB\u30B9\u3067\u5B9F\u884C\u3055\u308C\u307E\u3059\u3002\u3053\u306E\u4FE1\u983C\u6E08\u307F\u30D7\u30E9\u30B0\u30A4\u30F3\u306E\u30D7\u30ED\u30BB\u30B9\u5206\u96E2\u3092\u6709\u52B9\u306B\u3057\u307E\u3059\u304B\uFF1F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "RemoteSources_Title",
         "Value": "\u30EA\u30E2\u30FC\u30C8\u30BD\u30FC\u30B9",
@@ -15363,9 +16011,177 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell",
+        "Value": "Android \u30EF\u30FC\u30AB\u30FC\u3092 shell \u4EE5\u5916\u306E\u30E6\u30FC\u30B6\u30FC\u3067\u5B9F\u884C\u3059\u308B\u3053\u3068\u3092\u8A31\u53EF",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell_Description",
+        "Value": "\u30EF\u30FC\u30AB\u30FC\u3068\u305D\u306E\u30D7\u30E9\u30B0\u30A4\u30F3\u306F\u3001root \u3092\u542B\u3080 ADB \u307E\u305F\u306F Shizuku \u306E\u5B9F\u884C\u30E6\u30FC\u30B6\u30FC\u3068\u6A29\u9650\u3092\u7D99\u627F\u3067\u304D\u307E\u3059\u3002\u6B21\u56DE\u306E\u30EF\u30FC\u30AB\u30FC\u30B5\u30FC\u30D3\u30B9\u8D77\u52D5\u6642\u306B\u9069\u7528\u3055\u308C\u307E\u3059\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_LaunchTitle",
+        "Value": "Android \u30EF\u30FC\u30AB\u30FC\u306E\u8D77\u52D5\u65B9\u6CD5\u3092\u9078\u629E",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ManualAdb",
+        "Value": "\u624B\u52D5 ADB",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Timeout",
+        "Value": "Android \u30EF\u30FC\u30AB\u30FC\u306E\u8D77\u52D5\u304C\u30BF\u30A4\u30E0\u30A2\u30A6\u30C8\u3057\u307E\u3057\u305F\u3002worker-host.log \u3092\u78BA\u8A8D\u3059\u308B\u304B\u3001\u5225\u306E\u8D77\u52D5\u65B9\u6CD5\u3092\u9078\u3093\u3067\u304F\u3060\u3055\u3044\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RetryBuiltIn",
+        "Value": "\u7D44\u307F\u8FBC\u307F\u30EF\u30FC\u30AB\u30FC\u3067\u518D\u8A66\u884C",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "ko-KR": [
+      {
+        "Id": "AndroidProjectWorker_DefaultLaunchMethod",
+        "Value": "\uB2E4\uC911 \uD504\uB85C\uC138\uC2A4 \uC6CC\uCEE4\uC758 \uAE30\uBCF8 \uC2DC\uC791 \uBC29\uBC95",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_BuiltIn",
+        "Value": "\uB0B4\uC7A5 \uC6CC\uCEE4",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RequiresExternalHost",
+        "Value": "\uD65C\uC131\uD654\uB41C \uD0C0\uC0AC \uD50C\uB7EC\uADF8\uC778 \uB610\uB294 \uC5B4\uC148\uBE14\uB9AC \uC18C\uC2A4\uC5D0\uB294 \uBCC4\uB3C4\uC758 \uC6CC\uCEE4 \uD638\uC2A4\uD2B8\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Mode",
+        "Value": "\uB80C\uB354\uB9C1 \uBC0F \uD3B8\uC9D1 \uC6CC\uCEE4 \uBAA8\uB4DC",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Restart",
+        "Value": "\uC571\uC744 \uB2E4\uC2DC \uC2DC\uC791\uD558\uBA74 \uC801\uC6A9\uB429\uB2C8\uB2E4.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_MultiProcess",
+        "Value": "\uB2E4\uC911 \uD504\uB85C\uC138\uC2A4 \uACA9\uB9AC(ADB / Shizuku)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Service",
+        "Value": "\uC11C\uBE44\uC2A4 \uD504\uB85C\uC138\uC2A4 \uACA9\uB9AC(:renderworker)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_InProcess",
+        "Value": "\uD504\uB85C\uC138\uC2A4 \uB0B4 RPC",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Waiting",
+        "Value": "\uD50C\uB7EC\uADF8\uC778 \uC6CC\uCEE4 \uC11C\uBE44\uC2A4 \uC5F0\uACB0 \uC548 \uB428",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_AdbInstructions",
+        "Value": "\uCEF4\uD4E8\uD130\uC5D0\uC11C \uC544\uB798 ADB \uBA85\uB839\uC744 \uC2E4\uD589\uD55C \uB4A4 \uB3CC\uC544\uC640 \uC5F0\uACB0\uD558\uACE0 \uD50C\uB7EC\uADF8\uC778 \uB85C\uB4DC\uB97C \uB2E4\uC2DC \uC2DC\uB3C4\uD558\uC138\uC694.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_CopyAdb",
+        "Value": "ADB \uBA85\uB839 \uBCF5\uC0AC",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connect",
+        "Value": "\uC5F0\uACB0\uD558\uACE0 \uB85C\uB4DC \uB2E4\uC2DC \uC2DC\uB3C4",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connected",
+        "Value": "\uD50C\uB7EC\uADF8\uC778 \uC6CC\uCEE4 \uC11C\uBE44\uC2A4 \uC5F0\uACB0\uB428",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Retry",
+        "Value": "\uD50C\uB7EC\uADF8\uC778 \uB85C\uB4DC \uB2E4\uC2DC \uC2DC\uB3C4",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ShellWarning",
+        "Value": "\uC774 \uD50C\uB7EC\uADF8\uC778\uC740 ADB \uB610\uB294 Shizuku\uC758 \uAD8C\uD55C\uC744 \uC0C1\uC18D\uD558\uC5EC \uBCC4\uB3C4 \uD504\uB85C\uC138\uC2A4\uC5D0\uC11C \uC2E4\uD589\uB429\uB2C8\uB2E4. \uC774 \uC2E0\uB8B0\uD560 \uC218 \uC788\uB294 \uD50C\uB7EC\uADF8\uC778\uC5D0 \uD504\uB85C\uC138\uC2A4 \uACA9\uB9AC\uB97C \uC0AC\uC6A9\uD558\uC2DC\uACA0\uC2B5\uB2C8\uAE4C?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "RemoteSources_Title",
         "Value": "\uC6D0\uACA9 \uC18C\uC2A4",
@@ -19256,9 +20072,177 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell",
+        "Value": "Android \uC6CC\uCEE4\uAC00 shell \uC774\uC678\uC758 \uC0AC\uC6A9\uC790\uB85C \uC2E4\uD589\uB418\uB3C4\uB85D \uD5C8\uC6A9",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell_Description",
+        "Value": "\uC6CC\uCEE4\uC640 \uD50C\uB7EC\uADF8\uC778\uC740 root\uB97C \uD3EC\uD568\uD558\uC5EC ADB \uB610\uB294 Shizuku\uC758 \uC2E4\uD589 \uC0AC\uC6A9\uC790\uC640 \uAD8C\uD55C\uC744 \uC0C1\uC18D\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uB2E4\uC74C\uC5D0 \uC6CC\uCEE4 \uC11C\uBE44\uC2A4\uB97C \uC2DC\uC791\uD560 \uB54C \uC801\uC6A9\uB429\uB2C8\uB2E4.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_LaunchTitle",
+        "Value": "Android \uC6CC\uCEE4 \uC2DC\uC791 \uBC29\uBC95 \uC120\uD0DD",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ManualAdb",
+        "Value": "\uC218\uB3D9 ADB",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Timeout",
+        "Value": "Android \uC6CC\uCEE4 \uC2DC\uC791 \uC2DC\uAC04\uC774 \uCD08\uACFC\uB418\uC5C8\uC2B5\uB2C8\uB2E4. worker-host.log\uB97C \uD655\uC778\uD558\uAC70\uB098 \uB2E4\uB978 \uC2DC\uC791 \uBC29\uBC95\uC744 \uC120\uD0DD\uD558\uC138\uC694.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RetryBuiltIn",
+        "Value": "\uB0B4\uC7A5 \uC6CC\uCEE4\uB85C \uB2E4\uC2DC \uC2DC\uB3C4",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "fr-FR": [
+      {
+        "Id": "AndroidProjectWorker_DefaultLaunchMethod",
+        "Value": "Mode de lancement par d\u00E9faut des workers multiprocessus",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_BuiltIn",
+        "Value": "Worker int\u00E9gr\u00E9",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RequiresExternalHost",
+        "Value": "Les extensions tierces ou sources d\u2019assembly activ\u00E9es n\u00E9cessitent un h\u00F4te de worker distinct.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Mode",
+        "Value": "Mode des processus de rendu et de montage",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Restart",
+        "Value": "Prend effet apr\u00E8s le red\u00E9marrage de l\u2019application.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_MultiProcess",
+        "Value": "Isolation multiprocessus (ADB / Shizuku)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Service",
+        "Value": "Isolation dans le processus de service (:renderworker)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_InProcess",
+        "Value": "RPC dans le m\u00EAme processus",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Waiting",
+        "Value": "Service des processus de plugins d\u00E9connect\u00E9",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_AdbInstructions",
+        "Value": "Ex\u00E9cutez la commande ADB ci-dessous sur votre ordinateur, puis revenez ici pour vous connecter et r\u00E9essayer de charger les plugins.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_CopyAdb",
+        "Value": "Copier la commande ADB",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connect",
+        "Value": "Se connecter et r\u00E9essayer",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connected",
+        "Value": "Service des processus de plugins connect\u00E9",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Retry",
+        "Value": "R\u00E9essayer de charger le plugin",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ShellWarning",
+        "Value": "Cette extension s\u2019ex\u00E9cutera dans un processus distinct avec les autorisations d\u2019ADB ou de Shizuku. Activer l\u2019isolation de processus pour cette extension de confiance ?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "RemoteSources_Title",
         "Value": "Sources distantes",
@@ -23150,9 +24134,177 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell",
+        "Value": "Autoriser les workers Android sous une identit\u00E9 autre que shell",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell_Description",
+        "Value": "Les workers et leurs extensions peuvent h\u00E9riter de l\u2019identit\u00E9 et des autorisations d\u2019ADB ou de Shizuku, y compris des droits root. Ce r\u00E9glage s\u2019applique au prochain d\u00E9marrage du service.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_LaunchTitle",
+        "Value": "Choisir le mode de d\u00E9marrage du worker Android",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ManualAdb",
+        "Value": "ADB manuel",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Timeout",
+        "Value": "Le d\u00E9marrage du worker Android a expir\u00E9. Consultez worker-host.log ou choisissez un autre mode de d\u00E9marrage.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RetryBuiltIn",
+        "Value": "R\u00E9essayer avec le worker int\u00E9gr\u00E9",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "ar-SA": [
+      {
+        "Id": "AndroidProjectWorker_DefaultLaunchMethod",
+        "Value": "\u0637\u0631\u064A\u0642\u0629 \u0627\u0644\u062A\u0634\u063A\u064A\u0644 \u0627\u0644\u0627\u0641\u062A\u0631\u0627\u0636\u064A\u0629 \u0644\u0644\u0639\u0648\u0627\u0645\u0644 \u0645\u062A\u0639\u062F\u062F\u0629 \u0627\u0644\u0639\u0645\u0644\u064A\u0627\u062A",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_BuiltIn",
+        "Value": "\u0627\u0644\u0639\u0627\u0645\u0644 \u0627\u0644\u0645\u0636\u0645\u0651\u0646",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RequiresExternalHost",
+        "Value": "\u062A\u062A\u0637\u0644\u0628 \u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062A \u0627\u0644\u062E\u0627\u0631\u062C\u064A\u0629 \u0623\u0648 \u0645\u0635\u0627\u062F\u0631 \u0627\u0644\u062A\u062C\u0645\u064A\u0639 \u0627\u0644\u0645\u0641\u0639\u0651\u0644\u0629 \u0645\u0636\u064A\u0641 \u0639\u0627\u0645\u0644 \u0645\u0646\u0641\u0635\u0644\u0627\u064B.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Mode",
+        "Value": "\u0648\u0636\u0639 \u0639\u0645\u0644\u064A\u0627\u062A \u0627\u0644\u0639\u0631\u0636 \u0648\u0627\u0644\u062A\u062D\u0631\u064A\u0631",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Restart",
+        "Value": "\u064A\u064F\u0637\u0628\u0651\u0642 \u0628\u0639\u062F \u0625\u0639\u0627\u062F\u0629 \u062A\u0634\u063A\u064A\u0644 \u0627\u0644\u062A\u0637\u0628\u064A\u0642.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_MultiProcess",
+        "Value": "\u0639\u0632\u0644 \u0645\u062A\u0639\u062F\u062F \u0627\u0644\u0639\u0645\u0644\u064A\u0627\u062A (ADB / Shizuku)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Service",
+        "Value": "\u0639\u0632\u0644 \u0641\u064A \u0639\u0645\u0644\u064A\u0629 \u0627\u0644\u062E\u062F\u0645\u0629 (:renderworker)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_InProcess",
+        "Value": "\u0627\u0633\u062A\u062F\u0639\u0627\u0621 RPC \u062F\u0627\u062E\u0644 \u0627\u0644\u0639\u0645\u0644\u064A\u0629",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Waiting",
+        "Value": "\u062E\u062F\u0645\u0629 \u0639\u0645\u0644\u064A\u0627\u062A \u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062A \u063A\u064A\u0631 \u0645\u062A\u0635\u0644\u0629",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_AdbInstructions",
+        "Value": "\u0646\u0641\u0651\u0630 \u0623\u0645\u0631 ADB \u0623\u062F\u0646\u0627\u0647 \u0639\u0644\u0649 \u062C\u0647\u0627\u0632 \u0627\u0644\u0643\u0645\u0628\u064A\u0648\u062A\u0631\u060C \u062B\u0645 \u0639\u064F\u062F \u0625\u0644\u0649 \u0647\u0646\u0627 \u0644\u0644\u0627\u062A\u0635\u0627\u0644 \u0648\u0625\u0639\u0627\u062F\u0629 \u0645\u062D\u0627\u0648\u0644\u0629 \u062A\u062D\u0645\u064A\u0644 \u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062A.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_CopyAdb",
+        "Value": "\u0646\u0633\u062E \u0623\u0645\u0631 ADB",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connect",
+        "Value": "\u0627\u0644\u0627\u062A\u0635\u0627\u0644 \u0648\u0625\u0639\u0627\u062F\u0629 \u0645\u062D\u0627\u0648\u0644\u0629 \u0627\u0644\u062A\u062D\u0645\u064A\u0644",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connected",
+        "Value": "\u062E\u062F\u0645\u0629 \u0639\u0645\u0644\u064A\u0627\u062A \u0627\u0644\u0625\u0636\u0627\u0641\u0627\u062A \u0645\u062A\u0635\u0644\u0629",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Retry",
+        "Value": "\u0625\u0639\u0627\u062F\u0629 \u0645\u062D\u0627\u0648\u0644\u0629 \u062A\u062D\u0645\u064A\u0644 \u0627\u0644\u0625\u0636\u0627\u0641\u0629",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ShellWarning",
+        "Value": "\u0633\u062A\u0639\u0645\u0644 \u0647\u0630\u0647 \u0627\u0644\u0625\u0636\u0627\u0641\u0629 \u0641\u064A \u0639\u0645\u0644\u064A\u0629 \u0645\u0646\u0641\u0635\u0644\u0629 \u0628\u0623\u0630\u0648\u0646\u0627\u062A ADB \u0623\u0648 Shizuku. \u0647\u0644 \u062A\u0631\u064A\u062F \u062A\u0641\u0639\u064A\u0644 \u0639\u0632\u0644 \u0627\u0644\u0639\u0645\u0644\u064A\u0629 \u0644\u0647\u0630\u0647 \u0627\u0644\u0625\u0636\u0627\u0641\u0629 \u0627\u0644\u0645\u0648\u062B\u0648\u0642\u0629\u061F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "RemoteSources_Title",
         "Value": "\u0627\u0644\u0645\u0635\u0627\u062F\u0631 \u0627\u0644\u0628\u0639\u064A\u062F\u0629",
@@ -27047,9 +28199,177 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell",
+        "Value": "\u0627\u0644\u0633\u0645\u0627\u062D \u0628\u062A\u0634\u063A\u064A\u0644 \u0639\u0645\u0644\u064A\u0627\u062A Android \u0627\u0644\u0639\u0627\u0645\u0644\u0629 \u0628\u0647\u0648\u064A\u0629 \u063A\u064A\u0631 shell",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell_Description",
+        "Value": "\u064A\u0645\u0643\u0646 \u0644\u0644\u0639\u0645\u0644\u064A\u0627\u062A \u0627\u0644\u0639\u0627\u0645\u0644\u0629 \u0648\u0625\u0636\u0627\u0641\u0627\u062A\u0647\u0627 \u0623\u0646 \u062A\u0631\u062B \u0647\u0648\u064A\u0629 \u0648\u0623\u0630\u0648\u0646\u0627\u062A ADB \u0623\u0648 Shizuku\u060C \u0628\u0645\u0627 \u0641\u064A \u0630\u0644\u0643 \u0635\u0644\u0627\u062D\u064A\u0627\u062A root. \u064A\u0633\u0631\u064A \u0627\u0644\u062A\u063A\u064A\u064A\u0631 \u0639\u0646\u062F \u0628\u062F\u0621 \u062E\u062F\u0645\u0629 \u0627\u0644\u0639\u0645\u0644\u064A\u0627\u062A \u0627\u0644\u0639\u0627\u0645\u0644\u0629 \u0641\u064A \u0627\u0644\u0645\u0631\u0629 \u0627\u0644\u062A\u0627\u0644\u064A\u0629.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_LaunchTitle",
+        "Value": "\u0627\u062E\u062A\u0631 \u0637\u0631\u064A\u0642\u0629 \u062A\u0634\u063A\u064A\u0644 \u0639\u0627\u0645\u0644 Android",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ManualAdb",
+        "Value": "ADB \u064A\u062F\u0648\u064A\u064B\u0627",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Timeout",
+        "Value": "\u0627\u0646\u062A\u0647\u062A \u0645\u0647\u0644\u0629 \u0628\u062F\u0621 \u0639\u0627\u0645\u0644 Android. \u0631\u0627\u062C\u0639 worker-host.log \u0623\u0648 \u0627\u062E\u062A\u0631 \u0637\u0631\u064A\u0642\u0629 \u062A\u0634\u063A\u064A\u0644 \u0623\u062E\u0631\u0649.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RetryBuiltIn",
+        "Value": "\u0625\u0639\u0627\u062F\u0629 \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629 \u0628\u0627\u0633\u062A\u062E\u062F\u0627\u0645 \u0627\u0644\u0639\u0627\u0645\u0644 \u0627\u0644\u0645\u0636\u0645\u0651\u0646",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "de-DE": [
+      {
+        "Id": "AndroidProjectWorker_DefaultLaunchMethod",
+        "Value": "Standardstartmethode f\u00FCr Mehrprozess-Worker",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_BuiltIn",
+        "Value": "Integrierter Worker",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RequiresExternalHost",
+        "Value": "Aktivierte Drittanbieter-Plug-ins oder Assembly-Quellen ben\u00F6tigen einen separaten Worker-Host.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Mode",
+        "Value": "Worker-Modus f\u00FCr Rendering und Bearbeitung",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Restart",
+        "Value": "Wird nach dem Neustart der App wirksam.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_MultiProcess",
+        "Value": "Mehrprozessisolierung (ADB / Shizuku)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Service",
+        "Value": "Dienstprozessisolierung (:renderworker)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_InProcess",
+        "Value": "Prozessinternes RPC",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Waiting",
+        "Value": "Plugin-Worker-Dienst nicht verbunden",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_AdbInstructions",
+        "Value": "F\u00FChren Sie den ADB-Befehl unten auf Ihrem Computer aus. Kehren Sie dann hierher zur\u00FCck, um die Verbindung herzustellen und die Plugins erneut zu laden.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_CopyAdb",
+        "Value": "ADB-Befehl kopieren",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connect",
+        "Value": "Verbinden und Laden erneut versuchen",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connected",
+        "Value": "Plugin-Worker-Dienst verbunden",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Retry",
+        "Value": "Plugin erneut laden",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ShellWarning",
+        "Value": "Dieses Plug-in wird in einem separaten Prozess mit den Berechtigungen von ADB oder Shizuku ausgef\u00FChrt. Prozessisolierung f\u00FCr dieses vertrauensw\u00FCrdige Plug-in aktivieren?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "RemoteSources_Title",
         "Value": "Remotequellen",
@@ -30940,9 +32260,177 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell",
+        "Value": "Android-Worker mit anderer Identit\u00E4t als shell zulassen",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell_Description",
+        "Value": "Worker und ihre Plug-ins k\u00F6nnen die Identit\u00E4t und Berechtigungen von ADB oder Shizuku \u00FCbernehmen, einschlie\u00DFlich root. Die \u00C4nderung gilt beim n\u00E4chsten Start des Worker-Dienstes.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_LaunchTitle",
+        "Value": "Startmethode f\u00FCr den Android-Worker ausw\u00E4hlen",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ManualAdb",
+        "Value": "ADB manuell",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Timeout",
+        "Value": "Zeit\u00FCberschreitung beim Start des Android-Workers. Pr\u00FCfe worker-host.log oder w\u00E4hle eine andere Startmethode.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RetryBuiltIn",
+        "Value": "Mit integriertem Worker erneut versuchen",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "es-ES": [
+      {
+        "Id": "AndroidProjectWorker_DefaultLaunchMethod",
+        "Value": "M\u00E9todo de inicio predeterminado para los procesos de trabajo",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_BuiltIn",
+        "Value": "Proceso de trabajo integrado",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RequiresExternalHost",
+        "Value": "Los complementos de terceros o los or\u00EDgenes de ensamblados habilitados requieren un host de procesos de trabajo independiente.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Mode",
+        "Value": "Modo de los procesos de renderizado y edici\u00F3n",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Restart",
+        "Value": "Se aplica tras reiniciar la aplicaci\u00F3n.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_MultiProcess",
+        "Value": "Aislamiento multiproceso (ADB / Shizuku)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Service",
+        "Value": "Aislamiento en el proceso de servicio (:renderworker)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_InProcess",
+        "Value": "RPC dentro del proceso",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Waiting",
+        "Value": "Servicio de procesos de plugins desconectado",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_AdbInstructions",
+        "Value": "Ejecuta el comando ADB de abajo en tu ordenador. Luego, vuelve aqu\u00ED para conectarte e intentar cargar de nuevo los plugins.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_CopyAdb",
+        "Value": "Copiar comando ADB",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connect",
+        "Value": "Conectar y reintentar la carga",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connected",
+        "Value": "Servicio de procesos de plugins conectado",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Retry",
+        "Value": "Reintentar la carga del plugin",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ShellWarning",
+        "Value": "Este complemento se ejecutar\u00E1 en un proceso independiente con los permisos de ADB o Shizuku. \u00BFQuieres activar el aislamiento de procesos para este complemento de confianza?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "RemoteSources_Title",
         "Value": "Fuentes remotas",
@@ -34836,9 +36324,177 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell",
+        "Value": "Permitir procesos de trabajo de Android con una identidad distinta de shell",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell_Description",
+        "Value": "Los procesos de trabajo y sus complementos pueden heredar la identidad y los permisos de ADB o Shizuku, incluido el acceso root. El cambio se aplica la pr\u00F3xima vez que se inicia el servicio.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_LaunchTitle",
+        "Value": "Elige c\u00F3mo iniciar el proceso de trabajo de Android",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ManualAdb",
+        "Value": "ADB manual",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Timeout",
+        "Value": "Se agot\u00F3 el tiempo de inicio del proceso de trabajo de Android. Consulta worker-host.log o elige otro m\u00E9todo de inicio.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RetryBuiltIn",
+        "Value": "Reintentar con el proceso de trabajo integrado",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "it-IT": [
+      {
+        "Id": "AndroidProjectWorker_DefaultLaunchMethod",
+        "Value": "Metodo di avvio predefinito dei worker multiprocesso",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_BuiltIn",
+        "Value": "Worker integrato",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RequiresExternalHost",
+        "Value": "I plugin di terze parti o le origini assembly abilitati richiedono un host worker separato.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Mode",
+        "Value": "Modalit\u00E0 dei processi di rendering e modifica",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Restart",
+        "Value": "Si applica dopo il riavvio dell\u2019app.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_MultiProcess",
+        "Value": "Isolamento multiprocesso (ADB / Shizuku)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Service",
+        "Value": "Isolamento nel processo di servizio (:renderworker)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_InProcess",
+        "Value": "RPC nello stesso processo",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Waiting",
+        "Value": "Servizio dei processi dei plugin disconnesso",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_AdbInstructions",
+        "Value": "Esegui il comando ADB qui sotto sul computer, poi torna qui per connetterti e riprovare a caricare i plugin.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_CopyAdb",
+        "Value": "Copia il comando ADB",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connect",
+        "Value": "Connetti e riprova il caricamento",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connected",
+        "Value": "Servizio dei processi dei plugin connesso",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Retry",
+        "Value": "Riprova a caricare il plugin",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ShellWarning",
+        "Value": "Questo plugin verr\u00E0 eseguito in un processo separato con le autorizzazioni di ADB o Shizuku. Attivare l\u2019isolamento dei processi per questo plugin attendibile?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "RemoteSources_Title",
         "Value": "Origini remote",
@@ -38731,9 +40387,177 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell",
+        "Value": "Consenti ai worker Android di usare un\u2019identit\u00E0 diversa da shell",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell_Description",
+        "Value": "I worker e i relativi plugin possono ereditare l\u2019identit\u00E0 e le autorizzazioni di ADB o Shizuku, incluso l\u2019accesso root. La modifica si applica al prossimo avvio del servizio.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_LaunchTitle",
+        "Value": "Scegli come avviare il worker Android",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ManualAdb",
+        "Value": "ADB manuale",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Timeout",
+        "Value": "Tempo di avvio del worker Android scaduto. Controlla worker-host.log o scegli un altro metodo di avvio.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RetryBuiltIn",
+        "Value": "Riprova con il worker integrato",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "pl-PL": [
+      {
+        "Id": "AndroidProjectWorker_DefaultLaunchMethod",
+        "Value": "Domy\u015Blny spos\u00F3b uruchamiania proces\u00F3w roboczych",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_BuiltIn",
+        "Value": "Wbudowany proces roboczy",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RequiresExternalHost",
+        "Value": "W\u0142\u0105czone wtyczki innych firm lub \u017Ar\u00F3d\u0142a zestaw\u00F3w wymagaj\u0105 osobnego hosta procesu roboczego.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Mode",
+        "Value": "Tryb proces\u00F3w renderowania i edycji",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Restart",
+        "Value": "Obowi\u0105zuje po ponownym uruchomieniu aplikacji.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_MultiProcess",
+        "Value": "Izolacja wieloprocesowa (ADB / Shizuku)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Service",
+        "Value": "Izolacja w procesie us\u0142ugi (:renderworker)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_InProcess",
+        "Value": "RPC wewn\u0105trz procesu",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Waiting",
+        "Value": "Us\u0142uga proces\u00F3w wtyczek jest roz\u0142\u0105czona",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_AdbInstructions",
+        "Value": "Uruchom poni\u017Csze polecenie ADB na komputerze, a nast\u0119pnie wr\u00F3\u0107 tutaj, aby si\u0119 po\u0142\u0105czy\u0107 i ponowi\u0107 wczytywanie wtyczek.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_CopyAdb",
+        "Value": "Kopiuj polecenie ADB",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connect",
+        "Value": "Po\u0142\u0105cz i pon\u00F3w wczytywanie",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connected",
+        "Value": "Us\u0142uga proces\u00F3w wtyczek jest po\u0142\u0105czona",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Retry",
+        "Value": "Wczytaj wtyczk\u0119 ponownie",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ShellWarning",
+        "Value": "Ta wtyczka b\u0119dzie dzia\u0142a\u0107 w osobnym procesie z uprawnieniami ADB lub Shizuku. Czy w\u0142\u0105czy\u0107 izolacj\u0119 proces\u00F3w dla tej zaufanej wtyczki?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "RemoteSources_Title",
         "Value": "\u0179r\u00F3d\u0142a zdalne",
@@ -42626,9 +44450,177 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell",
+        "Value": "Zezwalaj procesom roboczym Androida na dzia\u0142anie z to\u017Csamo\u015Bci\u0105 inn\u0105 ni\u017C shell",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell_Description",
+        "Value": "Procesy robocze i ich wtyczki mog\u0105 dziedziczy\u0107 to\u017Csamo\u015B\u0107 i uprawnienia ADB lub Shizuku, w tym uprawnienia root. Zmiana zacznie obowi\u0105zywa\u0107 przy nast\u0119pnym uruchomieniu us\u0142ugi.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_LaunchTitle",
+        "Value": "Wybierz spos\u00F3b uruchamiania procesu roboczego Androida",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ManualAdb",
+        "Value": "ADB r\u0119cznie",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Timeout",
+        "Value": "Przekroczono limit czasu uruchamiania procesu roboczego Androida. Sprawd\u017A worker-host.log lub wybierz inn\u0105 metod\u0119.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RetryBuiltIn",
+        "Value": "Pon\u00F3w pr\u00F3b\u0119 z wbudowanym procesem roboczym",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "pt-BR": [
+      {
+        "Id": "AndroidProjectWorker_DefaultLaunchMethod",
+        "Value": "M\u00E9todo de inicializa\u00E7\u00E3o padr\u00E3o dos workers multiprocesso",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_BuiltIn",
+        "Value": "Worker integrado",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RequiresExternalHost",
+        "Value": "Plugins de terceiros ou fontes de assemblies habilitados exigem um host de worker separado.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Mode",
+        "Value": "Modo dos processos de renderiza\u00E7\u00E3o e edi\u00E7\u00E3o",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Restart",
+        "Value": "Entra em vigor ap\u00F3s reiniciar o aplicativo.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_MultiProcess",
+        "Value": "Isolamento multiprocesso (ADB / Shizuku)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Service",
+        "Value": "Isolamento no processo de servi\u00E7o (:renderworker)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_InProcess",
+        "Value": "RPC no mesmo processo",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Waiting",
+        "Value": "Servi\u00E7o de processos de plugins desconectado",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_AdbInstructions",
+        "Value": "Execute o comando ADB abaixo no computador e volte aqui para se conectar e tentar carregar os plugins novamente.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_CopyAdb",
+        "Value": "Copiar comando ADB",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connect",
+        "Value": "Conectar e tentar carregar novamente",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connected",
+        "Value": "Servi\u00E7o de processos de plugins conectado",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Retry",
+        "Value": "Tentar carregar o plugin novamente",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ShellWarning",
+        "Value": "Este plugin ser\u00E1 executado em um processo separado com as permiss\u00F5es de ADB ou Shizuku. Deseja ativar o isolamento de processos para este plugin confi\u00E1vel?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "RemoteSources_Title",
         "Value": "Fontes remotas",
@@ -46521,9 +48513,177 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell",
+        "Value": "Permitir que processos de trabalho do Android usem uma identidade diferente de shell",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell_Description",
+        "Value": "Os processos de trabalho e seus plugins podem herdar a identidade e as permiss\u00F5es do ADB ou do Shizuku, incluindo acesso root. A altera\u00E7\u00E3o vale a partir da pr\u00F3xima inicializa\u00E7\u00E3o do servi\u00E7o.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_LaunchTitle",
+        "Value": "Escolha como iniciar o processo de trabalho do Android",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ManualAdb",
+        "Value": "ADB manual",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Timeout",
+        "Value": "O tempo limite de in\u00EDcio do processo de trabalho do Android foi atingido. Consulte worker-host.log ou escolha outro m\u00E9todo.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RetryBuiltIn",
+        "Value": "Tentar novamente com o worker integrado",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "ru-RU": [
+      {
+        "Id": "AndroidProjectWorker_DefaultLaunchMethod",
+        "Value": "\u0421\u043F\u043E\u0441\u043E\u0431 \u0437\u0430\u043F\u0443\u0441\u043A\u0430 \u0440\u0430\u0431\u043E\u0447\u0438\u0445 \u043F\u0440\u043E\u0446\u0435\u0441\u0441\u043E\u0432 \u043F\u043E \u0443\u043C\u043E\u043B\u0447\u0430\u043D\u0438\u044E",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_BuiltIn",
+        "Value": "\u0412\u0441\u0442\u0440\u043E\u0435\u043D\u043D\u044B\u0439 \u0440\u0430\u0431\u043E\u0447\u0438\u0439 \u043F\u0440\u043E\u0446\u0435\u0441\u0441",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RequiresExternalHost",
+        "Value": "\u0414\u043B\u044F \u0432\u043A\u043B\u044E\u0447\u0451\u043D\u043D\u044B\u0445 \u0441\u0442\u043E\u0440\u043E\u043D\u043D\u0438\u0445 \u043F\u043B\u0430\u0433\u0438\u043D\u043E\u0432 \u0438\u043B\u0438 \u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u043E\u0432 \u0441\u0431\u043E\u0440\u043E\u043A \u0442\u0440\u0435\u0431\u0443\u0435\u0442\u0441\u044F \u043E\u0442\u0434\u0435\u043B\u044C\u043D\u044B\u0439 \u0445\u043E\u0441\u0442 \u0440\u0430\u0431\u043E\u0447\u0435\u0433\u043E \u043F\u0440\u043E\u0446\u0435\u0441\u0441\u0430.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Mode",
+        "Value": "\u0420\u0435\u0436\u0438\u043C \u043F\u0440\u043E\u0446\u0435\u0441\u0441\u043E\u0432 \u0440\u0435\u043D\u0434\u0435\u0440\u0438\u043D\u0433\u0430 \u0438 \u0440\u0435\u0434\u0430\u043A\u0442\u0438\u0440\u043E\u0432\u0430\u043D\u0438\u044F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Restart",
+        "Value": "\u0412\u0441\u0442\u0443\u043F\u0430\u0435\u0442 \u0432 \u0441\u0438\u043B\u0443 \u043F\u043E\u0441\u043B\u0435 \u043F\u0435\u0440\u0435\u0437\u0430\u043F\u0443\u0441\u043A\u0430 \u043F\u0440\u0438\u043B\u043E\u0436\u0435\u043D\u0438\u044F.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_MultiProcess",
+        "Value": "\u041C\u043D\u043E\u0433\u043E\u043F\u0440\u043E\u0446\u0435\u0441\u0441\u043D\u0430\u044F \u0438\u0437\u043E\u043B\u044F\u0446\u0438\u044F (ADB / Shizuku)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Service",
+        "Value": "\u0418\u0437\u043E\u043B\u044F\u0446\u0438\u044F \u0432 \u043F\u0440\u043E\u0446\u0435\u0441\u0441\u0435 \u0441\u043B\u0443\u0436\u0431\u044B (:renderworker)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_InProcess",
+        "Value": "RPC \u0432\u043D\u0443\u0442\u0440\u0438 \u043F\u0440\u043E\u0446\u0435\u0441\u0441\u0430",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Waiting",
+        "Value": "\u0421\u043B\u0443\u0436\u0431\u0430 \u043F\u0440\u043E\u0446\u0435\u0441\u0441\u043E\u0432 \u043F\u043B\u0430\u0433\u0438\u043D\u043E\u0432 \u043D\u0435 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0430",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_AdbInstructions",
+        "Value": "\u0412\u044B\u043F\u043E\u043B\u043D\u0438\u0442\u0435 \u043A\u043E\u043C\u0430\u043D\u0434\u0443 ADB \u043D\u0438\u0436\u0435 \u043D\u0430 \u043A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440\u0435, \u0437\u0430\u0442\u0435\u043C \u0432\u0435\u0440\u043D\u0438\u0442\u0435\u0441\u044C \u0441\u044E\u0434\u0430, \u0447\u0442\u043E\u0431\u044B \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u044C\u0441\u044F \u0438 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u044C \u0437\u0430\u0433\u0440\u0443\u0437\u043A\u0443 \u043F\u043B\u0430\u0433\u0438\u043D\u043E\u0432.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_CopyAdb",
+        "Value": "\u0421\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u043A\u043E\u043C\u0430\u043D\u0434\u0443 ADB",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connect",
+        "Value": "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u044C\u0441\u044F \u0438 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u044C \u0437\u0430\u0433\u0440\u0443\u0437\u043A\u0443",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connected",
+        "Value": "\u0421\u043B\u0443\u0436\u0431\u0430 \u043F\u0440\u043E\u0446\u0435\u0441\u0441\u043E\u0432 \u043F\u043B\u0430\u0433\u0438\u043D\u043E\u0432 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0430",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Retry",
+        "Value": "\u041F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u044C \u0437\u0430\u0433\u0440\u0443\u0437\u043A\u0443 \u043F\u043B\u0430\u0433\u0438\u043D\u0430",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ShellWarning",
+        "Value": "\u042D\u0442\u043E\u0442 \u043F\u043B\u0430\u0433\u0438\u043D \u0431\u0443\u0434\u0435\u0442 \u0440\u0430\u0431\u043E\u0442\u0430\u0442\u044C \u0432 \u043E\u0442\u0434\u0435\u043B\u044C\u043D\u043E\u043C \u043F\u0440\u043E\u0446\u0435\u0441\u0441\u0435 \u0441 \u043F\u0440\u0430\u0432\u0430\u043C\u0438 ADB \u0438\u043B\u0438 Shizuku. \u0412\u043A\u043B\u044E\u0447\u0438\u0442\u044C \u0438\u0437\u043E\u043B\u044F\u0446\u0438\u044E \u043F\u0440\u043E\u0446\u0435\u0441\u0441\u043E\u0432 \u0434\u043B\u044F \u044D\u0442\u043E\u0433\u043E \u0434\u043E\u0432\u0435\u0440\u0435\u043D\u043D\u043E\u0433\u043E \u043F\u043B\u0430\u0433\u0438\u043D\u0430?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "RemoteSources_Title",
         "Value": "\u0423\u0434\u0430\u043B\u0451\u043D\u043D\u044B\u0435 \u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438",
@@ -50420,9 +52580,177 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell",
+        "Value": "\u0420\u0430\u0437\u0440\u0435\u0448\u0438\u0442\u044C \u0440\u0430\u0431\u043E\u0447\u0438\u043C \u043F\u0440\u043E\u0446\u0435\u0441\u0441\u0430\u043C Android \u0437\u0430\u043F\u0443\u0441\u043A \u043E\u0442 \u0438\u043C\u0435\u043D\u0438 \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044F, \u043E\u0442\u043B\u0438\u0447\u043D\u043E\u0433\u043E \u043E\u0442 shell",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell_Description",
+        "Value": "\u0420\u0430\u0431\u043E\u0447\u0438\u0435 \u043F\u0440\u043E\u0446\u0435\u0441\u0441\u044B \u0438 \u0438\u0445 \u043F\u043B\u0430\u0433\u0438\u043D\u044B \u043C\u043E\u0433\u0443\u0442 \u043D\u0430\u0441\u043B\u0435\u0434\u043E\u0432\u0430\u0442\u044C \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044F \u0438 \u043F\u0440\u0430\u0432\u0430 ADB \u0438\u043B\u0438 Shizuku, \u0432\u043A\u043B\u044E\u0447\u0430\u044F \u043F\u0440\u0430\u0432\u0430 root. \u0418\u0437\u043C\u0435\u043D\u0435\u043D\u0438\u0435 \u0432\u0441\u0442\u0443\u043F\u0438\u0442 \u0432 \u0441\u0438\u043B\u0443 \u043F\u0440\u0438 \u0441\u043B\u0435\u0434\u0443\u044E\u0449\u0435\u043C \u0437\u0430\u043F\u0443\u0441\u043A\u0435 \u0441\u043B\u0443\u0436\u0431\u044B.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_LaunchTitle",
+        "Value": "\u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u0441\u043F\u043E\u0441\u043E\u0431 \u0437\u0430\u043F\u0443\u0441\u043A\u0430 \u0440\u0430\u0431\u043E\u0447\u0435\u0433\u043E \u043F\u0440\u043E\u0446\u0435\u0441\u0441\u0430 Android",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ManualAdb",
+        "Value": "ADB \u0432\u0440\u0443\u0447\u043D\u0443\u044E",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Timeout",
+        "Value": "\u0418\u0441\u0442\u0435\u043A\u043B\u043E \u0432\u0440\u0435\u043C\u044F \u043E\u0436\u0438\u0434\u0430\u043D\u0438\u044F \u0437\u0430\u043F\u0443\u0441\u043A\u0430 \u0440\u0430\u0431\u043E\u0447\u0435\u0433\u043E \u043F\u0440\u043E\u0446\u0435\u0441\u0441\u0430 Android. \u041F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 worker-host.log \u0438\u043B\u0438 \u0432\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u0434\u0440\u0443\u0433\u043E\u0439 \u0441\u043F\u043E\u0441\u043E\u0431 \u0437\u0430\u043F\u0443\u0441\u043A\u0430.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RetryBuiltIn",
+        "Value": "\u041F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u044C \u0441\u043E \u0432\u0441\u0442\u0440\u043E\u0435\u043D\u043D\u044B\u043C \u0440\u0430\u0431\u043E\u0447\u0438\u043C \u043F\u0440\u043E\u0446\u0435\u0441\u0441\u043E\u043C",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "tr-TR": [
+      {
+        "Id": "AndroidProjectWorker_DefaultLaunchMethod",
+        "Value": "\u00C7ok i\u015Flemli \u00E7al\u0131\u015Fanlar i\u00E7in varsay\u0131lan ba\u015Flatma y\u00F6ntemi",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_BuiltIn",
+        "Value": "Yerle\u015Fik \u00E7al\u0131\u015Fan",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RequiresExternalHost",
+        "Value": "Etkin \u00FC\u00E7\u00FCnc\u00FC taraf eklentileri veya derleme kaynaklar\u0131 i\u00E7in ayr\u0131 bir \u00E7al\u0131\u015Fan kona\u011F\u0131 gerekir.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Mode",
+        "Value": "\u0130\u015Fleme ve d\u00FCzenleme i\u015Flemi modu",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Restart",
+        "Value": "Uygulama yeniden ba\u015Flat\u0131ld\u0131ktan sonra ge\u00E7erli olur.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_MultiProcess",
+        "Value": "\u00C7ok i\u015Flemli yal\u0131t\u0131m (ADB / Shizuku)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_Service",
+        "Value": "Hizmet i\u015Flemi yal\u0131t\u0131m\u0131 (:renderworker)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_InProcess",
+        "Value": "\u0130\u015Flem i\u00E7i RPC",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Waiting",
+        "Value": "Eklenti i\u015Flem hizmeti ba\u011Fl\u0131 de\u011Fil",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_AdbInstructions",
+        "Value": "A\u015Fa\u011F\u0131daki ADB komutunu bilgisayar\u0131n\u0131zda \u00E7al\u0131\u015Ft\u0131r\u0131n, ard\u0131ndan ba\u011Flanmak ve eklentileri yeniden y\u00FCklemek i\u00E7in buraya d\u00F6n\u00FCn.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_CopyAdb",
+        "Value": "ADB komutunu kopyala",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connect",
+        "Value": "Ba\u011Flan ve y\u00FCklemeyi yeniden dene",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Connected",
+        "Value": "Eklenti i\u015Flem hizmeti ba\u011Fl\u0131",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Retry",
+        "Value": "Eklentiyi yeniden y\u00FCklemeyi dene",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ShellWarning",
+        "Value": "Bu eklenti, ADB veya Shizuku izinleriyle ayr\u0131 bir i\u015Flemde \u00E7al\u0131\u015Facak. Bu g\u00FCvenilir eklenti i\u00E7in i\u015Flem yal\u0131t\u0131m\u0131 etkinle\u015Ftirilsin mi?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
       {
         "Id": "RemoteSources_Title",
         "Value": "Uzak kaynaklar",
@@ -54313,6 +56641,54 @@
       {
         "Id": "Security_ExternalRpcPipe_AllowAnyUser_Warning",
         "Value": "Rastgele kullan\u0131c\u0131lar\u0131n RPC kanal\u0131na eri\u015Fmesine izin vermek, beklenmeyen bilgilerin a\u00E7\u0131\u011Fa \u00E7\u0131kmas\u0131 sorunlar\u0131na neden olabilir ve yaln\u0131zca hedef istemci ba\u011Flanamad\u0131\u011F\u0131nda etkinle\u015Ftirilmelidir.\rDevam etmek istedi\u011Finizden emin misiniz?",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell",
+        "Value": "Android \u00E7al\u0131\u015Fanlar\u0131n\u0131n shell d\u0131\u015F\u0131nda bir kimlikle \u00E7al\u0131\u015Fmas\u0131na izin ver",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Security_AndroidWorker_AllowNonShell_Description",
+        "Value": "\u00C7al\u0131\u015Fanlar ve eklentileri, root dahil olmak \u00FCzere ADB veya Shizuku\u0027nun kimli\u011Fini ve izinlerini devralabilir. De\u011Fi\u015Fiklik, \u00E7al\u0131\u015Fan hizmeti bir sonraki ba\u015Flat\u0131ld\u0131\u011F\u0131nda uygulan\u0131r.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_LaunchTitle",
+        "Value": "Android i\u015F\u00E7isinin ba\u015Flatma y\u00F6ntemini se\u00E7in",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_ManualAdb",
+        "Value": "Manuel ADB",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Plugin_AndroidWorker_Timeout",
+        "Value": "Android i\u015F\u00E7isi ba\u015Flat\u0131l\u0131rken zaman a\u015F\u0131m\u0131 olu\u015Ftu. worker-host.log dosyas\u0131n\u0131 kontrol edin veya ba\u015Fka bir ba\u015Flatma y\u00F6ntemi se\u00E7in.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "AndroidProjectWorker_RetryBuiltIn",
+        "Value": "Yerle\u015Fik \u00E7al\u0131\u015Fanla yeniden dene",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],

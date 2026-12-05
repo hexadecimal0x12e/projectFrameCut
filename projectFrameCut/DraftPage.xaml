@@ -521,7 +521,7 @@
                                            VerticalOptions="Center"
                                            BindableLayout.ItemsSource="{Binding QuickCommandSlots}">
                         <BindableLayout.ItemTemplate>
-                            <DataTemplate>
+                            <DataTemplate x:DataType="local:DraftPage+QuickCommandSlot">
                                 <Border Loaded="QuickCommandButton_Loaded"
                                         StrokeThickness="0"
                                         Padding="0">

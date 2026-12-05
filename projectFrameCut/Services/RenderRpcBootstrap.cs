@@ -14,7 +14,11 @@ namespace projectFrameCut.Services;
 internal static class RenderRpcBootstrap
 {
     private static readonly object Gate = new();
+    private static readonly SemaphoreSlim StartGate = new(1, 1);
     private static RenderServerProcessManager? _manager;
+#if ANDROID
+    private static readonly Dictionary<Guid, RenderServerProcessManager> DetachedShellExports = [];
+#endif
 
     public static bool SupportsCliRenderProcess => RenderServerProcessManager.SupportsCliRenderProcess;
     public static Task? WorkerExitTask
@@ -66,31 +70,24 @@ internal static class RenderRpcBootstrap
     /// </summary>
     public static void Initialize(string? projectRoot = null, bool independentWorker = false, string? projectName = null, CancellationToken cancellationToken = default, bool useEditing = false)
     {
-        lock (Gate)
+        StartGate.Wait(cancellationToken);
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (_manager is not null)
+            RenderServerProcessManager? old;
+            lock (Gate)
             {
-                if (SameProjectRoot(_manager.ProjectRoot, projectRoot)
-                    && _manager.IsIndependentWorker == independentWorker && _manager.UsesEditing == useEditing) return;
-                // 项目根变化：结束旧后端，避免旧项目资源长期驻留在渲染进程中。
-                var old = _manager;
+                old = _manager;
+                if (old is not null && SameProjectRoot(old.ProjectRoot, projectRoot)
+                    && old.IsIndependentWorker == independentWorker && old.UsesEditing == useEditing) return;
                 _manager = null;
-                try
-                {
-                    old.DisposeAsync().AsTask().GetAwaiter().GetResult();
-                }
-                catch (Exception ex)
-                {
-                    Log(ex, "Dispose the previous render RPC backend");
-                }
             }
+            DisposeManagerCore(old);
             var manager = new RenderServerProcessManager("projectFrameCut-integrated-editor");
             try
             {
                 manager.Start(projectRoot, independentWorker, projectName, cancellationToken, useEditing);
                 cancellationToken.ThrowIfCancellationRequested();
-                _manager = manager;
+                lock (Gate) _manager = manager;
             }
             catch
             {
@@ -98,6 +95,7 @@ internal static class RenderRpcBootstrap
                 throw;
             }
         }
+        finally { StartGate.Release(); }
     }
 
     /// <summary>
@@ -107,15 +105,20 @@ internal static class RenderRpcBootstrap
     /// </summary>
     public static bool Restart(string? projectRoot, string? projectName, IRenderClient? expectedClient, CancellationToken cancellationToken)
     {
-        lock (Gate)
+        if (cancellationToken.IsCancellationRequested) return false;
+        StartGate.Wait(cancellationToken);
+        try
         {
-            if (cancellationToken.IsCancellationRequested) return false;
-            TryGetClient(out var currentClient);
-            if (!ReferenceEquals(currentClient, expectedClient)
-                || (_manager is not null && (_manager.IsIndependentWorker || !SameProjectRoot(_manager.ProjectRoot, projectRoot))))
-                return false;
-            var old = _manager;
-            _manager = null;
+            RenderServerProcessManager? old;
+            lock (Gate)
+            {
+                TryGetClient(out var currentClient);
+                old = _manager;
+                if (!ReferenceEquals(currentClient, expectedClient)
+                    || (old is not null && (old.IsIndependentWorker || !SameProjectRoot(old.ProjectRoot, projectRoot))))
+                    return false;
+                _manager = null;
+            }
             if (old is not null)
             {
                 try
@@ -133,7 +136,7 @@ internal static class RenderRpcBootstrap
             {
                 manager.Start(projectRoot, projectName: projectName, cancellationToken: cancellationToken, useEditing: old?.UsesEditing ?? (EditingRpcBootstrap.ForProject(projectRoot) is not null));
                 cancellationToken.ThrowIfCancellationRequested();
-                _manager = manager;
+                lock (Gate) _manager = manager;
                 return true;
             }
             catch
@@ -142,6 +145,7 @@ internal static class RenderRpcBootstrap
                 throw;
             }
         }
+        finally { StartGate.Release(); }
     }
 
 #if WINDOWS && DEBUG
@@ -179,15 +183,35 @@ internal static class RenderRpcBootstrap
         }
     }
 
-    public static Guid StartCliRender(CliRenderProcessOptions options)
+    public static Guid StartCliRender(CliRenderProcessOptions options, CancellationToken cancellationToken = default)
     {
-        lock (Gate)
+        StartGate.Wait(cancellationToken);
+        try
         {
-            DisposeManagerCore();
-            _manager = new RenderServerProcessManager("projectFrameCut-render-page");
-            _manager.StartCliRender(options);
-            return _manager.JobId ?? throw new InvalidOperationException("The CLI renderer did not create a job ID.");
+            RenderServerProcessManager? old;
+            lock (Gate)
+            {
+                old = _manager;
+                _manager = null;
+            }
+            DisposeManagerCore(old);
+            var manager = new RenderServerProcessManager("projectFrameCut-render-page");
+            try
+            {
+                manager.StartCliRender(options, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                var jobId = manager.JobId ?? throw new InvalidOperationException("The CLI renderer did not create a job ID.");
+                lock (Gate) _manager = manager;
+                return jobId;
+            }
+            catch
+            {
+                try { manager.ForceStopAsync().AsTask().GetAwaiter().GetResult(); }
+                catch (Exception ex) { Log(ex, "clean up failed CLI render startup"); }
+                throw;
+            }
         }
+        finally { StartGate.Release(); }
     }
 
     public static async Task CancelCliRenderAsync(Guid jobId)
@@ -208,51 +232,97 @@ internal static class RenderRpcBootstrap
         lock (Gate)
         {
             if (_manager?.JobId is not Guid) return;
+#if ANDROID
+            if (_manager.IsShellExport && _manager.ShellExportExit is { } exit)
+            {
+                var job = _manager.JobId.Value;
+                DetachedShellExports[job] = _manager;
+                _ = ReapDetachedShellExportAsync(job, _manager, exit);
+            }
+#endif
             _manager = null;
         }
     }
 
     public static bool TryReconnectCliRender(string? projectRoot, out Guid jobId)
     {
-        lock (Gate)
+        jobId = Guid.Empty;
+        if (!StartGate.Wait(0)) return false;
+        try
         {
-            if (_manager?.JobId is Guid active && (projectRoot is null || SameProjectRoot(_manager.ProjectRoot, projectRoot)))
+            lock (Gate)
             {
-                jobId = active;
+                if (_manager?.JobId is Guid active && (projectRoot is null || SameProjectRoot(_manager.ProjectRoot, projectRoot)))
+                {
+                    jobId = active;
+                    return true;
+                }
+                var old = _manager;
+                _manager = null;
+                DisposeManagerCore(old);
+#if ANDROID
+                foreach (var entry in DetachedShellExports.Reverse())
+                {
+                    if (entry.Value.ShellExportExit?.IsCompleted != false ||
+                        (projectRoot is not null && !SameProjectRoot(entry.Value.ProjectRoot, projectRoot))) continue;
+                    DetachedShellExports.Remove(entry.Key);
+                    _manager = entry.Value;
+                    jobId = entry.Key;
+                    return true;
+                }
+#endif
+                var manager = new RenderServerProcessManager("projectFrameCut-render-page");
+                if (!manager.TryReconnectCliRender(projectRoot))
+                {
+                    manager.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                    return false;
+                }
+                _manager = manager;
+                jobId = manager.JobId!.Value;
                 return true;
             }
-            DisposeManagerCore();
-            var manager = new RenderServerProcessManager("projectFrameCut-render-page");
-            if (!manager.TryReconnectCliRender(projectRoot))
-            {
-                manager.DisposeAsync().AsTask().GetAwaiter().GetResult();
-                jobId = Guid.Empty;
-                return false;
-            }
-            _manager = manager;
-            jobId = manager.JobId!.Value;
-            return true;
         }
+        finally { StartGate.Release(); }
     }
 
-    private static void DisposeManagerCore()
+#if ANDROID
+    private static async Task ReapDetachedShellExportAsync(Guid job, RenderServerProcessManager manager, Task exit)
     {
-        if (_manager is null) return;
-        var old = _manager;
-        _manager = null;
+        try
+        {
+            await exit.ConfigureAwait(false);
+            lock (Gate)
+            {
+                if (!DetachedShellExports.TryGetValue(job, out var detached) || !ReferenceEquals(detached, manager)) return;
+                DetachedShellExports.Remove(job);
+            }
+            await manager.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) { Log(ex, "release the detached Android shell render worker"); }
+    }
+#endif
+
+    private static void DisposeManagerCore(RenderServerProcessManager? old)
+    {
+        if (old is null) return;
         try { old.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
         catch (Exception ex) { Log(ex, "Dispose the previous render process"); }
     }
 
     public static async ValueTask DisposeAsync()
     {
-        RenderServerProcessManager? manager;
-        lock (Gate)
+        await StartGate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            manager = _manager;
-            _manager = null;
+            RenderServerProcessManager? manager;
+            lock (Gate)
+            {
+                manager = _manager;
+                _manager = null;
+            }
+            if (manager is not null) await manager.DisposeAsync().ConfigureAwait(false);
         }
-        if (manager is not null) await manager.DisposeAsync().ConfigureAwait(false);
+        finally { StartGate.Release(); }
     }
 
     internal static async Task<RenderJob?> TryGetJobForNotificationAsync(Guid jobId, string? projectRoot)
@@ -277,16 +347,16 @@ internal static class RenderRpcBootstrap
         {
             if (_manager is null && !string.IsNullOrWhiteSpace(projectRoot))
             {
-                var manager = new RenderServerProcessManager("projectFrameCut-notification");
-                if (manager.TryReconnectCliRender(projectRoot))
+                if (!StartGate.Wait(0)) return null;
+                try
                 {
-                    _manager = manager;
+                    var manager = new RenderServerProcessManager("projectFrameCut-notification");
+                    if (manager.TryReconnectCliRender(projectRoot))
+                        _manager = manager;
+                    else
+                        DisposeManagerCore(manager);
                 }
-                else
-                {
-                    try { manager.DisposeAsync().AsTask().GetAwaiter().GetResult(); } catch { }
-                    return null;
-                }
+                finally { StartGate.Release(); }
             }
             return _manager?.Client;
         }

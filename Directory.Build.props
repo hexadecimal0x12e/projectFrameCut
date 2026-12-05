@@ -8,7 +8,7 @@
 		<MAUIGTK4Version>0.1.0-preview.14.26555.2</MAUIGTK4Version>
   </PropertyGroup>
 
-	<ItemGroup>
+	<ItemGroup Condition="'$(FileBasedProgram)' != 'true'">
 		<Using Include="projectFrameCut.Drawing.Base.IPicture">
 			<Alias>IPicture</Alias>
 		</Using>

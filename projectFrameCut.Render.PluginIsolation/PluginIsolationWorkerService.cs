@@ -26,7 +26,8 @@ internal sealed partial class PluginIsolationWorkerService(
     IIsolationResourceBroker resources,
     NamedPipePluginCommunicationService communication,
     CancellationTokenSource lifetime,
-    Func<IsolationLoadPluginRequest, IPluginBase>? externalPluginFactory = null) : IRenderService, IDisposable
+    Func<IsolationLoadPluginRequest, IPluginBase>? externalPluginFactory = null,
+    string? runtimePlatform = null) : IRenderService, IDisposable
 {
     private readonly string _authenticationToken = authenticationToken;
     private readonly int _expectedHostProcessId = expectedHostProcessId;
@@ -42,6 +43,7 @@ internal sealed partial class PluginIsolationWorkerService(
     private readonly ConcurrentDictionary<long, object> _objects = new();
     private long _nextObjectId;
     private IPluginBase? _plugin;
+    private ResolveEventHandler? _pluginDependencyResolver;
     private bool _authenticated;
     private IsolationPayloadKind _payloadKind = IsolationPayloadKind.SharedMemory;
     private readonly AsyncLocal<Guid?> _currentRequest = new();
@@ -173,7 +175,7 @@ internal sealed partial class PluginIsolationWorkerService(
         Logger.Log($"Isolation handshake authenticated for host process {_expectedHostProcessId}; payload kind: {_payloadKind}.");
         return Success(envelope, new IsolationChannelCapabilities
         {
-            Platform = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsLinux() ? "linux" : OperatingSystem.IsMacOS() ? "macos" : "unknown",
+            Platform = runtimePlatform ?? (OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsLinux() ? "linux" : OperatingSystem.IsMacOS() ? "macos" : "unknown"),
             PayloadKinds = [IsolationPayloadKind.Inline, IsolationPayloadKind.SharedMemory, IsolationPayloadKind.LocalFile, IsolationPayloadKind.TransferredResource],
             SupportsResourceTransfer = true,
             SupportsFieldTypeResolution = true,
@@ -215,8 +217,12 @@ internal sealed partial class PluginIsolationWorkerService(
                     throw new NotSupportedException("The plugin API version is not compatible with this runtime.");
                 _plugin = loader.GetMethod("CreateInstance", BindingFlags.Public | BindingFlags.Static)?.Invoke(null, [request.Locale, dependencyRoot]) as IPluginBase
                     ?? throw new InvalidDataException("PluginLoader.CreateInstance did not return IPluginBase.");
+                if (runtimePlatform == "android") _pluginDependencyResolver = resolver;
             }
-            finally { AppDomain.CurrentDomain.AssemblyResolve -= resolver; }
+            finally
+            {
+                if (_pluginDependencyResolver != resolver) AppDomain.CurrentDomain.AssemblyResolve -= resolver;
+            }
         }
 
         if (!string.Equals(_plugin.PluginID, request.PluginId, StringComparison.Ordinal)) throw new InvalidDataException("The loaded plugin id does not match the request.");
@@ -1127,6 +1133,7 @@ internal sealed partial class PluginIsolationWorkerService(
             try { invocation.Dispose(); } catch { }
         fullDynamicInvocations.Clear();
         try { _plugin?.OnClosing(); } catch { }
+        if (_pluginDependencyResolver is not null) AppDomain.CurrentDomain.AssemblyResolve -= _pluginDependencyResolver;
         if (_plugin is not null) IPluginBase.EffectImplementations.Unregister(_plugin.PluginID);
         MyLoggerExtensions.OnLog -= CaptureLog;
     }

@@ -1,6 +1,9 @@
 #if !HEADLESS
 using projectFrameCut.ApplicationAPIBase.Plugins;
 #endif
+#if ANDROID || HEADLESS
+using projectFrameCut.Platforms.Android;
+#endif
 
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.PluginIsolation;
@@ -16,15 +19,41 @@ internal static class PluginIsolationFactory
         PluginMetadata metadata,
         string pluginRoot,
         Dictionary<string, string> configuration,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        PluginPackageManifest? manifest = null
+#if ANDROID
+        , bool skipWorkerLaunch = false
+#endif
+    )
     {
-        var launch = metadata.ExternalBackend?.GetCurrentPlatform()
-            ?? throw new PlatformNotSupportedException("The external plugin package does not declare an entry point for this platform.");
-        var session = await new ExternalPluginBackendPlatform(launch).StartAsync(new PluginIsolationLaunchContext
+        IPluginIsolationPlatform platform;
+        string sessionDirectory;
+#if ANDROID
+        manifest = GetAndroidExternalManifest(metadata, manifest);
+        var host = await ConnectAndroidWorkerAsync(skipWorkerLaunch, cancellationToken).ConfigureAwait(false);
+        platform = new AndroidPluginIsolationPlatform(host, manifest);
+        sessionDirectory = host.SessionDirectory;
+#else
+#if HEADLESS
+        if (AndroidShellProjectRuntime.PluginHost is { } host)
+        {
+            platform = new AndroidPluginIsolationPlatform(host, GetAndroidExternalManifest(metadata, manifest));
+            sessionDirectory = host.SessionDirectory;
+        }
+        else
+#endif
+        {
+            var launch = metadata.ExternalBackend?.GetCurrentPlatform()
+                ?? throw new PlatformNotSupportedException("The external plugin package does not declare an entry point for this platform.");
+            platform = new ExternalPluginBackendPlatform(launch);
+            sessionDirectory = ExternalPluginBackendPlatform.SessionDirectory;
+        }
+#endif
+        var session = await platform.StartAsync(new PluginIsolationLaunchContext
         {
             PluginId = metadata.PluginID,
             PluginRoot = pluginRoot,
-            SessionRoot = Path.Combine(ExternalPluginBackendPlatform.SessionDirectory, Guid.NewGuid().ToString("N")),
+            SessionRoot = Path.Combine(sessionDirectory, Guid.NewGuid().ToString("N")),
             AuthenticationToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
             PluginEncryptionKey = string.Empty,
             InstancePackageName = ExternalPluginBackendPlatform.InstanceName,
@@ -43,7 +72,33 @@ internal static class PluginIsolationFactory
         }
     }
 
-    public static async ValueTask<IPluginBase> CreateAsync(IPluginBase local, PluginPackageVerificationResult verification, string pluginRoot, PluginIsolationMode mode, CancellationToken cancellationToken = default)
+#if ANDROID || HEADLESS
+    private static PluginPackageManifest GetAndroidExternalManifest(PluginMetadata metadata, PluginPackageManifest? manifest)
+    {
+        if (metadata.ExternalBackend?.AndroidAssembly is null)
+            throw new PlatformNotSupportedException("The external plugin package does not declare an Android assembly.");
+        return manifest ?? throw new InvalidDataException("The Android external plugin package is missing its manifest.");
+    }
+
+    private static ValueTask<PluginIsolationClient> StartAndroidClientAsync(AndroidWorkerConnection host, IPluginBase plugin,
+        PluginPackageVerificationResult verification, string pluginRoot, CancellationToken cancellationToken) =>
+        StartClientAsync(new AndroidPluginIsolationPlatform(host, verification.Manifest), plugin.PluginID, plugin.Configuration, verification,
+            pluginRoot, AndroidWorkerProtocol.InstanceName, Path.Combine(host.SessionDirectory, Guid.NewGuid().ToString("N")), cancellationToken);
+#endif
+
+#if ANDROID
+    private static Task<AndroidWorkerConnection> ConnectAndroidWorkerAsync(bool skipWorkerLaunch, CancellationToken cancellationToken) =>
+        skipWorkerLaunch && !AndroidPluginWorkerHost.IsConnected
+            ? throw new AndroidWorkerLaunchCanceledException()
+            : AndroidPluginWorkerHost.ConnectAsync(cancellationToken);
+#endif
+
+    public static async ValueTask<IPluginBase> CreateAsync(IPluginBase local, PluginPackageVerificationResult verification,
+        string pluginRoot, PluginIsolationMode mode, CancellationToken cancellationToken = default
+#if ANDROID
+        , bool skipWorkerLaunch = false
+#endif
+    )
     {
         bool hasPictureProviders = local.EffectProviderProvider.Values.Any(x => x().TypeOfEffect is EffectType.NormalEffect or EffectType.ContinuousEffect or EffectType.MixtureProvider or EffectType.SourceReplacement or EffectType.VectorComponentEffect or EffectType.VectorPictureEffect or EffectType.Transform);
         bool hasIsolatableCapabilities = hasPictureProviders || local.VideoSourceProvider.Count > 0 ||
@@ -73,6 +128,17 @@ internal static class PluginIsolationFactory
                 return local;
 #endif
             case PluginIsolationMode.ProcessIsolation:
+#if ANDROID
+                var host = await ConnectAndroidWorkerAsync(skipWorkerLaunch, cancellationToken).ConfigureAwait(false);
+                client = await StartAndroidClientAsync(host, local, verification, pluginRoot, cancellationToken).ConfigureAwait(false);
+#else
+#if HEADLESS
+                if (AndroidShellProjectRuntime.PluginHost is { } host)
+                {
+                    client = await StartAndroidClientAsync(host, local, verification, pluginRoot, cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+#endif
                 if (!DesktopPluginIsolationPlatform.IsSupported)
                 {
                     return local;
@@ -86,6 +152,7 @@ internal static class PluginIsolationFactory
                     DesktopPluginIsolationPlatform.InstanceName,
                     Path.Combine(DesktopPluginIsolationPlatform.SessionDirectory, Guid.NewGuid().ToString("N")),
                     cancellationToken);
+#endif
                 break;
             default:
                 return local;

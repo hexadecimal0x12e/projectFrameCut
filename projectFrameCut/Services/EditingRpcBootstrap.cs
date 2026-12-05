@@ -12,9 +12,10 @@ internal static class EditingRpcBootstrap
     public static EditingServerProcessManager? ForProject(string? root)
     {
         var current = _manager;
-        return root is not null && current is not null && string.Equals(current.ProjectRoot,
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)),
-            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) ? current : null;
+        if (root is null || current is null) return null;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (string.Equals(current.ProjectRoot, root, comparison)) return current;
+        return string.Equals(current.ProjectRoot, ProjectOpenLock.Canonicalize(root), comparison) ? current : null;
     }
 
     public static async Task<OpenEditingProjectResponse> OpenAsync(string root, bool readOnly, CancellationToken ct)
@@ -31,7 +32,7 @@ internal static class EditingRpcBootstrap
             try
             {
                 await manager.StartAsync(ct).ConfigureAwait(false);
-                var opened = await manager.Client.OpenProjectAsync(new() { ProjectRoot = root, ReadOnly = readOnly }, ct).ConfigureAwait(false);
+                var opened = await manager.Client.OpenProjectAsync(new() { ProjectRoot = manager.ProjectRoot, ReadOnly = readOnly }, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 _manager = manager;
                 return opened;

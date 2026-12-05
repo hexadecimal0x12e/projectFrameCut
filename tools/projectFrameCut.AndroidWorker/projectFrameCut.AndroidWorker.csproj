@@ -1,0 +1,40 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>pjfc-android-worker</AssemblyName>
+    <RuntimeIdentifiers>linux-bionic-arm64;linux-bionic-x64</RuntimeIdentifiers>
+    <SelfContained>true</SelfContained>
+    <UseAppHost>true</UseAppHost>
+    <UseCurrentRuntimeIdentifier>false</UseCurrentRuntimeIdentifier>
+    <AllowSelfContainedWithoutRuntimeIdentifier>true</AllowSelfContainedWithoutRuntimeIdentifier>
+    <PublishTrimmed>false</PublishTrimmed>
+    <PublishSingleFile>false</PublishSingleFile>
+    <!-- .NET 11 Bionic can crash during XplatEventLogger initialization. -->
+    <EventSourceSupport Condition="$(RuntimeIdentifier.StartsWith('linux-bionic-'))">false</EventSourceSupport>
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../projectFrameCut.Render.PluginIsolation/projectFrameCut.Render.PluginIsolation.csproj" />
+    <ProjectReference Include="../../projectFrameCut/projectFrameCut.csproj" AdditionalProperties="ProjectFrameCutWorkerHeadless=true" />
+    <PackageReference Include="FFmpeg_droidFix.AutoGen" Version="8.1.0.2" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(AndroidWorkerAbi)' != ''">
+    <_AndroidWorkerApkLibrary Include="$(AndroidWorkerCryptoRoot)/prefab/modules/crypto/libs/android.$(AndroidWorkerAbi)/libcrypto.so" />
+    <_AndroidWorkerApkLibrary Include="$(AndroidWorkerCryptoRoot)/prefab/modules/ssl/libs/android.$(AndroidWorkerAbi)/libssl.so" />
+    <_AndroidWorkerApkLibrary Include="../../../playground/FFmpeg/android/$(AndroidWorkerAbi)/*.so" />
+    <_AndroidWorkerApkLibrary Include="../../projectFrameCut/Platforms/Android/nativeLibs/$(AndroidWorkerAbi)/libc++_shared.so"
+                              Condition="Exists('../../projectFrameCut/Platforms/Android/nativeLibs/$(AndroidWorkerAbi)/libc++_shared.so')" />
+    <Content Include="@(_AndroidWorkerApkLibrary)" Link="%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(AndroidWorkerCryptoRoot)/META-INF/LICENSE.txt"
+             Link="OpenSSL.LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="PrepareAndroidWorkerBundle" DependsOnTargets="Publish">
+    <WriteLinesToFile File="$(PublishDir)apk-native-libraries.txt"
+                      Lines="@(_AndroidWorkerApkLibrary->'%(Filename)%(Extension)');libe_sqlite3.so;libSystem.Security.Cryptography.Native.OpenSsl.so"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+</Project>

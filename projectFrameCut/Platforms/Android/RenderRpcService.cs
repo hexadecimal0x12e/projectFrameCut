@@ -160,7 +160,7 @@ public sealed class RenderRpcService : Service
         }
     }
 
-    private sealed class EditorRpcService(IRenderService backend) : IRenderService
+    internal sealed class EditorRpcService(IRenderService backend) : IRenderService
     {
         public async ValueTask<RenderResponseEnvelope> DispatchAsync(RenderRequestEnvelope request, CancellationToken cancellationToken = default)
         {

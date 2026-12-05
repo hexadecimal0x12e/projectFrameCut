@@ -567,6 +567,9 @@ public partial class RenderPage : ContentPage
     protected override async void OnNavigatingFrom(NavigatingFromEventArgs e)
     {
         base.OnNavigatingFrom(e);
+#if ANDROID
+        if (e.DestinationPage is Platforms.Android.AndroidWorkerLaunchPage) return;
+#endif
         if (RemoteSession is { } remote)
         {
             try { _cts.Cancel(); } catch (ObjectDisposedException) { }
@@ -943,7 +946,7 @@ public partial class RenderPage : ContentPage
         _activeCliPreviewPath = Path.Combine(RenderCacheDirectory, $"render-preview-{Guid.NewGuid():N}");
         _activeCliPreviewStateToken = null;
         _cliStatusRequestTimedOut = false;
-        var jobId = RenderRpcBootstrap.StartCliRender(new CliRenderProcessOptions
+        var options = new CliRenderProcessOptions
         {
             ProjectRoot = _workingPath,
             CacheRoot = ProjectCachePaths.Initialize(_workingPath, _project.ProjectName),
@@ -981,7 +984,13 @@ public partial class RenderPage : ContentPage
             UseHwAccelDecoder = SettingsManager.IsBoolSettingTrueOrDefault("codec_PreferredHWAccelDecoding", true),
             UseHwAccelEncoder = useHardwareAcceleration,
             WriteToVoid = writeToVoid
-        });
+        };
+#if ANDROID
+        var token = _cts.Token;
+        var jobId = await Task.Run(() => RenderRpcBootstrap.StartCliRender(options, token), token);
+#else
+        var jobId = RenderRpcBootstrap.StartCliRender(options);
+#endif
         _activeRenderRpcJobId = jobId;
         SetSubProg("Render");
 
@@ -2324,8 +2333,14 @@ public partial class RenderPage : ContentPage
             finally { await remote.Client.CloseProjectAsync(session.SessionId); }
             return;
         }
+#if ANDROID
+        var token = _cts.Token;
+        await Task.Run(() => RenderRpcBootstrap.Initialize(_workingPath, projectName: _project.ProjectName, cancellationToken: token,
+            useEditing: EditingRpcBootstrap.ForProject(_workingPath) is not null), token);
+#else
         RenderRpcBootstrap.Initialize(_workingPath, projectName: _project.ProjectName,
             useEditing: EditingRpcBootstrap.ForProject(_workingPath) is not null);
+#endif
         await RenderRpcBootstrap.Client.OpenProjectAsync(new OpenProjectRequest
         {
             SessionId = _renderRpcSessionId,

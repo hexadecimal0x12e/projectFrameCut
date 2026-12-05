@@ -9141,6 +9141,9 @@ public partial class DraftPage : ContentPage, IDraftPage
     #region events
     protected override async void OnNavigatedTo(NavigatedToEventArgs e)
     {
+#if ANDROID
+        if (e.PreviousPage is Platforms.Android.AndroidWorkerLaunchPage) return;
+#endif
 #if WINDOWS
         if (e.PreviousPage is SubtitleRecognitionPage) return;
 #endif
@@ -9180,6 +9183,13 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     protected override async void OnNavigatingFrom(NavigatingFromEventArgs e)
     {
+#if ANDROID
+        if (e.DestinationPage is Platforms.Android.AndroidWorkerLaunchPage)
+        {
+            base.OnNavigatingFrom(e);
+            return;
+        }
+#endif
 #if WINDOWS
         if (_subtitleRecognitionPage is not null && e.DestinationPage == _subtitleRecognitionPage)
         {

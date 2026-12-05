@@ -64,6 +64,33 @@ internal static class PluginPackageSecurityService
 
     public static IPluginRevocationSource RevocationSource { get; set; } = EmptyPluginRevocationSource.Instance;
 
+#if HEADLESS
+    internal static HashSet<string> AndroidWorkerApprovedManifests { get; set; } = new(StringComparer.Ordinal);
+    internal static string[] AndroidWorkerDevelopmentRoots { get; set; } = [];
+#elif ANDROID
+    internal static async Task<string[]> GetAndroidWorkerPluginApprovalsAsync(CancellationToken cancellationToken)
+    {
+        var approved = new List<string>();
+        foreach (var item in PluginService.ReadPluginItems().Where(item => item.Enabled && !item.ShouldRemove && !item.IsMsixExtension))
+        {
+            try
+            {
+                var path = Path.Combine(MauiProgram.BasicDataPath, "Plugins", item.Id, ManifestFileName);
+                if (!File.Exists(path)) continue;
+                await using var file = File.OpenRead(path);
+                var manifest = await JsonSerializer.DeserializeAsync<PluginPackageManifest>(file, JsonOptions, cancellationToken).ConfigureAwait(false);
+                if (manifest?.PluginId == item.Id && await IsPublisherTrustedAsync(manifest.PublisherId, item.Id).ConfigureAwait(false))
+                    approved.Add(PluginTrustValidator.ComputeSha256Hex(PluginTrustValidator.GetCanonicalManifestBytes(manifest)));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log(ex, $"read Android worker plugin approval for '{item.Id}'");
+            }
+        }
+        return approved.ToArray();
+    }
+#endif
+
     public static async Task<PluginPackageVerificationResult> VerifyExtractedPackageAsync(
         string pluginRoot,
         bool requirePublisherTrust,
@@ -142,6 +169,11 @@ internal static class PluginPackageSecurityService
             : new X509Certificate2Collection(X509CertificateLoader.LoadCertificate(projectPublisherCertificateDer));
         var publisherTrusted = projectPublisherCertificateDer is not null ||
             await IsPublisherTrustedAsync(manifest.PublisherId, manifest.PluginId);
+#if HEADLESS
+        if (!publisherTrusted && AndroidWorkerApprovedManifests.Count > 0)
+            publisherTrusted = AndroidWorkerApprovedManifests.Contains(
+                PluginTrustValidator.ComputeSha256Hex(PluginTrustValidator.GetCanonicalManifestBytes(manifest)));
+#endif
         PluginCertificateValidationResult certificateValidation;
         try
         {
@@ -510,6 +542,12 @@ internal static class PluginPackageSecurityService
         if (!external) return;
         if (!string.IsNullOrWhiteSpace(metadata.PluginHash) || !string.IsNullOrWhiteSpace(metadata.PluginKey) || !string.IsNullOrWhiteSpace(manifest.PluginHash))
             throw new InvalidDataException("An external backend package cannot declare a managed assembly hash or encryption key.");
+        if (metadata.ExternalBackend!.AndroidAssembly is { } androidAssembly)
+        {
+            var path = PluginTrustValidator.NormalizeAndroidBackendAssemblyPath(androidAssembly);
+            if (!manifest.Files.Any(file => PluginTrustValidator.NormalizeManifestPath(file.Path) == path))
+                throw new InvalidDataException($"Android backend assembly '{path}' is not covered by the signed manifest.");
+        }
         foreach (var launch in new[] { metadata.ExternalBackend!.Windows, metadata.ExternalBackend.MacOS, metadata.ExternalBackend.Linux }.OfType<ExternalPluginBackendLaunchOption>())
         {
             if (launch.UseShellExecute || Path.IsPathRooted(launch.EntryPoint)) continue;
@@ -531,9 +569,12 @@ internal static class PluginPackageSecurityService
 
         if (metadata.BackendKind != PluginBackendKind.External) return;
         if (metadata.IsAppLevelPlugin != false || metadata.ExternalBackend is null ||
-            new[] { metadata.ExternalBackend.Windows, metadata.ExternalBackend.MacOS, metadata.ExternalBackend.Linux }.All(x => x is null) ||
+            (metadata.ExternalBackend.AndroidAssembly is null &&
+                new[] { metadata.ExternalBackend.Windows, metadata.ExternalBackend.MacOS, metadata.ExternalBackend.Linux }.All(x => x is null)) ||
             (metadata.ExternalBackend.Capabilities & ~ExternalPluginCapabilities.All) != 0)
             throw new InvalidDataException("The external backend metadata is invalid.");
+        if (metadata.ExternalBackend.AndroidAssembly is { } androidAssembly)
+            PluginTrustValidator.NormalizeAndroidBackendAssemblyPath(androidAssembly);
         foreach (var launch in new[] { metadata.ExternalBackend.Windows, metadata.ExternalBackend.MacOS, metadata.ExternalBackend.Linux }.OfType<ExternalPluginBackendLaunchOption>())
         {
             if (string.IsNullOrWhiteSpace(launch.EntryPoint))
@@ -587,7 +628,10 @@ internal static class PluginPackageSecurityService
             roots.Add(certificate);
         }
 
-#if !HEADLESS
+#if HEADLESS
+        foreach (var root in AndroidWorkerDevelopmentRoots)
+            roots.Add(X509CertificateLoader.LoadCertificate(Convert.FromBase64String(root)));
+#else
         foreach (var root in await ReadDevelopmentRootsAsync())
         {
             try

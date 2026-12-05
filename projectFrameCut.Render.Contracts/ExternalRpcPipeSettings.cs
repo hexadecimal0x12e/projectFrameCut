@@ -19,6 +19,7 @@ public sealed class ExternalRpcPipeSettings
     public static ExternalRpcPipeSettings Load(string dataRoot)
     {
         var path = Path.Combine(dataRoot, "ExternalRpcPipePermissions.json");
+        if(!File.Exists(path)) return new();
         try
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);

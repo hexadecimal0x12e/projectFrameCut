@@ -151,6 +151,8 @@ public partial class DraftPage
     private async Task MonitorGuiRpcAsync(CancellationToken ct)
     {
         if (!RenderRpcBootstrap.SupportsCliRenderProcess) return;
+        IRenderClient? checkedClient = null;
+        bool supported = false;
         try
         {
             while (!ct.IsCancellationRequested)
@@ -159,6 +161,17 @@ public partial class DraftPage
                 {
                     if (!RenderRpcBootstrap.TryGetClient(out var client) || client is null)
                     { await Task.Delay(1000, ct); continue; }
+                    if (!ReferenceEquals(checkedClient, client))
+                    {
+                        supported = (await client.GetCapabilitiesAsync(ct).ConfigureAwait(false)).Operations
+                            .Contains(nameof(RenderOperation.RegisterGuiProject));
+                        checkedClient = client;
+                    }
+                    if (!supported)
+                    {
+                        await Task.Delay(1000, ct).ConfigureAwait(false);
+                        continue;
+                    }
                     var id = await EnsureGuiRpcSessionAsync(client, ct).ConfigureAwait(false);
                     var work = await client.GetGuiProjectWorkAsync(new() { SessionId = id }, ct).ConfigureAwait(false);
                     Volatile.Write(ref _externalRpcConnectionCount, work.ActiveConnectionCount);

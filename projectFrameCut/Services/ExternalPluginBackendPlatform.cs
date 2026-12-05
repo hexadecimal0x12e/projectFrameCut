@@ -10,7 +10,8 @@ namespace projectFrameCut.Services;
 internal sealed class ExternalPluginBackendPlatform(ExternalPluginBackendLaunchOption launch) : IPluginIsolationPlatform
 {
     internal const string InstanceNamePrefix = "external-";
-    internal static string InstanceName => $"{InstanceNamePrefix}{Environment.ProcessId}";
+    internal static string InstanceName => GetInstanceName(Environment.ProcessId);
+    internal static string GetInstanceName(int processId) => $"{InstanceNamePrefix}{processId}";
     internal static string SessionDirectory => Path.Combine(MauiProgram.CachePath, "plugin-external-backend");
 
     [UnsupportedOSPlatform("ios")]

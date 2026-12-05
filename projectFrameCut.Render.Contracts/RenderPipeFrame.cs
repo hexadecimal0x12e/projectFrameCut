@@ -14,12 +14,15 @@ public static class RenderPipeFrame
         await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public static async Task<byte[]?> ReadAsync(Stream stream, CancellationToken cancellationToken)
+    public static Task<byte[]?> ReadAsync(Stream stream, CancellationToken cancellationToken) =>
+        ReadAsync(stream, cancellationToken, RenderProtocol.MaxPipeFrameBytes);
+
+    internal static async Task<byte[]?> ReadAsync(Stream stream, CancellationToken cancellationToken, int maximumFrameBytes)
     {
         var header = new byte[sizeof(int)];
         if (!await ReadExactlyAsync(stream, header, cancellationToken).ConfigureAwait(false)) return null;
         var length = BinaryPrimitives.ReadInt32LittleEndian(header);
-        if (length <= 0 || length > RenderProtocol.MaxPipeFrameBytes) throw new InvalidDataException($"Invalid render pipe frame length: {length}.");
+        if (length <= 0 || length > maximumFrameBytes) throw new InvalidDataException($"Invalid render pipe frame length: {length}.");
         var payload = new byte[length];
         if (!await ReadExactlyAsync(stream, payload, cancellationToken).ConfigureAwait(false)) throw new EndOfStreamException("Render pipe frame was truncated.");
         return payload;

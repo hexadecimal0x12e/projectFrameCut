@@ -28,14 +28,29 @@ internal sealed class AudioTrackPreviewAudioSink : IAudioPreviewSink
             .SetTransferMode(AudioTrackMode.Stream)
             .Build();
         if (_track.State != AudioTrackState.Initialized) throw new InvalidOperationException("AudioTrack initialization failed.");
+        // PreviewAudioSession already prebuffers PCM before requesting playback.
+        if (OperatingSystem.IsAndroidVersionAtLeast(31)) _track.SetStartThresholdInFrames(1);
         return ValueTask.CompletedTask;
     }
 
     public ValueTask StartAsync(CancellationToken cancellationToken)
     {
         _startRequested = true;
-        if (_track is { } track && Interlocked.Read(ref _writtenFrames) > 0 && track.PlayState != PlayState.Playing) track.Play();
+        if (_track is { } track) PlayWhenBuffered(track);
         return ValueTask.CompletedTask;
+    }
+
+    private void PlayWhenBuffered(AudioTrack track)
+    {
+        var frames = Interlocked.Read(ref _writtenFrames);
+        if (frames == 0 || track.PlayState == PlayState.Playing) return;
+        // Android 11 uses the effective buffer size as the startup threshold.
+        if (!OperatingSystem.IsAndroidVersionAtLeast(31) && frames < track.BufferSizeInFrames)
+        {
+            var result = track.SetBufferSizeInFrames((int)frames);
+            if (result < 0) throw new IOException($"AudioTrack buffer update failed: {result}.");
+        }
+        track.Play();
     }
 
     public void SetVolume(float volume)
@@ -76,12 +91,18 @@ internal sealed class AudioTrackPreviewAudioSink : IAudioPreviewSink
             offset += written;
         }
         Interlocked.Add(ref _writtenFrames, interleavedSamples.Length / _format.Channels);
-        if (_startRequested && track.PlayState != PlayState.Playing) track.Play();
+        if (_startRequested) PlayWhenBuffered(track);
         return ValueTask.CompletedTask;
     }
 
     public ValueTask PauseAsync(CancellationToken cancellationToken) { _paused = true; _resume.Reset(); _track?.Pause(); return ValueTask.CompletedTask; }
-    public ValueTask ResumeAsync(CancellationToken cancellationToken) { _paused = false; _track?.Play(); _resume.Set(); return ValueTask.CompletedTask; }
+    public ValueTask ResumeAsync(CancellationToken cancellationToken)
+    {
+        _paused = false;
+        if (_track is { } track) PlayWhenBuffered(track);
+        _resume.Set();
+        return ValueTask.CompletedTask;
+    }
     public ValueTask FlushAsync(CancellationToken cancellationToken)
     {
         _track?.Flush();

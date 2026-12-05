@@ -77,6 +77,8 @@ public sealed class ExternalPluginBackendMetadata
     public ExternalPluginBackendLaunchOption? Windows { get; set; }
     public ExternalPluginBackendLaunchOption? MacOS { get; set; }
     public ExternalPluginBackendLaunchOption? Linux { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AndroidAssembly { get; set; }
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public ExternalPluginCapabilities Capabilities { get; set; }
 
@@ -378,6 +380,14 @@ public static class PluginTrustValidator
 
     public static string ComputeSha256Hex(ReadOnlySpan<byte> data) =>
         Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+
+    public static string NormalizeAndroidBackendAssemblyPath(string path)
+    {
+        var normalized = NormalizeManifestPath(path);
+        if (!normalized.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || normalized.Any(char.IsControl))
+            throw new InvalidDataException("The Android backend entry must be a package-relative .NET assembly (.dll).");
+        return normalized;
+    }
 
     public static string NormalizeManifestPath(string path)
     {

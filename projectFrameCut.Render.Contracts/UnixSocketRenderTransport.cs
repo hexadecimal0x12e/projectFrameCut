@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.Sockets;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RPCProtocol;
@@ -12,7 +13,7 @@ namespace projectFrameCut.Rpc;
 /// </summary>
 public sealed class UnixSocketRenderClientTransport : IRenderNotificationTransport
 {
-    private readonly string _socketPath;
+    private readonly EndPoint _endpoint;
     private readonly string _token;
     private readonly string _clientId;
     private readonly IReadOnlyList<ExternalRpcClientAuthorization> _persistentAuthorizations;
@@ -27,15 +28,22 @@ public sealed class UnixSocketRenderClientTransport : IRenderNotificationTranspo
     public event Action<DynamicPreviewClock>? DynamicPreviewClockReceived;
 
     public UnixSocketRenderClientTransport(string socketPath, string token, string clientId, IReadOnlyList<ExternalRpcClientAuthorization>? persistentAuthorizations = null)
+        : this(new UnixDomainSocketEndPoint(Path.GetFullPath(socketPath)), token, clientId, persistentAuthorizations) { }
+
+    public UnixSocketRenderClientTransport(int port, string token, string clientId, IReadOnlyList<ExternalRpcClientAuthorization>? persistentAuthorizations = null)
+        : this(new IPEndPoint(IPAddress.Loopback, port), token, clientId, persistentAuthorizations) { }
+
+    private UnixSocketRenderClientTransport(EndPoint endpoint, string token, string clientId, IReadOnlyList<ExternalRpcClientAuthorization>? persistentAuthorizations)
     {
-        if (string.IsNullOrWhiteSpace(socketPath)) throw new ArgumentException("Socket path is required.", nameof(socketPath));
         if (string.IsNullOrWhiteSpace(token)) throw new ArgumentException("Socket token is required.", nameof(token));
         if (string.IsNullOrWhiteSpace(clientId)) throw new ArgumentException("Client ID is required.", nameof(clientId));
-        _socketPath = Path.GetFullPath(socketPath);
+        _endpoint = endpoint;
         _token = token;
         _clientId = clientId;
         _persistentAuthorizations = persistentAuthorizations ?? [];
     }
+
+    public Task Disconnected => _readerTask ?? Task.CompletedTask;
 
     public async ValueTask<RenderResponseEnvelope> SendAsync(RenderRequestEnvelope request, CancellationToken cancellationToken = default)
     {
@@ -79,13 +87,18 @@ public sealed class UnixSocketRenderClientTransport : IRenderNotificationTranspo
         try
         {
             if (_socket?.Connected == true && _stream is not null) return;
-            var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            var socket = new Socket(_endpoint.AddressFamily, SocketType.Stream,
+                _endpoint is IPEndPoint ? ProtocolType.Tcp : ProtocolType.Unspecified);
             try
             {
+                if (_endpoint is IPEndPoint) socket.NoDelay = true;
                 using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 connectTimeout.CancelAfter(TimeSpan.FromSeconds(2));
-                await socket.ConnectAsync(new UnixDomainSocketEndPoint(_socketPath), connectTimeout.Token).ConfigureAwait(false);
+                await socket.ConnectAsync(_endpoint, connectTimeout.Token).ConfigureAwait(false);
                 var stream = new NetworkStream(socket, ownsSocket: true);
+                if (_endpoint is IPEndPoint)
+                    await LoopbackRpcAuthentication.AuthenticateAsync(stream, Convert.FromHexString(_token), initiator: true, connectTimeout.Token)
+                        .ConfigureAwait(false);
                 var handshake = new RenderPipeHandshake
                 {
                     ClientId = _clientId,
@@ -171,25 +184,47 @@ public sealed class UnixSocketRenderServer(IRpcDispatcher service)
         using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         listener.Bind(new UnixDomainSocketEndPoint(socketPath));
         listener.Listen(4);
-        try
-        {
-            while (!cancellationToken.IsCancellationRequested)
-            {
-                var socket = await listener.AcceptAsync(cancellationToken).ConfigureAwait(false);
-                await using var stream = new NetworkStream(socket, ownsSocket: true);
-                try { await RunConnectionAsync(stream, token, cancellationToken).ConfigureAwait(false); }
-                catch (EndOfStreamException) { }
-                catch (IOException) { }
-                catch (SocketException) when (!cancellationToken.IsCancellationRequested) { }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
-            }
-        }
+        try { await ListenAsync(listener, token, cancellationToken).ConfigureAwait(false); }
         finally { TryDeleteSocket(socketPath); }
     }
 
-    private async Task RunConnectionAsync(Stream stream, string token, CancellationToken cancellationToken)
+    public async Task RunLoopbackAsync(string token, Action<int> ready, CancellationToken cancellationToken = default)
     {
-        var handshakeBytes = await RenderPipeFrame.ReadAsync(stream, cancellationToken).ConfigureAwait(false)
+        using var listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        listener.Listen(4);
+        ready(((IPEndPoint)listener.LocalEndPoint!).Port);
+        await ListenAsync(listener, token, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task ListenAsync(Socket listener, string token, CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            var socket = await listener.AcceptAsync(cancellationToken).ConfigureAwait(false);
+            await using var stream = new NetworkStream(socket, ownsSocket: true);
+            var loopback = listener.AddressFamily == AddressFamily.InterNetwork;
+            if (loopback) socket.NoDelay = true;
+            try { await RunConnectionAsync(stream, token, cancellationToken, loopback).ConfigureAwait(false); }
+            catch (EndOfStreamException) { }
+            catch (IOException) { }
+            catch (InvalidDataException) when (loopback) { }
+            catch (UnauthorizedAccessException) when (loopback) { }
+            catch (ProtoBuf.ProtoException) when (loopback) { }
+            catch (SocketException) when (!cancellationToken.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
+        }
+    }
+
+    private async Task RunConnectionAsync(Stream stream, string token, CancellationToken cancellationToken, bool loopback)
+    {
+        using var handshakeTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        handshakeTimeout.CancelAfter(TimeSpan.FromSeconds(3));
+        if (loopback)
+            await LoopbackRpcAuthentication.AuthenticateAsync(stream, Convert.FromHexString(token), initiator: false, handshakeTimeout.Token)
+                .ConfigureAwait(false);
+        var handshakeBytes = await RenderPipeFrame.ReadAsync(stream, handshakeTimeout.Token,
+            loopback ? 64 * 1024 : RenderProtocol.MaxPipeFrameBytes).ConfigureAwait(false)
             ?? throw new RenderPipeException("Render client closed the socket during handshake.");
         var handshake = RenderRpcSerializer.Deserialize<RenderPipeHandshake>(handshakeBytes);
         var accepted = handshake.ProtocolVersion == RenderProtocol.PipeProtocolVersion

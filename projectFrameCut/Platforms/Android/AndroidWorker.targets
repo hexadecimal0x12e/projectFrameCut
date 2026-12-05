@@ -1,0 +1,73 @@
+<Project>
+  <PropertyGroup>
+    <_AndroidWorkerProject>$(MSBuildProjectDirectory)/../tools/projectFrameCut.AndroidWorker/projectFrameCut.AndroidWorker.csproj</_AndroidWorkerProject>
+    <_AndroidWorkerLauncherProject>$(MSBuildProjectDirectory)/../tools/projectFrameCut.AndroidWorkerLauncher/projectFrameCut.AndroidWorkerLauncher.csproj</_AndroidWorkerLauncherProject>
+    <_AndroidWorkerDotNet Condition="'$(DOTNET_HOST_PATH)' != ''">$(DOTNET_HOST_PATH)</_AndroidWorkerDotNet>
+    <_AndroidWorkerDotNet Condition="'$(_AndroidWorkerDotNet)' == ''">dotnet</_AndroidWorkerDotNet>
+    <_AndroidWorkerOpenSslVersion>3.6.2-3</_AndroidWorkerOpenSslVersion>
+    <_AndroidWorkerRemoveProperties>TargetFramework;TargetFrameworks;RuntimeIdentifiers;Platform;PlatformTarget;SelfContained;PublishSelfContained;PublishTrimmed;PublishAot;PublishReadyToRun;PublishSingleFile;OutputPath;BaseOutputPath;IntermediateOutputPath;BaseIntermediateOutputPath;MSBuildProjectExtensionsPath;BuildingInsideVisualStudio;BuildingSolutionFile;CurrentSolutionConfigurationContents</_AndroidWorkerRemoveProperties>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AndroidJavaSource Remove="Platforms/Android/Java/WorkerLauncher.java" />
+    <AndroidJavaSource Include="Platforms/Android/Java/WorkerLauncher.java" Bind="false" />
+    <ProguardConfiguration Include="Platforms/Android/Java/WorkerLauncher.pro" />
+    <AndroidAsset Include="Platforms/Android/PluginWorkers/start.sh" LogicalName="pjfc-workers/start.sh" />
+    <AndroidNativeLibraryNoJniPreload Include="libpjfc_worker.so;libssl.so;libcrypto.so;libSystem.Security.Cryptography.Native.OpenSsl.so" />
+  </ItemGroup>
+
+  <Target Name="BundleAndroidWorkerAppHosts" BeforeTargets="_ComputeAndroidAssetsPaths;_GeneratePackageManagerJava" Condition="'$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_AndroidWorkerOutput>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'plugin-workers'))</_AndroidWorkerOutput>
+      <_AndroidWorkerOpenSslAar>$(_AndroidWorkerOutput)openssl-$(_AndroidWorkerOpenSslVersion).aar</_AndroidWorkerOpenSslAar>
+      <_AndroidWorkerOpenSslRoot>$(_AndroidWorkerOutput)openssl-$(_AndroidWorkerOpenSslVersion)</_AndroidWorkerOpenSslRoot>
+      <_AndroidWorkerBuildProperties>UseArtifactsOutput=true;ArtifactsPath=$(_AndroidWorkerOutput)artifacts;BuildProjectReferences=true;ProjectFrameCutWorkerHeadless=true</_AndroidWorkerBuildProperties>
+      <_AndroidWorkerSigningKey Condition="'$(Configuration)' != 'Debug'">$(AndroidWorkerSigningKey)</_AndroidWorkerSigningKey>
+      <_AndroidWorkerPublicKey Condition="'$(Configuration)' != 'Debug'">$(AndroidWorkerPublicKey)</_AndroidWorkerPublicKey>
+      <_AndroidWorkerSigningKey Condition="'$(Configuration)' == 'Debug'">$(AndroidWorkerDevelopmentSigningKey)</_AndroidWorkerSigningKey>
+      <_AndroidWorkerPublicKey Condition="'$(Configuration)' == 'Debug'">$(AndroidWorkerDevelopmentPublicKey)</_AndroidWorkerPublicKey>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(_AndroidWorkerSigningKey)') Or !Exists('$(_AndroidWorkerPublicKey)')"
+           Text="Set AndroidWorkerSigningKey and AndroidWorkerPublicKey to the RSA private and public PEM files. Debug builds use AndroidWorkerDevelopmentSigningKey and AndroidWorkerDevelopmentPublicKey." />
+    <Error Condition="'$(AndroidStripNativeLibraries)' == 'true'"
+           Text="AndroidStripNativeLibraries must be disabled to preserve the bundled project worker launcher." />
+    <MakeDir Directories="$(_AndroidWorkerOutput)" />
+    <DownloadFile
+        SourceUrl="https://repo.maven.apache.org/maven2/io/github/ronickg/openssl/$(_AndroidWorkerOpenSslVersion)/openssl-$(_AndroidWorkerOpenSslVersion).aar"
+        DestinationFolder="$(_AndroidWorkerOutput)" Condition="!Exists('$(_AndroidWorkerOpenSslAar)')" />
+    <GetFileHash Files="$(_AndroidWorkerOpenSslAar)">
+      <Output TaskParameter="Hash" PropertyName="_AndroidWorkerOpenSslHash" />
+    </GetFileHash>
+    <Error Condition="'$(_AndroidWorkerOpenSslHash)' != 'A504971E89B76EA185789B3F314D2C1ACE637073F3D313535D4221DE4882B9D5'"
+           Text="The Android worker OpenSSL archive checksum is invalid. Remove $(_AndroidWorkerOpenSslAar) and rebuild." />
+    <Unzip SourceFiles="$(_AndroidWorkerOpenSslAar)" DestinationFolder="$(_AndroidWorkerOpenSslRoot)" SkipUnchangedFiles="true" />
+
+    <ItemGroup>
+      <_AndroidWorkerAbi Include="arm64-v8a" Runtime="linux-bionic-arm64" Condition="'$(RuntimeIdentifier)' != 'android-x64'" />
+      <_AndroidWorkerAbi Include="x86_64" Runtime="linux-bionic-x64" Condition="'$(RuntimeIdentifier)' != 'android-arm64'" />
+    </ItemGroup>
+    <MSBuild Projects="$(_AndroidWorkerProject)" Targets="Restore"
+             RemoveProperties="$(_AndroidWorkerRemoveProperties);RuntimeIdentifier;PublishDir"
+             Properties="$(_AndroidWorkerBuildProperties)" />
+    <MSBuild Projects="$(_AndroidWorkerProject)" Targets="PrepareAndroidWorkerBundle"
+             RemoveProperties="$(_AndroidWorkerRemoveProperties)"
+             Properties="$(_AndroidWorkerBuildProperties);RuntimeIdentifier=%(_AndroidWorkerAbi.Runtime);AndroidWorkerAbi=%(_AndroidWorkerAbi.Identity);AndroidWorkerCryptoRoot=$(_AndroidWorkerOpenSslRoot);PublishDir=$(_AndroidWorkerOutput)%(_AndroidWorkerAbi.Identity)/" />
+    <Exec Command="&quot;$(_AndroidWorkerDotNet)&quot; run --file &quot;$(MSBuildProjectDirectory)/../tools/BundleAndroidProjectWorker.cs&quot; -- &quot;$(_AndroidWorkerOutput)%(_AndroidWorkerAbi.Identity)&quot; &quot;$(_AndroidWorkerOutput)builtin/%(_AndroidWorkerAbi.Identity)&quot; &quot;$(_AndroidWorkerOutput)%(_AndroidWorkerAbi.Identity).zip&quot; &quot;$(_AndroidWorkerSigningKey)&quot; &quot;$(_AndroidWorkerPublicKey)&quot;" />
+    <MSBuild Projects="$(_AndroidWorkerLauncherProject)" Targets="Restore"
+             RemoveProperties="$(_AndroidWorkerRemoveProperties);RuntimeIdentifier;PublishDir"
+             Properties="$(_AndroidWorkerBuildProperties)" />
+    <MSBuild Projects="$(_AndroidWorkerLauncherProject)" Targets="PublishAndroidWorkerLauncher"
+             RemoveProperties="$(_AndroidWorkerRemoveProperties)"
+             Properties="$(_AndroidWorkerBuildProperties);RuntimeIdentifier=%(_AndroidWorkerAbi.Runtime);PublishDir=$(_AndroidWorkerOutput)launcher/%(_AndroidWorkerAbi.Identity)/;AndroidWorkerPublicKeyDer=$(_AndroidWorkerOutput)builtin/%(_AndroidWorkerAbi.Identity)/public-key.der;AndroidWorkerNativeDirectory=$(_AndroidWorkerOutput)builtin/%(_AndroidWorkerAbi.Identity)/" />
+    <ItemGroup>
+      <AndroidAsset Include="$(_AndroidWorkerOutput)%(_AndroidWorkerAbi.Identity).zip"
+                    LogicalName="pjfc-workers/%(_AndroidWorkerAbi.Identity).zip" />
+      <AndroidAsset Include="$(_AndroidWorkerOutput)%(_AndroidWorkerAbi.Identity).zip.sha256"
+                    LogicalName="pjfc-workers/%(_AndroidWorkerAbi.Identity).zip.sha256" />
+      <AndroidNativeLibrary Include="$(_AndroidWorkerOutput)builtin/%(_AndroidWorkerAbi.Identity)/libpjfc_worker.so" />
+      <AndroidNativeLibrary Include="$(_AndroidWorkerOutput)%(_AndroidWorkerAbi.Identity)/libssl.so" />
+      <AndroidNativeLibrary Include="$(_AndroidWorkerOutput)%(_AndroidWorkerAbi.Identity)/libcrypto.so" />
+      <AndroidNativeLibrary Include="$(_AndroidWorkerOutput)%(_AndroidWorkerAbi.Identity)/libSystem.Security.Cryptography.Native.OpenSsl.so" />
+    </ItemGroup>
+  </Target>
+</Project>

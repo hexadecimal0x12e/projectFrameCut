@@ -29,6 +29,13 @@ public static class ProjectExternalSourceService
 
     public static void InitializeRuntime(string? dataRoot = null)
     {
+#if HEADLESS
+        if (AppContext.TryGetSwitch("projectFrameCut.AndroidBuiltInWorker", out var builtIn) && builtIn)
+        {
+            ProjectExternalSourceRuntime.IsAllowed = static () => false;
+            return;
+        }
+#endif
         ProjectExternalSourceRuntime.IsAllowed = () => ExternalSourceSettings.Load(dataRoot ?? MauiProgram.BasicDataPath).AllowAssemblySources;
         ProjectExternalSourceRuntime.StartWorker = StartWorkerAsync;
     }

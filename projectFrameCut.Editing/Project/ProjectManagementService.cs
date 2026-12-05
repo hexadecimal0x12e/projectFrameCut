@@ -63,7 +63,8 @@ public sealed class ProjectManagementService(string projectsRoot,
                 _ => Error(request, RenderErrorCode.Unsupported, "Unsupported project management operation.")
             };
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested ||
+            (startLocal is not null && request.OperationCode == (int)ProjectManagementOperation.OpenProjectSession)) { throw; }
         catch (Exception ex)
         {
             if (ex is not (ProjectInUseException or FileNotFoundException or DirectoryNotFoundException or ArgumentException))

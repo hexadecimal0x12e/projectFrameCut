@@ -59,6 +59,7 @@ namespace projectFrameCut;
 
 public partial class HomePage : ContentPage
 {
+    private static int _openingLocalProject;
     private readonly ProjectsListViewModel _viewModel = new();
     private RemoteSource? _projectSource;
     private CancellationTokenSource? _projectListLoad;
@@ -797,14 +798,21 @@ public partial class HomePage : ContentPage
 
     private async Task GoDraft(string draftSourcePath, string title, bool isReadonly = false, bool throwOnException = false, bool? skipAskForRecover = null, bool? overrideLayoutOption = null, Func<DraftPage, Task>? configure = null)
     {
-        await Dispatcher.DispatchAsync(() => ImportButton.IsEnabled = false);
+        if (Interlocked.CompareExchange(ref _openingLocalProject, 1, 0) != 0)
+        {
+            if (throwOnException) throw new InvalidOperationException("A local project is already opening.");
+            return;
+        }
+
         try
         {
+            await Dispatcher.DispatchAsync(() => ImportButton.IsEnabled = false);
             await LoadDraftAsync(draftSourcePath, title, isReadonly, throwOnException, skipAskForRecover, overrideLayoutOption, configure);
         }
         finally
         {
-            await Dispatcher.DispatchAsync(() => ImportButton.IsEnabled = true);
+            try { await Dispatcher.DispatchAsync(() => ImportButton.IsEnabled = true); }
+            finally { Volatile.Write(ref _openingLocalProject, 0); }
         }
     }
 
@@ -895,9 +903,14 @@ public partial class HomePage : ContentPage
             await using var projects = LocalProjectManagement.Connect();
             editingOpened = await projects.SendAsync<OpenEditingProjectResponse>(ProjectManagementOperation.OpenProjectSession,
                 new() { LocalPath = draftSourcePath, ReadOnly = isReadonly }, loadCancellation.Token);
+            draftSourcePath = editingOpened.State.ProjectRoot;
             project = JsonSerializer.Deserialize<ProjectJSONStructure>(editingOpened.State.ProjectJson, DraftPage.DraftJSONOption)!;
         }
-        catch (OperationCanceledException) when (loadCancellation.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (loadCancellation.IsCancellationRequested
+#if ANDROID
+            || ex is Platforms.Android.AndroidWorkerLaunchCanceledException
+#endif
+            )
         {
             await EditingRpcBootstrap.DisposeAsync(draftSourcePath);
             await Dispatcher.DispatchAsync(() => Content = origContent);
@@ -966,6 +979,7 @@ public partial class HomePage : ContentPage
         await Task.Run(async () =>
         {
             Task? startRenderRpcTask = null;
+            Exception? loadFailure = null;
             try
             {
                 loadCancellation.Token.ThrowIfCancellationRequested();
@@ -1057,6 +1071,11 @@ public partial class HomePage : ContentPage
                         }
                     }
                 });
+#if ANDROID
+                if (Platforms.Android.AndroidProjectWorker.Mode == Platforms.Android.AndroidProjectWorkerMode.MultiProcess)
+                    await startRenderRpcTask;
+#endif
+                startupToken.ThrowIfCancellationRequested();
                 DraftPage? createdPage = null;
                 bool pageCreationCancelled = false;
                 await Dispatcher.DispatchAsync(async () =>
@@ -1224,7 +1243,11 @@ public partial class HomePage : ContentPage
                 if (page is null) throw new InvalidOperationException("The project page was not initialized.");
                 await page.PrepareRenderBackendAsync(loadCancellation.Token);
             }
-            catch (OperationCanceledException) when (loadCancellation.IsCancellationRequested)
+            catch (OperationCanceledException ex) when (loadCancellation.IsCancellationRequested
+#if ANDROID
+                || ex is Platforms.Android.AndroidWorkerLaunchCanceledException
+#endif
+                )
             {
                 page = null;
                 LogDiagnostic($"Cancelled loading project {project?.ProjectName}.");
@@ -1232,6 +1255,7 @@ public partial class HomePage : ContentPage
             catch (Exception ex4)
             {
                 page = null;
+                loadFailure = ex4;
                 Log(ex4, $"Load project {project?.ProjectName}", this);
                 if (throwOnException)
                 {
@@ -1240,10 +1264,6 @@ public partial class HomePage : ContentPage
 #endif
                     throw;
                 }
-                await Dispatcher.DispatchAsync(async () =>
-                {
-                    await DisplayAlertAsync(Localized._Warn, Localized.HomePage_GoDraft_FailByException(ex4), Localized._OK);
-                });
             }
             finally
             {
@@ -1251,9 +1271,13 @@ public partial class HomePage : ContentPage
                 {
                     if (startRenderRpcTask is not null)
                     {
+                        if (!startRenderRpcTask.IsCompleted) loadCancellation.Cancel();
                         try { await startRenderRpcTask; }
-                        catch (OperationCanceledException) when (loadCancellation.IsCancellationRequested) { }
-                        catch (Exception ex) { Log(ex, "Stop render startup after project load failed", this); }
+                        catch (OperationCanceledException) when (loadCancellation.IsCancellationRequested || startRenderRpcTask.IsCanceled) { }
+                        catch (Exception ex)
+                        {
+                            if (!ReferenceEquals(ex, loadFailure)) Log(ex, "Stop render startup after project load failed", this);
+                        }
                         try { await RenderRpcBootstrap.DisposeAsync(); }
                         catch (Exception ex) { Log(ex, "Dispose render RPC after project load failed", this); }
                     }
@@ -1261,6 +1285,8 @@ public partial class HomePage : ContentPage
                     catch (Exception ex) { Log(ex, "Dispose editing RPC after project load failed", this); }
                 }
             }
+            if (loadFailure is not null)
+                await Dispatcher.DispatchAsync(() => DisplayAlertAsync(Localized._Warn, Localized.HomePage_GoDraft_FailByException(loadFailure), Localized._OK));
         });
         initTimer.Stop();
         LogDiagnostic($"Initialize project {project?.ProjectName} cost {initTimer.ElapsedMilliseconds} ms.");

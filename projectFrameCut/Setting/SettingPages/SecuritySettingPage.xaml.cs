@@ -7,6 +7,9 @@ using System.Collections.Generic;
 using System.Text;
 using projectFrameCut.Setting;
 using static projectFrameCut.Setting.SettingManager.SettingsManager;
+#if ANDROID
+using projectFrameCut.Platforms.Android;
+#endif
 #if WINDOWS
 using projectFrameCut.Platforms.Windows;
 using System.Diagnostics;
@@ -71,6 +74,13 @@ namespace projectFrameCut.Setting.SettingPages
                 .AddCheckbox(PluginLoopbackSetting, SettingLocalizedResources.Security_IsolatedPlugins_AllowLoopback, IsBoolSettingTrueOrDefault(PluginLoopbackSetting, false))
                 .AddSeparator()
 #endif
+#if ANDROID
+                .AddCheckbox(AndroidPluginWorkerHost.AllowNonShellSetting,
+                    new TitleAndDescriptionLineLabel(SettingLocalizedResources.Security_AndroidWorker_AllowNonShell,
+                        SettingLocalizedResources.Security_AndroidWorker_AllowNonShell_Description, 18),
+                    AndroidPluginWorkerHost.AllowNonShell)
+                .AddSeparator()
+#endif
                 .AddText(new SingleLineLabel(SettingLocalizedResources.Security_RichText, 25))
                 .AddCheckbox("Security_RichText_EnableRendering", SettingLocalizedResources.Security_RichText_EnableRendering, IsBoolSettingTrueOrDefault("Security_RichText_EnableRendering", true))
                 .AddCheckbox("Security_RichText_EnableDisplayingImage", SettingLocalizedResources.Security_RichText_EnableDisplayingImage, IsBoolSettingTrueOrDefault("Security_RichText_EnableDisplayingImage", true))
@@ -110,6 +120,13 @@ namespace projectFrameCut.Setting.SettingPages
             {
                 if (args.Value != null)
                 {
+#if ANDROID
+                    if (args.Id == AndroidPluginWorkerHost.AllowNonShellSetting)
+                    {
+                        await AndroidPluginWorkerHost.SetAllowNonShellAsync(Convert.ToBoolean(args.Value));
+                        return;
+                    }
+#endif
                     if (args.Id is ExternalSourceSettings.AllowRpcSourcesSetting or ExternalSourceSettings.AllowAssemblySourcesSetting)
                     {
                         var configuration = ExternalSourceSettings.Load(MauiProgram.BasicDataPath);

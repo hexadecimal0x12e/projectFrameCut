@@ -472,7 +472,15 @@ namespace projectFrameCut.LivePreview
             // This keeps application startup and the home page independent from the
             // Windows CLI RPC process. The project root is passed so each open
             // project gets a dedicated backend bound to it.
-            if (RpcClient is null) RenderRpcBootstrap.Initialize(request.ProjectRoot, projectName: ProjectName, cancellationToken: cancellationToken, useEditing: editing is not null);
+            if (RpcClient is null)
+            {
+#if ANDROID
+                await Task.Run(() => RenderRpcBootstrap.Initialize(request.ProjectRoot, projectName: ProjectName,
+                    cancellationToken: cancellationToken, useEditing: editing is not null), cancellationToken).ConfigureAwait(false);
+#else
+                RenderRpcBootstrap.Initialize(request.ProjectRoot, projectName: ProjectName, cancellationToken: cancellationToken, useEditing: editing is not null);
+#endif
+            }
             var session = await (RpcClient ?? RenderRpcBootstrap.Client).OpenProjectAsync(request, cancellationToken).ConfigureAwait(false);
             _renderSessionHasAudio = session.HasAudio;
             if (FindCachedSource is { } findCachedSource)

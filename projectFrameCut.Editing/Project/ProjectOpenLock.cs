@@ -37,7 +37,7 @@ public sealed class ProjectOpenLock : IDisposable
     internal static StringComparison PathComparison => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
         ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-    internal static string Canonicalize(string path)
+    public static string Canonicalize(string path)
     {
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         var parent = Path.GetDirectoryName(full);

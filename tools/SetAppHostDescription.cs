@@ -23,15 +23,18 @@ public sealed class SetAppHostDescription : Microsoft.Build.Utilities.Task
         {
             var path = Path.GetFullPath(AppHostPath);
             var versions = ReadVersions(path);
+            var description = Encoding.Unicode.GetBytes(Description + "\0");
             var update = LoadHandle(BeginUpdateResourceW(path, false));
             bool commit = false;
             try
             {
                 foreach (var version in versions)
                 {
-                    bool changed = false;
-                    var data = Rewrite(version.Value, 0, 0, Encoding.Unicode.GetBytes(Description + "\0"), ref changed);
-                    if (!changed) throw new InvalidDataException("The apphost has no FileDescription version string.");
+                    bool foundDescription = false;
+                    bool foundProductName = false;
+                    var data = Rewrite(version.Value, 0, 0, description, ref foundDescription, ref foundProductName);
+                    if (!foundDescription || !foundProductName)
+                        throw new InvalidDataException("The apphost is missing a FileDescription or ProductName version string.");
                     Check(UpdateResourceW(update, VersionResource, VersionId, version.Key, data, data.Length));
                 }
                 commit = true;
@@ -41,7 +44,7 @@ public sealed class SetAppHostDescription : Microsoft.Build.Utilities.Task
         }
         catch (Exception ex)
         {
-            Log.LogError("Unable to set FileDescription on '{0}': {1}", AppHostPath, ex.Message);
+            Log.LogError("Unable to set FileDescription and ProductName on '{0}': {1}", AppHostPath, ex.Message);
             return false;
         }
     }
@@ -71,14 +74,15 @@ public sealed class SetAppHostDescription : Microsoft.Build.Utilities.Task
         finally { FreeLibrary(module); }
     }
 
-    // Rebuild the VERSIONINFO blocks on the path to FileDescription and preserve the other data.
-    private static byte[] Rewrite(byte[] data, int start, int depth, byte[] description, ref bool changed)
+    private static byte[] Rewrite(byte[] data, int start, int depth, byte[] description, ref bool foundDescription, ref bool foundProductName)
     {
         int end = start + BitConverter.ToUInt16(data, start);
         int keyEnd = start + 6;
         while (BitConverter.ToUInt16(data, keyEnd) != 0) keyEnd += 2;
         string key = Encoding.Unicode.GetString(data, start + 6, keyEnd - start - 6);
-        bool replace = depth == 3 && key == "FileDescription";
+        bool isDescription = depth == 3 && key == "FileDescription";
+        bool isProductName = depth == 3 && key == "ProductName";
+        bool replace = isDescription || isProductName;
         bool visitChildren = depth == 0 || (depth == 1 && key == "StringFileInfo") || depth == 2;
         if (!replace && !visitChildren)
         {
@@ -96,7 +100,8 @@ public sealed class SetAppHostDescription : Microsoft.Build.Utilities.Task
             if (replace)
             {
                 output.Write(description, 0, description.Length);
-                changed = true;
+                foundDescription |= isDescription;
+                foundProductName |= isProductName;
             }
             else
             {
@@ -105,7 +110,7 @@ public sealed class SetAppHostDescription : Microsoft.Build.Utilities.Task
                     int length = BitConverter.ToUInt16(data, offset);
                     if (length < 6 || offset + length > end) throw new InvalidDataException("Invalid VERSIONINFO block.");
                     while (output.Length % 4 != 0) output.WriteByte(0);
-                    var child = Rewrite(data, offset, depth + 1, description, ref changed);
+                    var child = Rewrite(data, offset, depth + 1, description, ref foundDescription, ref foundProductName);
                     output.Write(child, 0, child.Length);
                     offset = Align(offset + length);
                 }

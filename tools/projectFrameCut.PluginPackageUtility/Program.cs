@@ -69,6 +69,7 @@ internal static class PluginPackageCli
         string? windowsEntry = null;
         string? macOSEntry = null;
         string? linuxEntry = null;
+        string? androidAssembly = null;
         var windowsUseShellExecute = false;
         var macOSUseShellExecute = false;
         var linuxUseShellExecute = false;
@@ -156,6 +157,9 @@ internal static class PluginPackageCli
                 case "--linux-entry":
                     linuxEntry = ReadValue(args, ref index, argument);
                     break;
+                case "--android-assembly":
+                    androidAssembly = ReadValue(args, ref index, argument);
+                    break;
                 case "--windows-use-shell-execute":
                     windowsUseShellExecute = true;
                     break;
@@ -239,6 +243,7 @@ internal static class PluginPackageCli
                 Windows = CreateLaunch(windowsEntry, windowsUseShellExecute),
                 MacOS = CreateLaunch(macOSEntry, macOSUseShellExecute),
                 Linux = CreateLaunch(linuxEntry, linuxUseShellExecute),
+                AndroidAssembly = androidAssembly,
                 Capabilities = externalCapabilities,
             } : null,
             Force = force
@@ -280,7 +285,7 @@ internal static class PluginPackageCli
         Console.WriteLine("If metadata.json is absent, generate it with --plugin-id and --version.");
         Console.WriteLine("Use --main-assembly when the assembly file name differs from the plugin ID.");
         Console.WriteLine("Use --app-level and --maximum-isolation-mode to declare plugin runtime requirements.");
-        Console.WriteLine("Use --backend External with --windows-entry/--macos-entry/--linux-entry for a v3 external backend.");
+        Console.WriteLine("Use --backend External with --windows-entry/--macos-entry/--linux-entry or --android-assembly for a v3 external backend.");
         Console.WriteLine("Add the matching --<platform>-use-shell-execute flag for an exe, URI, or APPX Shell target.");
         Console.WriteLine("Use --external-capabilities with a comma-separated capability list declared by the backend.");
         Console.WriteLine("metadata.json and hashtable.json are generated in the package.");
@@ -389,8 +394,9 @@ public static class PluginPackageBuilder
                 throw new InvalidDataException("metadata.json contains an invalid MaximumSupportedIsolationMode.");
             }
             if (metadata.BackendKind == PluginBackendKind.External && (metadata.IsAppLevelPlugin != false || metadata.ExternalBackend is null ||
-                new[] { metadata.ExternalBackend.Windows, metadata.ExternalBackend.MacOS, metadata.ExternalBackend.Linux }.All(x => x is null)))
-                throw new InvalidDataException("An external backend package must be non-AppLevel and declare at least one desktop entry point.");
+                (metadata.ExternalBackend.AndroidAssembly is null &&
+                    new[] { metadata.ExternalBackend.Windows, metadata.ExternalBackend.MacOS, metadata.ExternalBackend.Linux }.All(x => x is null))))
+                throw new InvalidDataException("An external backend package must be non-AppLevel and declare at least one platform entry point.");
             var assemblyPath = metadata.BackendKind == PluginBackendKind.ManagedAssembly
                 ? ResolveAssemblyPath(inputDirectory, metadata.PluginID, options.MainAssemblyPath)
                 : null;
@@ -422,6 +428,12 @@ public static class PluginPackageBuilder
                 cancellationToken);
             if (metadata.ExternalBackend is not null)
             {
+                if (metadata.ExternalBackend.AndroidAssembly is { } androidAssembly)
+                {
+                    var path = PluginTrustValidator.NormalizeAndroidBackendAssemblyPath(androidAssembly);
+                    if (!packageFiles.Keys.Contains(path, StringComparer.Ordinal))
+                        throw new InvalidDataException($"Android backend assembly '{path}' was not found in the staging directory.");
+                }
                 foreach (var launch in new[] { metadata.ExternalBackend.Windows, metadata.ExternalBackend.MacOS, metadata.ExternalBackend.Linux }.OfType<ExternalPluginBackendLaunchOption>())
                 {
                     if (string.IsNullOrWhiteSpace(launch.EntryPoint)) throw new InvalidDataException("External backend entry points cannot be empty.");

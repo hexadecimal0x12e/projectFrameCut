@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>pjfc-worker-launcher</AssemblyName>
+    <RuntimeIdentifiers>linux-bionic-arm64;linux-bionic-x64</RuntimeIdentifiers>
+    <UseCurrentRuntimeIdentifier>false</UseCurrentRuntimeIdentifier>
+    <AllowSelfContainedWithoutRuntimeIdentifier>true</AllowSelfContainedWithoutRuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <PublishTrimmed>false</PublishTrimmed>
+    <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
+    <EventSourceSupport>false</EventSourceSupport>
+    <StartupHookSupport>false</StartupHookSupport>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Remove="projectFrameCut.Drawing.Base.IPicture;projectFrameCut.Drawing.Base.PictureExtensions;projectFrameCut.Shared.Logger" />
+    <EmbeddedResource Include="$(AndroidWorkerPublicKeyDer)" LogicalName="WorkerPublicKey" Condition="'$(AndroidWorkerPublicKeyDer)' != ''" />
+  </ItemGroup>
+  <Target Name="RequireAndroidWorkerPublicKey" BeforeTargets="PrepareForPublish">
+    <Error Condition="!Exists('$(AndroidWorkerPublicKeyDer)')" Text="Set AndroidWorkerPublicKeyDer to the pinned worker public key before publishing the launcher." />
+  </Target>
+  <Target Name="PublishAndroidWorkerLauncher" DependsOnTargets="Publish">
+    <Copy SourceFiles="$(PublishDir)$(AssemblyName)" DestinationFiles="$(AndroidWorkerNativeDirectory)libpjfc_worker.so" />
+  </Target>
+</Project>

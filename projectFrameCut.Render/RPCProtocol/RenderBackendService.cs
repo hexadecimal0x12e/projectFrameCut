@@ -144,7 +144,8 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         BackendVersion = typeof(Renderer).Assembly.GetName().Version?.ToString() ?? "unknown",
         Operations = Enum.GetValues<RenderOperation>()
             .Where(operation => operation != RenderOperation.Unknown && (int)operation < 100
-                && operation is not (RenderOperation.ListExternalVideoSourceClients or RenderOperation.ManageExternalVideoSourceClient)
+                && operation is not (RenderOperation.ListExternalVideoSourceClients or RenderOperation.ManageExternalVideoSourceClient
+                    or RenderOperation.ListExternalMaskSources)
                 && operation is not (RenderOperation.RegisterExternalAudioSources or RenderOperation.UnregisterExternalAudioSources
                     or RenderOperation.ListExternalAudioSources or RenderOperation.ExternalAudioSourceCreate
                     or RenderOperation.ExternalAudioSourceInitialize or RenderOperation.ExternalAudioSourceReadSamples or RenderOperation.ExternalAudioSourceRelease)

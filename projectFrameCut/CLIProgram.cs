@@ -14,6 +14,9 @@ using projectFrameCut.IntegratedAPIServer.Headless;
 using projectFrameCut.Render.Compose;
 using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.Render.Contracts;
+#if HEADLESS
+using projectFrameCut.Render.PluginIsolation;
+#endif
 using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.EncodeAndDecode;
 using projectFrameCut.Render.HwAccelEngine;
@@ -329,7 +332,7 @@ namespace projectFrameCut
             value.Equals("-h", StringComparison.OrdinalIgnoreCase) ||
             value.Equals("/?", StringComparison.OrdinalIgnoreCase);
 
-        private static void InitializeCliLocalization(string[] args)
+        internal static void InitializeCliLocalization(string[] args)
         {
             Localized = SimpleLocalizer.Init(args.FirstOrDefault(c => c.StartsWith("--locale="))?.Substring("--locale=".Length));
             SettingsManager.SettingLocalizedResources = ISimpleLocalizerBase_Settings.GetMapping().TryGetValue(Localized._LocaleId_, out var loc) ? loc : ISimpleLocalizerBase_Settings.GetMapping().First().Value;
@@ -749,6 +752,9 @@ namespace projectFrameCut
         {
             try
             {
+#if HEADLESS
+                var androidPort = externalSource ? null : GetAndroidPluginPort(args);
+#endif
 #if WINDOWS
                 if (args.Contains("--appContainer"))
                 {
@@ -764,10 +770,19 @@ namespace projectFrameCut
                         Console.Error.WriteLine("Invalid --pluginId parameter: cannot be empty.");
                         return InvalidCommandExitCode;
                     }
-                    StartLog($"plugin_worker_{pluginId}", args.Contains("--appContainer") ? GetOption(args, "sessionRoot", true) : null);
+                    var logRoot = args.Contains("--appContainer") ? GetOption(args, "sessionRoot") : null;
+#if HEADLESS
+                    if (androidPort is not null) logRoot = GetOption(args, "sessionRoot", required: false);
+#endif
+                    StartLog($"plugin_worker_{pluginId}", logRoot);
                 }
                 if (externalSource)
                     projectFrameCut.Render.PluginIsolation.ProjectExternalSourceWorker.RunAsync(args).GetAwaiter().GetResult();
+#if HEADLESS
+                else if (androidPort is int port)
+                    PluginIsolationWorker.RunAndroidAsync(args, port, GetOption(args, AndroidWorkerProtocol.PluginDataRootOption)!)
+                        .GetAwaiter().GetResult();
+#endif
                 else
                     projectFrameCut.Render.PluginIsolation.PluginIsolationWorker.RunAsync(args).GetAwaiter().GetResult();
                 return SuccessExitCode;
@@ -788,17 +803,24 @@ namespace projectFrameCut
                 return SuccessExitCode;
             }
 
-            StartLog("external_plugin_backend");
             using var cancellation = new CancellationTokenSource();
-            ConsoleCancelEventHandler cancel = (_, e) =>
-            {
-                e.Cancel = true;
-                cancellation.Cancel();
-            };
-            Console.CancelKeyPress += cancel;
+            ConsoleCancelEventHandler? cancel = null;
             try
             {
-                Platforms.Headless.HeadlessExternalPluginBackend.RunAsync(args, GetOption(args, "pluginAssembly", required: false), cancellation.Token)
+                var androidPort = GetAndroidPluginPort(args);
+                if (androidPort is null)
+                {
+                    cancel = (_, e) =>
+                    {
+                        e.Cancel = true;
+                        cancellation.Cancel();
+                    };
+                    Console.CancelKeyPress += cancel;
+                }
+                var sessionRoot = GetOption(args, "sessionRoot", required: false);
+                StartLog("external_plugin_backend", androidPort is not null || MauiProgram.BasicDataPath is null ? sessionRoot : null);
+                Platforms.Headless.HeadlessExternalPluginBackend.RunAsync(args, GetOption(args, "pluginAssembly", required: false), cancellation.Token,
+                    androidPort, androidPort is null ? null : GetOption(args, AndroidWorkerProtocol.PluginDataRootOption))
                     .GetAwaiter().GetResult();
                 return SuccessExitCode;
             }
@@ -814,8 +836,16 @@ namespace projectFrameCut
             }
             finally
             {
-                Console.CancelKeyPress -= cancel;
+                if (cancel is not null) Console.CancelKeyPress -= cancel;
             }
+        }
+
+        private static int? GetAndroidPluginPort(string[] args)
+        {
+            if (GetOption(args, AndroidWorkerProtocol.PluginPortOption, required: false) is not { } value) return null;
+            if (!int.TryParse(value, out var port) || port is < 1024 or > 65535)
+                throw new ArgumentException($"--{AndroidWorkerProtocol.PluginPortOption} is invalid.");
+            return port;
         }
 #endif
 
@@ -1343,8 +1373,11 @@ namespace projectFrameCut
             var transport = "named-pipe";
             if (!switches.TryGetValue("rpcPipe", out var endpoint) || string.IsNullOrWhiteSpace(endpoint))
             {
-                if (!switches.TryGetValue("rpcSocket", out endpoint) || string.IsNullOrWhiteSpace(endpoint)) return false;
-                transport = "unix-socket";
+                if (switches.TryGetValue("rpcSocket", out endpoint) && !string.IsNullOrWhiteSpace(endpoint))
+                    transport = "unix-socket";
+                else if (switches.TryGetValue("rpcLoopbackReadyFile", out endpoint) && !string.IsNullOrWhiteSpace(endpoint))
+                    transport = "loopback";
+                else return false;
             }
             if (!switches.TryGetValue("rpcToken", out var token) || string.IsNullOrWhiteSpace(token)) return false;
             if (!switches.TryGetValue("jobId", out var jobText) || !Guid.TryParse(jobText, out var jobId)) return false;
@@ -1367,9 +1400,17 @@ namespace projectFrameCut
             var service = new CliRenderJobRpcService(
                 options.JobId, projectRoot, projectName, outputPath, background,
                 dataRoot, renderCancellation, serverCancellation);
-            var serverTask = options.Transport == "unix-socket"
-                ? new UnixSocketRenderServer(service).RunAsync(options.Endpoint, options.Token, serverCancellation.Token)
-                : new NamedPipeRenderServer(service).RunAsync(options.Endpoint, options.Token, cancellationToken: serverCancellation.Token);
+            var serverTask = options.Transport switch
+            {
+                "unix-socket" => new UnixSocketRenderServer(service).RunAsync(options.Endpoint, options.Token, serverCancellation.Token),
+                "loopback" => new UnixSocketRenderServer(service).RunLoopbackAsync(options.Token, port =>
+                {
+                    File.WriteAllText(options.Endpoint + ".tmp", port.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    File.Move(options.Endpoint + ".tmp", options.Endpoint, overwrite: true);
+                }, serverCancellation.Token),
+                _ => new NamedPipeRenderServer(service).RunAsync(options.Endpoint, options.Token, cancellationToken: serverCancellation.Token),
+            };
+            if (serverTask.IsFaulted) await serverTask.ConfigureAwait(false);
 
             var exitCode = await service.RunAsync(async (progress, stageChanged, hashPreparationProgress, cancellationToken) =>
             {
@@ -1838,8 +1879,16 @@ namespace projectFrameCut
 
         #region misc
 
+        private static readonly object RenderRuntimeInitialization = new();
+
         internal static void InitializeRenderRuntime(string dataRoot, string ffmpegRoot = "", bool loadRenderPlugins = true,
             bool requireFFmpeg = false)
+        {
+            lock (RenderRuntimeInitialization)
+                InitializeRenderRuntimeCore(dataRoot, ffmpegRoot, loadRenderPlugins, requireFFmpeg);
+        }
+
+        private static void InitializeRenderRuntimeCore(string dataRoot, string ffmpegRoot, bool loadRenderPlugins, bool requireFFmpeg)
         {
             projectFrameCut.Render.Text.TextStylePronunciation.DictionaryDirectory = Path.Combine(dataRoot, "JapaneseDictionary");
             SettingsManager.InitializeReadOnly(dataRoot);
@@ -1986,7 +2035,17 @@ namespace projectFrameCut
                 }
 
             }
-            if (initializePlugins && loadRenderPlugins) PluginService.LoadRenderPlugins();
+            if (!loadRenderPlugins) return;
+#if ANDROID
+            if (Platforms.Android.MainApplication.IsRenderWorkerProcess && Platforms.Android.AndroidPluginWorkerHost.TakeRenderPluginRefresh())
+            {
+                foreach (var id in PluginManager.LoadedPlugins.Where(item => item.Value is IsolatedPluginProxy or ExternalPluginProxy).Select(item => item.Key).ToArray())
+                    PluginManager.Unload(id);
+                PluginService.LoadRenderPlugins();
+                return;
+            }
+#endif
+            if (initializePlugins) PluginService.LoadRenderPlugins();
         }
 
         private static string ResolveDataRoot(string? dataRoot)

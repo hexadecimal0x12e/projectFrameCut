@@ -330,4 +330,7 @@ public sealed class ImportTextStyleRequest
     [ProtoMember(1)] public string PresetJson { get; set; } = "";
 }
 
-public sealed record EditingPipeEndpoint(string PipeName, string Token, bool UnixSocket = false);
+public sealed record EditingPipeEndpoint(string PipeName, string Token, bool UnixSocket = false)
+{
+    public int? LoopbackPort { get; init; }
+}

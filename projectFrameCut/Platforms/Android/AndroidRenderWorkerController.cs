@@ -16,11 +16,14 @@ internal sealed class AndroidRenderWorkerController : Java.Lang.Object, IService
     internal const string ExtraToken = "token";
     internal const string ExtraEditingPipe = "editingPipe";
     internal const string ExtraEditingToken = "editingToken";
+    internal const string ExtraEditingServer = "editingServer";
     internal const string ExtraPrivateRender = "privateRender";
     internal const string ExtraDataRoot = "dataRoot";
+    internal const string ExtraUserDataRoot = "userDataRoot";
     internal const string ExtraProjectRoot = "projectRoot";
     internal const string ExtraFfmpegRoot = "ffmpegRoot";
     internal const string ExtraLocale = "locale";
+    internal const string ExtraPluginWorker = "pluginWorker";
     internal const string ExtraIndependent = "independent";
     internal const string ExtraRenderOptions = "renderOptions";
     internal const string ExtraProcessIdPath = "processIdPath";
@@ -60,24 +63,41 @@ internal sealed class AndroidRenderWorkerController : Java.Lang.Object, IService
         string ffmpegRoot, EditingPipeEndpoint? editing, bool privateRender)
     {
         var context = global::Android.App.Application.Context;
-        var processIdPath = $"{socketPath}.pid";
-        var controller = new AndroidRenderWorkerController(context, typeof(RenderRpcService), socketPath, processIdPath, stopOnDispose: true);
-        var intent = CreateIntent(context, typeof(RenderRpcService), socketPath, token, dataRoot, projectRoot, ffmpegRoot, independent: false, projectName, options: null, locale: Localized._LocaleId_, processIdPath);
+        var controller = new AndroidRenderWorkerController(context, typeof(RenderWorkerService), socketPath, null, stopOnDispose: true);
+        var intent = CreateIntent(context, typeof(RenderWorkerService), socketPath, token, dataRoot, projectRoot, ffmpegRoot, independent: false, projectName, options: null, locale: Localized._LocaleId_, processIdPath: null);
         intent.PutExtra(ExtraPrivateRender, privateRender);
         if (editing is not null)
         {
             intent.PutExtra(ExtraEditingPipe, editing.PipeName);
             intent.PutExtra(ExtraEditingToken, editing.Token);
         }
-        context.StartForegroundService(intent);
-        controller._bound = context.BindService(intent, controller, Bind.AutoCreate);
-        if (!controller._bound)
+        return controller.StartBound(intent);
+    }
+
+    public static AndroidRenderWorkerController StartEditingWorker(EditingPipeEndpoint gui, EditingPipeEndpoint render, string projectRoot)
+    {
+        var context = global::Android.App.Application.Context;
+        var controller = new AndroidRenderWorkerController(context, typeof(RenderWorkerService), gui.PipeName, null, stopOnDispose: true);
+        var intent = CreateIntent(context, typeof(RenderWorkerService), gui.PipeName, gui.Token, MauiProgram.BasicDataPath,
+            projectRoot, FFmpeg.AutoGen.ffmpeg.RootPath, independent: false, Path.GetFileName(projectRoot), options: null,
+            locale: Localized._LocaleId_, processIdPath: null);
+        intent.PutExtra(ExtraEditingServer, true);
+        intent.PutExtra(ExtraEditingPipe, render.PipeName);
+        intent.PutExtra(ExtraEditingToken, render.Token);
+        return controller.StartBound(intent);
+    }
+
+    private AndroidRenderWorkerController StartBound(Intent intent)
+    {
+        _context.StartForegroundService(intent);
+        _bound = _context.BindService(intent, this, Bind.AutoCreate);
+        if (!_bound)
         {
-            context.StopService(intent);
-            controller.Dispose();
+            SendStopIntent(ActionStopWorker);
+            Dispose();
             throw new InvalidOperationException("Android refused to bind the render worker service.");
         }
-        return controller;
+        return this;
     }
 
     public static AndroidRenderWorkerController StartRenderTask(
@@ -113,10 +133,13 @@ internal sealed class AndroidRenderWorkerController : Java.Lang.Object, IService
         intent.PutExtra(ExtraSocketPath, socketPath);
         intent.PutExtra(ExtraToken, token);
         intent.PutExtra(ExtraDataRoot, dataRoot);
+        intent.PutExtra(ExtraUserDataRoot, MauiProgram.DataPath);
         intent.PutExtra(projectFrameCut.Shared.ProjectCachePaths.EnvironmentKey, projectFrameCut.Shared.ProjectCachePaths.RedirectRoot);
         intent.PutExtra(ExtraProjectRoot, projectRoot ?? string.Empty);
         intent.PutExtra(ExtraFfmpegRoot, ffmpegRoot ?? string.Empty);
         intent.PutExtra(ExtraLocale, locale ?? string.Empty);
+        if (AndroidPluginWorkerHost.ConnectedEndpoint is { } pluginHost)
+            intent.PutExtra(ExtraPluginWorker, JsonSerializer.Serialize(pluginHost));
         intent.PutExtra(ExtraIndependent, independent);
         intent.PutExtra(ProjectNameOption, projectName);
         if (!string.IsNullOrWhiteSpace(processIdPath)) intent.PutExtra(ExtraProcessIdPath, processIdPath);
@@ -147,7 +170,7 @@ internal sealed class AndroidRenderWorkerController : Java.Lang.Object, IService
 
         if (_stopOnDispose)
         {
-            SendStopIntent(ActionForceStopWorker);
+            SendStopIntent(_serviceType == typeof(RenderWorkerService) ? ActionStopWorker : ActionForceStopWorker);
             if (processId is int pid)
                 await WaitForProcessExitAsync(pid, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             CleanupLifecycleFiles();

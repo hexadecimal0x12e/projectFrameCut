@@ -17,6 +17,9 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using static projectFrameCut.Setting.SettingManager.SettingsManager;
+#if ANDROID
+using projectFrameCut.Platforms.Android;
+#endif
 
 namespace projectFrameCut.Setting.SettingPages;
 
@@ -27,6 +30,9 @@ public partial class ExtensibilitySettingPage : ContentPage
     string selectedTab = "UserPlugins";
     bool building;
     bool rebuildPending;
+#if ANDROID
+    bool connectingAndroidWorkers;
+#endif
 
     public ExtensibilitySettingPage()
     {
@@ -40,7 +46,7 @@ public partial class ExtensibilitySettingPage : ContentPage
     {
         base.OnAppearing();
         AdvanceConfigPageViewing = "";
-#if WINDOWS
+#if WINDOWS || ANDROID
         BuildPPB();
 #else
         if (externalRpcAllowed != ExternalRpcPipeSettings.Load(MauiProgram.BasicDataPath).AllowExternalRPC) BuildPPB();
@@ -152,8 +158,17 @@ public partial class ExtensibilitySettingPage : ContentPage
             }
             foreach (var plugin in PluginService.FailedLoadPlugin)
             {
-                ppb.AddText(new TitleAndDescriptionLineLabel(plugin.Key, SettingLocalizedResources.Plugin_FailLoad_FailedBeacuse(plugin.Value)))
-                    .AddButton($"RemoveFailedPlugin,{plugin.Key}", SettingLocalizedResources.Plugin_Remove);
+                ppb.AddText(new TitleAndDescriptionLineLabel(plugin.Key, SettingLocalizedResources.Plugin_FailLoad_FailedBeacuse(plugin.Value)));
+#if ANDROID
+                var modes = GetIsolationModes(plugin.Key);
+                if (modes.ContainsValue(PluginIsolationMode.ProcessIsolation))
+                    AddIsolationPicker(ppb, $"FailedPluginIsolationMode,{plugin.Key}", plugin.Key, modes);
+                if (modes.ContainsValue(PluginIsolationMode.ProcessIsolation) ||
+                    (PluginService.IsProcessIsolationSupported && PluginService.TryGetPluginItem(plugin.Key, out var item) &&
+                        item?.BackendKind == PluginBackendKind.External))
+                    ppb.AddButton($"RetryAndroidPlugin,{plugin.Key}", SettingLocalizedResources.Plugin_AndroidWorker_Retry);
+#endif
+                ppb.AddButton($"RemoveFailedPlugin,{plugin.Key}", SettingLocalizedResources.Plugin_Remove);
             }
         }
         ppb.AddButton("addButton", SettingLocalizedResources.Plugin_AddOne);
@@ -215,6 +230,23 @@ public partial class ExtensibilitySettingPage : ContentPage
     private async Task<PropertyPanelBuilder> BuildPluginAdvanced()
     {
         var ppb = new PropertyPanelBuilder();
+#if ANDROID
+        var workerModes = GetProjectWorkerModes();
+        ppb.AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.AndroidProjectWorker_Title, SettingLocalizedResources.AndroidProjectWorker_Desc));
+        ppb.AddPicker(AndroidProjectWorker.ModeSetting,
+            SettingLocalizedResources.AndroidProjectWorker_Mode,
+            workerModes.Keys.ToArray(), workerModes.First(item => item.Value == AndroidProjectWorker.ConfiguredMode).Key)
+            .AddText(SettingLocalizedResources.AndroidProjectWorker_Restart);
+        var launchMethods = GetProjectWorkerLaunchMethods();
+        ppb.AddPicker(AndroidProjectWorker.LaunchMethodSetting, SettingLocalizedResources.AndroidProjectWorker_DefaultLaunchMethod,
+            launchMethods.Keys.ToArray(), launchMethods.First(item => item.Value == AndroidProjectWorker.ConfiguredLaunchMethod).Key)
+            .AddSeparator();
+        if (AndroidPluginWorkerHost.IsConnected)
+            ppb.AddText(SettingLocalizedResources.Plugin_AndroidWorker_Connected);
+        else if (AndroidPluginWorkerHost.IsSupported)
+            ppb.AddText(SettingLocalizedResources.Plugin_AndroidWorker_Waiting)
+                .AddButton("AndroidWorkerConnect", SettingLocalizedResources.Plugin_AndroidWorker_Connect);
+#endif
         ppb.AddText(new SingleLineLabel(SettingLocalizedResources.Plugin_InternalPlugins, 20));
         foreach (var item in PluginManager.LoadedPlugins.Where(c => IsInternalPlugin(c.Value)))
         {
@@ -246,7 +278,11 @@ public partial class ExtensibilitySettingPage : ContentPage
                         ..MauiProgram.IntegratedPlugins,
                     ];
                     PluginService.FailedLoadPlugin.Clear();
+#if ANDROID
+                    plugins.AddRange(await Task.Run(() => PluginService.LoadUserPlugins(internalPlugins: plugins)));
+#else
                     plugins.AddRange(PluginService.LoadUserPlugins(internalPlugins: plugins));
+#endif
                     PluginManager.Init(plugins);
                     BuildPPB();
                     await DisplayAlertAsync(Localized._Info, SettingLocalizedResources.Advanced_Success, Localized._OK);
@@ -318,6 +354,82 @@ public partial class ExtensibilitySettingPage : ContentPage
     private static bool IsInternalPlugin(IPluginBase plugin) =>
         plugin.Properties.TryGetValue("IsInternalPlugin", out var value) && bool.TryParse(value, out var result) && result;
 
+    private static Dictionary<string, PluginIsolationMode> GetIsolationModes(string id)
+    {
+        Dictionary<string, PluginIsolationMode> modes = [];
+        if (!PluginService.IsProcessIsolationSupported || !PluginService.TryGetPluginItem(id, out var item)
+            || item?.BackendKind != PluginBackendKind.ManagedAssembly)
+            return modes;
+
+        if (OperatingSystem.IsWindows() && PluginService.SupportsIsolationMode(PluginIsolationMode.Containerized, item.MaximumSupportedIsolationMode))
+            modes[SettingLocalizedResources.Plugin_IsolationMode_Containerized] = PluginIsolationMode.Containerized;
+        if (PluginService.SupportsIsolationMode(PluginIsolationMode.ProcessIsolation, item.MaximumSupportedIsolationMode))
+            modes[SettingLocalizedResources.Plugin_IsolationMode_Process] = PluginIsolationMode.ProcessIsolation;
+        if (PluginService.SupportsIsolationMode(PluginIsolationMode.None, item.MaximumSupportedIsolationMode))
+            modes[SettingLocalizedResources.Plugin_IsolationMode_None] = PluginIsolationMode.None;
+        return modes;
+    }
+
+    private static PropertyPanelBuilder AddIsolationPicker(PropertyPanelBuilder panel, string controlId, string pluginId,
+        Dictionary<string, PluginIsolationMode> modes)
+    {
+        var current = PluginService.GetConfiguredIsolationMode(pluginId);
+        return panel.AddPicker(controlId, SettingLocalizedResources.Plugin_IsolationMode, modes.Keys.ToArray(),
+            modes.FirstOrDefault(c => c.Value == current).Key ?? modes.Keys.First());
+    }
+
+    private static async Task<bool> SetIsolationModeAsync(Page page, string id, PluginIsolationMode mode)
+    {
+        if (mode == PluginService.GetConfiguredIsolationMode(id)) return false;
+        if (mode != PluginIsolationMode.Containerized)
+        {
+            var warning = SettingLocalizedResources.Plugin_IsolationMode_LowLevelWarn;
+#if ANDROID
+            if (mode == PluginIsolationMode.ProcessIsolation) warning = SettingLocalizedResources.Plugin_AndroidWorker_ShellWarning;
+#endif
+            if (!await page.DisplayAlertAsync(Localized._Warn, warning, Localized._Confirm, Localized._Cancel)) return false;
+        }
+        PluginService.SetPluginIsolationMode(id, mode);
+        return true;
+    }
+
+#if ANDROID
+    private static Dictionary<string, AndroidProjectWorkerMode> GetProjectWorkerModes() => new()
+    {
+        [SettingLocalizedResources.AndroidProjectWorker_MultiProcess] = AndroidProjectWorkerMode.MultiProcess,
+        [SettingLocalizedResources.AndroidProjectWorker_Service] = AndroidProjectWorkerMode.Service,
+        [SettingLocalizedResources.AndroidProjectWorker_InProcess] = AndroidProjectWorkerMode.InProcess,
+    };
+
+    private static Dictionary<string, AndroidWorkerLaunchMethod> GetProjectWorkerLaunchMethods() => new()
+    {
+        [SettingLocalizedResources.AndroidProjectWorker_BuiltIn] = AndroidWorkerLaunchMethod.BuiltIn,
+        ["Shizuku"] = AndroidWorkerLaunchMethod.Shizuku,
+        [SettingLocalizedResources.Plugin_AndroidWorker_ManualAdb] = AndroidWorkerLaunchMethod.Adb,
+    };
+
+    private static async Task RetryAndroidPluginAsync(string id)
+    {
+        var (plugin, failure) = await PluginService.CreateFromID(id);
+        if (plugin is null)
+        {
+            PluginService.FailedLoadPlugin[id] = failure ?? string.Empty;
+            return;
+        }
+        try
+        {
+            if (plugin is IApplicationPluginBase app) app.OnApplicationPluginLoaded();
+            PluginManager.LoadFrom(plugin);
+            PluginService.FailedLoadPlugin.Remove(id);
+        }
+        catch
+        {
+            plugin.OnClosing();
+            throw;
+        }
+    }
+#endif
+
     private async Task BuildAdvancedConfig(string id)
     {
         if (!PluginManager.LoadedPlugins.TryGetValue(id, out var plugin))
@@ -331,20 +443,13 @@ public partial class ExtensibilitySettingPage : ContentPage
         var desc = plugin.ReadLocalizationItem("_PluginBase_Description_", Localized._LocaleId_) ?? plugin.Description;
         var ppb = new PropertyPanelBuilder();
 
-        Dictionary<string, PluginIsolationMode> isolationModes = [];
-        if (PluginService.TryGetPluginItem(id, out var pluginItem) && pluginItem!.BackendKind == PluginBackendKind.ManagedAssembly && DesktopPluginIsolationPlatform.IsSupported)
+        var isolationModes = GetIsolationModes(id);
+        if (isolationModes.Count > 0)
         {
-            if (OperatingSystem.IsWindows() && PluginService.SupportsIsolationMode(PluginIsolationMode.Containerized, pluginItem!.MaximumSupportedIsolationMode))
-                isolationModes[SettingLocalizedResources.Plugin_IsolationMode_Containerized] = PluginIsolationMode.Containerized;
-            if (PluginService.SupportsIsolationMode(PluginIsolationMode.ProcessIsolation, pluginItem.MaximumSupportedIsolationMode))
-                isolationModes[SettingLocalizedResources.Plugin_IsolationMode_Process] = PluginIsolationMode.ProcessIsolation;
-            if (PluginService.SupportsIsolationMode(PluginIsolationMode.None, pluginItem.MaximumSupportedIsolationMode))
-                isolationModes[SettingLocalizedResources.Plugin_IsolationMode_None] = PluginIsolationMode.None;
-            var currentMode = PluginService.GetConfiguredIsolationMode(id);
-            ppb.AddText(new SingleLineLabel(SettingLocalizedResources.Plugin_DetailConfig(name), 25))
-                .AddPicker("PluginIsolationMode", SettingLocalizedResources.Plugin_IsolationMode, isolationModes.Keys.ToArray(), isolationModes.First(c => c.Value == currentMode).Key)
-               .AddSeparator()
-               .AddText(new SingleLineLabel(SettingLocalizedResources.Plugin_DetailConfig_Subtitle(name), 14));
+            ppb.AddText(new SingleLineLabel(SettingLocalizedResources.Plugin_DetailConfig(name), 25));
+            AddIsolationPicker(ppb, "PluginIsolationMode", id, isolationModes)
+                .AddSeparator()
+                .AddText(new SingleLineLabel(SettingLocalizedResources.Plugin_DetailConfig_Subtitle(name), 14));
         }
         else
         {
@@ -411,14 +516,11 @@ public partial class ExtensibilitySettingPage : ContentPage
 
         ppb.ListenToChanges(async (e) =>
         {
-            if (e.Id == "PluginIsolationMode" && e.Value is string selectedMode && isolationModes.TryGetValue(selectedMode, out var mode) && mode != PluginService.GetConfiguredIsolationMode(id))
+            if (e.Id == "PluginIsolationMode")
             {
-                if (mode != PluginIsolationMode.Containerized)
-                {
-                    if (!await page.DisplayAlertAsync(Localized._Warn, SettingLocalizedResources.Plugin_IsolationMode_LowLevelWarn, Localized._Confirm, Localized._Cancel)) return;
-                }
-                PluginService.SetPluginIsolationMode(id, mode);
-                _ = MainSettingsPage.RebootApp(page);
+                if (e.Value is string selectedMode && isolationModes.TryGetValue(selectedMode, out var mode)
+                    && await SetIsolationModeAsync(page, id, mode))
+                    _ = MainSettingsPage.RebootApp(page);
             }
             else if (e.Id.StartsWith("PluginCfg,"))
             {
@@ -466,6 +568,55 @@ public partial class ExtensibilitySettingPage : ContentPage
         try
         {
             currentPage ??= this;
+#if ANDROID
+            if (args.Id == AndroidProjectWorker.ModeSetting)
+            {
+                if (args.Value is string selectedMode && GetProjectWorkerModes().TryGetValue(selectedMode, out var mode)
+                    && mode != AndroidProjectWorker.ConfiguredMode)
+                {
+                    _ = AndroidProjectWorker.Mode;
+                    WriteSetting(AndroidProjectWorker.ModeSetting, mode.ToString());
+                    await MainSettingsPage.RebootApp(currentPage);
+                }
+                return;
+            }
+            if (args.Id == AndroidProjectWorker.LaunchMethodSetting)
+            {
+                if (args.Value is string selected && GetProjectWorkerLaunchMethods().TryGetValue(selected, out var method))
+                    WriteSetting(AndroidProjectWorker.LaunchMethodSetting, method.ToString());
+                return;
+            }
+            if (args.Id == "AndroidWorkerConnect" || args.Id.StartsWith("RetryAndroidPlugin,", StringComparison.Ordinal))
+            {
+                if (connectingAndroidWorkers) return;
+                connectingAndroidWorkers = true;
+                try
+                {
+                    if (args.Id == "AndroidWorkerConnect")
+                    {
+                        var reconnecting = AndroidPluginWorkerHost.WasConnected && !AndroidPluginWorkerHost.IsConnected;
+                        await AndroidPluginWorkerHost.ConnectAsync();
+                        var plugins = PluginService.FailedLoadPlugin.Keys.ToArray();
+                        if (reconnecting)
+                            plugins = plugins.Union(PluginManager.LoadedPlugins.Where(c => c.Value is IsolatedPluginProxy or ExternalPluginProxy).Select(c => c.Key)).ToArray();
+                        foreach (var pluginId in plugins)
+                            if (PluginService.GetConfiguredIsolationMode(pluginId) == PluginIsolationMode.ProcessIsolation)
+                                await RetryAndroidPluginAsync(pluginId);
+                    }
+                    else
+                    {
+                        await RetryAndroidPluginAsync(args.Id.Split(',', 2)[1]);
+                    }
+                }
+                catch (OperationCanceledException) { }
+                finally
+                {
+                    connectingAndroidWorkers = false;
+                    BuildPPB();
+                }
+                return;
+            }
+#endif
 #if DEBUG
             if (args.Id == PluginService.DisablePluginTrustSetting)
             {
@@ -557,6 +708,16 @@ public partial class ExtensibilitySettingPage : ContentPage
             var flag = flags[0];
             var id = flags[1];
 
+#if ANDROID
+            if (flag == "FailedPluginIsolationMode")
+            {
+                if (args.Value is string selected && GetIsolationModes(id).TryGetValue(selected, out var mode))
+                    await SetIsolationModeAsync(currentPage, id, mode);
+                BuildPPB();
+                return;
+            }
+#endif
+
             if (flag == "RemoveFailedPlugin")
             {
                 if (PluginService.FailedLoadPlugin.ContainsKey(id))
@@ -583,6 +744,11 @@ public partial class ExtensibilitySettingPage : ContentPage
             if (flag == "EnablePlugin")
             {
                 PluginService.EnablePlugin(id);
+#if ANDROID
+                await RetryAndroidPluginAsync(id);
+                if (PluginService.FailedLoadPlugin.TryGetValue(id, out var failure))
+                    await DisplayAlertAsync(Localized._Error, failure, Localized._OK);
+#else
                 var p = PluginService.CreateFromID(id, out var fail);
                 if (p != null)
                 {
@@ -592,6 +758,7 @@ public partial class ExtensibilitySettingPage : ContentPage
                 {
                     await DisplayAlertAsync(Localized._Error, fail, Localized._OK);
                 }
+#endif
                 BuildPPB();
                 return;
             }

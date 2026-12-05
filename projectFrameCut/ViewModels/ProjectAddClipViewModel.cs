@@ -515,12 +515,16 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
         {
             try
             {
-                foreach (var source in (await client.ListExternalVideoSourcesAsync()).Sources.OrderBy(x => x.ClientName).ThenBy(x => x.Name))
-                    sources.Add(new(this, source));
-                foreach (var source in (await client.ListExternalAudioSourcesAsync()).Sources.OrderBy(x => x.ClientName).ThenBy(x => x.Name))
-                    sources.Add(new(this, source));
-                foreach (var source in (await client.ListExternalMaskSourcesAsync()).Sources.OrderBy(x => x.ClientName).ThenBy(x => x.Name))
-                    sources.Add(new(this, source));
+                var operations = (await client.GetCapabilitiesAsync()).Operations;
+                if (operations.Contains(nameof(RenderOperation.ListExternalVideoSources)))
+                    foreach (var source in (await client.ListExternalVideoSourcesAsync()).Sources.OrderBy(x => x.ClientName).ThenBy(x => x.Name))
+                        sources.Add(new(this, source));
+                if (operations.Contains(nameof(RenderOperation.ListExternalAudioSources)))
+                    foreach (var source in (await client.ListExternalAudioSourcesAsync()).Sources.OrderBy(x => x.ClientName).ThenBy(x => x.Name))
+                        sources.Add(new(this, source));
+                if (operations.Contains(nameof(RenderOperation.ListExternalMaskSources)))
+                    foreach (var source in (await client.ListExternalMaskSourcesAsync()).Sources.OrderBy(x => x.ClientName).ThenBy(x => x.Name))
+                        sources.Add(new(this, source));
             }
             catch (Exception ex)
             {

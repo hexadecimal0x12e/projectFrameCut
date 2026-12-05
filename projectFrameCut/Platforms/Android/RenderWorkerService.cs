@@ -1,9 +1,11 @@
 using projectFrameCut.Rpc;
 #if ANDROID
+using projectFrameCut.Editing;
 using Android.App;
 using Android.Content;
 using Android.OS;
 using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.PluginIsolation;
 using projectFrameCut.Render.RPCProtocol;
 using projectFrameCut.Services;
 using System.Collections.Concurrent;
@@ -50,7 +52,6 @@ public sealed class RenderWorkerService : Service
 
     public override IBinder OnBind(Intent? intent)
     {
-        if (intent is not null) StartFromIntent(intent);
         return _binder;
     }
 
@@ -96,6 +97,9 @@ public sealed class RenderWorkerService : Service
         var token = intent.GetStringExtra(AndroidRenderWorkerController.ExtraToken);
         if (string.IsNullOrWhiteSpace(socketPath) || string.IsNullOrWhiteSpace(token)) return;
         if (_workers.ContainsKey(socketPath)) return;
+        if (intent.GetStringExtra(AndroidRenderWorkerController.ExtraPluginWorker) is { } endpoint &&
+            JsonSerializer.Deserialize<AndroidWorkerEndpoint>(endpoint) is { } pluginHost)
+            AndroidPluginWorkerHost.SetRenderWorkerEndpoint(pluginHost);
 
         var dataRoot = intent.GetStringExtra(AndroidRenderWorkerController.ExtraDataRoot);
         projectFrameCut.Shared.ProjectCachePaths.Configure(intent.GetStringExtra(projectFrameCut.Shared.ProjectCachePaths.EnvironmentKey));
@@ -104,29 +108,53 @@ public sealed class RenderWorkerService : Service
         var independent = intent.GetBooleanExtra(AndroidRenderWorkerController.ExtraIndependent, false);
         var optionsJson = intent.GetStringExtra(AndroidRenderWorkerController.ExtraRenderOptions);
         var projectName = intent.GetStringExtra(AndroidRenderWorkerController.ProjectNameOption) ?? string.Empty;
+        var projectRoot = intent.GetStringExtra(AndroidRenderWorkerController.ExtraProjectRoot);
+        var userDataRoot = intent.GetStringExtra(AndroidRenderWorkerController.ExtraUserDataRoot) ?? dataRoot;
+        var editingPath = intent.GetStringExtra(AndroidRenderWorkerController.ExtraEditingPipe);
+        var editingToken = intent.GetStringExtra(AndroidRenderWorkerController.ExtraEditingToken);
+        var editing = editingPath is not null && editingToken is not null ? new EditingPipeEndpoint(editingPath, editingToken, UnixSocket: true) : null;
+        var editingServer = intent.GetBooleanExtra(AndroidRenderWorkerController.ExtraEditingServer, false);
+        var privateRender = intent.GetBooleanExtra(AndroidRenderWorkerController.ExtraPrivateRender, false);
 
         var host = new WorkerHost(socketPath, independent, token);
         if (!_workers.TryAdd(socketPath, host)) return;
         host.Task = independent && !string.IsNullOrWhiteSpace(optionsJson)
             ? Task.Run(() => RunRenderTaskAsync(host, token, dataRoot, optionsJson))
-            : Task.Run(() => RunEditorWorkerAsync(host, token, dataRoot, ffmpegRoot, projectName));
+            : editingServer
+                ? Task.Run(() => RunEditingWorkerAsync(host, projectRoot, dataRoot, userDataRoot, ffmpegRoot, editing))
+                : Task.Run(() => RunEditorWorkerAsync(host, token, dataRoot, ffmpegRoot, projectName, editing, privateRender));
         _ = host.Task.ContinueWith(
-            _ => WorkerFinished(socketPath),
+            task =>
+            {
+                if (task.Exception is { } ex) Log(ex, "run Android service worker");
+                WorkerFinished(socketPath);
+            },
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
     }
 
-    private static async Task RunEditorWorkerAsync(WorkerHost host, string token, string dataRoot, string ffmpegRoot, string projectName)
+    private static async Task RunEditingWorkerAsync(WorkerHost host, string? projectRoot, string dataRoot,
+        string userDataRoot, string ffmpegRoot, EditingPipeEndpoint? render)
+    {
+        ArgumentNullException.ThrowIfNull(render);
+        CLIProgram.InitializeRenderRuntime(dataRoot, ffmpegRoot);
+        await using var editing = new EditingServerHost(projectRoot, userDataRoot, EditingEffectRuntime.Instance);
+        await editing.RunAsync(new(host.SocketPath, host.Token, UnixSocket: true), render, null, host.Cancellation.Token).ConfigureAwait(false);
+    }
+
+    private static async Task RunEditorWorkerAsync(WorkerHost host, string token, string dataRoot, string ffmpegRoot, string projectName,
+        EditingPipeEndpoint? editing, bool privateRender)
     {
         _workingProjectName = projectName;
         CLIProgram.InitializeRenderRuntime(dataRoot, ffmpegRoot);
+        await using var editingState = editing is null ? null : new EditingStateClient(EditingClient.Connect(editing, "projectFrameCut-render"));
         await using var backend = new RenderBackendService(
-            stateRoot: dataRoot,
+            stateRoot: privateRender ? null : dataRoot,
             completionSink: RenderCompletionNotifier.Notify,
             progressSink: RenderCompletionNotifier.NotifyProgress,
-            previewAudioSinkFactory: PreviewAudioSinkFactory.Instance);
-        await new UnixSocketRenderServer(backend)
+            previewAudioSinkFactory: PreviewAudioSinkFactory.Instance, editing: editingState);
+        await new UnixSocketRenderServer(new RenderRpcService.EditorRpcService(backend))
             .RunAsync(host.SocketPath, token, host.Cancellation.Token)
             .ConfigureAwait(false);
     }
@@ -136,47 +164,9 @@ public sealed class RenderWorkerService : Service
         var options = JsonSerializer.Deserialize<CliRenderProcessOptions>(optionsJson)
             ?? throw new InvalidDataException("Android render worker options are invalid.");
         PersistRegistration(host.SocketPath, token, dataRoot, options);
-        var args = new[]
-        {
-            "render",
-            $"--project={options.ProjectRoot}",
-            $"--timelineSource={options.TimelineSource}",
-            $"--projectCacheDirectory={(string.IsNullOrWhiteSpace(options.CacheRoot) ? projectFrameCut.Shared.ProjectCachePaths.Initialize(options.ProjectRoot, options.ProjectName) : options.CacheRoot)}",
-            $"--output={options.OutputPath}",
-            $"--output_options={options.Width},{options.Height},{options.FrameRate},{options.PixelFormat},{options.Encoder}",
-            $"--finalVideoBitRate={options.FinalVideoBitRate.GetValueOrDefault()}",
-            $"--target={(options.WriteToVoid ? "void" : "all")}",
-            $"--userDataRoot={options.UserDataRoot}",
-            $"--FFmpegLibraryPath={options.FFmpegLibraryPath}",
-            $"--temp_path={options.TempPath}",
-            $"--maxParallelThreads={Math.Max(1, options.MaxParallelThreads)}",
-            $"--allowWorkerOversubscription={options.AllowWorkerOversubscription}",
-            $"--renderAheadFrames={options.RenderAheadFrames}",
-            $"--enableMemoryBudget={options.EnableMemoryBudget}",
-            $"--maxBufferedBytes={options.MaxBufferedBytes}",
-            $"--enableGpuBufferPoolLimit={options.EnableGpuBufferPoolLimit}",
-            $"--gpuBufferPoolMaxBytes={options.GpuBufferPoolMaxBytes}",
-            $"--GCOptions={Math.Clamp(options.GcOption, 0, 2)}",
-            $"--enableThreadAffinity={options.EnableThreadAffinity}",
-            $"--coreAffinityOverride={string.Join(",", options.WorkerCPUCoreIndexs)}",
-            $"--reuseDynamicPreviewCache={options.ReuseDynamicPreviewCache}",
-            $"--incrementalRendering={options.EnableDeferredComposition}",
-            $"--chunkResume={options.ChunkResume}",
-            $"--rpcSocket={host.SocketPath}",
-            $"--rpcToken={token}",
-            $"--jobId={options.JobId:D}",
-            $"--projectName={options.ProjectName}",
-            $"--background={options.Background}",
-            $"--preferHwAccelDecoder={options.UseHwAccelDecoder}",
-            $"--preferHwAccelEncoder=false",
-            $"--locale={Localized._LocaleId_}",
-            $"--consoleLog",
-        };
-        var renderDataRoot = Path.GetFullPath(Path.Combine(
-            options.UserDataRoot,
-            "..",
-            ".."));
-        var statePath = Path.Combine(renderDataRoot, "RenderJobs", $"cli-{options.JobId:N}.json");
+        string[] args = [.. AndroidRenderCommand.Build(options, shell: false), $"--dataRoot={dataRoot}", $"--rpcSocket={host.SocketPath}",
+            $"--rpcToken={token}", $"--locale={Localized._LocaleId_}", "--consoleLog"];
+        var statePath = Path.Combine(dataRoot, "RenderJobs", $"cli-{options.JobId:N}.json");
         using var monitorCancellation = CancellationTokenSource.CreateLinkedTokenSource(host.Cancellation.Token);
         var monitorTask = MonitorProgressAsync(statePath, options.ProjectName, monitorCancellation.Token);
         try
@@ -283,7 +273,7 @@ public sealed class RenderWorkerService : Service
     private void WorkerFinished(string socketPath)
     {
         if (_workers.TryRemove(socketPath, out var host)) host.Dispose();
-        StopWhenIdle();
+        Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(StopWhenIdle);
     }
 
     private void StopWhenIdle()
@@ -297,6 +287,7 @@ public sealed class RenderWorkerService : Service
     {
         foreach (var host in _workers.Values) host.Dispose();
         _workers.Clear();
+        AndroidPluginWorkerHost.ReleaseRenderWorkerEndpoint();
         _binder.Dispose();
         base.OnDestroy();
     }

@@ -191,15 +191,27 @@ namespace projectFrameCut.Services
                 if (newInstance is not null)
                 {
                     PluginManager.LoadFrom(newInstance);
+#if ANDROID
+                    FailedLoadPlugin.Remove(metadata.PluginID);
+#endif
                 }
                 else if (!string.IsNullOrWhiteSpace(loadFailure))
                 {
+#if ANDROID
+                    FailedLoadPlugin[metadata.PluginID] = loadFailure;
+#endif
                     await currentPage.DisplayAlertAsync(
                         Localized._Error,
                         SettingsManager.SettingLocalizedResources.Plugin_FailLoad_FailedBeacuse(loadFailure),
                         Localized._OK);
                 }
             }
+#if ANDROID
+            catch (Platforms.Android.AndroidWorkerLaunchCanceledException) when (verification is not null)
+            {
+                FailedLoadPlugin[verification.Metadata.PluginID] = SettingsManager.SettingLocalizedResources.Plugin_AndroidWorker_Waiting;
+            }
+#endif
             catch (Exception ex)
             {
                 Log(ex, "Install certificate-chain plugin");
@@ -233,7 +245,11 @@ namespace projectFrameCut.Services
             return result.Plugin;
         }
 
-        private static async Task<(IPluginBase? Plugin, string FailReason)> CreateFromIDCoreAsync(string pluginID, PluginIsolationMode? isolationMode = null)
+        private static async Task<(IPluginBase? Plugin, string FailReason)> CreateFromIDCoreAsync(string pluginID, PluginIsolationMode? isolationMode = null
+#if ANDROID
+            , bool skipWorkerLaunch = false
+#endif
+        )
         {
 #if WINDOWS
             var items = ReadPluginItems();
@@ -270,7 +286,13 @@ namespace projectFrameCut.Services
                         try { configuration = JsonSerializer.Deserialize<Dictionary<string, string>>(await File.ReadAllTextAsync(optionPath)) ?? []; }
                         catch (Exception ex) { Log(ex, $"Failed to load plugin configuration from {optionPath}"); }
                     }
-                    return (await PluginIsolationFactory.CreateExternalAsync(verification.Metadata, pluginRoot, configuration), string.Empty);
+                    var external = await PluginIsolationFactory.CreateExternalAsync(verification.Metadata, pluginRoot, configuration,
+                        manifest: verification.Manifest
+#if ANDROID
+                        , skipWorkerLaunch: skipWorkerLaunch
+#endif
+                    );
+                    return (external, string.Empty);
                 }
 
                 string? loadFailReason = null;
@@ -359,14 +381,24 @@ namespace projectFrameCut.Services
                     Log($"Plugin '{pluginID}' requested {requestedIsolationMode} isolation, using supported mode {isolationModeToUse}.");
                 }
 
-                plugin = await PluginIsolationFactory.CreateAsync(
-                    plugin,
-                    verification,
-                    pluginRoot,
-                    isolationModeToUse);
-
-                return (plugin, string.Empty);
+                try
+                {
+                    return (await PluginIsolationFactory.CreateAsync(plugin, verification, pluginRoot, isolationModeToUse
+#if ANDROID
+                        , skipWorkerLaunch: skipWorkerLaunch
+#endif
+                    ), string.Empty);
+                }
+                catch
+                {
+                    try { plugin.OnClosing(); }
+                    catch (Exception ex) { Log(ex, $"close plugin '{pluginID}' after isolation startup failed"); }
+                    throw;
+                }
             }
+#if ANDROID
+            catch (Platforms.Android.AndroidWorkerLaunchCanceledException) { throw; }
+#endif
             catch (Exception ex)
             {
                 Log(ex, $"Load certificate-chain plugin: {pluginID}");
@@ -516,6 +548,9 @@ namespace projectFrameCut.Services
 
         internal static void LoadRenderPlugins()
         {
+#if HEADLESS
+            if (AppContext.TryGetSwitch("projectFrameCut.AndroidBuiltInWorker", out var builtIn) && builtIn) return;
+#endif
 #if WINDOWS
             TaskHelper.SyncWait(() => WindowsAppExtensionService.RefreshAsync(persist: false), CancellationToken.None);
 #endif
@@ -584,6 +619,9 @@ namespace projectFrameCut.Services
                 File.WriteAllText(Path.Combine(MauiProgram.BasicDataPath, "plugins.json"), JsonSerializer.Serialize(items));
             }
 
+#if ANDROID
+            bool skipWorkerLaunch = false;
+#endif
             foreach (var item in items.Where(c => !c.IsMsixExtension && c.Enabled))
             {
                 try
@@ -596,7 +634,11 @@ namespace projectFrameCut.Services
 #endif
                     Log($"Loading userPlugin: {item.Id}");
                     var result = TaskHelper.SyncWait(
-                        () => CreateFromIDCoreAsync(item.Id, GetConfiguredIsolationMode(item.Id)),
+                        () => CreateFromIDCoreAsync(item.Id, GetConfiguredIsolationMode(item.Id)
+#if ANDROID
+                            , skipWorkerLaunch
+#endif
+                        ),
                         CancellationToken.None);
                     var p = result.Plugin;
                     var fail = result.FailReason;
@@ -616,6 +658,13 @@ namespace projectFrameCut.Services
                         }
                     }
                 }
+#if ANDROID
+                catch (Platforms.Android.AndroidWorkerLaunchCanceledException)
+                {
+                    skipWorkerLaunch = true;
+                    FailedLoadPlugin[item.Id] = SettingsManager.SettingLocalizedResources.Plugin_AndroidWorker_Waiting;
+                }
+#endif
                 catch (Exception ex)
                 {
                     Log(ex, $"load user plugin: {item.Id}");
@@ -682,6 +731,9 @@ namespace projectFrameCut.Services
                 return GetDefaultIsolationMode();
             }
 
+#if ANDROID
+            if (plugin!.BackendKind == PluginBackendKind.External) return PluginIsolationMode.ProcessIsolation;
+#endif
             var modes = ReadIsolationModes();
             return ConstrainIsolationMode(modes.TryGetValue(pluginID, out var mode)
                 ? NormalizeIsolationMode(mode)
@@ -715,6 +767,15 @@ namespace projectFrameCut.Services
             OperatingSystem.IsWindows() ? PluginIsolationMode.Containerized : PluginIsolationMode.None;
 #endif
 
+        internal static bool IsProcessIsolationSupported =>
+#if ANDROID
+            Platforms.Android.AndroidPluginWorkerHost.IsSupported;
+#elif HEADLESS
+            AndroidShellProjectRuntime.PluginHost is { IsConnected: true } || DesktopPluginIsolationPlatform.IsSupported;
+#else
+            DesktopPluginIsolationPlatform.IsSupported;
+#endif
+
         public static PluginIsolationMode NormalizeIsolationMode(PluginIsolationMode mode)
         {
             if (!Enum.IsDefined(mode)) return GetDefaultIsolationMode();
@@ -724,7 +785,7 @@ namespace projectFrameCut.Services
 #else
             if (mode == PluginIsolationMode.Containerized && !OperatingSystem.IsWindows()) return PluginIsolationMode.None;
 #endif
-            if (mode == PluginIsolationMode.ProcessIsolation && !DesktopPluginIsolationPlatform.IsSupported) return PluginIsolationMode.None;
+            if (mode == PluginIsolationMode.ProcessIsolation && !IsProcessIsolationSupported) return PluginIsolationMode.None;
             return mode;
         }
 

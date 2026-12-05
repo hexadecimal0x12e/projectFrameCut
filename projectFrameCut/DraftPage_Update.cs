@@ -135,7 +135,9 @@ public partial class DraftPage : ContentPage, IDraftPage
     private async Task<bool> RestartRenderWorkerAsync(IRenderClient? client, CancellationToken ct)
     {
         if (_remoteProjectSession is not { } remote)
+        {
             return await Task.Run(() => RenderRpcBootstrap.Restart(WorkingPath, ProjectName, client, ct), ct).ConfigureAwait(false);
+        }
         if (!await remote.RestartLocalRendererAsync(client, ProjectName, ct).ConfigureAwait(false)) return false;
         previewer.RpcClient = remote.Client;
         return true;
@@ -195,6 +197,14 @@ public partial class DraftPage : ContentPage, IDraftPage
             {
                 await Task.Delay(RenderBackendHealthCheckIntervalMs, cancellationToken).ConfigureAwait(false);
                 if (AlreadyDisappeared || _renderBackendRestartLock.CurrentCount == 0) continue;
+
+#if ANDROID
+                if (Volatile.Read(ref _renderBackendRetryAfter) == long.MaxValue)
+                {
+                    if (!Platforms.Android.AndroidPluginWorkerHost.IsConnected) continue;
+                    Volatile.Write(ref _renderBackendRetryAfter, 0);
+                }
+#endif
 
                 var client = GetRenderWorkerClient();
                 if (Volatile.Read(ref _renderBackendRecoveryPending) != 0)
@@ -262,8 +272,14 @@ public partial class DraftPage : ContentPage, IDraftPage
                 await exitedWorker.WaitAsync(cancellationToken).ConfigureAwait(false);
                 if (AlreadyDisappeared) return;
                 if (!ReferenceEquals(exitedWorker, RenderWorkerExit)) continue;
+                var retryAfter = Volatile.Read(ref _renderBackendRetryAfter);
+                if (retryAfter == long.MaxValue)
+                {
+                    await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
                 var delay = Math.Max((long)(nextRestart - DateTime.UtcNow).TotalMilliseconds,
-                    Volatile.Read(ref _renderBackendRetryAfter) - Environment.TickCount64);
+                    retryAfter - Environment.TickCount64);
                 if (delay > 0) await Task.Delay(TimeSpan.FromMilliseconds(delay), cancellationToken).ConfigureAwait(false);
                 await RestartRenderBackendAsync(showErrorDialog: false, exitedWorker: exitedWorker,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -365,6 +381,12 @@ public partial class DraftPage : ContentPage, IDraftPage
             Volatile.Write(ref _renderBackendRecoveryPending, 0);
             Log("Render RPC backend restarted and project session restored.");
         }
+#if ANDROID
+        catch (Platforms.Android.AndroidWorkerLaunchCanceledException)
+        {
+            Volatile.Write(ref _renderBackendRetryAfter, long.MaxValue);
+        }
+#endif
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || AlreadyDisappeared) { }
         catch (Exception ex)
         {

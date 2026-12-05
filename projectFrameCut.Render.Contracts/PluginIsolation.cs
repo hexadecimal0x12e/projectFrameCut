@@ -18,6 +18,7 @@ public enum IsolationControlMode
     [ProtoEnum] NamedPipe = 2,
     [ProtoEnum] UnixSocket = 3,
     [ProtoEnum] Http = 4,
+    [ProtoEnum] TcpSocket = 5,
 }
 
 [ProtoContract]

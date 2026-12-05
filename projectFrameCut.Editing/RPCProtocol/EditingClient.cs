@@ -9,7 +9,9 @@ public sealed class EditingClient(IRenderTransport transport, string clientId) :
     private readonly SemaphoreSlim _requests = new(1, 1);
 
     public static EditingClient Connect(EditingPipeEndpoint endpoint, string clientId) => new(
-        endpoint.UnixSocket
+        endpoint.LoopbackPort is int port
+            ? new UnixSocketRenderClientTransport(port, endpoint.Token, clientId)
+            : endpoint.UnixSocket
             ? new UnixSocketRenderClientTransport(endpoint.PipeName, endpoint.Token, clientId)
             : new NamedPipeRenderClientTransport(endpoint.PipeName, endpoint.Token, clientId),
         clientId);

@@ -41,7 +41,7 @@ internal static class RenderCapabilityCatalogService
             {
                 var client = page.RenderClient;
                 var catalog = client is null
-                    ? RenderContentCatalogBuilder.Build()
+                    ? await Task.Run(RenderContentCatalogBuilder.Build).ConfigureAwait(false)
                     : await client.GetContentCatalogAsync().ConfigureAwait(false);
                 entry.Catalog = catalog;
                 entry.FetchedAt = DateTime.UtcNow;

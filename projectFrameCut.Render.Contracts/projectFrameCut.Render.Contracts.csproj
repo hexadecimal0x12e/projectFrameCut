@@ -17,6 +17,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="projectFrameCut.Render.PluginIsolation" />
     <PackageReference Include="protobuf-net" Version="3.2.56" />
 		<Using Remove="projectFrameCut.Shared.Logger"/>
 		<Using Remove="projectFrameCut.Drawing.Base.IPicture"/>

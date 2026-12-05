@@ -77,8 +77,8 @@ to already loaded plugins. Release builds always enforce trust validation.
 Format version 3 represents a pure external backend and does not contain an encrypted
 plugin assembly. Its metadata sets `BackendKind` to `External`, sets
 `IsAppLevelPlugin` to `false`, leaves `PluginKey` and `PluginHash` empty, and declares
-at least one platform launch target under `ExternalBackend.Windows`,
-`ExternalBackend.MacOS`, or `ExternalBackend.Linux`. Each target contains only
+at least one desktop launch target or `ExternalBackend.AndroidAssembly`. The desktop targets
+under `ExternalBackend.Windows`, `ExternalBackend.MacOS`, and `ExternalBackend.Linux` contain
 `EntryPoint`, `UseShellExecute`, and `CreateNoWindow`. `ExternalBackend.Capabilities` is the signed
 capability-group declaration and must exactly match the catalog returned by the backend.
 
@@ -112,3 +112,12 @@ A custom launcher can use `pjfc external_plugin_backend --pluginAssembly=<path>`
 with the standard worker options. The assembly path can be absolute or relative to
 `--pluginRoot`. The managed loader receives the host's locale and plugin root, and
 the RPC session applies the host's configuration before calling `OnLoaded`.
+
+### Hosting a managed plugin on Android
+
+Set `ExternalBackend.AndroidAssembly` to the package-relative path of the managed
+assembly, or pass `--backend External --android-assembly <path>` to the package utility.
+Keep the assembly and its dependencies in the signed package, using the exact path
+casing. Android starts the bundled worker through the existing Shizuku or ADB launch
+flow. The worker loads `PluginLoader` through `plugin_worker` and connects over
+authenticated loopback RPC.
