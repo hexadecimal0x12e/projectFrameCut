@@ -173,7 +173,9 @@ namespace projectFrameCut.DraftStuff
                 LazyContentFactory = () => BuildGeneralTab(clip, handler),
                 Tag = "general"
             });
-            if (clip.ClipType is ClipMode.ProjectReferenceClip or ClipMode.VideoClip or ClipMode.SolidColorClip or ClipMode.VectorCanvasClip  or ClipMode.VectorComponentClip or ClipMode.MaskClip or ClipMode.TextClip or ClipMode.SubtitleClip || clip.ClipType != ClipMode.MarkingClip && clip.SupportedStages.Contains(EffectStage.SourceReplacement))
+            if (clip.ClipType is ClipMode.ProjectReferenceClip or ClipMode.VideoClip or ClipMode.SolidColorClip or ClipMode.VectorCanvasClip
+                or ClipMode.VectorComponentClip or ClipMode.MaskClip or ClipMode.TextClip or ClipMode.SubtitleClip
+                || IsTtsSourceClip(clip) || clip.ClipType != ClipMode.MarkingClip && clip.SupportedStages.Contains(EffectStage.SourceReplacement))
                 tabs.Add(new TabbedViewItem
                 {
                     Header = PPLocalizedResources.Tabs_SourceProperties,

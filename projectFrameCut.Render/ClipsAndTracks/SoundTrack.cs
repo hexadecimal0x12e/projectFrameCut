@@ -23,6 +23,10 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public const string GeneratedFromVideoKey = "GeneratedFromVideo";
         public const string EnabledKey = "Enabled";
         public const string VolumeKey = "Volume";
+
+        internal static ClipArgumentFieldDescriptor VolumeArgument => ClipArgumentHandler.Field(VolumeKey,
+            clip => ReadVolume(clip.ExtraData), (clip, value) => clip.ExtraData[VolumeKey] = (float)value,
+            EffectArgumentFieldType.Numeric, "1", "General_Audio_Volume");
         public const string DetachedKey = "AudioDetached";
         public const string ProbeSourceKey = "AudioProbeSource";
         public const string ProbeHasStreamKey = "AudioProbeHasStream";
@@ -72,6 +76,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
                 ? new Dictionary<string, object>()
                 : new Dictionary<string, object>(clip.ExtraData);
             data[SourceClipIdKey] = clip.Id.ToString("D");
+            if (clip is TtsClip tts) data[TtsClip.SourceKey] = tts.SourceId;
             data[GeneratedFromVideoKey] = clip.ClipType == ClipMode.VideoClip;
             data[EnabledKey] = ReadBool(data, EnabledKey, true);
             data[VolumeKey] = ReadVolume(data);
@@ -105,6 +110,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
                 Log(ex, $"Initialize soundtrack {track.Id}; using silence", nameof(SoundTrackMetadata));
             }
             if (IsSourceUnavailable(track.ExtraData)) return;
+            if (track.ExtraData?.ContainsKey(TtsClip.SourceKey) == true) return;
             var clip = new SoundTrackToClipWrapper
             {
                 Id = Guid.TryParse(track.Id, out var id) ? id : ReadSourceClipId(track.ExtraData) ?? Guid.NewGuid(),
@@ -226,22 +232,26 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public IEffect[]? EffectsInstances { get; set; }
         public Dictionary<string, object> ExtraData { get; set; }
 
-        public bool NeedFilePath => true;
+        private bool IsTts => ExtraData?.ContainsKey(TtsClip.SourceKey) == true;
+        public bool NeedFilePath => !IsTts;
         public string? FilePath { get; set; }
 
         [JsonIgnore]
         public IAudioSource? AudioSource { get; set; }
 
-        public int SamplePerSecond => AudioSource?.SamplePerSecond ?? 0;
+        public int SamplePerSecond => IsTts ? 48000 : AudioSource?.SamplePerSecond ?? 0;
 
 
-        public IAudioSamples GetAudioSamplesRelatedToStartPointOfSource(uint startIndex, int length) => AudioSource?.GetSample(startIndex, length) ?? throw new InvalidOperationException("AudioSource is not set.");
+        public IAudioSamples GetAudioSamplesRelatedToStartPointOfSource(uint startIndex, int length) => IsTts
+            ? new FloatAudioSamples { Channels = [new float[length]], SampleCount = length, SamplePerSecond = SamplePerSecond }
+            : AudioSource?.GetSample(startIndex, length) ?? throw new InvalidOperationException("AudioSource is not set.");
 
         public void ReInit()
         {
             ClipInitializationFailure.Clear(ExtraData);
             AudioSource?.Dispose();
             AudioSource = null;
+            if (IsTts) return;
             if (ProjectExternalAudioSource.IsPath(FilePath)) externalSourceHost ??= ProjectExternalSourceRuntime.Current;
             using var sourceScope = ProjectExternalSourceRuntime.Use(externalSourceHost ?? ProjectExternalSourceRuntime.Current);
             try
@@ -284,6 +294,21 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public string FromPlugin => projectFrameCut.Render.Plugin.InternalPluginBase.InternalPluginBaseID;
 
         public ClipMode ClipType => ClipMode.AudioClip;
+        public virtual string TypeName => ClipType.ToString();
+
+        [JsonIgnore]
+        public virtual IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields { get; } =
+            new Dictionary<string, ClipArgumentFieldDescriptor>(ClipArgumentHandler.DefaultFields)
+            {
+                [SoundTrackMetadata.VolumeKey] = SoundTrackMetadata.VolumeArgument,
+            };
+
+        public IClip CopyForFrame()
+        {
+            var copy = (SoundTrackToClipWrapper)ClipArgumentHandler.Copy(this);
+            copy.ExtraData = ExtraData is null ? new() : new(ExtraData);
+            return copy;
+        }
 
         public Guid Id { get; init; }
         public string Name { get; init; }
@@ -305,7 +330,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
         [System.Text.Json.Serialization.JsonIgnore]
         public IEffectStagePlan? EffectStagePlan { get; set; }
         public string? FilePath { get; set; }
-        public bool NeedFilePath => true;
+        public virtual bool NeedFilePath => true;
         public Dictionary<string, object> ExtraData { get; set; }
         public bool ExtendToWholeDraft { get; set; }
         public int TargetWidth { get; set; }
@@ -349,7 +374,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
             throw new NotSupportedException("It's impossible to get a Picture for a Soundtrack.");
         }
 
-        public void ReInit()
+        public virtual void ReInit()
         {
             ClipInitializationFailure.Clear(this);
             SoundTrack?.Dispose();

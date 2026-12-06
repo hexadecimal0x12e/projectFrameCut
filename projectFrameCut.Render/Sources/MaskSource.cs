@@ -1,12 +1,14 @@
 using projectFrameCut.Drawing.Effect;
 using projectFrameCut.Render.Effect;
+using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
+using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Render.RPCProtocol;
 using System.Collections.Concurrent;
 
 namespace projectFrameCut.Render.Sources;
 
-public abstract class MaskSource
+public abstract class MaskSource : IMaskSource
 {
     public abstract bool IsDeterministic { get; }
     public abstract string TypeName { get; }
@@ -15,39 +17,12 @@ public abstract class MaskSource
     public abstract IPicture Process(IPicture backdrop, IReadOnlyDictionary<string, object> arguments,
         float scale, CancellationToken token);
 
-    public virtual object ReadArgument(string id, object? value)
-    {
-        var field = Fields.Single(f => f.Id == id);
-        value = EffectParamConvert.Normalize(value ?? field.DefaultValue);
-        var type = field.FieldType & (EffectArgumentFieldType)0x3FF;
-        if (type == EffectArgumentFieldType.Boolean)
-        {
-            if (!EffectParamConvert.TryConvertToBool(value, out bool b))
-                throw new ArgumentException($"Invalid mask argument {TypeName}/{id}: {value}.");
-            return b;
-        }
-        if (type == EffectArgumentFieldType.Integer)
-        {
-            if (!EffectParamConvert.TryConvertToInt(value, out int n))
-                throw new ArgumentException($"Invalid mask argument {TypeName}/{id}: {value}.");
-            return Math.Clamp(n, int.TryParse(field.MinValue, out int min) ? min : int.MinValue,
-                int.TryParse(field.MaxValue, out int max) ? max : int.MaxValue);
-        }
-        if (type == EffectArgumentFieldType.Numeric)
-        {
-            if (!EffectParamConvert.TryConvertToFloat(value, out float n) || !float.IsFinite(n))
-                throw new ArgumentException($"Invalid mask argument {TypeName}/{id}: {value}.");
-            return Math.Clamp(n,
-                float.TryParse(field.MinValue, System.Globalization.CultureInfo.InvariantCulture, out float min) ? min : float.MinValue,
-                float.TryParse(field.MaxValue, System.Globalization.CultureInfo.InvariantCulture, out float max) ? max : float.MaxValue);
-        }
-        return value ?? field.DefaultValue;
-    }
+    public virtual object ReadArgument(string id, object? value) => IMaskSource.ReadArgumentCore(this, id, value);
 }
 
 public static class MaskSources
 {
-    private static readonly ConcurrentDictionary<string, Func<MaskSource>> factories = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, Func<IMaskSource>> factories = new(StringComparer.Ordinal);
 
     static MaskSources()
     {
@@ -56,7 +31,7 @@ public static class MaskSources
         Register("Passthrough", () => new PassthroughMaskSource());
     }
 
-    public static void Register(string typeName, Func<MaskSource> create)
+    public static void Register(string typeName, Func<IMaskSource> create)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(typeName);
         ArgumentNullException.ThrowIfNull(create);
@@ -64,15 +39,22 @@ public static class MaskSources
         Log($"Registered mask source {typeName}.");
     }
 
-    public static MaskSource Create(string typeName)
+    public static IMaskSource Create(string typeName)
     {
         if (factories.TryGetValue(typeName, out var create)) return create();
         if (RemoteRpcMaskSource.IsPath(typeName)) return RemoteRpcMaskSource.Open(typeName);
         if (ProjectExternalMaskSource.IsPath(typeName)) return ProjectExternalMaskSource.Open(typeName);
+        foreach (var plugin in PluginManager.LoadedPlugins.Values)
+        {
+            if (plugin.MaskSourceProvider.TryGetValue(typeName, out create)) return create();
+        }
         throw new NotSupportedException($"Unknown mask source '{typeName}'.");
     }
 
-    public static IEnumerable<MaskSource> GetAvailable() => factories.OrderBy(p => p.Key).Select(p => p.Value())
+    public static IEnumerable<IMaskSource> GetAvailable() => factories
+        .Concat(PluginManager.LoadedPlugins.Values.SelectMany(p => p.MaskSourceProvider)
+            .Where(p => !RemoteRpcMaskSource.IsPath(p.Key) && !ProjectExternalMaskSource.IsPath(p.Key)))
+        .DistinctBy(p => p.Key, StringComparer.Ordinal).OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Value())
         .Concat(ExternalMaskSourceRegistry.List().Sources.Select(s => new RemoteRpcMaskSource(s)))
         .Concat(ProjectExternalSourceRuntime.Current.GetMaskSources().Select(s => new ProjectExternalMaskSource(s.ClientId, s)));
 }

@@ -30,20 +30,27 @@ namespace projectFrameCut.DraftStuff;
 
 public partial class ClipInfoBuilder
 {
+#if WINDOWS
+    private bool ttsPreviewInProgress;
+#endif
     private const string SolidColorOutputWidthKey = "SolidColorOutputWidth";
     private const string SolidColorOutputHeightKey = "SolidColorOutputHeight";
     private const string SolidColorUseFixedOutputSizeKey = "SolidColorUseFixedOutputSize";
 
+    private static bool IsTtsSourceClip(ClipElementUI clip) => clip.ClipType == ClipMode.AudioClip
+        && (clip.TypeName == nameof(TtsClip) || clip.ExtraData?.ContainsKey(TtsClip.SourceKey) == true);
+
     private async Task<View> BuildSourcePropertiesTab(ClipElementUI clip, EventHandler<PropertyPanelPropertyChangedEventArgs> handler)
     {
+        bool isTts = IsTtsSourceClip(clip);
         View? properties = clip.ClipType switch
         {
             ClipMode.ProjectReferenceClip => BuildProjectReferenceProperties(clip),
             ClipMode.VideoClip => BuildVideoSourcePropertiesTab(clip, handler),
             ClipMode.SolidColorClip => BuildSolidColorSourcePropertiesTab(clip, handler),
             ClipMode.VectorCanvasClip or ClipMode.VectorComponentClip => BuildVectorSourcePropertiesTab(clip, handler),
-            ClipMode.MaskClip => BuildMaskSourcePropertiesTab(clip, handler),
             ClipMode.TextClip or ClipMode.SubtitleClip => BuildVectorAntiAliasProperties(clip, handler, false).Build(),
+            ClipMode.AudioClip when isTts => BuildTtsSourceProperties(clip, handler),
             _ => null
         };
         var layout = new VerticalStackLayout { Spacing = 8 };
@@ -61,6 +68,30 @@ public partial class ClipInfoBuilder
         });
         layout.Children.Add(modePanel.Build());
         if (properties is not null) layout.Children.Add(properties);
+        if (EnsureClipArgumentProvider(clip, page) is { InFields.Count: > 0 } arguments)
+        {
+            void Changed()
+            {
+                SaveClipArguments(clip);
+                RebuildAllEffects(clip);
+                handler.Invoke(this, new PropertyPanelPropertyChangedEventArgs("__EFFECT_BINDING_CHANGED__", clip, null));
+            }
+
+            var panel = new PropertyPanelBuilder();
+            EffectProviderUIHelper.BuildUI(arguments, panel, new ClipBindingHost(clip, arguments, page, Changed),
+                isTts ? arguments.InFields.Keys.Where(id => id.StartsWith(TtsClip.ArgumentPrefix, StringComparison.Ordinal)).ToHashSet() : null);
+            panel.PropertyChanged += GuardPanelChange((_, e) =>
+            {
+                var update = EffectProviderUIHelper.HandleChange(arguments, e);
+                if (update.newFields is null) return;
+                arguments.Fields = update.newFields;
+                Changed();
+            });
+            layout.Children.Add(new PropertyPanelBuilder()
+                .AddCollapsibleSection(Localized.Effect_Stage_Parameters,
+                    p => p.AddCustomChild(panel.Build()), defaultExpanded: isTts || clip.ClipType == ClipMode.MaskClip)
+                .Build());
+        }
         if (clip.SupportedStages.Contains(EffectStage.SourceReplacement))
         {
             var sourceReplacement = await BuildEffectStagePanel(clip, handler, EffectStage.SourceReplacement);
@@ -72,6 +103,115 @@ public partial class ClipInfoBuilder
         }
         return new ScrollView { Content = layout };
     }
+
+    private View BuildTtsSourceProperties(ClipElementUI clip, EventHandler<PropertyPanelPropertyChangedEventArgs> handler)
+    {
+        string text = clip.ExtraData?.GetValueOrDefault(TtsClip.TextKey)?.ToString() ?? "";
+        var panel = new PropertyPanelBuilder()
+        .AddText(new Label { Text = PPLocalizedResources.Tts_CopyrightWarning, TextColor = Colors.Yellow, FontSize = 16 })
+        .AddCustomChild(PPLocalizedResources.Tts_DefaultText, update =>
+        {
+            var editor = new Editor { Text = text, MinimumHeightRequest = 90, AutoSize = EditorAutoSizeOption.TextChanges };
+            editor.Unfocused += (_, _) => RunPanelAction(() => update(editor.Text ?? ""));
+#if WINDOWS
+            var preview = new Button { Text = PPLocalizedResources.Tts_Preview, HorizontalOptions = LayoutOptions.End };
+            preview.Clicked += async (_, _) => await RunPanelActionAsync(async () =>
+            {
+                if (ttsPreviewInProgress) return;
+                ttsPreviewInProgress = true;
+                preview.IsEnabled = false;
+                using var cancellation = new CancellationTokenSource();
+                void Stop(object? sender, EventArgs e) => cancellation.Cancel();
+                page.Disappearing += Stop;
+                try { await PreviewTtsAsync(clip, editor.Text, cancellation.Token); }
+                catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+                finally
+                {
+                    page.Disappearing -= Stop;
+                    ttsPreviewInProgress = false;
+                    preview.IsEnabled = true;
+                }
+            });
+            return new VerticalStackLayout { Spacing = 6, Children = { editor, preview } };
+#else
+            return editor;
+#endif
+        }, TtsClip.TextKey, text);
+        panel.PropertyChanged += GuardPanelChange((s, e) =>
+        {
+            string value = e.Value?.ToString() ?? "";
+            if (value == text) return;
+            text = value;
+            (clip.ExtraData ??= new())[TtsClip.TextKey] = value;
+            handler.Invoke(s, new PropertyPanelPropertyChangedEventArgs(TtsClip.TextKey, clip, null));
+        });
+        return panel.Build();
+    }
+
+#if WINDOWS
+    private static async Task PreviewTtsAsync(ClipElementUI clip, string? text, CancellationToken token)
+    {
+        var dto = CreateArgumentDto(clip);
+        using var wave = new MemoryStream();
+        await Task.Run(async () =>
+        {
+            using var owner = (TtsClip)PluginManager.CreateClip(JsonSerializer.SerializeToElement(dto));
+            var (source, arguments) = owner.GetSynthesisSettings();
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                var voice = source is projectFrameCut.ApplicationAPIBase.Text.WindowsTtsSource windows
+                    ? windows.GetVoiceInfo(arguments) : (Name: owner.SourceId, Language: (string?)null);
+                var locales = ISimpleLocalizerBase_PropertyPanel.GetMapping();
+                var locale = voice.Language is { Length: > 0 } language ? locales.GetValueOrDefault(language) : null;
+                if (locale is null && voice.Language is { Length: > 0 } tag)
+                {
+                    string root = tag.Split('-')[0];
+                    if (tag is "zh-HK" or "zh-MO" or "zh-Hant") locale = locales.GetValueOrDefault("zh-TW");
+                    locale ??= locales.FirstOrDefault(p => p.Key.Split('-')[0].Equals(root, StringComparison.OrdinalIgnoreCase)).Value;
+                }
+                text = (locale ?? locales["en-US"]).Tts_PreviewText(voice.Name);
+            }
+            var samples = await source.SynthesizeAsync(text, arguments, token).ConfigureAwait(false);
+            int count = samples.SampleCount;
+            if (count == 0) return;
+            var channels = Enumerable.Range(0, samples.channelCount).Select(samples.GetSamples).ToArray();
+            short blockAlign = checked((short)(channels.Length * sizeof(short)));
+            int bytes = checked(count * blockAlign);
+            wave.Capacity = checked(44 + bytes);
+            using var writer = new BinaryWriter(wave, Encoding.UTF8, leaveOpen: true);
+            writer.Write("RIFF"u8);
+            writer.Write(36 + bytes);
+            writer.Write("WAVEfmt "u8);
+            writer.Write(16);
+            writer.Write((short)1);
+            writer.Write((short)channels.Length);
+            writer.Write(samples.SamplePerSecond);
+            writer.Write(samples.SamplePerSecond * blockAlign);
+            writer.Write(blockAlign);
+            writer.Write((short)16);
+            writer.Write("data"u8);
+            writer.Write(bytes);
+            for (int i = 0; i < count; i++)
+            {
+                if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
+                foreach (var channel in channels)
+                    writer.Write((short)Math.Clamp(channel[i] * 32768f, short.MinValue, short.MaxValue));
+            }
+        }, token);
+        if (wave.Length == 0) return;
+        token.ThrowIfCancellationRequested();
+        wave.Position = 0;
+        using var input = wave.AsRandomAccessStream();
+        using var media = global::Windows.Media.Core.MediaSource.CreateFromStream(input, "audio/wav");
+        using var player = new global::Windows.Media.Playback.MediaPlayer();
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        player.MediaEnded += (_, _) => completion.TrySetResult();
+        player.MediaFailed += (_, e) => completion.TrySetException(new InvalidOperationException(e.ErrorMessage));
+        player.Source = media;
+        player.Play();
+        await completion.Task.WaitAsync(token);
+    }
+#endif
 
     private View BuildVideoSourcePropertiesTab(ClipElementUI clip, EventHandler<PropertyPanelPropertyChangedEventArgs> handler)
     {
@@ -471,37 +611,40 @@ public partial class ClipInfoBuilder
         return panel;
     }
 
-    internal static ClipArgumentProvider EnsureClipArgumentProvider(ClipElementUI clip, DraftPage? page)
+    internal static ClipArgumentProvider? EnsureClipArgumentProvider(ClipElementUI clip, DraftPage? page,
+        projectFrameCut.Render.RenderAPIBase.Project.ClipDraftDTO? dto = null)
     {
-        if (clip.ClipType is not (ClipMode.TextClip or ClipMode.SubtitleClip)) throw new NotSupportedException("Only text clips expose bindable text properties.");
-        clip.EffectProviders ??= new();
-        var provider = clip.EffectProviders.Values.OfType<ClipArgumentProvider>().SingleOrDefault();
-        if (provider is null)
+        try
         {
-            provider = new ClipArgumentProvider();
-            clip.EffectProviders.Add(provider.Id, provider);
-            Log($"Created clip argument node for {clip.Id}.");
-        }
-        IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> fields = ClipArgumentHandler.DefaultFields;
-        var defaults = new Dictionary<string, object>();
-        if (page is not null)
-        {
-            try
+            dto ??= DraftImportAndExportHelper.ExportClipElementFromDraftPage(page, clip, rebuildEffects: false);
+            if (dto is null) return clip.EffectProviders?.Values.OfType<ClipArgumentProvider>().SingleOrDefault();
+            using var owner = PluginManager.CreateClip(JsonSerializer.SerializeToElement(dto));
+            clip.EffectProviders ??= new();
+            var provider = clip.EffectProviders.Values.OfType<ClipArgumentProvider>().SingleOrDefault();
+            if (provider is null)
             {
-                var dto = DraftImportAndExportHelper.ExportClipElementFromDraftPage(page, clip, rebuildEffects: false);
-                using var owner = PluginManager.CreateClip(JsonSerializer.SerializeToElement(dto));
-                fields = owner.ArgumentFields;
-                foreach (var (key, field) in fields) defaults[key] = field.ReadValue(owner);
+                if (owner.ArgumentFields.Count == 0) return null;
+                provider = new ClipArgumentProvider();
+                clip.EffectProviders.Add(provider.Id, provider);
             }
-            catch (Exception ex) { Log(ex, $"Read argument fields for clip {clip.Id}", nameof(ClipInfoBuilder)); }
+            AttachClipArgumentFields(provider, owner);
+            return provider;
         }
-        provider.Attach(fields, key => key.StartsWith(TextClipStyles.ArgumentPrefix, StringComparison.Ordinal)
-            && TextClipStyles.Restore(clip.ExtraData) is { } style
-            ? TextClipStyles.ReadValue(style, key[TextClipStyles.ArgumentPrefix.Length..])
-            : defaults.GetValueOrDefault(key) ?? fields[key].DefaultValue);
-        if (clip.ClipType == ClipMode.TextClip && TextClipStyles.Restore(clip.ExtraData) is { } textStyle)
-            SyncTextStyleClipArguments(clip, textStyle, updateValues: false);
-        return provider;
+        catch (Exception ex)
+        {
+            Log(ex, $"Read argument fields for clip {clip.Id}", nameof(ClipInfoBuilder));
+            return null;
+        }
+    }
+
+    internal static void AttachClipArgumentFields(ClipArgumentProvider provider, IClip owner)
+    {
+        var fields = owner.ArgumentFields;
+        var values = fields.Keys.ToDictionary(k => k, owner.ReadArgumentValue);
+        provider.Attach(fields, key => values[key]);
+        foreach (string key in fields.Keys)
+            if (!provider.TryGetFieldBinding(key, out _) && owner.ReadArgumentBinding(key) is { Length: > 0 } source)
+                provider.SetFieldBinding(key, source);
     }
 
     internal static void SyncTextStyleClipArguments(ClipElementUI clip, ITextClipStyleProvider style, bool updateValues = true)
@@ -523,57 +666,54 @@ public partial class ClipInfoBuilder
             .Where(p => !p.Key.StartsWith(TextClipStyles.ArgumentPrefix, StringComparison.Ordinal)
                 || Compatible(p.Key) && !descriptors[p.Key[TextClipStyles.ArgumentPrefix.Length..]].FieldType.HasFlag(EffectArgumentFieldType.CannotBeDynamic))
             .ToDictionary();
-        var fields = new Dictionary<string, ClipArgumentFieldDescriptor>(ClipArgumentHandler.DefaultFields);
-        foreach (var (key, descriptor) in descriptors)
-        {
-            if (descriptor.FieldType.HasFlag(EffectArgumentFieldType.InternalUseOnly)) continue;
-            fields[TextClipStyles.ArgumentPrefix + key] = new()
-            {
-                Id = TextClipStyles.ArgumentPrefix + key, FieldType = descriptor.FieldType,
-                DefaultValue = descriptor.DefaultValue, MinValue = descriptor.MinValue, MaxValue = descriptor.MaxValue,
-                PresetOptions = descriptor.PresetOptions, Remarks = descriptor.Remarks,
-                ReadValue = _ => TextClipStyles.ReadValue(style, key),
-            };
-        }
-        provider.Attach(fields, key => TextClipStyles.ReadValue(TextClipStyles.Restore(clip.ExtraData) ?? style,
-            key[TextClipStyles.ArgumentPrefix.Length..]));
+        using var owner = PluginManager.CreateClip(JsonSerializer.SerializeToElement(CreateArgumentDto(clip)));
+        AttachClipArgumentFields(provider, owner);
     }
 
-    internal static void SaveTextStyleClipArguments(ClipElementUI clip)
+    internal static void SaveClipArguments(ClipElementUI clip)
     {
-        if (clip.ClipType != ClipMode.TextClip || TextClipStyles.Restore(clip.ExtraData) is not { } style) return;
         var provider = clip.EffectProviders?.Values.OfType<ClipArgumentProvider>().SingleOrDefault();
-        if (provider is null) return;
+        if (provider is null || provider.InFields.Count == 0) return;
+        clip.ExtraData = ApplyClipArgumentEdits(CreateArgumentDto(clip), provider);
+    }
+
+    private static projectFrameCut.Render.RenderAPIBase.Project.ClipDraftDTO CreateArgumentDto(ClipElementUI clip) => new()
+    {
+        Id = clip.Id, Name = clip.DisplayName, FromPlugin = clip.FromPlugin, TypeName = clip.TypeName,
+        ClipType = clip.ClipType, FilePath = clip.SourcePath, TargetWidth = clip.TargetWidth, TargetHeight = clip.TargetHeight,
+        TargetX = clip.TargetX, TargetY = clip.TargetY, Rotation = clip.Rotation, MetaData = new(clip.ExtraData),
+    };
+
+    internal static Dictionary<string, object> ApplyClipArgumentEdits(
+        projectFrameCut.Render.RenderAPIBase.Project.ClipDraftDTO dto, ClipArgumentProvider provider)
+    {
+        using var owner = PluginManager.CreateClip(JsonSerializer.SerializeToElement(dto));
+        var before = owner.ExtraData.ToDictionary(p => p.Key, p => JsonSerializer.SerializeToElement(p.Value));
+        owner.EffectProvidersInstances = [provider];
+        var fields = owner.ArgumentFields;
         var values = new Dictionary<string, object>(provider.StaticValues);
         foreach (var (key, value) in provider.StaticValues)
         {
-            if (!key.StartsWith(TextClipStyles.ArgumentPrefix, StringComparison.Ordinal)) continue;
-            string id = key[TextClipStyles.ArgumentPrefix.Length..];
-            if (!style.SettableFields.TryGetValue(id, out var descriptor)) continue;
-            if (!style.HandleSettableFieldsChange(descriptor, value, out var feedback))
-                Log($"Text style field '{id}': {feedback}", "warn");
-            values[key] = TextClipStyles.ReadValue(style, id);
+            if (ClipArgumentHandler.DefaultFields.ContainsKey(key) || fields.GetValueOrDefault(key)?.WriteValue is null
+                || fields[key].Evaluation == ClipArgumentEvaluation.Initialization) continue;
+            owner.WriteArgumentValue(key, value);
+            values[key] = owner.ReadArgumentValue(key);
         }
+        foreach (var key in fields.Keys)
+        {
+            if (provider.TryGetFieldBinding(key, out var source))
+                owner.WriteArgumentBinding(key, source);
+            else if (owner.ReadArgumentBinding(key) is not null)
+                owner.WriteArgumentBinding(key, null);
+        }
+        if (owner is TextClip text) text.SaveArgumentSource();
         provider.RestoreStaticValues(values);
-        TextClipStyles.Save(style, clip.ExtraData);
-        clip.ExtraData["TextEntries"] = style.BuildEntries().ToList();
+        var data = new Dictionary<string, object>(dto.MetaData ?? []);
+        foreach (var key in before.Keys.Except(owner.ExtraData.Keys)) data.Remove(key);
+        foreach (var (key, value) in owner.ExtraData)
+            if (!before.TryGetValue(key, out var previous) || !JsonElement.DeepEquals(previous, JsonSerializer.SerializeToElement(value)))
+                data[key] = value;
+        return data;
     }
 
-    private View BuildMaskSourcePropertiesTab(ClipElementUI clip, EventHandler<PropertyPanelPropertyChangedEventArgs> changed)
-    {
-        var provider = new ClipArgumentProvider();
-        var fields = MaskClip.SourceFields(clip.ExtraData);
-        provider.Attach(fields, key => fields[key].ReadValue(null!));
-        var panel = new PropertyPanelBuilder();
-        EffectProviderUIHelper.BuildUI(provider, panel, null, fields.Keys);
-        panel.PropertyChanged += GuardPanelChange((_, e) =>
-        {
-            var update = EffectProviderUIHelper.HandleChange(provider, e);
-            if (update.newFields is not null) provider.Fields = update.newFields;
-            foreach (var (key, value) in provider.StaticValues)
-                clip.ExtraData[MaskClip.SourceArgumentKeyPrefix + key[MaskClip.ArgumentPrefix.Length..]] = value;
-            changed?.Invoke(this, e);
-        });
-        return panel.Build();
-    }
 }

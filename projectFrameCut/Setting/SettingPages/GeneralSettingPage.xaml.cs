@@ -91,6 +91,7 @@ public partial class GeneralSettingPage : ContentPage
             .AddCheckbox("render_EnableScreenSaver", SettingLocalizedResources.Render_EnableScreenSaver, IsBoolSettingTrue("render_EnableScreenSaver"), null)
 #if WINDOWS
             .AddCheckbox("General_NoRebootAfterCrash", SettingLocalizedResources.General_NoRebootAfterCrash(), IsBoolSettingTrue("General_NoRebootAfterCrash"), null)
+            .AddCheckbox("General_AllowOnlyOneInstance", SettingLocalizedResources.General_AllowOnlyOneInstance, IsBoolSettingTrueOrDefault("General_AllowOnlyOneInstance", true))
 #endif
             .AddCheckbox("Edit_BetterAccessibility", SettingLocalizedResources.Edit_BetterAccessibility, IsBoolSettingTrue("Edit_BetterAccessibility"))
             .AddButton("setUISafeZone", SettingLocalizedResources.GeneralUI_SetupSafeZone)
@@ -101,7 +102,7 @@ public partial class GeneralSettingPage : ContentPage
             .AddCheckbox("codec_PreferredHWAccelEncoding", SettingLocalizedResources.GeneralCodec_PreferredHWAccelEncoding, IsBoolSettingTrue("codec_PreferredHWAccelEncoding"))
             .AddSeparator()
             .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.General_UserData, SettingLocalizedResources.General_UserData_Subtitle, 20, 12))
-#if WINDOWS
+#if WINDOWS || LINUX || MACOS
             .AddButton("userDataSelectButton", SettingLocalizedResources.General_UserData_SelectPath)
 #endif
             .AddButton("openUserDataButton", SettingLocalizedResources.General_UserData_Open(MauiProgram.DataPath))

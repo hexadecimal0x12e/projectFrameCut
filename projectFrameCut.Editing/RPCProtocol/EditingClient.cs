@@ -4,9 +4,19 @@ using projectFrameCut.Rpc;
 
 namespace projectFrameCut.Editing;
 
-public sealed class EditingClient(IRenderTransport transport, string clientId) : IAsyncDisposable
+public sealed class EditingClient(IRenderTransport transport, string clientId) : IAsyncDisposable, IRpcDispatcher
 {
     private readonly SemaphoreSlim _requests = new(1, 1);
+
+    public async ValueTask<RenderResponseEnvelope> DispatchAsync(RenderRequestEnvelope request, CancellationToken ct = default)
+    {
+        await _requests.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await transport.SendAsync(request, ct).ConfigureAwait(false);
+        }
+        finally { _requests.Release(); }
+    }
 
     public static EditingClient Connect(EditingPipeEndpoint endpoint, string clientId) => new(
         endpoint.LoopbackPort is int port
@@ -205,22 +215,17 @@ public sealed class EditingClient(IRenderTransport transport, string clientId) :
 
     private async ValueTask<TResponse> SendAsync<TRequest, TResponse>(EditingOperation operation, TRequest payload, CancellationToken ct)
     {
-        await _requests.WaitAsync(ct).ConfigureAwait(false);
-        try
+        var requestId = Guid.NewGuid();
+        var response = await DispatchAsync(new()
         {
-            var requestId = Guid.NewGuid();
-            var response = await transport.SendAsync(new()
-            {
-                RequestId = requestId, ProtocolVersion = RenderProtocol.CurrentVersion, ClientId = clientId,
-                OperationCode = (int)operation, Payload = RenderRpcSerializer.Serialize(payload)
-            }, ct).ConfigureAwait(false);
-            if (response.RequestId == Guid.Empty && response.Error is { Code: RenderErrorCode.Unauthorized } unauthorized)
-                throw new RenderRpcException(unauthorized);
-            if (response.RequestId != requestId) throw new RenderPipeException("Editing RPC response request ID mismatch.");
-            if (response.Error is { } error) throw new RenderRpcException(error);
-            return RenderRpcSerializer.Deserialize<TResponse>(response.Payload);
-        }
-        finally { _requests.Release(); }
+            RequestId = requestId, ProtocolVersion = RenderProtocol.CurrentVersion, ClientId = clientId,
+            OperationCode = (int)operation, Payload = RenderRpcSerializer.Serialize(payload)
+        }, ct).ConfigureAwait(false);
+        if (response.RequestId == Guid.Empty && response.Error is { Code: RenderErrorCode.Unauthorized } unauthorized)
+            throw new RenderRpcException(unauthorized);
+        if (response.RequestId != requestId) throw new RenderPipeException("Editing RPC response request ID mismatch.");
+        if (response.Error is { } error) throw new RenderRpcException(error);
+        return RenderRpcSerializer.Deserialize<TResponse>(response.Payload);
     }
 
     public ValueTask DisposeAsync() => transport.DisposeAsync();

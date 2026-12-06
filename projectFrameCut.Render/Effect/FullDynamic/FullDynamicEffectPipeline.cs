@@ -1,4 +1,5 @@
 using projectFrameCut.Drawing.Base;
+using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.Context;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
@@ -22,7 +23,7 @@ public interface IRenderEffectPipeline : INormalEffect
         Action<IEffect, object?>? afterNode = null, bool keepHwAccelPicture = false);
 }
 
-public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IDisposable
+public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IClipParameterPipeline, IDisposable
 {
     internal IReadOnlyDictionary<Guid, FullDynamicEffectNode> Nodes { get; }
     internal EffectFieldTypeResolution Types { get; }
@@ -37,7 +38,7 @@ public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IDisposab
     public bool AudioNeedsPicture { get; }
     public IEnumerable<IEffect> NodeEffects => Nodes.Values.SelectMany(n => n.Effects);
     public bool IsDeterministic => Nodes.Values.All(n => !n.State.Enabled || n.Provider.IsDeterministic && n.Effects.All(e => e.IsDeterministic));
-    public string TypeName => "__FullDynamicEffectPipeline__";
+    public string TypeName => Stage == EffectStage.Parameters ? "__FullDynamicEffectPipeline.Parameters__" : "__FullDynamicEffectPipeline__";
     public string FromPlugin => Plugin.InternalPluginBase.InternalPluginBaseID;
     public string Id { get; set; } = "Pipeline:FullDynamicEffectPipeline";
     public string Name { get; set; } = "Full dynamic effect pipeline";
@@ -68,7 +69,7 @@ public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IDisposab
             return EffectProviderOutputExtensions.TryParseOutputSourceId(source, out var id, out _) && seen.Add(id)
                 && nodes.TryGetValue(id, out var node) && node.State.Bindings.Where(p => !EffectProviderAnchorExtensions.IsOutputBindingKey(p.Key)).Any(p => NeedsPicture(p.Value));
         }
-        AudioNeedsPicture = output is { Enabled: true } && new[] { RenderOutputProvider.AudioKey, RenderOutputProvider.ShouldRenderKey }
+        AudioNeedsPicture = output is { Enabled: true } && new[] { RenderOutputProvider.AudioKey, RenderOutputProvider.ShouldRenderKey, RenderOutputProvider.TtsTextKey }
             .Any(k => NeedsPicture(output.AnchorsBindingState.GetValueOrDefault(k)));
     }
 
@@ -125,11 +126,20 @@ public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IDisposab
         }
     }
 
+    IReadOnlyDictionary<string, object?> IClipParameterPipeline.EvaluateParameters(IClip clip, uint frame,
+        IReadOnlyDictionary<string, string> bindings, bool initializing, IReadOnlyDictionary<string, object?>? initializedValues)
+        => (IReadOnlyDictionary<string, object?>)EvaluateContent(clip.PositionTuple, clip, frame,
+            Math.Max(1, clip.TargetWidth), Math.Max(1, clip.TargetHeight), Math.Max(1, clip.TargetWidth), Math.Max(1, clip.TargetHeight),
+            clip.PositionTuple, cancellationToken: ValueProviderFrameContext.CancellationToken,
+            afterNode: initializing ? null : ValueProviderFrameContext.NodeObserver, clipProgress: initializing ? 0f : null,
+            requestedBindings: bindings, initializingParameters: initializing, initializedParameters: initializedValues).Content;
+
     internal ContentResult EvaluateContent(object source, IClip? clip, uint frame, int width, int height, int relativeWidth,
         int relativeHeight, ClipPositionTuple initialPosition, bool preserveAspect = true, bool processFromCanvas = false,
         CancellationToken cancellationToken = default, Action<IEffect, object?>? afterNode = null,
         float? clipProgress = null, float? vectorProgress = null, IPicture? underPicture = null,
-        IPicture.PicturePixelMode? mixturePixelMode = null, string? requestedOutput = null, string? requestedBinding = null)
+        IPicture.PicturePixelMode? mixturePixelMode = null, string? requestedOutput = null, string? requestedBinding = null, IReadOnlyDictionary<string, string>? requestedBindings = null,
+        bool initializingParameters = false, IReadOnlyDictionary<string, object?>? initializedParameters = null)
     {
         bool speedStage = Stage == EffectStage.SpeedVariance;
         using var gpuScope = !speedStage && HwAccelPictureScope.Current is null ? new HwAccelPictureScope() : null;
@@ -148,7 +158,7 @@ public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IDisposab
                     / (EffectProcessing.CurrentAudioSource?.FrameRate ?? 30))),
             TargetWidth = width, TargetHeight = height, RelativeWidth = relativeWidth, RelativeHeight = relativeHeight,
             CancellationToken = cancellationToken,
-        }, source, initialPosition, preserveAspect, processFromCanvas, underPicture, mixturePixelMode, afterNode);
+        }, source, initialPosition, preserveAspect, processFromCanvas, underPicture, mixturePixelMode, afterNode, initializedParameters);
         object? returned = null;
         try
         {
@@ -163,16 +173,34 @@ public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IDisposab
                 return value.State == FullDynamicInputState.Inactive || value.Value is null or ""
                     ? value with { Value = fallback } : value;
             }
-            execution.RunSideEffects();
+            if (requestedOutput == RenderOutputProvider.AudioKey && clip is TtsClip tts)
+            {
+                bool resolvingSpeech = false;
+                execution.GenerateAudio = layout =>
+                {
+                    if (resolvingSpeech) throw new InvalidOperationException($"TTS text on clip {clip.Id} depends on its generated audio.");
+                    resolvingSpeech = true;
+                    try
+                    {
+                        return tts.RenderSpeech((string)Terminal(RenderOutputProvider.TtsTextKey, tts.Text).Value!,
+                            layout, frame, cancellationToken);
+                    }
+                    finally { resolvingSpeech = false; }
+                };
+            }
+            if (!initializingParameters) execution.RunSideEffects();
             FullDynamicValue result;
-            if (requestedBinding is not null) result = execution.Resolve(requestedBinding);
+            if (requestedBindings is not null)
+                result = new(FullDynamicInputState.Available, requestedBindings.ToDictionary(p => p.Key,
+                    p => FullDynamicEffectExecution.Require(execution.Resolve(p.Value))), initialPosition, preserveAspect);
+            else if (requestedBinding is not null) result = execution.Resolve(requestedBinding);
             else if (Stage == EffectStage.Render)
             {
                 bool visible = Terminal(RenderOutputProvider.ShouldRenderKey, true).Value is not false;
                 if (requestedOutput == RenderOutputProvider.ShouldRenderKey) result = new(FullDynamicInputState.Available, visible, initialPosition, preserveAspect);
                 else if (requestedOutput == RenderOutputProvider.AudioKey)
                 {
-                    var audio = execution.ReadAudio();
+                    var audio = visible ? execution.ReadAudio() : execution.ReadRawAudio();
                     result = visible ? Terminal(RenderOutputProvider.AudioKey, audio)
                         : new(FullDynamicInputState.Available, new FloatAudioSamples
                         {
@@ -207,8 +235,9 @@ public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IDisposab
                 RenderOutputProvider.AudioKey => EffectArgumentFieldType.AudioSample,
                 _ => Stage.GetContentType(),
             };
-            if (requestedBinding is null && !EffectFieldTypes.Accepts(outputType, value)) throw new InvalidOperationException($"Invalid {Stage} terminal type.");
-            if (requestedOutput != RenderOutputProvider.ShouldRenderKey && clip is not null && ClipValueFrameContext.Current is { } endpoints)
+            if (requestedBindings is null && requestedBinding is null && !EffectFieldTypes.Accepts(outputType, value)) throw new InvalidOperationException($"Invalid {Stage} terminal type.");
+            if (Stage != EffectStage.Parameters && !initializingParameters && requestedOutput != RenderOutputProvider.ShouldRenderKey
+                && clip is not null && ClipValueFrameContext.Current is { } endpoints)
                 foreach (var node in Nodes.Values.Where(n => n.State.Enabled && n.Provider is IClipValueEndpointProvider { IsExport: true }))
                 {
                     var exported = execution.Resolve(node.State.Id.ToString());

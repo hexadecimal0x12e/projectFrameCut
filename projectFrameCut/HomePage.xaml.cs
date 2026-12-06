@@ -258,7 +258,7 @@ public partial class HomePage : ContentPage
         using var lifetime = new CancellationTokenSource();
         _projectListLoad = lifetime;
         var source = _projectSource;
-        ProjectSourceButton.Text = $"{SettingsManager.SettingLocalizedResources.RemoteSources_Source}:  {source?.Name ?? Localized.TemplateViewPage_TemplateTag_Local}";
+        ProjectSourceButton.Text = source?.Name ?? Localized.TemplateViewPage_TemplateTag_Local;
         if (sourceChanged)
         {
             ProjectsCollection.SelectedItem = null;
@@ -275,7 +275,7 @@ public partial class HomePage : ContentPage
             if (source is not null && RemoteSources.Read().Find(current => current.Id == source.Id && current.Server == source.Server) is { } refreshed)
             {
                 _projectSource = refreshed;
-                ProjectSourceButton.Text = $"{SettingsManager.SettingLocalizedResources.RemoteSources_Source}:  {refreshed.Name}";
+                ProjectSourceButton.Text = refreshed.Name;
             }
             NoContentLayout.IsVisible = source is null && _viewModel.Projects.Count == 0;
             NoRemoteProjectsLabel.IsVisible = source is not null && _viewModel.Projects.Count == 0;
@@ -806,12 +806,21 @@ public partial class HomePage : ContentPage
 
         try
         {
-            await Dispatcher.DispatchAsync(() => ImportButton.IsEnabled = false);
+            await Dispatcher.DispatchAsync(() =>
+            {
+                foreach (var b in ToolbarItems) b.IsEnabled = false;
+            });
             await LoadDraftAsync(draftSourcePath, title, isReadonly, throwOnException, skipAskForRecover, overrideLayoutOption, configure);
         }
         finally
         {
-            try { await Dispatcher.DispatchAsync(() => ImportButton.IsEnabled = true); }
+            try
+            {
+                await Dispatcher.DispatchAsync(() =>
+                {
+                    foreach (var b in ToolbarItems) b.IsEnabled = true;
+                });
+            }
             finally { Volatile.Write(ref _openingLocalProject, 0); }
         }
     }
@@ -899,7 +908,17 @@ public partial class HomePage : ContentPage
         OpenEditingProjectResponse editingOpened;
         try
         {
-            while (!MauiProgram.IsAppReady) await Task.Delay(500, loadCancellation.Token);
+            Stopwatch? initWaitTimer = null;
+            while (!MauiProgram.IsAppReady)
+            {
+                initTimer ??= Stopwatch.StartNew();
+                Log("Waiting for app ready; BackgroundInit may stucks somewhere", "warn");
+                await Task.Delay(500, loadCancellation.Token);
+                if (initWaitTimer?.ElapsedMilliseconds > 30 * 1000) // 30 seconds
+                {
+                    throw new TimeoutException("App initialization is taking too long. Check the logs for potential issues.");
+                }
+            }
             await using var projects = LocalProjectManagement.Connect();
             editingOpened = await projects.SendAsync<OpenEditingProjectResponse>(ProjectManagementOperation.OpenProjectSession,
                 new() { LocalPath = draftSourcePath, ReadOnly = isReadonly }, loadCancellation.Token);
@@ -922,14 +941,16 @@ public partial class HomePage : ContentPage
             await EditingRpcBootstrap.DisposeAsync(draftSourcePath);
             await Dispatcher.DispatchAsync(() =>
             {
-                Content = origContent; 
+                Content = origContent;
                 AppShell.instance?.ShowNavView();
             });
             if (throwOnException) throw;
-            var message = ex is RenderRpcException { Error.Code: RenderErrorCode.ProjectInUse }
-                ? Localized.HomePage_ProjectInUse : $"{Localized.HomePage_GoDraft_DraftBroken_InvaildInfo}\r\n({ex.Message})";
+            var message = ex is RenderRpcException { Error.Code: RenderErrorCode.ProjectInUse } ? Localized.HomePage_ProjectInUse : $"{Localized.HomePage_GoDraft_DraftBroken_EarlyFail}{Environment.NewLine}{Environment.NewLine}{ex}";
+#if DEBUG
+            if (await MainThread.InvokeOnMainThreadAsync(async () => await DisplayAlertAsync(Localized._Error, message, "Throw", Localized._OK))) throw;
+#else
             await Dispatcher.DispatchAsync(async () => await DisplayAlertAsync(Localized._Error, message, Localized._OK));
-
+#endif
             return;
         }
 
@@ -1885,7 +1906,14 @@ public partial class HomePage : ContentPage
             var token = await DisplayPromptAsync(Localized.HomePage_ConnectRemote, Localized.HomePage_RemoteServerToken,
                 Localized._Confirm, Localized._Cancel);
             if (token is null) return;
-            var server = await RemoteServerConnection.DiscoverAsync(addressUri, token.Trim());
+            var accessToken = token.Trim();
+            var server = await RemoteServerConnection.DiscoverAsync(addressUri, accessToken);
+            if (server.Manifest is null)
+            {
+                await OpenRemoteProjectAsync(addressUri.Host, addressUri.Host,
+                    ct => RemoteProjectSession.OpenAsync(addressUri, accessToken, cancellationToken: ct));
+                return;
+            }
             await using var client = new ProjectManagementClient(server.Connect("projects", "project-browser"));
             var catalog = await client.SendAsync<ProjectCatalog>(ProjectManagementOperation.ListProjects);
             if (catalog.Projects.Count == 0)

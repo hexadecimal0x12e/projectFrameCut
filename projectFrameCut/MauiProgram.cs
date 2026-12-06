@@ -72,19 +72,6 @@ namespace projectFrameCut
 
         public static MauiApp CreateMauiApp()
         {
-#if ANDROID
-            if (projectFrameCut.Platforms.Android.MainApplication.IsRenderWorkerProcess
-                || global::Android.App.Application.ProcessName?.EndsWith(":renderworker", StringComparison.Ordinal) == true)
-            {
-                DataPath = FileSystem.AppDataDirectory;
-                BasicDataPath = Path.Combine(FileSystem.AppDataDirectory, "AppData");
-                CachePath = FileSystem.CacheDirectory;
-                Directory.CreateDirectory(BasicDataPath);
-                return MauiApp.CreateBuilder()
-                    .UseMauiApp<projectFrameCut.Platforms.Android.RenderWorkerMauiApplication>()
-                    .Build();
-            }
-#endif
             if (CmdlineArgs is null || CmdlineArgs.Length == 0)
             {
                 try
@@ -179,7 +166,7 @@ namespace projectFrameCut
                 catch //use the default path (/data/data/...)           
                 { }
 #elif WINDOWS
-                if (Platforms.Windows.WindowsPluginIsolationPlatform.IsInAppContainer() || WinUI.Program.IsStoreModeEnabled ||projectFrameCut.Helper.HelperProgram.AppChannel.Equals("Store", StringComparison.InvariantCultureIgnoreCase)) // <AppContainer Data>\LocalState
+                if (Platforms.Windows.WindowsPluginIsolationPlatform.IsInAppContainer() || WinUI.Program.IsStoreModeEnabled || projectFrameCut.Helper.HelperProgram.AppChannel.Equals("Store", StringComparison.InvariantCultureIgnoreCase)) // <AppContainer Data>\LocalState
                 {
                     DataPath = Windows.Storage.ApplicationData.Current.RoamingFolder.Path;
                 }
@@ -334,6 +321,11 @@ namespace projectFrameCut
                     SettingsManager.ToggleSaveSignal();
                     Log("Settings inited with empty.");
                 }
+
+#if WINDOWS
+                if (!WinUI.Program.StartsFromCLI && !WinUI.Program.InitializeSingleInstanceLock())
+                    Environment.Exit(0);
+#endif
 
                 if (!SettingsManager.IsSettingExists("UserID") || string.IsNullOrWhiteSpace(SettingsManager.GetSetting("UserID")))
                 {
@@ -1041,7 +1033,7 @@ namespace projectFrameCut
                 {
                     Log(ex1, "try load internal plugin", CreateMauiApp);
 #pragma warning disable CS0618
-                    Crash(new InvalidOperationException($"FATAL: The pluginBase cannot be loaded. projectFrameCut can't work without PluginEngine. \r\n{ex} \r\n{ex1}", new AggregateException(ex, ex1)));
+                    Crash(new InvalidOperationException($"FATAL: InternalPluginBase or PluginEngine cannot be loaded. projectFrameCut can't work without PluginEngine. \r\n{ex} \r\n{ex1}", new AggregateException(ex, ex1)));
 #pragma warning restore CS0618
                 }
             }
@@ -1056,7 +1048,9 @@ namespace projectFrameCut
                         WARNING: Do not modify or delete any files in this folder manually, or your assets may be corrupted!
                         """);
                 }
-                LocalAssetLibrary.RefreshAsync().GetAwaiter().GetResult();
+                var defaultTimeout = new CancellationTokenSource();
+                defaultTimeout.CancelAfter(TimeSpan.FromSeconds(15));
+                TaskHelper.SyncWaitForVoid(() => LocalAssetLibrary.RefreshAsync(), defaultTimeout.Token);
             }
             catch (Exception ex)
             {
@@ -1296,56 +1290,6 @@ namespace projectFrameCut
 
 
         }
-
-        /// <summary>
-        /// Initializes the localization state needed by the Android render-worker
-        /// process. The worker has a deliberately minimal MAUI bootstrap and does
-        /// not execute the normal application initialization path, so it must
-        /// receive the already-selected locale through its start Intent.
-        /// </summary>
-        public static void InitializeWorkerLocalization(string? locate)
-        {
-            locate = string.IsNullOrWhiteSpace(locate) ? "en-US" : locate;
-            try
-            {
-                Localized = SimpleLocalizer.Init(locate);
-            }
-            catch
-            {
-                SimpleLocalizer.IsFallbackMatched = true;
-                Localized = ISimpleLocalizerBase.GetMapping().First().Value;
-            }
-
-            SettingsManager.SettingLocalizedResources = ISimpleLocalizerBase_Settings.GetMapping()
-                .TryGetValue(Localized._LocaleId_, out var settingsLocalized)
-                ? settingsLocalized
-                : ISimpleLocalizerBase_Settings.GetMapping().First().Value;
-            SimpleLocalizerBaseGeneratedHelper_PropertyPanel.PPLocalizedResources = ISimpleLocalizerBase_PropertyPanel.GetMapping()
-                .TryGetValue(Localized._LocaleId_, out var propertyPanelLocalized)
-                ? propertyPanelLocalized
-                : ISimpleLocalizerBase_PropertyPanel.GetMapping().First().Value;
-            projectFrameCut.ApplicationAPIBase.Localize.APIBaseLocalizedResources.Localized = ApplicationAPIBaseLocalizerBase.GetMapping()
-                .TryGetValue(Localized._LocaleId_, out var apiLocalized)
-                ? apiLocalized
-                : ApplicationAPIBaseLocalizerBase.GetMapping().First().Value;
-            PluginManager.CurrentLocale = Localized._LocaleId_;
-            PluginManager.ExtenedLocalizationGetter = key =>
-                Localized.IsItemExist(key) ? Localized.DynamicLookup(key, key) : null;
-
-            try
-            {
-                var culture = CultureInfo.CreateSpecificCulture(Localized._LocaleId_);
-                Thread.CurrentThread.CurrentCulture = culture;
-                Thread.CurrentThread.CurrentUICulture = culture;
-                CultureInfo.DefaultThreadCurrentCulture = culture;
-                CultureInfo.DefaultThreadCurrentUICulture = culture;
-            }
-            catch
-            {
-                // Localization must not prevent the worker service from starting.
-            }
-        }
-
 
     }
 

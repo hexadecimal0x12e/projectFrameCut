@@ -90,14 +90,15 @@ public partial class DraftEffectBindingView
 
     private void AddStageTerminals()
     {
-        if (_stage is not (EffectStage.Text or EffectStage.Render) || _clip?.EffectProviders is not { } providers) return;
+        if (_stage is not (EffectStage.Parameters or EffectStage.Render) || _clip?.EffectProviders is not { } providers) return;
         double x = _stage == EffectStage.Render && _outputNode is { } output ? output.X
             : Math.Max(600, _nodes.Values.Where(n => n.TerminalField is null).Select(n => n.X).DefaultIfEmpty(250).Max() + 200);
         foreach (var terminal in EffectStages.GetTerminals(_stage, providers.Values))
         {
             if (!IsSourceOutputEnabled(TerminalSourceOutputKey(terminal.Id))) continue;
             if (_stage == EffectStage.Render && (terminal.Id == RenderOutputProvider.AudioKey && !HasClipAudio
-                || terminal.Id == RenderOutputProvider.PositionKey && _clip.ClipType == ClipMode.AudioClip)) continue;
+                || terminal.Id == RenderOutputProvider.PositionKey && _clip.ClipType == ClipMode.AudioClip
+                || terminal.Id == RenderOutputProvider.TtsTextKey && !IsTtsClip)) continue;
             var id = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"{_clip.Id}/{_stage}/{terminal.Id}"))[..16]);
             if (_nodes.TryGetValue(id, out var existing))
             {
@@ -132,6 +133,7 @@ public partial class DraftEffectBindingView
     }
 
     private bool HasClipAudio => _clip is { } clip && (clip.ClipType == ClipMode.AudioClip || !string.IsNullOrWhiteSpace(clip.BindedSoundTrack));
+    private bool IsTtsClip => _clip?.ExtraData.ContainsKey(projectFrameCut.Render.ClipsAndTracks.TtsClip.SourceKey) == true;
 
     private void AddRenderPositionSource()
     {

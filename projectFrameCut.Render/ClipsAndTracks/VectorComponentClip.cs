@@ -31,6 +31,27 @@ public class VectorComponentClip : VectorCanvasClip
     private readonly List<VectorComponentClip> childInstances = [];
     private List<VectorCanvasElement>? frameOverride;
 
+    public override IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields =>
+        new Dictionary<string, ClipArgumentFieldDescriptor>(base.ArgumentFields)
+        {
+            [CanvasWidthKey] = ClipArgumentHandler.Field(CanvasWidthKey,
+                c => ReadNumber(c.ExtraData, CanvasWidthKey, Math.Max(1, c.TargetWidth)),
+                (c, v) => c.ExtraData[CanvasWidthKey] = Math.Max(1, (float)v), EffectArgumentFieldType.Numeric),
+            [CanvasHeightKey] = ClipArgumentHandler.Field(CanvasHeightKey,
+                c => ReadNumber(c.ExtraData, CanvasHeightKey, Math.Max(1, c.TargetHeight)),
+                (c, v) => c.ExtraData[CanvasHeightKey] = Math.Max(1, (float)v), EffectArgumentFieldType.Numeric),
+            [RotationKey] = ClipArgumentHandler.Field(RotationKey,
+                c => ReadNumber(c.ExtraData, RotationKey, 0),
+                (c, v) => c.ExtraData[RotationKey] = v, EffectArgumentFieldType.Numeric),
+        };
+
+    public override IClip CopyForFrame()
+    {
+        var copy = (VectorComponentClip)ClipArgumentHandler.Copy(this);
+        copy.ExtraData = new(ExtraData);
+        return copy;
+    }
+
     public static float ReadNumber(Dictionary<string, object> data, string key, float fallback)
         => data.TryGetValue(key, out var value) && float.TryParse(value.ToString(), System.Globalization.NumberStyles.Float,
             System.Globalization.CultureInfo.InvariantCulture, out var n) && float.IsFinite(n) ? n : fallback;
@@ -101,9 +122,12 @@ public class VectorComponentClip : VectorCanvasClip
         var active = new List<IVectorComponent>();
         for (int i = 0; i < childInstances.Count; i++)
         {
-            var child = childInstances[i];
-            if (!((IClip)child).ContainsFrame(frameIndex)) continue;
-            var elements = child.GetVectorPictureRelativeToStartPointOfSource(((IClip)child).GetRelativeFrameIndex(frameIndex) ?? 0, child.TargetWidth, child.TargetHeight).Elements.OrderBy(e => e.LayerIndex)
+            IClip child = childInstances[i];
+            if (!child.ContainsFrame(frameIndex)) continue;
+            child = ClipArgumentBinding.InitializeFrame(child, frameIndex);
+            if (!ClipArgumentBinding.ShouldRender(child)) continue;
+            var elements = ((IVectorContentClip)child).GetVectorPictureRelativeToStartPointOfSource(
+                child.GetRelativeFrameIndex(frameIndex) ?? 0, child.TargetWidth, child.TargetHeight).Elements.OrderBy(e => e.LayerIndex)
                 .Select(e => (VectorCanvasElement)new VectorViewportElement(e, child.TargetWidth, child.TargetHeight,
                     -child.TargetX - viewport[0], -child.TargetY - viewport[1],
                     ReadNumber(ExtraData, CanvasWidthKey, viewport[2]), ReadNumber(ExtraData, CanvasHeightKey, viewport[3]))).ToList();

@@ -55,10 +55,11 @@ namespace projectFrameCut.DraftStuff
                     new(IEffectProvider.InputAnchorGUID.ToString(),
                         LocalizedResources.SimpleLocalizerBaseGeneratedHelper_PropertyPanel.PPLocalizedResources.EffectBind_SourcePicture, "IPicture"),
                 ];
-            if (_provider.Stage == EffectStage.Render)
+            if (_provider.Stage == EffectStage.Parameters) sources.RemoveAll(s => s.Id == IEffectProvider.InputAnchorGUID.ToString());
+            if (_provider.Stage is EffectStage.Render or EffectStage.Parameters)
             {
                 sources.Add(new(ValueProviderFrameContext.ClipPositionProviderId, Localized.Effect_RenderSourcePosition, "SizeAndPosition"));
-                if (_clip.ClipType == ClipMode.AudioClip || !string.IsNullOrWhiteSpace(_clip.BindedSoundTrack))
+                if (_provider.Stage == EffectStage.Render && (_clip.ClipType == ClipMode.AudioClip || !string.IsNullOrWhiteSpace(_clip.BindedSoundTrack)))
                     sources.Add(new(ValueProviderFrameContext.ClipAudioProviderId, Localized.Effect_RenderSourceAudio, "AudioSample"));
             }
             if (ValueProviderFrameContext.SupportsAudioSample(_provider.Stage))
@@ -68,10 +69,11 @@ namespace projectFrameCut.DraftStuff
             {
                 foreach (var (id, bundle) in bundles)
                 {
-                    if (id == _provider.Id || bundle.Stage != _provider.Stage) continue;
+                    if (id == _provider.Id) continue;
                     if (DynamicEffectBindings.CanBindOutput(bundle))
                     {
-                        foreach (var output in bundle.GetOutputFields().Values)
+                        foreach (var output in bundle.GetOutputFields().Values.Where(f => bundle.Stage == _provider.Stage
+                            || EffectStages.CanReadParameterValue(bundle, _provider.Stage, f.FieldType)))
                             sources.Add(new ValueBindingSource(bundle is IMultipleOutputEffectProvider
                                 ? EffectProviderOutputExtensions.CreateOutputSourceId(id, output.Id) : id.ToString(),
                                 bundle.Name ?? bundle.TypeName, EffectProviderUIHelper.FieldName(bundle, output.Id, false,
@@ -146,6 +148,10 @@ namespace projectFrameCut.DraftStuff
             try
             {
                 _provider.SetFieldBinding(fieldId, sourceId);
+                if (_provider.Stage == EffectStage.Parameters && _clip.EffectProviders is { } graph
+                    && EffectBindingHelper.ValidateBindings(graph, types, DynamicEffectCalculation.Enabled(_clip.ExtraData))
+                        .FirstOrDefault(e => e.ProviderId == _provider.Id && e.FieldId == fieldId) is { } error)
+                    throw new InvalidOperationException(error.Message);
                 EffectGroupBindingGuard.Synchronize(_clip);
             }
             catch

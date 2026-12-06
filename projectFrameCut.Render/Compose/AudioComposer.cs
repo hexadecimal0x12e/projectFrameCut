@@ -189,7 +189,7 @@ namespace projectFrameCut.Render.Compose
                     }
 
                     var owner = SoundTrackMetadata.FindOwner(track, Clips);
-                    if (owner is not null && owner.EffectProviders is { Length: > 0 })
+                    if (owner is TtsClip || owner?.EffectProviders is { Length: > 0 })
                     {
                         if (owner.EffectProvidersInstances is not { Length: > 0 }) EffectHelper.ResolveClipEffects(owner);
                         if (owner.EffectsInstances?.OfType<IRenderEffectPipeline>().Any(g => g.AudioNeedsPicture) == true
@@ -284,12 +284,13 @@ namespace projectFrameCut.Render.Compose
                 {
                     int localStart = offset - (absolute - frameStart);
                     context.RenderedSamples = ApplyAudioEffects(context,
-                        ReadClipWindowToFloat(context, localStart, frameLength, outputSampleRate, outputChannels), localStart);
+                        ReadClipWindowToFloat(context, localStart, frameLength, outputSampleRate, outputChannels), localStart, out float volume);
+                    context.RenderedVolume = volume;
                     context.RenderedFrame = frame;
                 }
                 for (int c = 0; c < outputChannels; c++)
                     MixSamples(context.RenderedSamples.GetSamples(c).AsSpan(absolute - frameStart, length),
-                        mixed[c].AsSpan(overlapStart - chunkStart, length), context.Volume);
+                        mixed[c].AsSpan(overlapStart - chunkStart, length), context.RenderedVolume);
                 overlapStart += length;
             }
         }
@@ -365,7 +366,7 @@ namespace projectFrameCut.Render.Compose
                         context.Right is null ? TransformInputMode.OneInput : TransformInputMode.TwoInput,
                         start - context.StartSample, context.EndSample - context.StartSample, context.Side));
                     if (context.BeforeEffects)
-                        output = ApplyAudioEffects(active, output, start - active.TimelineStartSample);
+                        output = ApplyAudioEffects(active, output, start - active.TimelineStartSample, out _);
                     if (output.SampleCount != length || output.channelCount != channels || output.SamplePerSecond != sampleRate)
                         throw new InvalidOperationException("Audio transform changed the output sample count, rate or channels.");
                     for (int c = 0; c < channels; c++)
@@ -382,16 +383,16 @@ namespace projectFrameCut.Render.Compose
                 {
                     int offset = start - track.TimelineStartSample;
                     var input = ReadClipWindowToFloat(track, offset, length, sampleRate, channels);
-                    if (!context.BeforeEffects) input = ApplyAudioEffects(track, input, offset);
+                    input = ApplyAudioEffects(track, input, offset, out float gain, evaluateEffects: !context.BeforeEffects);
                     for (int c = 0; c < channels; c++)
                     {
-                        if (track.Volume == 1f) continue;
+                        if (gain == 1f) continue;
                         var data = input.Channels[c];
-                        var volume = new Vector<float>(track.Volume);
+                        var volume = new Vector<float>(gain);
                         int i = 0;
                         for (; i <= length - Vector<float>.Count; i += Vector<float>.Count)
                             (new Vector<float>(data, i) * volume).CopyTo(data, i);
-                        for (; i < length; i++) data[i] *= track.Volume;
+                        for (; i < length; i++) data[i] *= gain;
                     }
                     return input;
                 }
@@ -405,6 +406,13 @@ namespace projectFrameCut.Render.Compose
             int outputSampleRate,
             int outputChannels)
         {
+            if (context.Owner is TtsClip)
+                return new FloatAudioSamples
+                {
+                    Channels = CreateZeroChannels(outputChannels, outputCount),
+                    SampleCount = outputCount,
+                    SamplePerSecond = outputSampleRate
+                };
             if (context.SpeedMap is not null)
                 return ReadCustomSpeedWindow(context, clipOutputOffset, outputCount, outputSampleRate, outputChannels);
             int sourceRate = Math.Max(1, context.SourceSampleRate);
@@ -513,8 +521,9 @@ namespace projectFrameCut.Render.Compose
         private static FloatAudioSamples ApplyAudioEffects(
             SoundTrackContext context,
             FloatAudioSamples input,
-            int clipLocalSampleIndex)
+            int clipLocalSampleIndex, out float volume, bool evaluateEffects = true)
         {
+            volume = context.Volume;
             IAudioSamples current = input;
             using var clipScope = ValueProviderFrameContext.PushClip(context.Owner);
             using var frameContext = ValueProviderFrameContext.PushFrame(
@@ -526,6 +535,7 @@ namespace projectFrameCut.Render.Compose
             using var endpoints = context.StageClips.Count == 0 ? null : new ClipValueFrameContext(context.StageClips, frame,
                 source =>
                 {
+                    source = ClipArgumentBinding.InitializeFrame(source, frame, readVisibility: false);
                     if (source.EffectsInstances?.OfType<IRenderEffectPipeline>().FirstOrDefault(g => g.Stage == EffectStage.Render) is { } render)
                     {
                         var audioContext = context.AudioContexts.FirstOrDefault(c => c.Owner?.Id == source.Id);
@@ -542,14 +552,21 @@ namespace projectFrameCut.Render.Compose
                     else source.EffectStagePlan?.Complete(source, EffectStage.Render, frame);
                 }, Effect.DynamicEffectGraph.CopyPicture);
             int previousSample = ValueProviderFrameContext.AudioIndex.Value;
+            var previousTtsWindow = TtsClip.AudioWindow;
             ValueProviderFrameContext.AudioIndex.Value = clipLocalSampleIndex;
             try
             {
-                var owner = context.Owner;
+                var owner = context.Owner is { } c ? ClipArgumentBinding.InitializeFrame(c, frame, readVisibility: false) : null;
+                if (owner is not null && owner.EffectProvidersInstances?.OfType<ClipArgumentProvider>().Any(p => p.Enabled
+                        && (p.StaticValues.ContainsKey(SoundTrackMetadata.VolumeKey) || p.TryGetFieldBinding(SoundTrackMetadata.VolumeKey, out _))) == true)
+                    volume = SoundTrackMetadata.ReadVolume(owner.ExtraData, volume);
+                if (!evaluateEffects) return input;
+                using var parameterClip = ValueProviderFrameContext.PushClip(owner);
                 var graph = owner?.EffectsInstances?.OfType<IRenderEffectPipeline>().FirstOrDefault(g => g.Stage == EffectStage.Render)
                     ?? context.Effects.OfType<IRenderEffectPipeline>().FirstOrDefault(g => g.Stage == EffectStage.Render);
                 if (graph is not null && owner is not null)
                 {
+                    if (owner is TtsClip) TtsClip.AudioWindow = (owner.Id, clipLocalSampleIndex, context.FrameRate);
                     var output = (IAudioSamples)graph.EvaluateRenderValue(owner, frame, RenderOutputProvider.AudioKey, input,
                         ValueProviderFrameContext.CancellationToken);
                     if (output.SampleCount != input.SampleCount || output.SamplePerSecond != input.SamplePerSecond || output.channelCount != input.channelCount)
@@ -559,7 +576,11 @@ namespace projectFrameCut.Render.Compose
                     return ToFloatSamples(output);
                 }
             }
-            finally { ValueProviderFrameContext.AudioIndex.Value = previousSample; }
+            finally
+            {
+                TtsClip.AudioWindow = previousTtsWindow;
+                ValueProviderFrameContext.AudioIndex.Value = previousSample;
+            }
             foreach (var effect in context.Effects)
             {
                 if (!effect.Enabled)
@@ -726,6 +747,7 @@ namespace projectFrameCut.Render.Compose
             public IEffect[] Effects { get; init; } = Array.Empty<IEffect>();
             public IClip? Owner { get; init; }
             public int RenderedFrame { get; set; } = -1;
+            public float RenderedVolume { get; set; }
             public FloatAudioSamples? RenderedSamples { get; set; }
             public IReadOnlyList<IClip> StageClips { get; set; } = [];
             public IReadOnlyList<SoundTrackContext> AudioContexts { get; set; } = [];

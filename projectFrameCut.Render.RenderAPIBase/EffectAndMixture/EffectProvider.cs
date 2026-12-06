@@ -19,6 +19,9 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
         /// <summary>Whether this node produces identical outputs for identical complete inputs.</summary>
         public bool IsDeterministic { get; }
 
+        /// <summary>Whether the node requires only its declared input values, with no frame or runtime context.</summary>
+        public bool IsFrameIndependent => false;
+
         /// <summary>
         /// The ID for input anchor.
         /// </summary>

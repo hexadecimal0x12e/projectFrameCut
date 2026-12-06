@@ -79,7 +79,8 @@ namespace projectFrameCut.Render.Effect
             target.MixtureInstance = null;
             target.AlternativeSource = null;
 
-            if (target.EffectProviders is not { Length: > 0 } providersJson)
+            var providersJson = target.EffectProviders ?? [];
+            if (providersJson.Length == 0 && target is not TtsClip)
             {
                 try
                 {
@@ -102,11 +103,11 @@ namespace projectFrameCut.Render.Effect
                     providersJson,
                     null,
                     out restoreDiagnostics);
-                target.EffectProvidersInstances = providers.Values.ToArray();
+                if (target is TtsClip) RenderOutputProvider.Ensure(providers);
+                AttachClipArguments(target, providers);
                 foreach (var provider in providers.Values)
-                    if (!target.SupportedStages.Contains(provider.Stage))
+                    if (!target.SupportedStages.Contains(provider.Stage) && provider.Stage != EffectStage.Parameters)
                         throw new InvalidOperationException($"Clip {target.Id} does not support stage {provider.Stage}.");
-                foreach (var provider in providers.Values.OfType<ClipArgumentProvider>()) provider.Attach(target);
             }
             catch (Exception ex)
             {
@@ -163,12 +164,29 @@ namespace projectFrameCut.Render.Effect
             try
             {
                 ApplyResolvedEffects(target, rebuiltEffects.Values);
+                ClipArgumentBinding.Initialize(target);
             }
             catch (Exception ex)
             {
                 ClipInitializationFailure.Mark(target, "ResolveEffect", ex);
                 throw;
             }
+        }
+
+        private static void AttachClipArguments(IClip clip, Dictionary<Guid, IEffectProvider> providers)
+        {
+            clip.EffectProvidersInstances = providers.Values.ToArray();
+            var arguments = providers.Values.OfType<ClipArgumentProvider>().ToArray();
+            if (arguments.Length == 0 && clip.ArgumentFields.Keys.Any(id => clip.ReadArgumentBinding(id) is not null))
+            {
+                var provider = new ClipArgumentProvider();
+                providers.Add(provider.Id, provider);
+                clip.EffectProvidersInstances = providers.Values.ToArray();
+                arguments = [provider];
+            }
+            if (arguments.Length == 0) return;
+            foreach (var provider in arguments) provider.Attach(clip);
+            EffectBindingHelper.MigrateParameterStage(providers);
         }
 
         private static Dictionary<string, IEffect> CreateExistingEffects(EffectAndMixtureJSONStructure[]? structures)
@@ -382,8 +400,7 @@ namespace projectFrameCut.Render.Effect
             {
                 var providers = EffectBindingHelper.MigrateToEffectProviders(clip.EffectProviders, null, out var diagnostics);
                 if (diagnostics.Count > 0) throw new InvalidOperationException(string.Join(" ", diagnostics.Select(d => d.Message)));
-                foreach (var provider in providers.Values.OfType<ClipArgumentProvider>()) provider.Attach(clip);
-                clip.EffectProvidersInstances = providers.Values.ToArray();
+                AttachClipArguments(clip, providers);
                 rebuilt = EffectBindingHelper.RebuildAllEffects(providers, existing, clip) ?? [];
                 var result = rebuilt.Values.Where(e => e.Enabled && e is not (IValueProviderEffect or ISpeedVarianceProvider or IMixture or ISourceReplacementEffect))
                     .OrderBy(e => e.Index).ToArray();
@@ -391,6 +408,7 @@ namespace projectFrameCut.Render.Effect
                 {
                     if (!string.IsNullOrWhiteSpace(effect.BindedEffectProvidingSystemID)) effect.Initialize();
                 }
+                ClipArgumentBinding.Initialize(clip);
                 var retained = result.ToHashSet(ReferenceEqualityComparer.Instance);
                 if (clip is SoundTrackToClipWrapper && clip.EffectStagePlan is not null
                     && rebuilt.Values.OfType<ISpeedVarianceProvider>().FirstOrDefault() is { } speed)

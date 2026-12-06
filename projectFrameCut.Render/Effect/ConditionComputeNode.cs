@@ -9,6 +9,7 @@ public sealed class ConditionComputeNodeEffectProvider : EffectProviderBase, IMu
     public override IReadOnlyList<EffectStage> SupportedStages => EffectStages.Values;
 
     public override bool IsDeterministic => true;
+        public override bool IsFrameIndependent => true;
 
     public const string ConditionKey = "Condition";
     public const string TrueOutputKey = "True";

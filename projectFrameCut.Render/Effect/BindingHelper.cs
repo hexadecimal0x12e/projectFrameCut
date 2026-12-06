@@ -126,7 +126,7 @@ namespace projectFrameCut.Render.Effect
                         result.Add(output.Id, output);
                         continue;
                     }
-                    if (p.TypeName == ClipArgumentProvider.ProviderTypeName)
+                    if (p.TypeName is ClipArgumentProvider.ProviderTypeName or ClipArgumentProvider.LegacyProviderTypeName)
                     {
                         var arguments = new ClipArgumentProvider
                         {
@@ -137,7 +137,7 @@ namespace projectFrameCut.Render.Effect
                             MetaData = p.MetaData ?? new(),
                         };
                         arguments.RestoreStaticValues(p.StaticFields);
-                        arguments.Stage = declaredStage;
+                        arguments.Stage = EffectStage.Parameters;
                         if (!result.TryAdd(p.Id, arguments))
                             foundProblems.Add(new(p.Id, "DuplicateProviderId", $"Multiple effect providers use id {p.Id}."));
                         continue;
@@ -185,6 +185,8 @@ namespace projectFrameCut.Render.Effect
                 }
 
 
+                if (effectProviders.Any(p => p.TypeName == ClipArgumentProvider.LegacyProviderTypeName))
+                    MigrateParameterStage(result);
                 if (normalizeBindings) foundProblems.AddRange(NormalizeStoredBindings(result));
                 MaterializeFields(result.Values);
                 diagnostics = foundProblems;
@@ -309,7 +311,7 @@ namespace projectFrameCut.Render.Effect
 
             foreach (var consumer in (forward ? providers.Values.ToList() : SortEffectProviders(providers)))
             {
-                if (dynamicGraph && DynamicEffectBindings.IsGraphProvider(consumer)) continue;
+                if (consumer is ClipArgumentProvider || dynamicGraph && DynamicEffectBindings.IsGraphProvider(consumer)) continue;
                 if (consumer.Fields is null) continue;
                 Dictionary<string, IEffectArgumentField>? fields;
                 try
@@ -535,11 +537,12 @@ namespace projectFrameCut.Render.Effect
                 {
                     if (!retained.Contains(effect) && effect is IDisposable disposable) disposable.Dispose();
                 }
+                DynamicEffectGraph? parameterGraph = null;
                 if (dynamicGraph && effectProviders is not null)
                 {
                     foreach (var id in graphEffects.Keys) RemoveProviderEffects(result, id);
                     foreach (var stage in graphEffects.Keys.Select(id => effectProviders[id].Stage)
-                        .Concat(effectProviders.Values.OfType<RenderOutputProvider>().Select(p => p.Stage)).Distinct())
+                        .Concat(effectProviders.Values.Where(p => p is RenderOutputProvider or ClipArgumentProvider).Select(p => p.Stage)).Distinct())
                     {
                         var graph = new DynamicEffectGraph(effectProviders, graphEffects,
                             stage == EffectStage.SpeedVariance ? null : inlineValues, types, stage)
@@ -555,6 +558,11 @@ namespace projectFrameCut.Render.Effect
                             if (speed is not null) result[SpeedVarianceStage.EffectKey] = speed;
                             continue;
                         }
+                        if (stage == EffectStage.Parameters && clip is not null)
+                        {
+                            parameterGraph = graph;
+                            continue;
+                        }
                         IEffect effect = stage switch
                         {
                             EffectStage.VectorContent => new NativeDynamicEffectGraph(graph),
@@ -566,7 +574,7 @@ namespace projectFrameCut.Render.Effect
                 }
                 if (clip is not null && inlineValues is not null && effectProviders is not null)
                 {
-                    var plan = new ClipEffectStagePlan(clip, effectProviders, inlineValues);
+                    var plan = new ClipEffectStagePlan(clip, effectProviders, inlineValues, parameterGraph);
                     clip.EffectStagePlan?.Dispose();
                     clip.EffectStagePlan = plan;
                 }
@@ -585,6 +593,23 @@ namespace projectFrameCut.Render.Effect
                     if (!previous.Contains(effect) && !ownedNodes.Contains(effect) && effect is IDisposable disposable) disposable.Dispose();
                 }
                 throw;
+            }
+        }
+
+        internal static void MigrateParameterStage(IReadOnlyDictionary<Guid, IEffectProvider> providers)
+        {
+            var pending = new Queue<IEffectProvider>(providers.Values.OfType<ClipArgumentProvider>());
+            while (pending.TryDequeue(out var consumer))
+            {
+                foreach (var binding in consumer.AnchorsBindingState.Where(p => !EffectProviderAnchorExtensions.IsOutputBindingKey(p.Key)))
+                {
+                    if (!EffectProviderOutputExtensions.TryParseOutputSourceId(binding.Value, out var id, out _)
+                        || !providers.TryGetValue(id, out var source) || source.Stage != EffectStage.Text
+                        || !source.SupportedStages.Contains(EffectStage.Parameters)
+                        || !source.Target.HasFlag(EffectTarget.ValueProvider)) continue;
+                    source.Stage = EffectStage.Parameters;
+                    pending.Enqueue(source);
+                }
             }
         }
 

@@ -23,6 +23,10 @@ namespace projectFrameCut.Render.ClipsAndTracks
         private string? _decoderPoolKey;
         private long _nextRemoteReconnectAttempt;
         private ProjectExternalSourceHost? _externalSourceHost;
+        private string? initializedFilePath;
+        private string? initializedDecoder;
+        internal string? ActiveFilePath => initializedFilePath ?? FilePath;
+        private string ActiveDecoder => initializedDecoder ?? TargetDecoder;
 
         public required Guid Id { get; init; }
         public required string Name { get; init; }
@@ -57,8 +61,8 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public uint? SourceFrameCount => Decoder is { TotalFrames: >= 0 } decoder
             ? (uint)Math.Min(uint.MaxValue, decoder.TotalFrames) : null;
 
-        internal bool HasCurrentDecoder => !RemoteRpcVideoSource.IsExternalPath(FilePath)
-            || _decoderPoolKey == BuildDecoderPoolKey(FilePath!, TargetDecoder);
+        internal bool HasCurrentDecoder => !RemoteRpcVideoSource.IsExternalPath(ActiveFilePath)
+            || _decoderPoolKey == BuildDecoderPoolKey(ActiveFilePath!, ActiveDecoder);
 
         public ClipMode ClipType => ClipMode.VideoClip;
         public string FromPlugin => projectFrameCut.Render.Plugin.InternalPluginBase.InternalPluginBaseID;
@@ -73,7 +77,18 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public int StartingX { get; set; }
         public int StartingY { get; set; }
         [JsonIgnore]
-        public IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields => ClipArgumentHandler.SourceCropFields;
+        public IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields { get; } =
+            new Dictionary<string, ClipArgumentFieldDescriptor>(ClipArgumentHandler.SourceCropFields)
+            {
+                [nameof(FilePath)] = ClipArgumentHandler.Field(nameof(FilePath), c => c.FilePath ?? "",
+                    (c, v) => c.FilePath = (string)v, EffectArgumentFieldType.String, "", "General_VideoCodec_Source") with { Evaluation = ClipArgumentEvaluation.Initialization },
+                [nameof(TargetDecoder)] = ClipArgumentHandler.Field(nameof(TargetDecoder), c => ((VideoClip)c).TargetDecoder,
+                    (c, v) => ((VideoClip)c).TargetDecoder = (string)v, EffectArgumentFieldType.String, "", "Effect_ClipArguments_TargetDecoder") with { Evaluation = ClipArgumentEvaluation.Initialization },
+                [SoundTrackMetadata.VolumeKey] = SoundTrackMetadata.VolumeArgument,
+                [nameof(HDRBrightnessOffset)] = ClipArgumentHandler.Field(nameof(HDRBrightnessOffset),
+                    c => (float)((VideoClip)c).HDRBrightnessOffset, (c, v) => ((VideoClip)c).HDRBrightnessOffset = (float)v,
+                    EffectArgumentFieldType.Numeric, localizedNameKey: "General_VideoCodec_HDRBrightnessOffset"),
+            };
         public ISpeedVarianceProvider? SpeedVarianceProviderInstance { get; set; }
         public IMixture? MixtureInstance { get; set; }
 
@@ -90,6 +105,13 @@ namespace projectFrameCut.Render.ClipsAndTracks
 
         public ISourceReplacementEffect? AlternativeSource { get; set; }
 
+        public IClip CopyForFrame()
+        {
+            var copy = (VideoClip)ClipArgumentHandler.Copy(this);
+            copy.ExtraData = ExtraData is null ? new() : new(ExtraData);
+            return copy;
+        }
+
         public VideoClip()
         {
            EffectHelper.ResolveClipEffects(this);
@@ -100,12 +122,16 @@ namespace projectFrameCut.Render.ClipsAndTracks
 
         public IPicture GetUnrotatedFrame(uint targetFrame, int targetWidth, int targetHeight, IPicture.PicturePixelMode targetPPB)
         {
+            if (ClipArgumentBinding.IsFrameCopy(this) && (_decoderPool is null || !HasCurrentDecoder))
+                return ClipArgumentBinding.GetOwner(this) is VideoClip owner
+                    ? owner.GetUnrotatedFrame(targetFrame, targetWidth, targetHeight, targetPPB)
+                    : ClipInitializationFailure.CreateFallbackFrame(targetWidth, targetHeight, targetPPB, ExtraData);
             var now = Environment.TickCount64;
-            if (_decoderPool is not null && RemoteRpcVideoSource.IsExternalPath(FilePath)
-                && _decoderPoolKey != BuildDecoderPoolKey(FilePath!, TargetDecoder))
+            if (_decoderPool is not null && RemoteRpcVideoSource.IsExternalPath(ActiveFilePath)
+                && _decoderPoolKey != BuildDecoderPoolKey(ActiveFilePath!, ActiveDecoder))
                 ((IClip)this).ReInit(targetPPB);
             var retryAt = Volatile.Read(ref _nextRemoteReconnectAttempt);
-            if (_decoderPool is null && RemoteRpcVideoSource.IsExternalPath(FilePath) && now >= retryAt
+            if (_decoderPool is null && RemoteRpcVideoSource.IsExternalPath(ActiveFilePath) && now >= retryAt
                 && Interlocked.CompareExchange(ref _nextRemoteReconnectAttempt, now + 2000, retryAt) == retryAt)
             {
                 ((IClip)this).ReInit(targetPPB);
@@ -113,9 +139,9 @@ namespace projectFrameCut.Render.ClipsAndTracks
             }
             if (_decoderPool is null)
             {
-                if (!IsVirtualSourcePath(FilePath) && !File.Exists(FilePath))
+                if (!IsVirtualSourcePath(ActiveFilePath) && !File.Exists(ActiveFilePath))
                 {
-                    ClipInitializationFailure.Mark(this, "SourceNotFound", new FileNotFoundException($"VideoClip {Name}'s source is not available: {FilePath}.", FilePath));
+                    ClipInitializationFailure.Mark(this, "SourceNotFound", new FileNotFoundException($"VideoClip {Name}'s source is not available: {ActiveFilePath}.", ActiveFilePath));
                     return ClipInitializationFailure.CreateFallbackFrame(targetWidth, targetHeight, targetPPB, ExtraData);
                 }
                 else
@@ -155,7 +181,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
                 if (decoder is RemoteRpcVideoSource) ClipInitializationFailure.Clear(this);
                 return result;
             }
-            catch (Exception ex) when (RemoteRpcVideoSource.IsExternalPath(FilePath))
+            catch (Exception ex) when (RemoteRpcVideoSource.IsExternalPath(ActiveFilePath))
             {
                 ClipInitializationFailure.Mark(this, "SourceReading", ex);
                 Log(ex, $"Read external RPC video source for clip {Name}", this);
@@ -199,26 +225,32 @@ namespace projectFrameCut.Render.ClipsAndTracks
         void IClip.ReInit(IPicture.PicturePixelMode targetPPB)
         {
             ClipInitializationFailure.Clear(this);
-            if (string.IsNullOrWhiteSpace(FilePath)) throw new NullReferenceException($"VideoClip {Id}'s source path is null.");
-            if (ProjectExternalVideoSource.IsPath(FilePath)) _externalSourceHost ??= ProjectExternalSourceRuntime.Current;
-            if (!IsVirtualSourcePath(FilePath) && !File.Exists(FilePath))
-            {
-                ClipInitializationFailure.Mark(this, "SourceNotFound", new FileNotFoundException($"VideoClip {Name}'s source is not available: {FilePath}.", FilePath));
-                return;
-            }
-
+            initializedFilePath = null;
+            initializedDecoder = null;
             try
             {
-               EffectHelper.ResolveClipEffects(this);
+                EffectHelper.ResolveClipEffects(this);
+                var arguments = ClipArgumentBinding.GetInitializationArguments(this);
+                initializedFilePath = arguments[nameof(FilePath)].ToString();
+                initializedDecoder = PluginManager.NormalizeVideoDecoderName(arguments[nameof(TargetDecoder)].ToString());
             }
             catch (Exception ex)
             {
                 ClipInitializationFailure.Mark(this, "ResolveEffect", ex);
             }
 
+            string file = ActiveFilePath ?? "";
+            if (string.IsNullOrWhiteSpace(file) || !IsVirtualSourcePath(file) && !File.Exists(file))
+            {
+                ReleaseDecoderPool();
+                ClipInitializationFailure.Mark(this, "SourceNotFound", new FileNotFoundException($"VideoClip {Name}'s source is not available: {file}.", file));
+                return;
+            }
+            if (ProjectExternalVideoSource.IsPath(file)) _externalSourceHost ??= ProjectExternalSourceRuntime.Current;
+            string decoder = ActiveDecoder;
             try
             {
-                var poolKey = BuildDecoderPoolKey(FilePath, TargetDecoder);
+                var poolKey = BuildDecoderPoolKey(file, decoder);
                 if (_decoderPool is not null && string.Equals(_decoderPoolKey, poolKey, StringComparison.OrdinalIgnoreCase) && !_decoderPool.Disposed)
                 {
                     Decoder = _decoderPool.RepresentativeDecoder;
@@ -228,7 +260,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
 
                 ReleaseDecoderPool();
 
-                var pool = AcquireDecoderPool(poolKey, CreateDecoderInstance);
+                var pool = AcquireDecoderPool(poolKey, () => CreateDecoderInstance(file, decoder));
                 _decoderPoolKey = poolKey;
                 _decoderPool = pool;
                 Decoder = pool.RepresentativeDecoder;
@@ -250,25 +282,21 @@ namespace projectFrameCut.Render.ClipsAndTracks
             ReleaseDecoderPool();
         }
 
-        private IVideoSource CreateDecoderInstance()
+        private IVideoSource CreateDecoderInstance(string file, string decoder)
         {
             try
             {
-                if (string.IsNullOrWhiteSpace(FilePath))
+                if (ProjectExternalVideoSource.IsPath(file))
+                    return ProjectExternalVideoSource.Open(file, _externalSourceHost ?? ProjectExternalSourceRuntime.Current);
+
+                if (!string.IsNullOrWhiteSpace(decoder) && decoder != "auto")
                 {
-                    throw new NullReferenceException($"VideoClip {Id}'s source path is null.");
+                    var supportedPlugin = PluginManager.LoadedPlugins.Values.FirstOrDefault(p => p.VideoSourceProvider.ContainsKey(decoder))
+                        ?? throw new NotSupportedException($"The specified video decoder '{decoder}' was not found for the file '{file}'.");
+                    return supportedPlugin.VideoSourceProvider[decoder].CreateNew(file);
                 }
 
-                if (ProjectExternalVideoSource.IsPath(FilePath))
-                    return ProjectExternalVideoSource.Open(FilePath, _externalSourceHost ?? ProjectExternalSourceRuntime.Current);
-
-                if (!string.IsNullOrWhiteSpace(TargetDecoder) && TargetDecoder != "auto")
-                {
-                    var supportedPlugin = PluginManager.LoadedPlugins.Values.FirstOrDefault(p => p.VideoSourceProvider.ContainsKey(TargetDecoder)) ?? throw new NotSupportedException($"The specified video decoder '{TargetDecoder}' was not found for the file '{FilePath}'.");
-                    return supportedPlugin.VideoSourceProvider[TargetDecoder].CreateNew(FilePath);
-                }
-
-                return PluginManager.CreateVideoSource(FilePath);
+                return PluginManager.CreateVideoSource(file);
             }
             catch (Exception ex)
             {
@@ -664,6 +692,44 @@ namespace projectFrameCut.Render.ClipsAndTracks
         /// </summary>
         public float VirtualFps { get; set; }
 
+        private const string SourcePrefix = "Source.";
+        private IReadOnlyDictionary<string, object> sourceArguments = new Dictionary<string, object>();
+
+        [JsonIgnore]
+        public IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields
+        {
+            get
+            {
+                var fields = new Dictionary<string, ClipArgumentFieldDescriptor>(ClipArgumentHandler.DefaultFields)
+                {
+                    [nameof(VirtualWidth)] = ClipArgumentHandler.Field(nameof(VirtualWidth),
+                        c => ((VirtualSourceVideoClip)c).VirtualWidth, (c, v) => ((VirtualSourceVideoClip)c).VirtualWidth = (int)v)
+                        with { Evaluation = ClipArgumentEvaluation.Initialization },
+                    [nameof(VirtualHeight)] = ClipArgumentHandler.Field(nameof(VirtualHeight),
+                        c => ((VirtualSourceVideoClip)c).VirtualHeight, (c, v) => ((VirtualSourceVideoClip)c).VirtualHeight = (int)v)
+                        with { Evaluation = ClipArgumentEvaluation.Initialization },
+                    [nameof(VirtualFps)] = ClipArgumentHandler.Field(nameof(VirtualFps),
+                        c => ((VirtualSourceVideoClip)c).VirtualFps, (c, v) => ((VirtualSourceVideoClip)c).VirtualFps = (float)v,
+                        EffectArgumentFieldType.Numeric) with { Evaluation = ClipArgumentEvaluation.Initialization },
+                };
+                if (VirtualSource is not null)
+                    foreach (var (id, descriptor) in VirtualSource.ArgumentFields)
+                        fields[SourcePrefix + id] = descriptor with { Id = SourcePrefix + id };
+                return fields;
+            }
+        }
+
+        public IClip HandleArguments(IReadOnlyDictionary<string, object> arguments)
+        {
+            var copy = (VirtualSourceVideoClip)ClipArgumentHandler.Handle(this,
+                arguments.Where(p => !p.Key.StartsWith(SourcePrefix, StringComparison.Ordinal)).ToDictionary());
+            var values = new Dictionary<string, object>(sourceArguments);
+            foreach (var (key, value) in arguments.Where(p => p.Key.StartsWith(SourcePrefix, StringComparison.Ordinal)))
+                values[key[SourcePrefix.Length..]] = value;
+            copy.sourceArguments = values;
+            return copy;
+        }
+
         public VirtualSourceVideoClip()
         {
             (EffectsInstances, SpeedVarianceProviderInstance, MixtureInstance, AlternativeSource)
@@ -696,7 +762,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
             }
 
             return VirtualSource
-                .Generate(targetFrame, hasAlpha: true)
+                .Generate(targetFrame, hasAlpha: true, sourceArguments)
                 .Resize(targetWidth, targetHeight, true)
                 .ToBitPerPixel(targetPPB);
         }
@@ -714,28 +780,32 @@ namespace projectFrameCut.Render.ClipsAndTracks
                     $"Virtual source is null for clip '{Name}' ({Id}). Cannot re-initialize.");
             }
 
-            // Resolve native dimensions for the virtual source
-            int initWidth = TargetWidth;
-            int initHeight = TargetHeight;
+            EffectHelper.ResolveClipEffects(this);
+            var arguments = ClipArgumentBinding.GetInitializationArguments(this);
+            int initWidth = Convert.ToInt32(arguments[nameof(VirtualWidth)]);
+            int initHeight = Convert.ToInt32(arguments[nameof(VirtualHeight)]);
+            if (initWidth <= 0) initWidth = TargetWidth;
+            if (initHeight <= 0) initHeight = TargetHeight;
 
             // Guard against degenerate or unset dimensions
             if (initWidth <= 0) initWidth = IRenderContext.Current?.TargetWidth ?? 1920;
             if (initHeight <= 0) initHeight = IRenderContext.Current?.TargetHeight ?? 1080;
 
             // Resolve frame rate
-            int fps = (int)(VirtualFps > 0
-                ? (int)Math.Ceiling(VirtualFps)
+            float configuredFps = Convert.ToSingle(arguments[nameof(VirtualFps)]);
+            int fps = (int)(configuredFps > 0
+                ? (int)Math.Ceiling(configuredFps)
                 : (FrameTime > 0 ? (int)Math.Ceiling(1f / FrameTime) : (1 / (IRenderContext.Current?.TargetSecondPerFrame ?? 30))));
 
             // Duration must be at least 1 frame for a valid virtual source
             uint duration = Duration > 0 ? Duration : 1;
 
-            VirtualSource.Init(initWidth, initHeight, fps, duration, targetPPB);
-
-            // Rebuild effect, speed-variance, and mixture instances from serialized data
-            EffectHelper.ReleaseClipEffects(this);
-            (EffectsInstances, SpeedVarianceProviderInstance, MixtureInstance, AlternativeSource)
-                = EffectHelper.GetEffectsInstancesSpeedVarianceAndMixture(Effects);
+            var initialization = arguments.Where(p => p.Key.StartsWith(SourcePrefix, StringComparison.Ordinal))
+                .ToDictionary(p => p.Key[SourcePrefix.Length..], p => p.Value);
+            sourceArguments = ArgumentFields.Where(p => p.Key.StartsWith(SourcePrefix, StringComparison.Ordinal)
+                    && p.Value.Evaluation != ClipArgumentEvaluation.Initialization)
+                .ToDictionary(p => p.Key[SourcePrefix.Length..], p => p.Value.ReadValue(this));
+            VirtualSource.Init(initWidth, initHeight, fps, duration, targetPPB, initialization);
         }
 
         void IDisposable.Dispose()

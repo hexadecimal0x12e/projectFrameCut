@@ -195,7 +195,7 @@ public sealed partial class RenderBackendService
                     var step = new EffectBindingPreviewStep { NodeId = terminal.NodeId, ProviderId = terminal.ProviderId };
                     if (value is not null) step.Outputs[terminal.Fields[0]] = Snapshot(value, providerId: provider.Id, fieldId: terminal.Fields[0]);
                     else foreach (var field in terminal.Fields)
-                        step.Outputs[field] = Snapshot(clip.ArgumentFields.GetValueOrDefault(field)?.ReadValue(clip), providerId: provider.Id, fieldId: field);
+                        step.Outputs[field] = Snapshot(clip.ArgumentFields.ContainsKey(field) ? clip.ReadArgumentValue(field) : null, providerId: provider.Id, fieldId: field);
                     if (request.RecordSteps) CaptureInputs(step, provider);
                     result.Steps.Add(step);
                 }

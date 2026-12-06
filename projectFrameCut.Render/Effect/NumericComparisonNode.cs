@@ -9,6 +9,7 @@ public sealed class NumericComparisonNodeEffectProvider : EffectProviderBase
     public override IReadOnlyList<EffectStage> SupportedStages => EffectStages.Values;
 
     public override bool IsDeterministic => true;
+        public override bool IsFrameIndependent => true;
 
     public NumericComparisonNodeEffectProvider() => Name = "NumericComparisonNode";
     public override string TypeName => "NumericComparisonNode";

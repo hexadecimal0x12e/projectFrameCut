@@ -13,7 +13,6 @@
 
     <ContentPage.ToolbarItems>
         <ToolbarItem Text="{l:Localized Key=AssetPage_AddAAsset}" Clicked="AddAAsset_Clicked" />
-        <ToolbarItem x:Name="ManageSourcesButton" Text="{l:SettingLocalized Key=RemoteSources_Title}" Clicked="ManageSources_Clicked" />
     </ContentPage.ToolbarItems>
 
     <ContentPage.BindingContext>

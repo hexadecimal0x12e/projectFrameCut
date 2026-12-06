@@ -7,8 +7,10 @@ using projectFrameCut.ApplicationAPIBase.Views.MultiWindowView;
 using projectFrameCut.ApplicationPluginBase.Effect;
 using projectFrameCut.ApplicationPluginBase.Text;
 using projectFrameCut.Render.Plugin;
+using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Plugins;
+using projectFrameCut.Render.RenderAPIBase.Sources;
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -23,6 +25,13 @@ namespace projectFrameCut.ApplicationPluginBase
 {
     internal class InternalApplicationPluginBase : InternalPluginBase, IApplicationPluginBase
     {
+#if WINDOWS
+        public override IReadOnlyDictionary<string, Func<ITtsSource>> TtsSourceProvider { get; } =
+            new Dictionary<string, Func<ITtsSource>>
+            {
+                [TtsClip.DefaultSource] = () => new WindowsTtsSource()
+            };
+#endif
         /// <summary>
         /// Maps effect type names to their App-layer UI provider factories. The custom UI types (color pickers,
         /// keyframing, position tuples, ...) are registered explicitly; every other type falls back to the generic

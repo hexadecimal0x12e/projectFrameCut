@@ -3,7 +3,7 @@ using projectFrameCut.Render.Contracts;
 
 namespace projectFrameCut.Render.RPCProtocol;
 
-public sealed class EditingStateClient(EditingClient client) : IAsyncDisposable
+public sealed class EditingStateClient(EditingClient client, bool ownsClient = true) : IAsyncDisposable
 {
     private RenderProjectStateResponse? _lastState;
 
@@ -23,5 +23,5 @@ public sealed class EditingStateClient(EditingClient client) : IAsyncDisposable
 
     public ValueTask<ProjectHistory> GetHistoryAsync(CancellationToken ct) => client.GetProjectHistoryAsync(ct);
 
-    public ValueTask DisposeAsync() => client.DisposeAsync();
+    public ValueTask DisposeAsync() => ownsClient ? client.DisposeAsync() : ValueTask.CompletedTask;
 }

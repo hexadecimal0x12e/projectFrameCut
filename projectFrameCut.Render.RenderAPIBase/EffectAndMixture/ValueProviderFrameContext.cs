@@ -20,6 +20,7 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
     {
         [ThreadStatic] private static IClip? clip;
         public static IClip? CurrentClip => clip;
+        public static uint CurrentFrameIndex => currentFrame;
 
         public static IDisposable PushClip(IClip? value)
         {

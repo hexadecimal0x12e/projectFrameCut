@@ -187,6 +187,19 @@ namespace projectFrameCut.Render.RenderAPIBase.ClipAndTrack
         [JsonIgnore]
         public virtual IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields => ClipArgumentHandler.DefaultFields;
 
+        public virtual object ReadArgumentValue(string id) => ArgumentFields[id].ReadValue(this);
+
+        public virtual string? ReadArgumentBinding(string id) =>
+            EffectProvidersInstances?.OfType<ClipArgumentProvider>().FirstOrDefault() is { } provider
+                && provider.TryGetFieldBinding(id, out var binding) ? binding : null;
+
+        public virtual void WriteArgumentValue(string id, object value) => ClipArgumentHandler.Apply(this, ArgumentFields[id], value);
+
+        public virtual void WriteArgumentBinding(string id, string? source)
+        {
+            ClipArgumentHandler.SetBinding(this, id, source);
+        }
+
         /// <summary>Creates a frame-local copy that borrows this clip's resources; do not dispose it separately.</summary>
         public virtual IClip CopyForFrame() => ClipArgumentHandler.Copy(this);
 

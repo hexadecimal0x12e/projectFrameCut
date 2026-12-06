@@ -21,7 +21,7 @@ public static class ClipValueEndpointExtensions
         bool before = providers?.Any(p => p.Stage == EffectStage.Composition && p.Enabled
             && p.MetaData.GetValueOrDefault("TransformRenderOrder")?.ToString() is "BeforeEffects" or "1") == true;
         return sameClip ? EffectStages.Precedes(output.Stage, stage, before) && !output.ValueType.IsContent()
-            : output.AllowCrossClip && output.Stage == stage;
+            : output.AllowCrossClip && (output.Stage == stage || stage == EffectStage.Parameters && !output.ValueType.IsContent());
     }
 }
 
@@ -81,11 +81,14 @@ public sealed class ClipValueFrameContext : IDisposable
         return value;
     }
 
-    public void Publish(IClip clip, uint frame, Guid endpoint, object value)
+    public void Publish(IClip clip, uint frame, Guid endpoint, object value) =>
+        Publish(clip, frame, endpoint, value, checkAvailability: true);
+
+    public void Publish(IClip clip, uint frame, Guid endpoint, object value, bool checkAvailability)
     {
-        if (frame != FrameIndex || !clip.ContainsFrame(frame) || isAvailable?.Invoke(clip) == false
-            || publishingClip is { } owner && owner != clip.Id
-            || values.ContainsKey((clip.Id, endpoint))) return;
+        if (frame != FrameIndex || !clip.ContainsFrame(frame)
+            || publishingClip is { } owner && owner != clip.Id || values.ContainsKey((clip.Id, endpoint))
+            || checkAvailability && isAvailable?.Invoke(clip) == false) return;
         values[(clip.Id, endpoint)] = Snapshot(value);
         publish?.Invoke(clip.Id, endpoint, value);
     }

@@ -33,7 +33,6 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
     private string _token = Convert.ToHexString(Guid.NewGuid().ToByteArray());
     private string? _projectRoot;
     private bool _independentWorker;
-    private string _projectName = "UnnamedProject";
     private Process? _process;
     private Task? _workerExitTask;
     private IRenderTransport? _transport;
@@ -43,7 +42,6 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
     private Task? _editingRelay;
     private Guid? _jobId;
 #if ANDROID
-    private AndroidRenderWorkerController? _androidWorker;
     private AndroidProjectWorker? _androidProcess;
     private AndroidPreviewAudioPlayer? _androidPreviewAudio;
     internal bool IsShellExport => _androidProcess is not null && _jobId.HasValue;
@@ -123,7 +121,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
         get
         {
 #if ANDROID
-            return AndroidProjectWorker.Mode != AndroidProjectWorkerMode.InProcess;
+            return AndroidProjectWorker.Mode == AndroidProjectWorkerMode.MultiProcess;
 #elif WINDOWS || LINUX || MACOS || HEADLESS
             return !SettingsManager.IsBoolSettingTrue("render_ForceDirectRenderTransport");
 #else
@@ -151,7 +149,6 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
             ? EditingRpcBootstrap.ForProject(_projectRoot) ?? throw new InvalidOperationException("No Editing RPC session is open for this render worker's project.")
             : null;
         var editingEndpoint = editing?.RenderEndpoint;
-        _projectName = string.IsNullOrWhiteSpace(projectName) ? Localized._Unknown : projectName;
 
         if (!SupportsCliRenderProcess)
         {
@@ -168,17 +165,9 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
             var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 #if ANDROID
             var relay = new UnixSocketRenderServer(editingRelay);
-            if (AndroidProjectWorker.Mode == AndroidProjectWorkerMode.MultiProcess)
-            {
-                int port = 0;
-                _editingRelay = relay.RunLoopbackAsync(token, value => port = value, _editingRelayLifetime.Token);
-                editingEndpoint = new(string.Empty, token) { LoopbackPort = port };
-            }
-            else
-            {
-                editingEndpoint = new(AndroidRenderWorkerController.CreateSocketPath(), token, UnixSocket: true);
-                _editingRelay = relay.RunAsync(editingEndpoint.PipeName, token, _editingRelayLifetime.Token);
-            }
+            int port = 0;
+            _editingRelay = relay.RunLoopbackAsync(token, value => port = value, _editingRelayLifetime.Token);
+            editingEndpoint = new(string.Empty, token) { LoopbackPort = port };
 #else
             editingEndpoint = new($"projectFrameCut-remote-state-{Guid.NewGuid():N}", token);
             _editingRelay = new NamedPipeRpcServer(editingRelay, (ex, message) => Log(ex, message))
@@ -188,10 +177,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
         }
 
 #if ANDROID
-        if (AndroidProjectWorker.Mode == AndroidProjectWorkerMode.MultiProcess)
-            StartAndroidShellWorker(AndroidWorkerRole.Rendering, cancellationToken, editingEndpoint, privateRender: editingRelay is not null);
-        else
-            StartAndroidEditorWorker(cancellationToken, editingEndpoint, privateRender: editingRelay is not null);
+        StartAndroidShellWorker(AndroidWorkerRole.Rendering, cancellationToken, editingEndpoint, privateRender: editingRelay is not null);
 #else
         if (_independentWorker && TryConnectRegisteredWorker()) return;
         var enableHttp = editingRelay is null && SettingsManager.IsBoolSettingTrue("render_RpcServerEnableHttp");
@@ -259,7 +245,9 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
                 var port = int.TryParse(portSetting, out var parsedPort) && parsedPort > 0 && parsedPort < 65536
                     ? parsedPort
                     : DefaultHttpRpcPort;
-                var httpToken = Convert.ToHexString(Guid.NewGuid().ToByteArray());
+                var httpToken = SettingsManager.GetSetting("render_RpcServerTokenOverride", "");
+                if (string.IsNullOrWhiteSpace(httpToken))
+                    httpToken = Convert.ToHexString(Guid.NewGuid().ToByteArray());
                 startInfo.ArgumentList.Add($"--http=http://127.0.0.1:{port}");
                 startInfo.ArgumentList.Add($"--httpToken={httpToken}");
                 Log($"Starting RPC server with HTTP endpoint on port {port} (token: {httpToken})");
@@ -352,11 +340,8 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
         CliPreviewPath = options.PreviewPath;
 #if ANDROID
         options = options with { JobId = _jobId.Value };
-        if (AndroidProjectWorker.Mode == AndroidProjectWorkerMode.MultiProcess)
-            StartAndroidShellWorker(AndroidWorkerRole.Export, cancellationToken,
-                renderArguments: AndroidRenderCommand.Build(options, shell: true)[1..]);
-        else
-            StartAndroidRenderTask(options);
+        StartAndroidShellWorker(AndroidWorkerRole.Export, cancellationToken,
+            renderArguments: AndroidRenderCommand.Build(options));
 #else
         StartCliProcess(options with { JobId = _jobId.Value });
 #endif
@@ -366,7 +351,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
     {
         if (_client is not null || !SupportsCliRenderProcess) return false;
 #if ANDROID
-        return TryReconnectAndroidRenderTask(projectRoot);
+        return false;
 #else
         try
         {
@@ -442,99 +427,6 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
             _jobId = null;
             throw;
         }
-    }
-
-    private void StartAndroidEditorWorker(CancellationToken cancellationToken, EditingPipeEndpoint? editingEndpoint, bool privateRender)
-    {
-        _pipeName = AndroidRenderWorkerController.CreateSocketPath();
-        var dataRoot = MauiProgram.BasicDataPath;
-        try
-        {
-            _androidWorker = AndroidRenderWorkerController.StartEditorWorker(
-                _pipeName,
-                _token,
-                dataRoot,
-                _projectRoot,
-                _projectName,
-                ffmpeg.RootPath, editingEndpoint, privateRender);
-            ConnectAndroidTransport(cancellationToken, privateRender);
-        }
-        catch
-        {
-            try { _client?.DisposeAsync().AsTask().GetAwaiter().GetResult(); } catch { }
-            try { _androidWorker?.DisposeAsync().AsTask().GetAwaiter().GetResult(); } catch { }
-            _androidWorker = null;
-            _client = null;
-            _transport = null;
-            throw;
-        }
-    }
-
-    private void StartAndroidRenderTask(CliRenderProcessOptions options)
-    {
-        _pipeName = AndroidRenderWorkerController.CreateSocketPath();
-        var dataRoot = MauiProgram.BasicDataPath;
-        try
-        {
-            _androidWorker = AndroidRenderWorkerController.StartRenderTask(
-                _pipeName,
-                _token,
-                dataRoot,
-                _projectName,
-                options);
-            ConnectAndroidTransport();
-        }
-        catch
-        {
-            try { _client?.DisposeAsync().AsTask().GetAwaiter().GetResult(); } catch { }
-            _androidWorker = null;
-            _client = null;
-            _transport = null;
-            _jobId = null;
-            throw;
-        }
-    }
-
-    private bool TryReconnectAndroidRenderTask(string? projectRoot)
-    {
-        try
-        {
-            if (!File.Exists(RegistrationPath)) return false;
-            var registration = System.Text.Json.JsonSerializer.Deserialize<WorkerRegistration>(File.ReadAllText(RegistrationPath));
-            if (registration is null || !string.Equals(registration.Kind, "android-render", StringComparison.Ordinal)) return false;
-            if (registration.JobId == Guid.Empty || string.IsNullOrWhiteSpace(registration.ProjectRoot)) return false;
-            if (string.IsNullOrWhiteSpace(registration.PipeName) || string.IsNullOrWhiteSpace(registration.Token)) return false;
-            if (!File.Exists(registration.PipeName)) return false;
-            if (projectRoot is not null && !SamePath(registration.ProjectRoot, projectRoot)) return false;
-
-            _projectRoot = Path.GetFullPath(registration.ProjectRoot);
-            _independentWorker = true;
-            _jobId = registration.JobId;
-            CliPreviewPath = registration.PreviewPath;
-            _pipeName = registration.PipeName;
-            _token = registration.Token;
-            ConnectAndroidTransport();
-            return true;
-        }
-        catch
-        {
-            try { _client?.DisposeAsync().AsTask().GetAwaiter().GetResult(); } catch { }
-            _client = null;
-            _transport = null;
-            _jobId = null;
-            return false;
-        }
-    }
-
-    private void ConnectAndroidTransport(CancellationToken cancellationToken = default, bool privateRender = false)
-    {
-        var transport = new UnixSocketRenderClientTransport(_pipeName, _token, _clientId, privateRender ? [] : GetPersistentAuthorizations());
-        var client = new RenderClient(transport, _clientId);
-        _transport = transport;
-        _client = client;
-        WaitForServer(client, null, cancellationToken, _androidWorker?.Disconnected);
-        _workerExitTask = _androidWorker is null ? transport.Disconnected
-            : Task.WhenAny(_androidWorker.Disconnected, transport.Disconnected);
     }
 
 #endif
@@ -834,11 +726,6 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
             await _androidProcess.DisposeAsync().ConfigureAwait(false);
             _androidProcess = null;
         }
-        if (_androidWorker is not null)
-        {
-            await _androidWorker.DisposeAsync().ConfigureAwait(false);
-            _androidWorker = null;
-        }
 #endif
 
         if (_process is not null)
@@ -915,14 +802,6 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
             }
             catch { }
         }
-
-#if ANDROID
-        if (_androidWorker is not null)
-        {
-            try { await _androidWorker.ForceStopAsync().ConfigureAwait(false); } catch { }
-            _androidWorker = null;
-        }
-#endif
 
         await DisposeAsync().ConfigureAwait(false);
     }

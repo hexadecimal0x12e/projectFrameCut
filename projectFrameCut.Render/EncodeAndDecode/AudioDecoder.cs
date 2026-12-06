@@ -2,9 +2,7 @@ using FFmpeg.AutoGen;
 using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Shared;
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Runtime.InteropServices;
 
 namespace projectFrameCut.Render.EncodeAndDecode
 {
@@ -13,6 +11,7 @@ namespace projectFrameCut.Render.EncodeAndDecode
         public bool IsDeterministic => true;
 
         private readonly string _path;
+        private readonly Lock _gate = new();
         private AVFormatContext* _fmt = null;
         private AVCodecContext* _codec = null;
         private SwrContext* _swr = null;
@@ -20,6 +19,17 @@ namespace projectFrameCut.Render.EncodeAndDecode
         private AVFrame* _frm = null;
         private int _audioStreamIndex = -1;
         private bool _isDisposed = false;
+        private float[][]? _window;
+        private long _windowStart = -1;
+        private int _windowCount;
+        private float* _decoded;
+        private int _decodedCapacity;
+        private long _decodedStart;
+        private int _decodedCount;
+        private long? _nextSample;
+        private long? _endSample;
+        private bool _fromStart = true;
+        private bool _draining;
 
         public bool Disposed => _isDisposed;
 
@@ -82,6 +92,7 @@ namespace projectFrameCut.Render.EncodeAndDecode
 
             _codec = ffmpeg.avcodec_alloc_context3(codec);
             ffmpeg.avcodec_parameters_to_context(_codec, stream->codecpar);
+            _codec->pkt_timebase = stream->time_base;
             if (ffmpeg.avcodec_open2(_codec, codec, null) < 0)
             {
                 throw new InvalidOperationException("Could not open audio codec.");
@@ -101,175 +112,224 @@ namespace projectFrameCut.Render.EncodeAndDecode
             Duration = DurationSeconds.HasValue ? (uint)Math.Min(uint.MaxValue, DurationSeconds.Value) : uint.MaxValue;
         }
 
-        
-
         public void Dispose()
         {
-            if (_isDisposed) return;
-            if (_frm != null) { fixed (AVFrame** p = &_frm) ffmpeg.av_frame_free(p); }
-            if (_pkt != null) { fixed (AVPacket** p = &_pkt) ffmpeg.av_packet_free(p); }
-            if (_codec != null) { fixed (AVCodecContext** p = &_codec) ffmpeg.avcodec_free_context(p); }
-            if (_fmt != null) { fixed (AVFormatContext** p = &_fmt) ffmpeg.avformat_close_input(p); }
-            if (_swr != null) { fixed (SwrContext** p = &_swr) ffmpeg.swr_free(p); }
-            _isDisposed = true;
+            lock (_gate)
+            {
+                if (_isDisposed) return;
+                if (_frm != null) { fixed (AVFrame** p = &_frm) ffmpeg.av_frame_free(p); }
+                if (_pkt != null) { fixed (AVPacket** p = &_pkt) ffmpeg.av_packet_free(p); }
+                if (_codec != null) { fixed (AVCodecContext** p = &_codec) ffmpeg.avcodec_free_context(p); }
+                if (_fmt != null) { fixed (AVFormatContext** p = &_fmt) ffmpeg.avformat_close_input(p); }
+                if (_swr != null) { fixed (SwrContext** p = &_swr) ffmpeg.swr_free(p); }
+                ffmpeg.av_free(_decoded);
+                _window = null;
+                _isDisposed = true;
+            }
         }
 
         public IAudioSamples<float> GetSample(uint startIndex, long count)
         {
-            if (_isDisposed) throw new ObjectDisposedException(nameof(Float32bitAudioDecoder));
-            if (count < 0) throw new ArgumentOutOfRangeException(nameof(count));
-            if (count == 0)
+            lock (_gate)
             {
-                int channelCount = ChannelCount > 0 ? ChannelCount : 2;
-                if (channelCount == 2)
+                ObjectDisposedException.ThrowIf(_isDisposed, this);
+                if (count < 0 || count > int.MaxValue) throw new ArgumentOutOfRangeException(nameof(count));
+
+                int channels = ChannelCount > 0 ? ChannelCount : 2;
+                var result = new float[channels][];
+                for (int c = 0; c < channels; c++) result[c] = new float[(int)count];
+
+                int copied = 0;
+                while (copied < count && SamplePerSecond > 0)
                 {
-                    return new FloatStereoAudioSamples
-                    {
-                        Left = Array.Empty<float>(),
-                        Right = Array.Empty<float>(),
-                        SampleCount = 0,
-                        SamplePerSecond = SamplePerSecond
-                    };
+                    long position = (long)startIndex + copied;
+                    long windowStart = position / SamplePerSecond * SamplePerSecond;
+                    if (_windowStart != windowStart) FillWindow(windowStart);
+                    int offset = (int)(position - windowStart);
+                    if (offset >= _windowCount) break;
+                    int length = Math.Min((int)count - copied, _windowCount - offset);
+                    for (int c = 0; c < channels; c++)
+                        _window![c].AsSpan(offset, length).CopyTo(result[c].AsSpan(copied));
+                    copied += length;
                 }
 
-                float[][] emptyChannels = new float[channelCount][];
-                for (int ch = 0; ch < channelCount; ch++)
-                {
-                    emptyChannels[ch] = Array.Empty<float>();
-                }
+                if (copied != count)
+                    for (int c = 0; c < channels; c++) Array.Resize(ref result[c], copied);
 
-                return new FloatAudioSamples
-                {
-                    Channels = emptyChannels,
-                    SampleCount = 0,
-                    SamplePerSecond = SamplePerSecond
-                };
+                return channels == 2
+                    ? new FloatStereoAudioSamples { Left = result[0], Right = result[1], SampleCount = copied, SamplePerSecond = SamplePerSecond }
+                    : new FloatAudioSamples { Channels = result, SampleCount = copied, SamplePerSecond = SamplePerSecond };
             }
-            if (count > int.MaxValue) throw new ArgumentOutOfRangeException(nameof(count), "count is too large.");
+        }
 
-            int targetSampleCount = (int)count;
-            int targetSampleRate = SamplePerSecond > 0 ? SamplePerSecond : 44100;
-            int targetChannels = ChannelCount > 0 ? ChannelCount : 2;
+        private void FillWindow(long start)
+        {
+            if (_endSample is { } last && start >= last)
+            {
+                _windowStart = start;
+                _windowCount = 0;
+                return;
+            }
 
+            if (_window is null)
+            {
+                _window = new float[ChannelCount][];
+                for (int c = 0; c < ChannelCount; c++) _window[c] = new float[SamplePerSecond];
+            }
+            else
+            {
+                foreach (var channel in _window) channel.AsSpan().Clear();
+            }
+            _windowStart = -1;
+
+            if (_nextSample is { } next ? start < _decodedStart || start - next > SamplePerSecond : start > SamplePerSecond)
+                Seek(start);
+
+            long end = start + SamplePerSecond;
+            long position = start;
+            while (position < end)
+            {
+                if (_decodedCount == 0 || position >= _decodedStart + _decodedCount)
+                {
+                    if (!DecodeFrame(position)) break;
+                    continue;
+                }
+
+                // Keep the unused part of each decoded frame for the next window.
+                position = Math.Min(end, Math.Max(position, _decodedStart));
+                if (position == end) break;
+                int length = (int)(Math.Min(end, _decodedStart + _decodedCount) - position);
+                int offset = (int)(position - _decodedStart);
+                for (int c = 0; c < ChannelCount; c++)
+                    new ReadOnlySpan<float>(_decoded + c * _decodedCapacity + offset, length)
+                        .CopyTo(_window[c].AsSpan((int)(position - start)));
+                position += length;
+            }
+            _windowCount = (int)(position - start);
+            _windowStart = start;
+        }
+
+        private void Seek(long sample)
+        {
             AVStream* stream = _fmt->streams[_audioStreamIndex];
-            double startTime = (double)startIndex / targetSampleRate;
-            long timestamp = (long)(startTime / ffmpeg.av_q2d(stream->time_base));
-            int seekRet = ffmpeg.av_seek_frame(_fmt, _audioStreamIndex, timestamp, ffmpeg.AVSEEK_FLAG_BACKWARD);
-            if (seekRet < 0)
+            long origin = stream->start_time == ffmpeg.AV_NOPTS_VALUE ? 0 : stream->start_time;
+            var sampleTimeBase = new AVRational { num = 1, den = SamplePerSecond };
+            // Give compressed codecs preroll before the first sample we need.
+            long seekSample = Math.Max(0, sample - SamplePerSecond);
+            long timestamp = seekSample == 0 ? Math.Min(0, origin)
+                : origin + ffmpeg.av_rescale_q(seekSample, sampleTimeBase, stream->time_base);
+            int result = ffmpeg.av_seek_frame(_fmt, _audioStreamIndex, timestamp, ffmpeg.AVSEEK_FLAG_BACKWARD);
+            if (result < 0)
             {
-                LogDiagnostic($"[Float32bitAudioDecoder] Audio seek warning for sample index {startIndex}: code {seekRet}. Continuing with seek-from-start.");
+                seekSample = 0;
+                result = ffmpeg.av_seek_frame(_fmt, _audioStreamIndex, origin, ffmpeg.AVSEEK_FLAG_BACKWARD);
             }
+            FFmpegHelper.Throw(result, "seek audio");
             ffmpeg.avcodec_flush_buffers(_codec);
+            if (_swr != null) { fixed (SwrContext** p = &_swr) ffmpeg.swr_free(p); }
+            _fromStart = seekSample == 0;
+            _draining = false;
+            _decodedCount = 0;
+            _nextSample = null;
+        }
 
-            if (_swr == null)
+        private bool DecodeFrame(long requestedStart)
+        {
+            while (true)
             {
-                AVChannelLayout outLayout;
-                ffmpeg.av_channel_layout_default(&outLayout, targetChannels);
-
-                SwrContext* swr = null;
-                ffmpeg.swr_alloc_set_opts2(
-                    &swr,
-                    &outLayout,
-                    AVSampleFormat.AV_SAMPLE_FMT_FLTP,
-                    targetSampleRate,
-                    &_codec->ch_layout,
-                    _codec->sample_fmt,
-                    _codec->sample_rate,
-                    0,
-                    null);
-                _swr = swr;
-                ffmpeg.swr_init(_swr);
-            }
-
-            float[][] channels = new float[targetChannels][];
-            for (int ch = 0; ch < targetChannels; ch++)
-            {
-                channels[ch] = new float[targetSampleCount];
-            }
-            int samplesCollected = 0;
-
-            byte** outDataPtr = (byte**)ffmpeg.av_malloc((ulong)(sizeof(byte*) * targetChannels));
-            GCHandle[] pinnedChannels = new GCHandle[targetChannels];
-            for (int ch = 0; ch < targetChannels; ch++)
-            {
-                pinnedChannels[ch] = GCHandle.Alloc(channels[ch], GCHandleType.Pinned);
-            }
-            try
-            {
-                while (samplesCollected < targetSampleCount)
+                int result = ffmpeg.avcodec_receive_frame(_codec, _frm);
+                if (result == 0)
                 {
-                    if (ffmpeg.av_read_frame(_fmt, _pkt) < 0) break;
-
-                    if (_pkt->stream_index == _audioStreamIndex)
+                    if (_nextSample is null)
                     {
-                        if (ffmpeg.avcodec_send_packet(_codec, _pkt) >= 0)
+                        AVStream* stream = _fmt->streams[_audioStreamIndex];
+                        long timestamp = _frm->best_effort_timestamp;
+                        long origin = stream->start_time == ffmpeg.AV_NOPTS_VALUE ? 0 : stream->start_time;
+                        long first = timestamp == ffmpeg.AV_NOPTS_VALUE ? 0 : ffmpeg.av_rescale_q(timestamp - origin,
+                            stream->time_base, new AVRational { num = 1, den = SamplePerSecond });
+                        if (!_fromStart && (timestamp == ffmpeg.AV_NOPTS_VALUE || first > requestedStart))
                         {
-                            while (ffmpeg.avcodec_receive_frame(_codec, _frm) >= 0)
-                            {
-                                int outSamples = ffmpeg.swr_get_out_samples(_swr, _frm->nb_samples);
+                            Seek(0);
+                            continue;
+                        }
+                        _nextSample = first;
+                    }
 
-                                int remainingSpace = targetSampleCount - samplesCollected;
-                                if (remainingSpace <= 0) break;
-                                int samplesToConvert = Math.Min(outSamples, remainingSpace);
-
-                                for (int ch = 0; ch < targetChannels; ch++)
-                                {
-                                    byte* basePtr = (byte*)pinnedChannels[ch].AddrOfPinnedObject();
-                                    outDataPtr[ch] = basePtr + ((nint)samplesCollected * sizeof(float));
-                                }
-
-                                int converted = ffmpeg.swr_convert(_swr, outDataPtr, samplesToConvert, (byte**)&_frm->data, _frm->nb_samples);
-                                if (converted > 0)
-                                {
-                                    samplesCollected += converted;
-                                }
-
-                                if (samplesCollected >= targetSampleCount) break;
-                            }
+                    if (_swr == null)
+                    {
+                        AVChannelLayout output;
+                        ffmpeg.av_channel_layout_default(&output, ChannelCount);
+                        SwrContext* swr = null;
+                        int setup = ffmpeg.swr_alloc_set_opts2(&swr, &output, AVSampleFormat.AV_SAMPLE_FMT_FLTP,
+                            SamplePerSecond, &_frm->ch_layout, (AVSampleFormat)_frm->format,
+                            _frm->sample_rate > 0 ? _frm->sample_rate : SamplePerSecond, 0, null);
+                        ffmpeg.av_channel_layout_uninit(&output);
+                        _swr = swr;
+                        FFmpegHelper.Throw(setup, "configure audio conversion");
+                        result = ffmpeg.swr_init(_swr);
+                        if (result < 0)
+                        {
+                            fixed (SwrContext** p = &_swr) ffmpeg.swr_free(p);
+                            FFmpegHelper.Throw(result, "initialize audio conversion");
                         }
                     }
-
-                    ffmpeg.av_packet_unref(_pkt);
+                    if (ConvertFrame(_frm->extended_data, _frm->nb_samples)) return true;
+                    continue;
                 }
-            }
-            finally
-            {
-                for (int ch = 0; ch < targetChannels; ch++)
+                if (result == ffmpeg.AVERROR_EOF)
                 {
-                    if (pinnedChannels[ch].IsAllocated)
+                    if (_swr != null && ConvertFrame(null, 0)) return true;
+                    _endSample = _nextSample;
+                    return false;
+                }
+                if (result != ffmpeg.AVERROR(ffmpeg.EAGAIN)) FFmpegHelper.Throw(result, "decode audio frame");
+                if (_draining) return false;
+
+                while (true)
+                {
+                    result = ffmpeg.av_read_frame(_fmt, _pkt);
+                    if (result == ffmpeg.AVERROR_EOF)
                     {
-                        pinnedChannels[ch].Free();
+                        _draining = true;
+                        result = ffmpeg.avcodec_send_packet(_codec, null);
+                        if (result != ffmpeg.AVERROR_EOF) FFmpegHelper.Throw(result, "drain audio decoder");
+                        break;
                     }
+                    FFmpegHelper.Throw(result, "read audio packet");
+                    if (_pkt->stream_index != _audioStreamIndex)
+                    {
+                        ffmpeg.av_packet_unref(_pkt);
+                        continue;
+                    }
+
+                    result = ffmpeg.avcodec_send_packet(_codec, _pkt);
+                    ffmpeg.av_packet_unref(_pkt);
+                    FFmpegHelper.Throw(result, "send audio packet");
+                    break;
                 }
-
-                ffmpeg.av_free(outDataPtr);
             }
+        }
 
-            if (samplesCollected != targetSampleCount)
+        private bool ConvertFrame(byte** input, int samples)
+        {
+            int capacity = ffmpeg.swr_get_out_samples(_swr, samples);
+            FFmpegHelper.Throw(capacity, "get audio conversion capacity");
+            if (capacity == 0) return false;
+            if (capacity > _decodedCapacity)
             {
-                for (int ch = 0; ch < targetChannels; ch++)
-                {
-                    Array.Resize(ref channels[ch], samplesCollected);
-                }
+                var decoded = (float*)ffmpeg.av_malloc(checked((ulong)capacity * (ulong)ChannelCount * sizeof(float)));
+                if (decoded == null) throw new OutOfMemoryException();
+                ffmpeg.av_free(_decoded);
+                _decoded = decoded;
+                _decodedCapacity = capacity;
             }
-
-            if (targetChannels == 2)
-            {
-                return new FloatStereoAudioSamples
-                {
-                    Left = channels[0],
-                    Right = channels[1],
-                    SampleCount = samplesCollected,
-                    SamplePerSecond = targetSampleRate
-                };
-            }
-
-            return new FloatAudioSamples
-            {
-                Channels = channels,
-                SampleCount = samplesCollected,
-                SamplePerSecond = targetSampleRate
-            };
+            byte** planes = stackalloc byte*[ChannelCount];
+            for (int c = 0; c < ChannelCount; c++) planes[c] = (byte*)(_decoded + c * _decodedCapacity);
+            _decodedCount = ffmpeg.swr_convert(_swr, planes, _decodedCapacity, input, samples);
+            FFmpegHelper.Throw(_decodedCount, "convert audio samples");
+            _decodedStart = _nextSample!.Value;
+            _nextSample = _decodedStart + _decodedCount;
+            return _decodedCount > 0;
         }
 
         public float GetSingleSample(uint index)

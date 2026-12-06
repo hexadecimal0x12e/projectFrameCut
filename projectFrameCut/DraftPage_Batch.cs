@@ -744,23 +744,10 @@ public partial class DraftPage
     private ClipArgumentProvider CreateGuiClipArguments(ClipElementUI clip, Guid id) => CreateGuiClipArguments(new GuiEffectClip(this, clip), id);
     private Dictionary<Guid, IEffectProvider> CopyGuiEffectProviders(ClipElementUI clip) => CopyGuiEffectProviders(new GuiEffectClip(this, clip));
 
-    private static void SaveGuiBatchTextArguments(ClipDraftDTO clip, Dictionary<Guid, IEffectProvider> providers)
+    private static void SaveGuiBatchClipArguments(ClipDraftDTO clip, Dictionary<Guid, IEffectProvider> providers)
     {
-        if (clip.ClipType != ClipMode.TextClip || TextClipStyles.Restore(clip.MetaData) is not { } style) return;
-        var arguments = providers.Values.OfType<ClipArgumentProvider>().SingleOrDefault();
-        if (arguments is null) return;
-        var values = new Dictionary<string, object>(arguments.StaticValues);
-        foreach (var (key, value) in arguments.StaticValues)
-        {
-            if (!key.StartsWith(TextClipStyles.ArgumentPrefix, StringComparison.Ordinal)) continue;
-            string id = key[TextClipStyles.ArgumentPrefix.Length..];
-            if (!style.SettableFields.TryGetValue(id, out var descriptor)) continue;
-            if (!style.HandleSettableFieldsChange(descriptor, value, out var feedback)) throw new ArgumentException($"Invalid text style field '{id}': {feedback}");
-            values[key] = TextClipStyles.ReadValue(style, id);
-        }
-        arguments.RestoreStaticValues(values);
-        TextClipStyles.Save(style, clip.MetaData!);
-        clip.MetaData!["TextEntries"] = style.BuildEntries().ToList();
+        if (providers.Values.OfType<ClipArgumentProvider>().SingleOrDefault() is { } arguments)
+            clip.MetaData = ClipInfoBuilder.ApplyClipArgumentEdits(clip, arguments);
     }
 
     private static void SyncGuiBatchTextArguments(ClipDraftDTO clip, ITextClipStyleProvider style)

@@ -1,3 +1,4 @@
+using projectFrameCut.ApplicationPluginBase.Effect;
 using projectFrameCut.Render.Compose;
 using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
@@ -61,11 +62,12 @@ public partial class DraftEffectBindingView
     {
         if (IsFixedSpeedEndpoint(key)) return true;
         if (bool.TryParse(_clip?.ExtraData.GetValueOrDefault(StagePositionKey(key, "Enabled"))?.ToString(), out var enabled)) return enabled;
-        if (_stage == EffectStage.Text && key.StartsWith("terminal:", StringComparison.Ordinal))
+        if (_stage == EffectStage.Parameters && key.StartsWith("terminal:", StringComparison.Ordinal))
         {
             var field = key["terminal:".Length..];
             return _clip?.EffectProviders?.Values.OfType<ClipArgumentProvider>()
-                .Any(p => p.TryGetFieldBinding(field, out _) || p.StaticValues.ContainsKey(field)) == true;
+                .Any(p => p.StaticValues.ContainsKey(field)
+                    || p.TryGetFieldBinding(field, out var source) && source != IEffectProvider.NoConnectionGUID.ToString()) == true;
         }
         if (key.StartsWith("builtin://", StringComparison.Ordinal)
             && _clip?.EffectProviders?.Values.Any(p => IsCurrentPipelineProvider(p) && p.AnchorsBindingState.Values.Contains(key)) == true) return true;
@@ -91,6 +93,7 @@ public partial class DraftEffectBindingView
             foreach (var terminal in EffectStages.GetTerminals(_stage, providers.Values))
             {
                 if (_stage == EffectStage.Render && terminal.Id is RenderOutputProvider.AudioKey or RenderOutputProvider.PositionKey) continue;
+                if (_stage == EffectStage.Render && terminal.Id == RenderOutputProvider.TtsTextKey && !IsTtsClip) continue;
                 yield return new(TerminalSourceOutputKey(terminal.Id), StageTerminalName(terminal, providers[terminal.ProviderId!.Value]));
             }
         foreach (var source in BuiltInSources)
@@ -123,6 +126,39 @@ public partial class DraftEffectBindingView
             if (IsSourceOutputEnabled(source.Source) && !_nodes.ContainsKey(source.Id)
                 && IsAvailableBuiltIn(source))
                 AddSourceNode(source.Id, source.Source, source.Name, source.Source, 800);
+    }
+
+    private void AddParameterReferences(IEnumerable<UIBinding> bindings)
+    {
+        if (!EffectStages.Precedes(EffectStage.Parameters, _stage) || _clip?.EffectProviders is not { } providers) return;
+        foreach (var id in bindings.Where(b => b.Kind == UIBindingKind.Value).Select(b => b.Source).Distinct())
+        {
+            if (_nodes.ContainsKey(id) || providers.GetValueOrDefault(id) is not { Stage: EffectStage.Parameters } provider) continue;
+            var outputs = provider.GetOutputFields().Values.Where(f => EffectStages.CanReadParameterValue(provider, _stage, f.FieldType))
+                .Select((f, index) => new NodePort
+                {
+                    Id = id, Kind = PortKind.AnchorOutput, Key = f.Id, Index = index,
+                    FieldType = f.FieldType, DeclaredFieldType = f.FieldType, TypeContract = f.TypeContract,
+                    DisplayName = EffectProviderUIHelper.FieldName(provider, f.Id, false, f.Id),
+                }).ToList();
+            if (outputs.Count == 0) continue;
+            var key = id.ToString();
+            var node = new NodeViewModel
+            {
+                Id = id, Kind = NodeKind.AudioSample, Provider = null,
+                DisplayName = $"{EffectStageUI.Name(EffectStage.Parameters)} · {provider.Name}",
+                X = GetExtraDataDouble(StagePositionKey(key, "X"), 50),
+                Y = GetExtraDataDouble(StagePositionKey(key, "Y"), 150),
+                OutputPorts = outputs,
+            };
+            if (!_clip.ExtraData.ContainsKey(StagePositionKey(key, "X")))
+            {
+                var position = FindNonOverlappingPosition(node, node.X, node.Y);
+                node.X = position.X;
+                node.Y = position.Y;
+            }
+            AddNode(node);
+        }
     }
 
     private void AddSourceNode(Guid id, string source, string name, string layoutKey, double y)

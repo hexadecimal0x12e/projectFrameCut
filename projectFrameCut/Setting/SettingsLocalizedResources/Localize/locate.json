@@ -401,8 +401,8 @@
         "DontTranslate": false
       },
       {
-        "Id": "AndroidProjectWorker_Service",
-        "Value": "\u591A\u670D\u52A1\u9694\u79BB",
+        "Id": "AndroidProjectWorker_RetryBuiltIn",
+        "Value": "\u4F7F\u7528\u5185\u7F6E Worker \u91CD\u8BD5",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -1179,6 +1179,14 @@
         "DontTranslate": false
       },
       {
+        "Id": "General_AllowOnlyOneInstance",
+        "Value": "\u4EC5\u5141\u8BB8\u4E00\u4E2A\u5B9E\u4F8B\u8FD0\u884C",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "General_AssetImportMode",
         "Value": "\u6DFB\u52A0\u7D20\u6750\u7684\u9ED8\u8BA4\u884C\u4E3A",
         "Mode": "ConstString",
@@ -1794,7 +1802,7 @@
       },
       {
         "Id": "Misc_Remote_EnableRemoteRPC",
-        "Value": "\u5141\u8BB8\u4F7F\u7528\u5185\u5D4C\u8FDC\u7A0B RPC \u670D\u52A1",
+        "Value": "\u542F\u7528\u5185\u5D4C\u8FDC\u7A0B RPC \u670D\u52A1",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -2539,7 +2547,7 @@
       },
       {
         "Id": "Remote_RpcServer_NoDefaultProject",
-        "Value": "\u8FDC\u7A0B RPC \u670D\u52A1\u5668\u6CA1\u6709\u52A0\u8F7D\u4EFB\u4F55\u9879\u76EE\u3002\u8BF7\u5148\u5728\u8FDC\u7A0B\u8BBE\u5907\u4E0A\u6253\u5F00\u4E00\u4E2A\u9879\u76EE\uFF08\u6216\u7528 --projectRoot \u542F\u52A8\u5B83\uFF09\uFF0C\u7136\u540E\u518D\u8BD5\u3002",
+        "Value": "\u8FDC\u7A0B RPC \u670D\u52A1\u5668\u65E2\u4E0D\u662F projectFrameCut Server\uFF0C\u4E5F\u6CA1\u6709\u52A0\u8F7D\u4EFB\u4F55\u9879\u76EE\u3002\r\u5982\u679C\u4F60\u662F\u670D\u52A1\u5668\u7BA1\u7406\u5458\uFF0C\u8BF7\u5C1D\u8BD5\u4E3A\u670D\u52A1\u5668\u52A0\u8F7D\u9879\u76EE\uFF0C\u8BE6\u60C5\u8BF7\u53C2\u9605\u6587\u6863\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -3269,7 +3277,7 @@
       },
       {
         "Id": "Render_RpcServerEnableHttp",
-        "Value": "\u542F\u52A8\u72EC\u7ACB RPC \u540E\u7AEF\u65F6\u540C\u65F6\u5F00\u542F HTTP RPC \u7AEF\u53E3",
+        "Value": "\u542F\u52A8\u9879\u76EE\u65F6\u81EA\u52A8\u5F00\u542F HTTP RPC \u7AEF\u53E3",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -3858,8 +3866,16 @@
         "DontTranslate": false
       },
       {
-        "Id": "AndroidProjectWorker_RetryBuiltIn",
-        "Value": "\u4F7F\u7528\u5185\u7F6E Worker \u91CD\u8BD5",
+        "Id": "Edit_DisableProjectLocking",
+        "Value": "\u7981\u7528\u9879\u76EE\u9501 (\u53EF\u80FD\u9020\u6210\u610F\u5916\u7684\u7F16\u8F91\u51B2\u7A81)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Render_RpcServerTokenOverride",
+        "Value": "\u8986\u76D6 HTTP RPC \u670D\u52A1\u7684\u8BBF\u95EE Token",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -3910,14 +3926,6 @@
       {
         "Id": "AndroidProjectWorker_MultiProcess",
         "Value": "Multiprocess isolation (ADB / Shizuku)",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "AndroidProjectWorker_Service",
-        "Value": "Service process isolation (:renderworker)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -7979,14 +7987,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "AndroidProjectWorker_Service",
-        "Value": "\u670D\u52D9\u7A0B\u5E8F\u9694\u96E2\uFF08:renderworker\uFF09",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
         "Id": "AndroidProjectWorker_InProcess",
         "Value": "\u7A0B\u5E8F\u5167 RPC",
         "Mode": "ConstString",
@@ -12037,14 +12037,6 @@
       {
         "Id": "AndroidProjectWorker_MultiProcess",
         "Value": "\u30DE\u30EB\u30C1\u30D7\u30ED\u30BB\u30B9\u5206\u96E2\uFF08ADB / Shizuku\uFF09",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "AndroidProjectWorker_Service",
-        "Value": "\u30B5\u30FC\u30D3\u30B9\u30D7\u30ED\u30BB\u30B9\u5206\u96E2\uFF08:renderworker\uFF09",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -16111,14 +16103,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "AndroidProjectWorker_Service",
-        "Value": "\uC11C\uBE44\uC2A4 \uD504\uB85C\uC138\uC2A4 \uACA9\uB9AC(:renderworker)",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
         "Id": "AndroidProjectWorker_InProcess",
         "Value": "\uD504\uB85C\uC138\uC2A4 \uB0B4 RPC",
         "Mode": "ConstString",
@@ -20166,14 +20150,6 @@
       {
         "Id": "AndroidProjectWorker_MultiProcess",
         "Value": "Isolation multiprocessus (ADB / Shizuku)",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "AndroidProjectWorker_Service",
-        "Value": "Isolation dans le processus de service (:renderworker)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -24228,14 +24204,6 @@
       {
         "Id": "AndroidProjectWorker_MultiProcess",
         "Value": "\u0639\u0632\u0644 \u0645\u062A\u0639\u062F\u062F \u0627\u0644\u0639\u0645\u0644\u064A\u0627\u062A (ADB / Shizuku)",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "AndroidProjectWorker_Service",
-        "Value": "\u0639\u0632\u0644 \u0641\u064A \u0639\u0645\u0644\u064A\u0629 \u0627\u0644\u062E\u062F\u0645\u0629 (:renderworker)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -28299,14 +28267,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "AndroidProjectWorker_Service",
-        "Value": "Dienstprozessisolierung (:renderworker)",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
         "Id": "AndroidProjectWorker_InProcess",
         "Value": "Prozessinternes RPC",
         "Mode": "ConstString",
@@ -32354,14 +32314,6 @@
       {
         "Id": "AndroidProjectWorker_MultiProcess",
         "Value": "Aislamiento multiproceso (ADB / Shizuku)",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "AndroidProjectWorker_Service",
-        "Value": "Aislamiento en el proceso de servicio (:renderworker)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -36424,14 +36376,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "AndroidProjectWorker_Service",
-        "Value": "Isolamento nel processo di servizio (:renderworker)",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
         "Id": "AndroidProjectWorker_InProcess",
         "Value": "RPC nello stesso processo",
         "Mode": "ConstString",
@@ -40481,14 +40425,6 @@
       {
         "Id": "AndroidProjectWorker_MultiProcess",
         "Value": "Izolacja wieloprocesowa (ADB / Shizuku)",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "AndroidProjectWorker_Service",
-        "Value": "Izolacja w procesie us\u0142ugi (:renderworker)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -44550,14 +44486,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "AndroidProjectWorker_Service",
-        "Value": "Isolamento no processo de servi\u00E7o (:renderworker)",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
         "Id": "AndroidProjectWorker_InProcess",
         "Value": "RPC no mesmo processo",
         "Mode": "ConstString",
@@ -48607,14 +48535,6 @@
       {
         "Id": "AndroidProjectWorker_MultiProcess",
         "Value": "\u041C\u043D\u043E\u0433\u043E\u043F\u0440\u043E\u0446\u0435\u0441\u0441\u043D\u0430\u044F \u0438\u0437\u043E\u043B\u044F\u0446\u0438\u044F (ADB / Shizuku)",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "AndroidProjectWorker_Service",
-        "Value": "\u0418\u0437\u043E\u043B\u044F\u0446\u0438\u044F \u0432 \u043F\u0440\u043E\u0446\u0435\u0441\u0441\u0435 \u0441\u043B\u0443\u0436\u0431\u044B (:renderworker)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -52674,14 +52594,6 @@
       {
         "Id": "AndroidProjectWorker_MultiProcess",
         "Value": "\u00C7ok i\u015Flemli yal\u0131t\u0131m (ADB / Shizuku)",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "AndroidProjectWorker_Service",
-        "Value": "Hizmet i\u015Flemi yal\u0131t\u0131m\u0131 (:renderworker)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],

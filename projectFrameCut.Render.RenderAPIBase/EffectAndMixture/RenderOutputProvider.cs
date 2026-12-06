@@ -7,6 +7,7 @@ public sealed class RenderOutputProvider : EffectProviderBase
     public RenderOutputProvider() => Name = "Render";
     public const string ProviderTypeName = "RenderOutput";
     public const string AudioKey = "Audio";
+    public const string TtsTextKey = "Text";
     public const string PositionKey = "Position";
     public const string ShouldRenderKey = "ShouldRender";
     public override string TypeName => ProviderTypeName;
@@ -18,6 +19,7 @@ public sealed class RenderOutputProvider : EffectProviderBase
     protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() => new Dictionary<string, EffectArgumentFieldDescriptor>
     {
         [AudioKey] = Field(AudioKey, EffectArgumentFieldType.AudioSample, ""),
+        [TtsTextKey] = Field(TtsTextKey, EffectArgumentFieldType.String, ""),
         [PositionKey] = Field(PositionKey, EffectArgumentFieldType.SizeAndPosition, ""),
         [ShouldRenderKey] = Field(ShouldRenderKey, EffectArgumentFieldType.Boolean, "true"),
     };

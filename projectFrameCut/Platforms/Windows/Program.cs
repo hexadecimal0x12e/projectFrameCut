@@ -9,6 +9,7 @@ using projectFrameCut.ApplicationAPIBase.Plugins;
 using projectFrameCut.Platforms.Windows;
 using projectFrameCut.Render.RenderAPIBase.Plugins;
 using projectFrameCut.Services;
+using projectFrameCut.Setting.SettingManager;
 using projectFrameCut.Shared;
 using System;
 using System.Collections.Generic;
@@ -25,6 +26,7 @@ namespace projectFrameCut.WinUI
     public static class Program
     {
         public static bool LogWindowShowing = false;
+        private static System.Threading.Mutex? singleInstanceMutex;
 
         public static string? BasicDataPathOverride { get; private set; } = null;
         public static string? UserDataPathOverride { get; private set; } = null;
@@ -32,6 +34,49 @@ namespace projectFrameCut.WinUI
         public static bool IsStoreModeEnabled { get; private set; } = false;
         public static string? ChannelId { get; private set; } = "Global";
         public static string PackageFamilyName { get; private set; } = "Portable";
+
+        public static bool StartsFromCLI = false;
+
+        public static bool InitializeSingleInstanceLock()
+        {
+            if (!SettingsManager.IsBoolSettingTrueOrDefault("General_AllowOnlyOneInstance", true))
+                return true;
+
+            singleInstanceMutex = new System.Threading.Mutex(true, "Local\\projectFrameCut.SingleInstance", out var createdNew);
+            if (createdNew)
+                return true;
+
+            singleInstanceMutex.Dispose();
+            singleInstanceMutex = null;
+            FocusExistingInstance();
+            return false;
+        }
+
+        private static void FocusExistingInstance()
+        {
+            try
+            {
+                for (var i = 0; i < 10; i++)
+                {
+                    var windowHandle = Process.GetProcessesByName(Process.GetCurrentProcess().ProcessName)
+                        .Where(p => p.Id != Environment.ProcessId)
+                        .Select(p => p.MainWindowHandle)
+                        .FirstOrDefault(h => h != IntPtr.Zero);
+                    if (windowHandle != IntPtr.Zero)
+                    {
+                        ShowWindow(windowHandle, 9);
+                        SetForegroundWindow(windowHandle);
+                        FlashWindow(windowHandle, true);
+                        return;
+                    }
+                    System.Threading.Thread.Sleep(100);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log(ex, "Focus existing application instance");
+            }
+        }
 
         [STAThread] //avoid failed to initialize COM library error, cause a lot of issue like IME not work at all...
         public static int Main(string[] args)
@@ -159,6 +204,7 @@ namespace projectFrameCut.WinUI
                     {
                         args = args.Skip(1).ToArray();
                         Console.WriteLine($"Launching GUI with parameters: '{string.Join(" ", args)}', press Ctrl+C to exit.");
+                        StartsFromCLI = true;
                     }
                     else
                     {
@@ -418,6 +464,15 @@ namespace projectFrameCut.WinUI
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern int MessageBox(IntPtr hWnd, String text, String caption, uint type);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        private static extern bool FlashWindow(IntPtr hWnd, bool bInvert);
 
         [DoesNotReturn]
         public static void Crash(Exception ex)

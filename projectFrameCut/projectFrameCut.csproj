@@ -323,9 +323,9 @@
 		<SingleProject>false</SingleProject>
 		<DefineConstants>$(DefineConstants);HEADLESS</DefineConstants>
 		<StartupObject>projectFrameCut.HeadlessProgram</StartupObject>
-		<Description>projectFrameCut Headless client</Description>
-		<AssemblyTitle>projectFrameCut Headless client</AssemblyTitle>
-		<AssemblyDescription>projectFrameCut Headless client</AssemblyDescription>
+		<Description>projectFrameCut Headless Server</Description>
+		<AssemblyTitle>projectFrameCut Headless Server</AssemblyTitle>
+		<AssemblyDescription>projectFrameCut Headless Server</AssemblyDescription>
 	</PropertyGroup>
 
 	<ItemGroup Condition="'$(TargetFramework)' == 'net11.0'">

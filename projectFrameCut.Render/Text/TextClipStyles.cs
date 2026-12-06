@@ -60,6 +60,9 @@ public static class TextClipStyles
             ? value : descriptor.DefaultValue;
     }
 
+    public static object ReadArgumentValue(ITextClipStyleProvider source, string key)
+        => source.Fields.GetValueOrDefault(key) is DynamicEffectParamField dynamic ? dynamic.StaticFallbackValue : ReadValue(source, key);
+
     public static void Save(ITextClipStyleProvider source, IDictionary<string, object> data)
     {
         data[FromKey] = source.FromPlugin;

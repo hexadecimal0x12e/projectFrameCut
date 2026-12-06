@@ -12,7 +12,7 @@ using System.Text.Json;
 
 namespace projectFrameCut.Platforms.Android;
 
-internal enum AndroidProjectWorkerMode { Service, MultiProcess, InProcess }
+internal enum AndroidProjectWorkerMode { MultiProcess = 1, InProcess = 2 }
 
 internal sealed class AndroidProjectWorker(string root, string logPath) : IAsyncDisposable
 {
@@ -38,7 +38,7 @@ internal sealed class AndroidProjectWorker(string root, string logPath) : IAsync
     internal static AndroidProjectWorkerMode ConfiguredMode =>
         Enum.TryParse<AndroidProjectWorkerMode>(SettingsManager.GetSetting(ModeSetting), out var mode) && Enum.IsDefined(mode)
             ? mode
-            : SettingsManager.IsBoolSettingTrue("render_ForceDirectRenderTransport") ? AndroidProjectWorkerMode.InProcess : AndroidProjectWorkerMode.Service;
+            : AndroidProjectWorkerMode.InProcess;
 
     internal static AndroidWorkerLaunchMethod ConfiguredLaunchMethod =>
         Enum.TryParse<AndroidWorkerLaunchMethod>(SettingsManager.GetSetting(LaunchMethodSetting), out var method) && Enum.IsDefined(method)

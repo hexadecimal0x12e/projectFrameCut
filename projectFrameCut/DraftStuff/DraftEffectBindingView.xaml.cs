@@ -242,6 +242,9 @@ public partial class DraftEffectBindingView : ContentView
     }
 
     private static EffectStage[] GetAvailableStages(ClipElementUI clip) => clip.SupportedStages
+        .Concat(clip.EffectProviders?.Values.OfType<ClipArgumentProvider>().Any(p => p.InFields.Count > 0) == true
+            ? [EffectStage.Parameters] : Array.Empty<EffectStage>())
+        .Where(s => s != EffectStage.Parameters || clip.EffectProviders?.Values.OfType<ClipArgumentProvider>().Any(p => p.InFields.Count > 0) == true)
         .Where(s => s != EffectStage.SourceReplacement || clip.EffectProviders?.Values
             .Any(p => p.Stage == s && p.TypeOfEffect == EffectType.SourceReplacement) == true)
         .Distinct().ToArray();
@@ -252,6 +255,7 @@ public partial class DraftEffectBindingView : ContentView
         CloseMermaidImport();
         CloseGroupGraph();
         EffectStageUI.Resolve(clip, page);
+        ClipInfoBuilder.EnsureClipArgumentProvider(clip, page);
         StopStepDebug();
         _previewCts?.Cancel();
         _fieldTypesCts?.Cancel();
@@ -333,7 +337,7 @@ public partial class DraftEffectBindingView : ContentView
         if (_clip is null) return;
         _clip.EffectProviders ??= new();
         RenderOutputProvider.Ensure(_clip.EffectProviders);
-        if (_clip.ClipType is ClipMode.TextClip or ClipMode.SubtitleClip) ClipInfoBuilder.EnsureClipArgumentProvider(_clip, _page);
+
     }
 
     /// <summary>
@@ -2195,7 +2199,9 @@ public partial class DraftEffectBindingView : ContentView
 
             foreach (var fieldBinding in provider.EnumerateFieldBindings())
             {
-                if (TryParseBindingSource(fieldBinding.Value, out var sourceId, out var fieldOutputId) && GetNodeByBindingId(sourceId) is not null)
+                if (TryParseBindingSource(fieldBinding.Value, out var sourceId, out var fieldOutputId)
+                    && (GetNodeByBindingId(sourceId) is not null
+                        || providers.GetValueOrDefault(sourceId)?.Stage == EffectStage.Parameters && EffectStages.Precedes(EffectStage.Parameters, _stage)))
                     bindings.Add(new UIBinding(UIBindingKind.Value, sourceId, provider.Id, fieldBinding.Key, fieldOutputId));
             }
         }
@@ -2248,7 +2254,7 @@ public partial class DraftEffectBindingView : ContentView
         var providers = _clip.EffectProviders;
         if (!SynchronizeGroupBindings()) return false;
         _previewDiagnostics = [];
-        ClipInfoBuilder.SaveTextStyleClipArguments(_clip);
+        ClipInfoBuilder.SaveClipArguments(_clip);
         EffectBindingHelper.MaterializeFields(providers.Values);
         if (_stage == EffectStage.Composition) UpdateProviderNodes();
         else AddSystemNodes();
@@ -2360,9 +2366,11 @@ public partial class DraftEffectBindingView : ContentView
     /// </summary>
     private void RebuildConnections()
     {
+        var bindings = ReadBindings().ToArray();
+        AddParameterReferences(bindings);
         var connections = new List<GraphConnection>();
 
-        foreach (var b in ReadBindings())
+        foreach (var b in bindings)
         {
             if (VisiblePortNode(b.Source) is not { } from) continue;
             string inputKey = b.Kind == UIBindingKind.Value ? b.TargetPortKey! : EffectProviderAnchorExtensions.InputKey;

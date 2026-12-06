@@ -4,16 +4,18 @@ using projectFrameCut.Shared;
 
 namespace projectFrameCut.Render.Effect;
 
-internal sealed class ClipEffectStagePlan : IEffectStagePlan
+internal sealed class ClipEffectStagePlan : IEffectStagePlan, IClipParameterStagePlan
 {
     private readonly InlineValueGraph values;
     private readonly Dictionary<EffectStage, (Guid Id, string Source)[]> exports;
     private bool disposed;
     public IClip Owner { get; }
+    public IClipParameterPipeline? ParameterPipeline { get; }
 
-    public ClipEffectStagePlan(IClip owner, IReadOnlyDictionary<Guid, IEffectProvider> providers, InlineValueGraph values)
+    public ClipEffectStagePlan(IClip owner, IReadOnlyDictionary<Guid, IEffectProvider> providers, InlineValueGraph values, DynamicEffectGraph? parameters)
     {
         Owner = owner;
+        ParameterPipeline = parameters;
         this.values = values;
         exports = providers.Values.OfType<IClipValueEndpointProvider>()
             .Where(p => p.IsExport && p.Enabled && !DynamicEffectCalculation.Supports(p.Stage))
@@ -64,6 +66,7 @@ internal sealed class ClipEffectStagePlan : IEffectStagePlan
     {
         if (disposed) return;
         disposed = true;
+        (ParameterPipeline as IDisposable)?.Dispose();
         values.ReleaseWhenIdle(() =>
         {
             foreach (var effect in values.Effects.OfType<IDisposable>().Distinct<IDisposable>(ReferenceEqualityComparer.Instance))

@@ -43,8 +43,9 @@ internal sealed class FrameHashAnalysis(IReadOnlyList<IClip> clips, Cancellation
                 CalculationSteps = DynamicEffectCalculation.MaxSteps,
                 Module = clip.GetType().Module.ModuleVersionId,
                 Source = DescribeSource(clip),
-                Arguments = clip.ArgumentFields.Where(p => layout || !layoutProperties.Contains(p.Key))
-                    .ToDictionary(p => p.Key, p => p.Value.ReadValue(clip)),
+                Arguments = clip.ArgumentFields.Where(p => layout || !layoutProperties.Contains(p.Key)
+                        || providers.OfType<ClipArgumentProvider>().Any(a => a.Enabled && a.TryGetFieldBinding(p.Key, out _)))
+                    .ToDictionary(p => p.Key, p => clip.ReadArgumentValue(p.Key)),
                 Providers = providers.Where(p => p.Enabled && (layout && mixture || p.Stage != EffectStage.Composition)
                         && (p is ClipArgumentProvider or RenderOutputProvider or IClipValueEndpointProvider { IsExport: true }
                             || p.IsFinalOutputSource()
@@ -104,7 +105,7 @@ internal sealed class FrameHashAnalysis(IReadOnlyList<IClip> clips, Cancellation
         NativeDynamicEffectGraph graph => graph.NodeEffects,
         DynamicMixtureGraph graph => graph.NodeEffects,
         _ => new[] { e },
-    });
+    }).Concat((clip.EffectStagePlan as IClipParameterStagePlan)?.ParameterPipeline?.NodeEffects ?? []);
 
     private static bool IsLayoutEffect(IEffect effect) => effect is IClipPositionProvider or IContinuousClipPositionProvider;
 
@@ -150,7 +151,8 @@ internal sealed class FrameHashAnalysis(IReadOnlyList<IClip> clips, Cancellation
             if (effects.Any(e => e.Parameters.Any(p => IsMutableInput(p.Value) && !inputs.ContainsKey(p.Key))))
                 throw new UnhashableInputException();
             var fields = inputs
-                .Where(p => layout || provider is not ClipArgumentProvider || !layoutProperties.Contains(p.Key))
+                .Where(p => layout || provider is not ClipArgumentProvider || !layoutProperties.Contains(p.Key)
+                    || provider.TryGetFieldBinding(p.Key, out _) || provider is ClipArgumentProvider a && a.StaticValues.ContainsKey(p.Key))
                 .ToDictionary(p => p.Key, p => DescribeInput(clip, provider, p.Key, p.Value, layout));
             return new
             {
@@ -212,6 +214,7 @@ internal sealed class FrameHashAnalysis(IReadOnlyList<IClip> clips, Cancellation
     private object DescribeStageInput(IClip clip, EffectStage stage, bool layout) => stage switch
     {
         EffectStage.SpeedVariance => new { clip.Duration, SourceLength = clip.GetAvailableSourceLength() },
+        EffectStage.Parameters => new { clip.StartFrame, clip.Duration, clip.FrameTime, Position = clip.PositionTuple },
         EffectStage.Composition => new { clip.StartFrame, clip.Duration, clip.FrameTime },
         _ => Read(("stage", clip.Id, stage, layout), () => new
         {
@@ -248,13 +251,13 @@ internal sealed class FrameHashAnalysis(IReadOnlyList<IClip> clips, Cancellation
         {
             ProjectReferenceClip or ReferenceLayerClip or ReferencePartClip => throw new UnhashableInputException(),
             VideoClip video when video.Decoder is { IsDeterministic: true, AllowCachingResult: true, Disposed: false } decoder
-                && !string.IsNullOrWhiteSpace(clip.FilePath)
+                && !string.IsNullOrWhiteSpace(video.ActiveFilePath)
                 => new { decoder.TypeName, Module = decoder.GetType().Module.ModuleVersionId },
             VideoClip => throw new UnhashableInputException(),
             VirtualSourceVideoClip { VirtualSource: { IsDeterministic: true } virtualSource }
                 => new { virtualSource.TypeName, Module = virtualSource.GetType().Module.ModuleVersionId, State = ReadProperties(virtualSource) },
             VirtualSourceVideoClip => throw new UnhashableInputException(),
-            PhotoClip when string.IsNullOrWhiteSpace(clip.FilePath) => throw new UnhashableInputException(),
+            PhotoClip photo when string.IsNullOrWhiteSpace(photo.ActiveFilePath ?? photo.FilePath) => throw new UnhashableInputException(),
             MaskClip mask => DescribeMaskSource(mask),
             _ when clip.FromPlugin == InternalPluginBase.InternalPluginBaseID => null,
             _ => throw new UnhashableInputException(),
@@ -263,7 +266,12 @@ internal sealed class FrameHashAnalysis(IReadOnlyList<IClip> clips, Cancellation
         {
             clip.TypeName, Module = clip.GetType().Module.ModuleVersionId,
             State = DescribeClipState(clip, false),
-            File = SourceFingerprint(clip.FilePath),
+            File = SourceFingerprint(clip switch
+            {
+                VideoClip v => v.ActiveFilePath,
+                PhotoClip p => p.ActiveFilePath ?? p.FilePath,
+                _ => clip.FilePath,
+            }),
             Font = clip is TextClip text ? SourceFingerprint(text.FontPath) : null,
             Source = source,
             Arguments = (clip.EffectProvidersInstances ?? []).OfType<ClipArgumentProvider>().Where(p => p.Enabled)

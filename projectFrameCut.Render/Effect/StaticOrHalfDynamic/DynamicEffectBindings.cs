@@ -1,3 +1,4 @@
+using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Shared;
 
@@ -9,6 +10,7 @@ public static class DynamicEffectBindings
         or DynamicMixtureGraph or FullDynamicVectorPipeline or FullDynamicMixturePipeline or SpeedVarianceStage;
 
     public static bool IsGraphProvider(IEffectProvider p) => p is RenderOutputProvider
+        || p.Stage == EffectStage.Parameters && p.Target.HasFlag(EffectTarget.ValueProvider)
         || p.Stage == EffectStage.SpeedVariance && (p.TypeOfEffect == EffectType.SpeedVarianceProvider || p.Target.HasFlag(EffectTarget.ValueProvider))
         || p.Stage == EffectStage.Composition && (p.TypeOfEffect == EffectType.MixtureProvider || p.Target.HasFlag(EffectTarget.ValueProvider))
         || p.Stage is EffectStage.Render or EffectStage.VectorContent && p is not ClipArgumentProvider && p.TypeOfEffect is
@@ -32,7 +34,7 @@ public static class DynamicEffectBindings
     public static bool RequiresGraph(IReadOnlyDictionary<Guid, IEffectProvider>? providers)
     {
         if (providers is null) return false;
-        if (providers.Values.Any(p => p is RenderOutputProvider || p.Stage is EffectStage.Render or EffectStage.Composition or EffectStage.SpeedVariance)) return true;
+        if (providers.Values.Any(p => p is RenderOutputProvider || p.Stage is EffectStage.Render or EffectStage.Composition or EffectStage.SpeedVariance or EffectStage.Parameters)) return true;
         if (providers.Values.Any(p => p is IClipValueEndpointProvider or IMultipleOutputEffectProvider || p.GetFinalOutputFieldId() is not null
             || InputFields(p).Values.Any(f => f.FieldType.HasFlag(EffectArgumentFieldType.Any)
                 || f.TypeContract is not null
@@ -149,7 +151,7 @@ public static class DynamicEffectBindings
                     "__Builtin_progress" => ValueProviderFrameContext.BuiltInProgressProviderId,
                     _ => state[key],
                 };
-                if (key != EffectProviderAnchorExtensions.InputKey && !EffectProviderAnchorExtensions.IsOutputBindingKey(key) && !fields.ContainsKey(key))
+                if (key != EffectProviderAnchorExtensions.InputKey && !EffectProviderAnchorExtensions.IsOutputBindingKey(key) && !fields.ContainsKey(key) && p is not ClipArgumentProvider)
                 {
                     state.Remove(key);
                     diagnostics.Add(new(p.Id, "UnknownBindingKey", $"Removed unknown binding '{key}' from {p.Id}."));
@@ -158,6 +160,28 @@ public static class DynamicEffectBindings
             p.AnchorsBindingState = state;
         }
         return diagnostics;
+    }
+
+    internal static bool IsInitializationBinding(string binding, IReadOnlyDictionary<Guid, IEffectProvider> providers,
+        Func<Guid, bool>? effectsAreDeterministic = null)
+    {
+        var visiting = new HashSet<Guid>();
+        var results = new Dictionary<Guid, bool>();
+        bool Visit(string source)
+        {
+            if (!EffectProviderOutputExtensions.TryParseOutputSourceId(source, out var id, out _)
+                || !providers.TryGetValue(id, out var node) || node.Stage != EffectStage.Parameters || !node.Enabled
+                || !node.IsDeterministic || !node.IsFrameIndependent || !visiting.Add(id)) return false;
+            try
+            {
+                if (results.TryGetValue(id, out var result)) return result;
+                return results[id] = (effectsAreDeterministic?.Invoke(id) ?? true)
+                    && node.AnchorsBindingState.Where(p => !EffectProviderAnchorExtensions.IsOutputBindingKey(p.Key)
+                        && p.Value != IEffectProvider.NoConnectionGUID.ToString()).All(p => Visit(p.Value));
+            }
+            finally { visiting.Remove(id); }
+        }
+        return Visit(binding);
     }
 
     public static IReadOnlyList<EffectBindingHelper.BindingDiagnostic> Validate(IReadOnlyDictionary<Guid, IEffectProvider> providers, EffectFieldTypeResolution? types = null, bool forward = false)
@@ -198,13 +222,15 @@ public static class DynamicEffectBindings
                 .Any(b => DependsOnGlobalMix(b.Value, seen));
         }
         foreach (var output in providers.Values.OfType<RenderOutputProvider>().Where(p => p.Enabled))
-            foreach (var field in new[] { RenderOutputProvider.AudioKey, RenderOutputProvider.ShouldRenderKey })
+            foreach (var field in new[] { RenderOutputProvider.AudioKey, RenderOutputProvider.ShouldRenderKey, RenderOutputProvider.TtsTextKey })
                 if (DependsOnGlobalMix(output.AnchorsBindingState.GetValueOrDefault(field), []))
                     errors.Add(new(output.Id, "AudioDependencyCycle", "Global mixed audio cannot depend on itself through clip audio or visibility.") { FieldId = field });
         foreach (var p in providers.Values)
         {
             try { EffectStages.Validate(p); }
             catch (Exception ex) { errors.Add(new(p.Id, "UnsupportedStage", ex.Message)); }
+            if (p.Stage == EffectStage.Parameters && (p.IsFinalOutputSource() || p is not ClipArgumentProvider && !IsGraphProvider(p)))
+                errors.Add(new(p.Id, "InvalidParameterGraph", $"Provider {p.Id} cannot run in the parameter stage."));
             if (p.Stage == EffectStage.SpeedVariance && (!IsGraphProvider(p) || p is IClipValueEndpointProvider))
                 errors.Add(new(p.Id, "InvalidSpeedGraph", $"Provider {p.Id} cannot run before clip timing is resolved."));
             if (p is ConditionalLoopNodeEffectProvider { Enabled: true } && !forward)
@@ -236,7 +262,9 @@ public static class DynamicEffectBindings
                 if (multiple.OutFields.Count == 0 || multiple.OutFields.Any(x => string.IsNullOrWhiteSpace(x.Key) || x.Key != x.Value.Id))
                     errors.Add(new(p.Id, "InvalidOutputPorts", $"Provider {p.Id} must declare nonempty output IDs matching their descriptors."));
             }
-            bool WrongContent(EffectArgumentFieldType type) => type.IsContent()
+            bool WrongContent(EffectArgumentFieldType type) =>
+                p.Stage == EffectStage.Parameters && type.BaseType() is EffectArgumentFieldType.FrameAsParameterFlow or EffectArgumentFieldType.AudioSample
+                || type.IsContent()
                 && !EffectFieldTypes.AreCompatible(type, p.Stage.GetContentType())
                 || p.Stage == EffectStage.SpeedVariance && type.BaseType() == EffectArgumentFieldType.AudioSample;
             if (IsGraphProvider(p) && (p.GetOutputFields().Keys.Any(key => WrongContent(types.GetOutputType(p, key)))
@@ -252,6 +280,10 @@ public static class DynamicEffectBindings
                 }
                 if (field.FieldType.HasFlag(EffectArgumentFieldType.CannotBeDynamic))
                     errors.Add(new(p.Id, "FieldCannotBeDynamic", $"Input '{binding.Key}' on {p.Id} cannot be bound.") { FieldId = binding.Key });
+                if (p.InFields.GetValueOrDefault(binding.Key) is ClipArgumentFieldDescriptor { Evaluation: ClipArgumentEvaluation.Initialization }
+                    && !IsInitializationBinding(binding.Value, providers))
+                    errors.Add(new(p.Id, "FrameDependentInitializationArgument", $"Input '{binding.Key}' on {p.Id} requires an initialization-time value.")
+                    { FieldId = binding.Key });
                 var inputType = types.GetInputType(p, binding.Key);
                 if (ValueProviderFrameContext.IsBuiltInSource(binding.Value))
                 {
@@ -259,7 +291,8 @@ public static class DynamicEffectBindings
                     if (p.Stage == EffectStage.SpeedVariance)
                         errors.Add(new(p.Id, "InvalidSpeedSource", $"Source '{binding.Value}' is unavailable in {p.Stage}.") { FieldId = binding.Key });
                     if (binding.Value is ValueProviderFrameContext.ClipAudioProviderId or ValueProviderFrameContext.ClipPositionProviderId
-                        && p.Stage != EffectStage.Render)
+                        && p.Stage != EffectStage.Render
+                        && !(p.Stage == EffectStage.Parameters && binding.Value == ValueProviderFrameContext.ClipPositionProviderId))
                         errors.Add(new(p.Id, "InvalidRenderSource", "Clip audio and position sources belong to the render stage.") { FieldId = binding.Key });
                     if (sourceType == EffectArgumentFieldType.AudioSample && !ValueProviderFrameContext.SupportsAudioSample(p.Stage))
                         errors.Add(new(p.Id, "UnsupportedAudioSampleStage", $"Final mixed audio cannot feed stage {p.Stage} on {p.Id}.") { FieldId = binding.Key });
@@ -269,7 +302,7 @@ public static class DynamicEffectBindings
                 }
                 if (binding.Value == IEffectProvider.InputAnchorGUID.ToString())
                 {
-                    if (!EffectFieldTypes.AreCompatible(p.Stage.GetContentType(), inputType, null, types.GetInputContract(p, binding.Key))
+                    if (p.Stage == EffectStage.Parameters || !EffectFieldTypes.AreCompatible(p.Stage.GetContentType(), inputType, null, types.GetInputContract(p, binding.Key))
                         || !IsGraphProvider(p) && binding.Key != EffectProviderAnchorExtensions.InputKey
                             && inputType.BaseType() != p.Stage.GetContentType().BaseType())
                         errors.Add(new(p.Id, "IncompatibleInput", $"The {p.Stage} input cannot feed '{binding.Key}' on {p.Id}.") { FieldId = binding.Key });
@@ -296,7 +329,7 @@ public static class DynamicEffectBindings
                 if (!outputType.HasFlag(EffectArgumentFieldType.Any) && !EffectFieldTypes.AreCompatible(outputType, inputType,
                     types.GetOutputContract(source, output.Id), types.GetInputContract(p, binding.Key)))
                     errors.Add(new(p.Id, "IncompatibleInput", $"Provider {id} cannot feed '{binding.Key}' on {p.Id}.") { FieldId = binding.Key });
-                if (p.Stage != source.Stage)
+                if (p.Stage != source.Stage && !EffectStages.CanReadParameterValue(source, p.Stage, outputType))
                     errors.Add(new(p.Id, "CrossStageBinding", $"Binding '{binding.Key}' on {p.Id} crosses picture-processing stages.") { FieldId = binding.Key });
                 if (p.Stage is EffectStage.Text or EffectStage.VectorContent && p.Stage == source.Stage
                     && binding.Key == EffectProviderAnchorExtensions.InputKey && !source.CanConnectContent(p, outputId, types))

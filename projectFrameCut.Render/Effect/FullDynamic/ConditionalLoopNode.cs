@@ -18,7 +18,7 @@ public sealed class ConditionalLoopNodeEffectProvider : EffectProviderBase, IMul
     public override bool IsDeterministic => true;
     public override EffectType TypeOfEffect => EffectType.NormalEffect;
     public override EffectTarget Target => EffectTarget.Pipeline | EffectTarget.ValueProvider;
-    public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.Render, EffectStage.VectorContent, EffectStage.Composition, EffectStage.SpeedVariance];
+    public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.Render, EffectStage.VectorContent, EffectStage.Composition, EffectStage.SpeedVariance, EffectStage.Parameters];
 
     protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields() =>
     [

@@ -31,7 +31,10 @@ public static class HeadlessProgram
                     Console.WriteLine($"[{level}] {msg}");
                 };
             }
-            string processName = Process.GetCurrentProcess().ProcessName.ToLowerInvariant().Trim();
+            if (args.Contains("--logDiagnostic"))
+            {
+                MyLoggerExtensions.LoggingDiagnosticInfo = true;
+            }
 
             Console.WriteLine($"{MauiProgram.AssemblyName} {Assembly.GetExecutingAssembly().GetName().Version} {MauiProgram.ProgramConfig}@{MauiProgram.ProgramCommit}");
             Console.WriteLine($"Copyright (c) hexadecimal0x12e 2025-2026.");

@@ -58,10 +58,23 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public int StartingX { get; set; }
         public int StartingY { get; set; }
         [System.Text.Json.Serialization.JsonIgnore]
-        public IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields => ClipArgumentHandler.SourceCropFields;
+        public IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields { get; } =
+            new Dictionary<string, ClipArgumentFieldDescriptor>(ClipArgumentHandler.SourceCropFields)
+            {
+                [nameof(FilePath)] = ClipArgumentHandler.Field(nameof(FilePath), c => c.FilePath ?? "",
+                    (c, v) => c.FilePath = (string)v, EffectArgumentFieldType.String, "", "General_VideoCodec_Source") with { Evaluation = ClipArgumentEvaluation.Initialization },
+            };
+        internal string? ActiveFilePath { get; private set; }
         public ISpeedVarianceProvider? SpeedVarianceProviderInstance { get; set; }
         public IMixture? MixtureInstance { get; set; }
         public ISourceReplacementEffect? AlternativeSource { get; set; }
+
+        public IClip CopyForFrame()
+        {
+            var copy = (PhotoClip)ClipArgumentHandler.Copy(this);
+            copy.ExtraData = ExtraData is null ? new() : new(ExtraData);
+            return copy;
+        }
 
         public PhotoClip()
         {
@@ -104,8 +117,10 @@ namespace projectFrameCut.Render.ClipsAndTracks
         void IClip.ReInit(IPicture.PicturePixelMode targetPPB)
         {
             ClipInitializationFailure.Clear(this);
-            if (FilePath is null) throw new NullReferenceException($"PhotoClip {Id}'s source path is null.");
-            source = PictureFP16.Load(FilePath);
+            EffectHelper.ResolveClipEffects(this);
+            ActiveFilePath = ClipArgumentBinding.GetInitializationArguments(this)[nameof(FilePath)].ToString();
+            if (string.IsNullOrWhiteSpace(ActiveFilePath)) throw new InvalidOperationException($"PhotoClip {Id}'s source path is empty.");
+            source = PictureFP16.Load(ActiveFilePath);
             source.CanBeDisposed = false;
             source.ProcessStack = new List<PictureProcessStack>
             {
@@ -116,11 +131,10 @@ namespace projectFrameCut.Render.ClipsAndTracks
                     ProcessingFuncStackTrace = null,
                     Properties = new Dictionary<string, object>
                     {
-                        { "Path", FilePath }
+                        { "Path", ActiveFilePath }
                     }
                 }
             };
-           EffectHelper.ResolveClipEffects(this);
 
         }
 

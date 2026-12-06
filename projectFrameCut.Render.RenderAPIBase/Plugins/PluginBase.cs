@@ -145,6 +145,9 @@ namespace projectFrameCut.Render.RenderAPIBase.Plugins
         /// </remarks>
         public Dictionary<string, Func<string, IAudioSource>> AudioSourceProvider { get; }
 
+        /// <summary>Mask source factories keyed by the globally unique, case-sensitive <see cref="IMaskSource.TypeName"/>.</summary>
+        public virtual Dictionary<string, Func<IMaskSource>> MaskSourceProvider => new(StringComparer.Ordinal);
+
         /// <summary>
         /// Create an IVideoWriter instance from the given file path.
         /// </summary>

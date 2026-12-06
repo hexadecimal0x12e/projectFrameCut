@@ -132,7 +132,6 @@ namespace projectFrameCut
         public static Microsoft.UI.Xaml.Window NativeWindow;
         public static NavigationViewItem homeItem, assetItem, templateItem, debugItem, settingItem, createItem;
         internal static Microsoft.UI.Xaml.FrameworkElement? _shellContent;
-        private string _titleBeforeModelShow = Localized.AppBrand;
 
         // Modal-tracking: save nav state before a modal appears, restore on dismiss.
         internal static bool _navWasVisibleBeforeModal;
@@ -457,16 +456,18 @@ namespace projectFrameCut
                         Microsoft.Maui.Controls.Application.Current.ModalPushed += (_, _) =>
                         {
                             if (MainNavView is null || MainNavView.Visibility == Microsoft.UI.Xaml.Visibility.Collapsed) return;
-                            _titleBeforeModelShow = Application.Current.Windows[0].Title;
-                            if (MainNavView.IsPaneVisible) Application.Current.Windows[0].Title = "";
+
+                            _navWasVisibleBeforeModal = MainNavView.IsPaneVisible;
+                            HideNavBar();
                             MainNavView.IsEnabled = false;
+
                         };
                         Microsoft.Maui.Controls.Application.Current.ModalPopped += (_, _) =>
                         {
                             if (MainNavView is null || MainNavView.Visibility == Microsoft.UI.Xaml.Visibility.Collapsed) return;
-                            if (MainNavView.IsPaneVisible) Application.Current.Windows[0].Title = _titleBeforeModelShow;
-                            MainNavView.IsEnabled = true;
 
+                            if (_navWasVisibleBeforeModal) ShowNavBar();
+                            MainNavView.IsEnabled = true;
                         };
                     }
                 }

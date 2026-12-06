@@ -28,6 +28,7 @@ public sealed class ValueTypeConversionNodeProvider : EffectProviderBase
     public override string TypeName => "ValueTypeConversionNode";
     public override string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public override bool IsDeterministic => true;
+        public override bool IsFrameIndependent => true;
     public override EffectType TypeOfEffect => EffectType.NormalEffect;
     public override EffectTarget Target => EffectTarget.Pipeline | EffectTarget.ValueProvider;
     public override IReadOnlyList<EffectStage> SupportedStages => EffectStages.Values;

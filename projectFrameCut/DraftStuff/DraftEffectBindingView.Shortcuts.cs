@@ -352,7 +352,7 @@ public partial class DraftEffectBindingView
             _clip.EffectProviders = providers;
             _clip.ExtraData = snapshot.ExtraData;
             LoadStage(_clip, _page, _showIsNotVisibleInEffectEditorEffect);
-            ClipInfoBuilder.SaveTextStyleClipArguments(_clip);
+            ClipInfoBuilder.SaveClipArguments(_clip);
             _editHistoryIndex = index;
             _editHistory[index] = CaptureEditSnapshot();
             SetStatusText(Localized._Done);

@@ -4,14 +4,16 @@ using projectFrameCut.Shared;
 
 namespace projectFrameCut.Render.Effect;
 
-internal sealed class FullDynamicEffectStagePlan(IClip owner, IReadOnlyDictionary<EffectStage, FullDynamicEffectPipeline> pipelines) : IEffectStagePlan
+internal sealed class FullDynamicEffectStagePlan(IClip owner, IReadOnlyDictionary<EffectStage, FullDynamicEffectPipeline> pipelines) : IEffectStagePlan, IClipParameterStagePlan
 {
     public IClip Owner => owner;
+    public IClipParameterPipeline? ParameterPipeline => pipelines.GetValueOrDefault(EffectStage.Parameters);
 
     public static object? Read(IReadOnlyDictionary<EffectStage, FullDynamicEffectPipeline> pipelines, EffectStage stage, string source)
     {
         var clip = ValueProviderFrameContext.CurrentClip ?? throw new InvalidOperationException("A clip is required for a dynamic stage parameter.");
         uint frame = (uint)Convert.ToSingle(ValueProviderFrameContext.Get(ValueProviderFrameContext.BuiltInFrameProviderId) ?? 0f);
+        if (ClipArgumentBinding.TryReadOutput(clip, frame, source, out var parameter)) return parameter;
         if (!pipelines.TryGetValue(stage, out var pipeline)) throw new InvalidOperationException($"No full dynamic value pipeline for {stage}.");
         return pipeline.EvaluateContent(clip.PositionTuple, clip, frame, Math.Max(1, clip.TargetWidth), Math.Max(1, clip.TargetHeight),
             Math.Max(1, clip.TargetWidth), Math.Max(1, clip.TargetHeight), clip.PositionTuple,
@@ -34,6 +36,6 @@ internal sealed class FullDynamicEffectStagePlan(IClip owner, IReadOnlyDictionar
 
     public void Dispose()
     {
-        foreach (var pipeline in pipelines.Values.Where(p => !DynamicEffectCalculation.Supports(p.Stage))) pipeline.Dispose();
+        foreach (var pipeline in pipelines.Values.Where(p => p.Stage == EffectStage.Parameters || !DynamicEffectCalculation.Supports(p.Stage))) pipeline.Dispose();
     }
 }

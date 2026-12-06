@@ -2,10 +2,6 @@ using projectFrameCut.Render.Contracts;
 using System.Collections.Concurrent;
 using System.Globalization;
 
-#if ANDROID
-using projectFrameCut.Platforms.Android;
-#endif
-
 namespace projectFrameCut.Services;
 
 internal static class RenderCompletionNotifier
@@ -78,30 +74,6 @@ internal static class RenderCompletionNotifier
                 .SetSmallIcon(context.ApplicationInfo?.Icon ?? global::Android.Resource.Drawable.StatSysDownload)
                 .SetOngoing(true)
                 .SetOnlyAlertOnce(true)
-                .AddAction(context.ApplicationInfo?.Icon ?? global::Android.Resource.Drawable.StatSysDownload, Localized.RenderPage_CancelRender, CreateAndroidActionIntent(context, job.JobId, RenderWorkerService.ActionNotificationCancelRequest))
-                .Build();
-            manager?.Notify(NotificationId(job.JobId), notification);
-        }
-        catch (Exception ex) { Log(ex, "Send notification"); }
-#endif
-    }
-
-    public static void NotifyCancelConfirmation(RenderJob job)
-    {
-        if (job.SuppressNotifications) return;
-#if ANDROID
-        try
-        {
-            var context = global::Android.App.Application.Context;
-            var manager = GetNotificationManager(context);
-            var notification = CreateBuilder(context)
-                .SetContentTitle(Localized.RenderPage_CancelRender)
-                .SetContentText(Localized.RenderPage_CancelRender_Warn)
-                .SetSmallIcon(context.ApplicationInfo?.Icon ?? global::Android.Resource.Drawable.StatSysDownload)
-                .SetOngoing(true)
-                .SetOnlyAlertOnce(true)
-                .AddAction(context.ApplicationInfo?.Icon ?? global::Android.Resource.Drawable.StatSysDownload, Localized._OK, CreateAndroidActionIntent(context, job.JobId, RenderWorkerService.ActionNotificationCancelConfirm))
-                .AddAction(context.ApplicationInfo?.Icon ?? global::Android.Resource.Drawable.StatSysDownload, Localized._Cancel, CreateAndroidActionIntent(context, job.JobId, RenderWorkerService.ActionNotificationCancelDismiss))
                 .Build();
             manager?.Notify(NotificationId(job.JobId), notification);
         }
@@ -199,27 +171,6 @@ internal static class RenderCompletionNotifier
         public int LastPercent { get; set; } = -1;
         public uint SequenceNumber { get; set; }
     }
-
-#if ANDROID
-    private static global::Android.App.PendingIntent CreateAndroidActionIntent(global::Android.Content.Context context, Guid jobId, string action)
-    {
-        var intent = new global::Android.Content.Intent(context, typeof(global::projectFrameCut.Platforms.Android.RenderWorkerService));
-        intent.SetAction(action);
-        intent.PutExtra(global::projectFrameCut.Platforms.Android.RenderWorkerService.ExtraJobId, jobId.ToString("D"));
-        var actionOffset = action switch
-        {
-            global::projectFrameCut.Platforms.Android.RenderWorkerService.ActionNotificationCancelRequest => 1,
-            global::projectFrameCut.Platforms.Android.RenderWorkerService.ActionNotificationCancelConfirm => 2,
-            global::projectFrameCut.Platforms.Android.RenderWorkerService.ActionNotificationCancelDismiss => 3,
-            _ => 0,
-        };
-        return global::Android.App.PendingIntent.GetService(
-            context,
-            NotificationId(jobId) * 10 + actionOffset,
-            intent,
-            global::Android.App.PendingIntentFlags.UpdateCurrent | global::Android.App.PendingIntentFlags.Immutable);
-    }
-#endif
 
 #if WINDOWS
     private const string NotificationGroup = "render";

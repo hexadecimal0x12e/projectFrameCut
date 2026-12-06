@@ -1060,10 +1060,11 @@ namespace projectFrameCut
                 RenderClipSession? clipSession = null,
                 AudioSampleSource? audioSamples = null)
             {
-                var clips = clipSession?.Clips ?? DraftImportAndExportHelper.JSONToIClips(timeline, false, bpp).Where(c => c.ClipType != ClipMode.AudioClip).ToArray();
+                var draftClips = clipSession?.Clips ?? DraftImportAndExportHelper.JSONToIClips(timeline, false, bpp);
+                var clips = draftClips.Where(c => c.ClipType != ClipMode.AudioClip).ToArray();
                 var audioTracks = clipSession is null ? DraftImportAndExportHelper.JSONToISoundTracks(timeline, false).ToList() : new List<ISoundTrack>();
                 if (clipSession is null)
-                    SoundTrackMetadata.AddMissingLegacyTracks(timeline, clips, audioTracks, log: message => Log(message, "warn"), initialize: false);
+                    SoundTrackMetadata.AddMissingLegacyTracks(timeline, draftClips, audioTracks, log: message => Log(message, "warn"), initialize: false);
                 if (clips.Length == 0) throw new InvalidOperationException("No video clips in the project.");
                 if (clipSession is null)
                     foreach (var clip in clips) clip.ReInit(bpp);
@@ -1089,7 +1090,7 @@ namespace projectFrameCut
                     builder = builder,
                     Clips = clips,
                     ClipSession = clipSession,
-                    AudioSamples = audioSamples ?? new AudioSampleSource(clips, audioTracks.ToArray(), fps, 96000),
+                    AudioSamples = audioSamples ?? new AudioSampleSource(draftClips, audioTracks.ToArray(), fps, 96000),
                     TargetWidth = width,
                     TargetHeight = height,
                     ProjectRelativeWidth = project.RelativeWidth,
@@ -1156,7 +1157,7 @@ namespace projectFrameCut
                 finally
                 {
                     if (clipSession is null)
-                        foreach (var clip in clips) clip.Dispose();
+                        foreach (var clip in draftClips) clip.Dispose();
                     renderer.Composer?.Dispose();
                     renderer.builder = null;
                     foreach (var track in audioTracks) track.Dispose();
@@ -1192,6 +1193,7 @@ namespace projectFrameCut
                 };
                 RenderClipSession? clipSession = null;
                 List<ISoundTrack> chunkAudioTracks = [];
+                IClip[] chunkAudioClips = [];
                 AudioSampleSource? chunkAudioSamples = null;
                 try
                 {
@@ -1202,10 +1204,10 @@ namespace projectFrameCut
                             {
                                 var allClips = DraftImportAndExportHelper.JSONToIClips(timeline, false, bpp);
                                 clipSession = new RenderClipSession(allClips.Where(c => c.ClipType != ClipMode.AudioClip).ToArray());
-                                foreach (var clip in allClips.Where(c => c.ClipType == ClipMode.AudioClip)) clip.Dispose();
+                                chunkAudioClips = allClips.Where(c => c.ClipType == ClipMode.AudioClip).ToArray();
                                 chunkAudioTracks = DraftImportAndExportHelper.JSONToISoundTracks(timeline, false).ToList();
-                                SoundTrackMetadata.AddMissingLegacyTracks(timeline, clipSession.Clips, chunkAudioTracks, log: message => Log(message, "warn"), initialize: false);
-                                chunkAudioSamples = new AudioSampleSource(clipSession.Clips, chunkAudioTracks.ToArray(), fps, 96000);
+                                SoundTrackMetadata.AddMissingLegacyTracks(timeline, allClips, chunkAudioTracks, log: message => Log(message, "warn"), initialize: false);
+                                chunkAudioSamples = new AudioSampleSource(allClips, chunkAudioTracks.ToArray(), fps, 96000);
                             }
                             await RenderVideoRange(chunkPath, segment.StartFrame, segment.Duration, chunkThreads,
                                 (value, eta, currentFps, _, _) => report(value, eta, currentFps),
@@ -1228,6 +1230,7 @@ namespace projectFrameCut
                 {
                     clipSession?.Dispose();
                     foreach (var track in chunkAudioTracks) track.Dispose();
+                    foreach (var clip in chunkAudioClips) clip.Dispose();
                 }
                 stageChanged?.Invoke("MergeChunks");
                 IClip[] audioClips = [];
@@ -1245,7 +1248,7 @@ namespace projectFrameCut
                         (mergeProgress, mergeEta) => progress?.Invoke(
                             (target == "all" ? 0.8 : 0.85) + mergeProgress * (target == "all" ? 0.2 : 0.15), mergeEta, 0, duration, duration),
                         consoleCancellation.Token,
-                        tracks.Count > 0 ? new AudioComposer<float> { Clips = [], SoundTracks = tracks.ToArray() } : null).ConfigureAwait(false);
+                        tracks.Count > 0 ? new AudioComposer<float> { Clips = audioClips, SoundTracks = tracks.ToArray() } : null).ConfigureAwait(false);
                     await ChunkRenderCoordinator.PublishAsync(merged, path, consoleCancellation.Token).ConfigureAwait(false);
                 }
                 finally
@@ -1258,7 +1261,7 @@ namespace projectFrameCut
 
             void RenderAudio(string path)
             {
-                var clips = DraftImportAndExportHelper.JSONToIClips(timeline, false, IPicture.PicturePixelMode.BytePicture).Where(c => c.ClipType is ClipMode.AudioClip or ClipMode.VideoClip).ToArray();
+                var clips = DraftImportAndExportHelper.JSONToIClips(timeline, false, IPicture.PicturePixelMode.BytePicture);
                 var tracks = DraftImportAndExportHelper.JSONToISoundTracks(timeline).ToList();
                 SoundTrackMetadata.AddMissingLegacyTracks(timeline, clips, tracks, log: message => Log(message, "warn"));
                 if (tracks.Count == 0)
@@ -1267,7 +1270,7 @@ namespace projectFrameCut
                     return;
                 }
                 using var writer = new AudioWriter(path, 96000, 2, "pcm_s16le");
-                new AudioComposer<float> { Clips = [], SoundTracks = tracks.ToArray(), Writer = writer }.Compose(fps, 96000, 2, 4096, consoleCancellation.Token);
+                new AudioComposer<float> { Clips = clips, SoundTracks = tracks.ToArray(), Writer = writer }.Compose(fps, 96000, 2, 4096, consoleCancellation.Token);
                 writer.Finish();
                 foreach (var clip in clips) clip.Dispose();
                 foreach (var track in tracks) track.Dispose();
@@ -1913,11 +1916,15 @@ namespace projectFrameCut
                 Log($"[Render] Plugin data directory: '{GlobalPluginHelper.PluginsDataRootPath}'.");
                 PluginManager.Init(
                 [
+#if !WINDOWS || HEADLESS
                     new InternalPluginBase(),
-#if HEADLESS
-                    new Platforms.Headless.ILGPUPlugin(),
-#else
+#elif WINDOWS // TTS requires the Windows application plugin, which inherits the internal plugin.
+                    new projectFrameCut.ApplicationPluginBase.InternalApplicationPluginBase(),
+#endif
+#if WINDOWS || ANDROID || iDevices || LINUX
                     new projectFrameCut.Render.HwAccelEngine.HwAccelEnginePlugin(),
+#elif HEADLESS
+                    new Platforms.Headless.ILGPUPlugin(),
 #endif
                 ]);
             }
@@ -2036,15 +2043,6 @@ namespace projectFrameCut
 
             }
             if (!loadRenderPlugins) return;
-#if ANDROID
-            if (Platforms.Android.MainApplication.IsRenderWorkerProcess && Platforms.Android.AndroidPluginWorkerHost.TakeRenderPluginRefresh())
-            {
-                foreach (var id in PluginManager.LoadedPlugins.Where(item => item.Value is IsolatedPluginProxy or ExternalPluginProxy).Select(item => item.Key).ToArray())
-                    PluginManager.Unload(id);
-                PluginService.LoadRenderPlugins();
-                return;
-            }
-#endif
             if (initializePlugins) PluginService.LoadRenderPlugins();
         }
 

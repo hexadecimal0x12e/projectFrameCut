@@ -229,6 +229,11 @@ internal sealed class DynamicEffectFrame
             return true;
         }
         if (Nodes.ContainsKey(providerId)) return false;
+        if (ClipArgumentBinding.TryReadOutput(Clip, Frame, sourceId!, out var parameter))
+        {
+            value = new(parameter, InitialPosition, PreserveAspect);
+            return true;
+        }
         value = new(Stage == EffectStage.VectorContent && graph.ContentSources.Contains(providerId) ? Source : null,
             InitialPosition, PreserveAspect);
         return true;

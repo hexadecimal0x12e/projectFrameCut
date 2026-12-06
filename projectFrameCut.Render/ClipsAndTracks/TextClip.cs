@@ -100,13 +100,57 @@ namespace projectFrameCut.Render.ClipsAndTracks
                     if (descriptor.FieldType.HasFlag(EffectArgumentFieldType.InternalUseOnly)) continue;
                     fields.Add(TextClipStyles.ArgumentPrefix + key, new()
                     {
-                        Id = TextClipStyles.ArgumentPrefix + key, FieldType = descriptor.FieldType,
+                        Id = TextClipStyles.ArgumentPrefix + key, FieldType = descriptor.FieldType, TypeContract = descriptor.TypeContract,
                         DefaultValue = descriptor.DefaultValue, MinValue = descriptor.MinValue, MaxValue = descriptor.MaxValue,
                         PresetOptions = descriptor.PresetOptions, Remarks = descriptor.Remarks,
-                        ReadValue = c => TextClipStyles.ReadValue(((TextClip)c).GetTextStyle()!, key),
+                        ReadValue = c => TextClipStyles.ReadArgumentValue(((TextClip)c).GetTextStyle()!, key),
+                        WriteValue = (c, value) =>
+                        {
+                            var target = ((TextClip)c).GetTextStyle()!;
+                            if (!target.HandleSettableFieldsChange(target.SettableFields[key], value, out var feedback))
+                                throw new ArgumentException(feedback, key);
+                            TextClipStyles.Save(target, c.ExtraData);
+                            c.ExtraData["TextEntries"] = target.BuildEntries().ToList();
+                        },
                     });
                 }
                 return fields;
+            }
+        }
+
+        public string? ReadArgumentBinding(string id)
+        {
+            var argument = EffectProvidersInstances?.OfType<ClipArgumentProvider>().FirstOrDefault();
+            if (argument is not null && argument.TryGetFieldBinding(id, out var binding)) return binding;
+            return id.StartsWith(TextClipStyles.ArgumentPrefix, StringComparison.Ordinal)
+                && GetTextStyle()?.Fields.GetValueOrDefault(id[TextClipStyles.ArgumentPrefix.Length..]) is DynamicEffectParamField field
+                ? field.BoundProviderId : null;
+        }
+
+        public void WriteArgumentBinding(string id, string? source)
+        {
+            var arguments = EffectProvidersInstances?.OfType<ClipArgumentProvider>().FirstOrDefault()
+                ?? throw new InvalidOperationException("The clip argument provider is required.");
+            if (string.IsNullOrEmpty(source) || source == IEffectProvider.NoConnectionGUID.ToString()) arguments.ClearFieldBinding(id);
+            else arguments.SetFieldBinding(id, source);
+            if (!id.StartsWith(TextClipStyles.ArgumentPrefix, StringComparison.Ordinal) || GetTextStyle() is not { } style) return;
+            string key = id[TextClipStyles.ArgumentPrefix.Length..];
+            if (!style.SettableFields.TryGetValue(key, out var field)) return;
+            var fallback = TextClipStyles.ReadArgumentValue(style, key);
+            style.Fields[key] = arguments.TryGetFieldBinding(id, out var binding)
+                ? new DynamicEffectParamField { Id = key, FieldType = field.FieldType, TypeContract = field.TypeContract,
+                    BoundProviderId = binding, StaticFallbackValue = fallback }
+                : new StaticEffectArgumentField(fallback, field.FieldType) { Id = key, TypeContract = field.TypeContract };
+        }
+
+        public void SaveArgumentSource()
+        {
+            if (GetTextStyle() is not { } style) return;
+            TextClipStyles.Save(style, ExtraData);
+            if (ExtraData.GetValueOrDefault(TextClipStyles.StateKey) is TextClipStyleState state)
+            {
+                state.Bindings.Clear();
+                if (state.Fields.ContainsKey("Text")) ExtraData[TextClipStyles.TextKey] = TextClipStyles.ReadArgumentValue(style, "Text");
             }
         }
 
@@ -131,7 +175,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
                 string id = key[TextClipStyles.ArgumentPrefix.Length..];
                 var descriptor = copy.textStyle.SettableFields[id];
                 if (!copy.textStyle.HandleSettableFieldsChange(descriptor, value, out _))
-                    copy.textStyle.Fields[id] = new StaticEffectArgumentField(TextClipStyles.ReadValue(style, id), descriptor.FieldType) { Id = id };
+                    copy.textStyle.Fields[id] = new StaticEffectArgumentField(TextClipStyles.ReadArgumentValue(style, id), descriptor.FieldType) { Id = id };
             }
             if (copy.textStyle.LayoutMode != TextClipLayoutMode.FillClip)
             {

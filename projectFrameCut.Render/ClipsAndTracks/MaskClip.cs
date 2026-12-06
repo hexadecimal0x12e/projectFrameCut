@@ -49,16 +49,17 @@ public sealed class MaskClip : IRotatableClip
     [JsonIgnore] public Dictionary<string, object> SourceArguments { get; private set; } = new();
     [JsonIgnore] public string SourceType => ExtraData.GetValueOrDefault(SourceTypeKey)?.ToString() ?? "Blur";
 
-    [JsonIgnore] public IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields => SourceFields(ExtraData);
+    [JsonIgnore] public IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields => new Dictionary<string, ClipArgumentFieldDescriptor>(ClipArgumentHandler.DefaultFields)
+        .Concat(SourceFields(ExtraData)).ToDictionary();
 
     public IClip HandleArguments(IReadOnlyDictionary<string, object> arguments)
     {
-        var copy = (MaskClip)ClipArgumentHandler.Copy(this);
+        var copy = (MaskClip)ClipArgumentHandler.Handle(this,
+            arguments.Where(p => !p.Key.StartsWith(ArgumentPrefix, StringComparison.Ordinal)).ToDictionary());
         copy.SourceArguments = new(SourceArguments);
         var source = MaskSources.Create(SourceType);
-        foreach (var (key, value) in arguments)
+        foreach (var (key, value) in arguments.Where(p => p.Key.StartsWith(ArgumentPrefix, StringComparison.Ordinal)))
         {
-            if (!key.StartsWith(ArgumentPrefix, StringComparison.Ordinal)) throw new ArgumentException($"Unknown source property '{key}'.");
             copy.SourceArguments[key[ArgumentPrefix.Length..]] = source.ReadArgument(key[ArgumentPrefix.Length..], value);
         }
         return copy;
@@ -71,10 +72,13 @@ public sealed class MaskClip : IRotatableClip
         var source = MaskSources.Create(data.GetValueOrDefault(SourceTypeKey)?.ToString() ?? "Blur");
         return source.Fields.ToDictionary(f => ArgumentPrefix + f.Id, f => new ClipArgumentFieldDescriptor
         {
-            Id = ArgumentPrefix + f.Id, FieldType = f.FieldType | EffectArgumentFieldType.CannotBeDynamic,
+            Id = ArgumentPrefix + f.Id, FieldType = f.FieldType, TypeContract = f.TypeContract,
             DefaultValue = f.DefaultValue, MinValue = f.MinValue, MaxValue = f.MaxValue,
             PresetOptions = f.PresetOptions, Remarks = f.Remarks,
-            ReadValue = _ => source.ReadArgument(f.Id, data.GetValueOrDefault(SourceArgumentKeyPrefix + f.Id)),
+            ReadValue = c => c is MaskClip mask && ClipArgumentBinding.IsFrameCopy(mask)
+                && mask.SourceArguments.TryGetValue(f.Id, out var value) ? value
+                : source.ReadArgument(f.Id, (c?.ExtraData ?? data).GetValueOrDefault(SourceArgumentKeyPrefix + f.Id)),
+            WriteValue = (c, value) => c.ExtraData[SourceArgumentKeyPrefix + f.Id] = source.ReadArgument(f.Id, value),
         });
     }
 

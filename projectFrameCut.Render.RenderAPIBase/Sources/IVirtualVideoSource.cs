@@ -1,4 +1,5 @@
 ﻿using projectFrameCut.Drawing.Base;
+using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -17,6 +18,14 @@ namespace projectFrameCut.Render.RenderAPIBase.Sources
         /// Get the type name of this virtual decoder. Should be the same as the class name.
         /// </summary>
         public string TypeName { get; }
+
+        IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields =>
+            new Dictionary<string, ClipArgumentFieldDescriptor>();
+
+        void Init(int width, int height, int fps, uint targetDuration, IPicture.PicturePixelMode targetPPB,
+            IReadOnlyDictionary<string, object> arguments) => Init(width, height, fps, targetDuration, targetPPB);
+
+        IPicture Generate(uint index, bool hasAlpha, IReadOnlyDictionary<string, object> arguments) => Generate(index, hasAlpha);
 
         /// <summary>
         /// Initialize the virtual video source. This method should prepare the virtual video source for frame generation.

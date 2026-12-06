@@ -1,4 +1,5 @@
 using projectFrameCut.Drawing.Base;
+using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.Render.Rendering;
 using projectFrameCut.Render.Compose;
 using projectFrameCut.Drawing.Vector;
@@ -11,7 +12,7 @@ using System.Runtime.CompilerServices;
 
 namespace projectFrameCut.Render.Effect;
 
-public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
+public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPipeline, IDisposable
 {
     public bool IsDeterministic => nodes.Values.All(n => !n.Enabled || n.Provider.IsDeterministic && n.Effects.All(e => e.IsDeterministic)) && (inlineValues?.IsDeterministic ?? true);
 
@@ -61,7 +62,7 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
                 || !checkingSources.Add(id) || !nodes.TryGetValue(id, out var node)) return false;
             return node.Bindings.Where(p => !EffectProviderAnchorExtensions.IsOutputBindingKey(p.Key)).Any(p => NeedsPicture(p.Value));
         }
-        AudioNeedsPicture = renderOutput is { Enabled: true } && new[] { RenderOutputProvider.AudioKey, RenderOutputProvider.ShouldRenderKey }
+        AudioNeedsPicture = renderOutput is { Enabled: true } && new[] { RenderOutputProvider.AudioKey, RenderOutputProvider.ShouldRenderKey, RenderOutputProvider.TtsTextKey }
             .Any(field => NeedsPicture(renderOutput.AnchorsBindingState.GetValueOrDefault(field)));
         conditionalNodes = nodes.Values.Where(n => n.Provider is ConditionComputeNodeEffectProvider).Select(n => n.Provider.Id).ToHashSet();
         if (conditionalNodes.Count > 0)
@@ -79,7 +80,7 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
         inlineValues?.AddOwner();
     }
 
-    public string TypeName => "__DynamicEffectGraph__";
+    public string TypeName => stage == EffectStage.Parameters ? "__DynamicEffectGraph.Parameters__" : "__DynamicEffectGraph__";
     public string FromPlugin => Plugin.InternalPluginBase.InternalPluginBaseID;
     public string Id { get; set; } = "Pipeline:DynamicEffectGraph";
     public string Name { get; set; } = "Dynamic effect graph";
@@ -169,11 +170,20 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
         }
     }
 
+    IReadOnlyDictionary<string, object?> IClipParameterPipeline.EvaluateParameters(IClip clip, uint frame,
+        IReadOnlyDictionary<string, string> bindings, bool initializing, IReadOnlyDictionary<string, object?>? initializedValues)
+        => (IReadOnlyDictionary<string, object?>)EvaluateContent(clip.PositionTuple, clip, frame,
+            Math.Max(1, clip.TargetWidth), Math.Max(1, clip.TargetHeight), Math.Max(1, clip.TargetWidth), Math.Max(1, clip.TargetHeight),
+            clip.PositionTuple, cancellationToken: ValueProviderFrameContext.CancellationToken,
+            afterNode: initializing ? null : ValueProviderFrameContext.NodeObserver, clipProgress: initializing ? 0f : null,
+            requestedBindings: bindings, initializingParameters: initializing, initializedParameters: initializedValues).Content;
+
     internal ContentFrameResult EvaluateContent(object source, IClip? clip, uint frame, int width, int height, int relativeWidth,
         int relativeHeight, ClipPositionTuple initialPosition, bool preserveAspect = true, bool processFromCanvas = false,
         CancellationToken cancellationToken = default, Action<IEffect, object?>? afterNode = null, float? clipProgress = null,
         float? vectorProgress = null, IPicture? underPicture = null, IPicture.PicturePixelMode? mixturePixelMode = null,
-        string? requestedOutput = null, string? requestedBinding = null)
+        string? requestedOutput = null, string? requestedBinding = null, IReadOnlyDictionary<string, string>? requestedBindings = null,
+        bool initializingParameters = false, IReadOnlyDictionary<string, object?>? initializedParameters = null)
     {
         bool speedStage = stage == EffectStage.SpeedVariance;
         using var gpuScope = !speedStage && HwAccelPictureScope.Current is null ? new HwAccelPictureScope() : null;
@@ -182,7 +192,7 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
         var endpoints = clip is not null && ClipValueFrameContext.Current?.FrameIndex == frame && clip.ContainsFrame(frame)
             && nodes.Values.Any(n => n.Provider is IClipValueEndpointProvider)
             ? ClipValueFrameContext.Current : null;
-        var key = endpoints is null || stage == EffectStage.Composition || requestedOutput is not null ? null : new FrameKey(this, clip!.Id, frame, width, height, relativeWidth,
+        var key = endpoints is null || requestedBindings is not null || stage == EffectStage.Composition || requestedOutput is not null ? null : new FrameKey(this, clip!.Id, frame, width, height, relativeWidth,
             relativeHeight, (source as IPicture)?.Width ?? width, (source as IPicture)?.Height ?? height,
             source.GetType(), source, initialPosition, preserveAspect, processFromCanvas, endpoints.IsTransformInput);
         if (key is not null && afterNode is null && endpoints!.TryGetComputed<CachedFrame>(key, out var cachedFrame))
@@ -327,9 +337,28 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
             }
             finally { checkingActivation.Remove(checkingKey); }
         }
+        IAudioSamples<float>? speech = null;
+        bool resolvingSpeech = false;
         DynamicEffectValue Resolve(string? id)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (id == ValueProviderFrameContext.ClipAudioProviderId && requestedOutput == RenderOutputProvider.AudioKey && clip is TtsClip tts)
+            {
+                if (resolvingSpeech) throw new InvalidOperationException($"TTS text on clip {clip.Id} depends on its generated audio.");
+                if (speech is null)
+                {
+                    resolvingSpeech = true;
+                    try
+                    {
+                        speech = tts.RenderSpeech((string)Terminal(RenderOutputProvider.TtsTextKey, tts.Text).Value!,
+                            frameContext.ReadClipAudio(), frame, cancellationToken);
+                    }
+                    finally { resolvingSpeech = false; }
+                }
+                return new(speech, initialPosition, preserveAspect);
+            }
+            if (id is not null && initializedParameters?.TryGetValue(id, out var parameter) == true)
+                return new(parameter, initialPosition, preserveAspect);
             if (frameContext.TryResolveExternal(id, out var external)) return external;
             if (!EffectProviderOutputExtensions.TryParseOutputSourceId(id, out var guid, out var outputId))
                 return new(null, initialPosition, preserveAspect);
@@ -381,7 +410,7 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
         {
             var exported = new Dictionary<Guid, object>();
             foreach (var (id, node) in nodes)
-                if (requestedOutput != RenderOutputProvider.ShouldRenderKey && node.Provider is IClipValueEndpointProvider { IsExport: true } && node.Enabled
+                if (stage != EffectStage.Parameters && !initializingParameters && requestedOutput != RenderOutputProvider.ShouldRenderKey && node.Provider is IClipValueEndpointProvider { IsExport: true } && node.Enabled
                     && node.Bindings.GetValueOrDefault(EffectProviderAnchorExtensions.InputKey) is { } binding
                     && binding != IEffectProvider.NoConnectionGUID.ToString())
                 {
@@ -391,7 +420,13 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
                     exported[id] = value;
                 }
             DynamicEffectValue result;
-            if (requestedBinding is not null) result = Resolve(requestedBinding);
+            if (requestedBindings is not null)
+                result = new(requestedBindings.ToDictionary(p => p.Key, p =>
+                {
+                    var value = Resolve(p.Value);
+                    return value.IsInactive ? null : value.Value;
+                }), initialPosition, preserveAspect);
+            else if (requestedBinding is not null) result = Resolve(requestedBinding);
             else if (stage == EffectStage.Render)
             {
                 bool shouldRender = !EffectParamConvert.TryConvertToBool(Terminal(RenderOutputProvider.ShouldRenderKey, true).Value, out bool visible) || visible;
@@ -399,8 +434,8 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
                     result = new(shouldRender, initialPosition, preserveAspect);
                 else if (requestedOutput == RenderOutputProvider.AudioKey)
                 {
-                    var audio = Resolve(ValueProviderFrameContext.ClipAudioProviderId).Value!;
-                    result = shouldRender ? Terminal(RenderOutputProvider.AudioKey, audio) : new(Silence((IAudioSamples<float>)audio), initialPosition, preserveAspect);
+                    result = shouldRender ? Terminal(RenderOutputProvider.AudioKey, Resolve(ValueProviderFrameContext.ClipAudioProviderId).Value!)
+                        : new(Silence(frameContext.ReadClipAudio()), initialPosition, preserveAspect);
                 }
                 else
                 {
@@ -424,7 +459,7 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IDisposable
                 RenderOutputProvider.ShouldRenderKey => EffectArgumentFieldType.Boolean,
                 _ => stage.GetContentType(),
             };
-            if (requestedBinding is null && (!EffectFieldTypes.Accepts(outputType, result.Value) || result.Value is null))
+            if (requestedBindings is null && requestedBinding is null && (!EffectFieldTypes.Accepts(outputType, result.Value) || result.Value is null))
                 throw new InvalidOperationException($"Dynamic {stage} output on clip {clip?.Id} has invalid content.");
             output = result.IsInactive && requestedBinding is not null ? null : result.Value;
             if (endpoints is not null)

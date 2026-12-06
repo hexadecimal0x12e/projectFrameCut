@@ -379,6 +379,7 @@ namespace projectFrameCut.DraftStuff
         public EffectTarget GetEffectSelectionTarget(EffectStage stage) => stage switch
         {
             EffectStage.Text => EffectTarget.Text | EffectTarget.ValueProvider,
+            EffectStage.Parameters => EffectTarget.ValueProvider,
             EffectStage.VectorContent => EffectTarget.VectorComponent | EffectTarget.VectorPicture | EffectTarget.ValueProvider,
             EffectStage.SpeedVariance => EffectTarget.SpeedVariance | EffectTarget.ValueProvider,
             EffectStage.Composition => EffectTarget.Transform | EffectTarget.ValueProvider

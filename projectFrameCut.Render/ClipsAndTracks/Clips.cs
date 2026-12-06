@@ -46,10 +46,32 @@ namespace projectFrameCut.Render.ClipsAndTracks
 
         string? IClip.FilePath { get => null; set => throw new InvalidOperationException("Set path is not supported by this type of clip."); }
 
-        public ushort R { get; init; }
-        public ushort G { get; init; }
-        public ushort B { get; init; }
-        public float? A { get; init; } = null;
+        public ushort R { get; set; }
+        public ushort G { get; set; }
+        public ushort B { get; set; }
+        public float? A { get; set; }
+
+        private static readonly IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> fields =
+            new Dictionary<string, ClipArgumentFieldDescriptor>(ClipArgumentHandler.DefaultFields)
+            {
+                [nameof(R)] = ClipArgumentHandler.Field(nameof(R), c => (int)((SolidColorClip)c).R,
+                    (c, v) => ((SolidColorClip)c).R = (ushort)Math.Clamp((int)v, 0, ushort.MaxValue)),
+                [nameof(G)] = ClipArgumentHandler.Field(nameof(G), c => (int)((SolidColorClip)c).G,
+                    (c, v) => ((SolidColorClip)c).G = (ushort)Math.Clamp((int)v, 0, ushort.MaxValue)),
+                [nameof(B)] = ClipArgumentHandler.Field(nameof(B), c => (int)((SolidColorClip)c).B,
+                    (c, v) => ((SolidColorClip)c).B = (ushort)Math.Clamp((int)v, 0, ushort.MaxValue)),
+                [nameof(A)] = ClipArgumentHandler.Field(nameof(A), c => ((SolidColorClip)c).A ?? 1f,
+                    (c, v) => ((SolidColorClip)c).A = Math.Clamp((float)v, 0, 1), EffectArgumentFieldType.Numeric, "1"),
+                [nameof(UseFixedOutputSize)] = ClipArgumentHandler.Field(nameof(UseFixedOutputSize),
+                    c => ((SolidColorClip)c).EffectiveUseFixedOutputSize, (c, v) => c.ExtraData["SolidColorUseFixedOutputSize"] = v,
+                    EffectArgumentFieldType.Boolean, "True"),
+                [nameof(OutputWidth)] = ClipArgumentHandler.Field(nameof(OutputWidth),
+                    c => ((SolidColorClip)c).EffectiveOutputWidth, (c, v) => c.ExtraData["SolidColorOutputWidth"] = Math.Max(1, (int)v)),
+                [nameof(OutputHeight)] = ClipArgumentHandler.Field(nameof(OutputHeight),
+                    c => ((SolidColorClip)c).EffectiveOutputHeight, (c, v) => c.ExtraData["SolidColorOutputHeight"] = Math.Max(1, (int)v)),
+            };
+
+        [JsonIgnore] public IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields => fields;
 
         public bool UseFixedOutputSize { get; init; } = true;
         public int OutputWidth { get; init; } = 1920;
@@ -96,6 +118,13 @@ namespace projectFrameCut.Render.ClipsAndTracks
 
         public IPicture GetFrameRelativeToStartPointOfSource(uint frameIndex)
             => PictureFP16.GenerateSolidColor(EffectiveOutputWidth, EffectiveOutputHeight, (Half)(R / 65535f), (Half)(G / 65535f), (Half)(B / 65535f), (Half?)A);
+
+        public IClip CopyForFrame()
+        {
+            var copy = (SolidColorClip)ClipArgumentHandler.Copy(this);
+            copy.ExtraData = ExtraData is null ? new() : new(ExtraData);
+            return copy;
+        }
 
         public SolidColorClip()
         {

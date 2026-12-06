@@ -397,7 +397,6 @@ public partial class ExtensibilitySettingPage : ContentPage
     private static Dictionary<string, AndroidProjectWorkerMode> GetProjectWorkerModes() => new()
     {
         [SettingLocalizedResources.AndroidProjectWorker_MultiProcess] = AndroidProjectWorkerMode.MultiProcess,
-        [SettingLocalizedResources.AndroidProjectWorker_Service] = AndroidProjectWorkerMode.Service,
         [SettingLocalizedResources.AndroidProjectWorker_InProcess] = AndroidProjectWorkerMode.InProcess,
     };
 

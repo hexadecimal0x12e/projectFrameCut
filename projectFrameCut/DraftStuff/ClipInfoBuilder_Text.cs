@@ -17,7 +17,7 @@ namespace projectFrameCut.DraftStuff
 
         private async Task<View> BuildTextOptionTab(ClipElementUI clip, EventHandler<PropertyPanelPropertyChangedEventArgs> handler)
         {
-            SaveTextStyleClipArguments(clip);
+            SaveClipArguments(clip);
             string providerFrom = "";
             ITextClipStyleProvider? styleProvider;
             GetAndUpdateTextClipEntries(clip, out providerFrom, out styleProvider);

@@ -4,6 +4,7 @@ using projectFrameCut.Drawing.Base.Picture;
 using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.Plugin;
+using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Render.Sources;
 using projectFrameCut.Services;
 using projectFrameCut.Shared;
@@ -92,12 +93,12 @@ public sealed class MaskSourceItemViewModel
     public string UnavailableReason { get; } = "";
     public ICommand AddCommand { get; }
 
-    public MaskSourceItemViewModel(ProjectAddClipViewModel parent, MaskSource source)
+    public MaskSourceItemViewModel(ProjectAddClipViewModel parent, IMaskSource source)
         : this(parent, new MaskCapability { TypeName = source.TypeName, DisplayNameKey = "MaskSource_" + source.TypeName }, source)
     {
     }
 
-    public MaskSourceItemViewModel(ProjectAddClipViewModel parent, MaskCapability capability, MaskSource? source)
+    public MaskSourceItemViewModel(ProjectAddClipViewModel parent, MaskCapability capability, IMaskSource? source)
     {
         TypeName = capability.TypeName;
         Name = source is null

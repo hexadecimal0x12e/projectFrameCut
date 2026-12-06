@@ -1,13 +1,15 @@
-using System.Net;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 using projectFrameCut.Editing;
 using projectFrameCut.IntegratedAPIServer.Headless;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RPCProtocol;
+using System.Net;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using WatsonWebserver.Core;
 using WatsonWebserver.Lite;
+using static System.Net.Mime.MediaTypeNames;
 using WatsonHttpMethod = WatsonWebserver.Core.HttpMethod;
 
 namespace projectFrameCut.IntegratedAPIServer;
@@ -22,6 +24,7 @@ public sealed partial class IntegratedApiServer : IAsyncDisposable
     private EditingServerHost? _editingHost;
     private EditingClient? _editingProjectClient;
     private EditingStateClient? _editingStateClient;
+    private bool _ownsEditingStateClient;
     private RenderBackendService? _ownedRenderService;
     private IRpcDispatcher? _editingDispatcher;
     private ManagedProjectSessions? _projectSessions;
@@ -108,7 +111,12 @@ public sealed partial class IntegratedApiServer : IAsyncDisposable
                 else
                 {
                     if (_editingHost is not null)
+                    {
                         _editingStateClient = new EditingStateClient(_editingHost.ConnectRender("integrated-render"));
+                        _ownsEditingStateClient = true;
+                    }
+                    else
+                        _editingStateClient = options.EditingState;
                     _ownedRenderService = new RenderBackendService(stateRoot: options.DataRoot, editing: _editingStateClient);
                     _headlessService = new HeadlessProjectService(_ownedRenderService, options.GlobalAssetsDatabasePath);
                 }
@@ -192,6 +200,23 @@ public sealed partial class IntegratedApiServer : IAsyncDisposable
             }
             switch (context.Request.Method)
             {
+                case WatsonHttpMethod.GET when path == "/":
+                    if (Environment.GetEnvironmentVariables().Contains("INTEGRATEDAPI_NO_PLACEHOLDER"))
+                    {
+                        context.Response.StatusCode = 404;
+                        await context.Response.Send(context.Token).ConfigureAwait(false);
+                        return;
+                    }
+                    var ProgramConfig = Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration ?? "unknown config";
+                    var ProgramCommit = (Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.1.2+unknown commit").Split('+').Last();
+                    var ProgramVersion = Assembly.GetEntryAssembly()?.GetName()?.Version ?? new(0, 0, 0, 0);
+                    var ExecAssemblyName = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? "projectFrameCut";
+                    var AssemblyName = Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? "projectFrameCut";
+                    var version = $"version {ProgramVersion} ({ProgramConfig}@{ProgramCommit})";
+                    context.Response.StatusCode = 200;
+                    context.Response.ContentType = "text/html; charset=utf-8";
+                    await SendBytesAsync(context, Encoding.UTF8.GetBytes(string.Format(PlaceholderContent, ExecAssemblyName, AssemblyName, version))).ConfigureAwait(false);
+                    break;
                 case WatsonHttpMethod.GET when path == "/health":
                     await SendJsonAsync(context, new HealthResponse("ok", _projectSessions is null), IntegratedApiJsonContext.Default.HealthResponse).ConfigureAwait(false); return;
 #if DEBUG
@@ -349,8 +374,11 @@ public sealed partial class IntegratedApiServer : IAsyncDisposable
 
     public static string ArtifactContentType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
-        ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".wav" => "audio/wav",
-        ".mp4" => "video/mp4", _ => "application/octet-stream"
+        ".png" => "image/png",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".wav" => "audio/wav",
+        ".mp4" => "video/mp4",
+        _ => "application/octet-stream"
     };
 
     private sealed class ArtifactReadStream(IRpcDispatcher renderer, ArtifactRequest artifact, CancellationToken lifetime) : Stream
@@ -494,6 +522,7 @@ public sealed partial class IntegratedApiServer : IAsyncDisposable
         var headlessService = _headlessService;
         bool ownsHeadlessService = _ownsHeadlessService;
         var editingStateClient = _editingStateClient;
+        bool ownsEditingStateClient = _ownsEditingStateClient;
         var editingProjectClient = _editingProjectClient;
         var ownedRenderService = _ownedRenderService;
         var editingHost = _editingHost;
@@ -508,6 +537,7 @@ public sealed partial class IntegratedApiServer : IAsyncDisposable
         _ownsHeadlessService = false;
         _rpcTokenHash = null;
         _editingStateClient = null;
+        _ownsEditingStateClient = false;
         _editingProjectClient = null;
         _ownedRenderService = null;
         _editingHost = null;
@@ -520,7 +550,7 @@ public sealed partial class IntegratedApiServer : IAsyncDisposable
                 await headlessService.DisposeAsync().ConfigureAwait(false);
             if (editingProjectClient is not null)
                 await editingProjectClient.DisposeAsync().ConfigureAwait(false);
-            if (editingStateClient is not null)
+            if (ownsEditingStateClient && editingStateClient is not null)
                 await editingStateClient.DisposeAsync().ConfigureAwait(false);
             if (ownedRenderService is not null)
                 await ownedRenderService.DisposeAsync().ConfigureAwait(false);
@@ -555,4 +585,24 @@ public sealed partial class IntegratedApiServer : IAsyncDisposable
     { if (string.IsNullOrEmpty(token) || token.Length < 32 || token.Any(char.IsWhiteSpace)) throw new ArgumentException("The RPC token must contain at least 32 non-whitespace characters.", nameof(token)); }
 
     private static bool IsLoopbackHost(string host) => string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) || (IPAddress.TryParse(host.Trim('[', ']'), out var address) && IPAddress.IsLoopback(address));
+
+    public const string PlaceholderContent =
+//lang=html
+"""
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>{0}</title>
+</head>
+<body>
+<h1>{1}</h1>
+<h1>{2}</h1>
+<p>
+This server is intended for use by the projectFrameCut application and its components. It does not provide a user interface.
+</p>
+<a href="pjfc:" style="display:inline-block;margin-top:1em;padding:0.5em 1em;background-color:#0078d4;color:white;text-decoration:none;border-radius:4px;">Launch projectFrameCut</a>
+</body>
+</html>
+""";
 }

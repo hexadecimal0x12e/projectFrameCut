@@ -29,6 +29,7 @@ internal static class EffectStageUI
         EffectStage.Render => Localized.Effect_Stage_Render,
         EffectStage.Composition => Localized.Effect_Stage_Composition,
         EffectStage.Text => Localized.Effect_Stage_Text,
+        EffectStage.Parameters => Localized.Effect_Stage_Parameters,
         EffectStage.VectorContent => Localized.Effect_Stage_VectorContent,
         EffectStage.SourceReplacement => Localized.Effect_Stage_SourceReplacement,
         EffectStage.SpeedVariance => Localized.Effect_Stage_SpeedVariance,

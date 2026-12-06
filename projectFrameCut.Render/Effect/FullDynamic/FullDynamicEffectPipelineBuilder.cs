@@ -69,7 +69,7 @@ internal static class FullDynamicEffectPipelineBuilder
             }
             ValidateConnections(providers, nodes);
             foreach (var stage in nodes.Values.Select(n => n.Provider.Stage)
-                .Concat(providers.Values.OfType<RenderOutputProvider>().Select(p => p.Stage)).Distinct())
+                .Concat(providers.Values.Where(p => p is RenderOutputProvider or ClipArgumentProvider).Select(p => p.Stage)).Distinct())
             {
                 if (providers.Values.Count(p => p.Stage == stage && p.IsFinalOutputSource()) > 1)
                     throw new InvalidOperationException($"Multiple final outputs in {stage}.");
@@ -83,6 +83,7 @@ internal static class FullDynamicEffectPipelineBuilder
                     continue;
                 }
                 pipelines[stage] = pipeline;
+                if (stage == EffectStage.Parameters && clip is not null) continue;
                 if (!DynamicEffectCalculation.Supports(stage)) continue;
                 IEffect host = stage switch
                 {

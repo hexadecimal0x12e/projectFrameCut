@@ -181,6 +181,7 @@ public partial class MiscSettingPage : ContentPage
                 case "DeveloperMode":
                 case "DisablePluginEngine":
                 case nameof(MauiProgram.ShowRemoteSources):
+                case "General_AllowOnlyOneInstance":
                     needReboot = true;
                     break;
                 case "LogDiagnostics":
@@ -205,7 +206,7 @@ public partial class MiscSettingPage : ContentPage
         }
         catch (Exception ex)
         {
-            // 处理异常并通知用户
+            // 锟斤拷锟斤拷锟届常锟斤拷通知锟矫伙拷
             Log(ex, $"Change miscellaneous setting '{args.Id}'", this);
             await DisplayAlertAsync(Localized._Warn, Localized._ExceptionTemplate(ex), Localized._OK);
         }

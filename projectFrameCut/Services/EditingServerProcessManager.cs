@@ -22,7 +22,6 @@ internal sealed class EditingServerProcessManager(string projectRoot) : IAsyncDi
     private volatile bool _stopping;
 #if ANDROID
     private AndroidProjectWorker? _androidProcess;
-    private AndroidRenderWorkerController? _androidService;
 #endif
 
     public Task? WorkerExitTask { get; private set; }
@@ -49,25 +48,12 @@ internal sealed class EditingServerProcessManager(string projectRoot) : IAsyncDi
         var id = Guid.NewGuid().ToString("N");
         var render = new EditingPipeEndpoint($"projectFrameCut-editing-render-{id}", Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
 #if ANDROID
-        var mode = AndroidProjectWorker.Mode;
-        if (mode != AndroidProjectWorkerMode.InProcess)
+        if (AndroidProjectWorker.Mode == AndroidProjectWorkerMode.MultiProcess)
         {
-            var gui = new EditingPipeEndpoint(AndroidRenderWorkerController.CreateSocketPath(), Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), UnixSocket: true);
-            if (mode == AndroidProjectWorkerMode.MultiProcess)
-            {
-                _androidProcess = await AndroidProjectWorker.StartAsync(AndroidWorkerRole.Editing, ProjectRoot, ct,
-                    editingToken: render.Token).ConfigureAwait(false);
-                gui = gui with { Token = _androidProcess.Token, LoopbackPort = _androidProcess.GuiPort };
-                render = render with { LoopbackPort = _androidProcess.EditingRenderPort };
-            }
-            else
-            {
-                render = render with { PipeName = AndroidRenderWorkerController.CreateSocketPath(), UnixSocket = true };
-                _androidService = AndroidRenderWorkerController.StartEditingWorker(gui, render, ProjectRoot);
-            }
-            var transport = gui.LoopbackPort is int port
-                ? new UnixSocketRenderClientTransport(port, gui.Token, "projectFrameCut-editor")
-                : new UnixSocketRenderClientTransport(gui.PipeName, gui.Token, "projectFrameCut-editor");
+            _androidProcess = await AndroidProjectWorker.StartAsync(AndroidWorkerRole.Editing, ProjectRoot, ct,
+                editingToken: render.Token).ConfigureAwait(false);
+            render = render with { LoopbackPort = _androidProcess.EditingRenderPort };
+            var transport = new UnixSocketRenderClientTransport(_androidProcess.GuiPort, _androidProcess.Token, "projectFrameCut-editor");
             using var startup = CancellationTokenSource.CreateLinkedTokenSource(ct);
             startup.CancelAfter(TimeSpan.FromSeconds(15));
             var client = new EditingClient(transport, "projectFrameCut-editor");
@@ -81,11 +67,10 @@ internal sealed class EditingServerProcessManager(string projectRoot) : IAsyncDi
                 }
                 catch (System.Net.Sockets.SocketException) when (!startup.IsCancellationRequested)
                 {
-                    if (_androidService?.Disconnected.IsCompleted == true) throw;
                     await Task.Delay(80, startup.Token).ConfigureAwait(false);
                 }
             }
-            var processExit = _androidProcess?.Exit ?? _androidService?.Disconnected;
+            var processExit = _androidProcess.Exit;
             WorkerExitTask = processExit is null ? transport.Disconnected : Task.WhenAny(processExit, transport.Disconnected);
             RenderEndpoint = render;
             return;
@@ -97,9 +82,6 @@ internal sealed class EditingServerProcessManager(string projectRoot) : IAsyncDi
             _client = _directHost.ConnectGui();
             if (RenderServerProcessManager.SupportsCliRenderProcess)
             {
-#if ANDROID
-                render = render with { PipeName = Platforms.Android.AndroidRenderWorkerController.CreateSocketPath(), UnixSocket = true };
-#endif
                 _listenerLifetime = new();
                 _listener = _directHost.ListenForRenderAsync(render, _listenerLifetime.Token);
                 if (_listener.IsCompleted) await _listener.ConfigureAwait(false);
@@ -235,7 +217,6 @@ internal sealed class EditingServerProcessManager(string projectRoot) : IAsyncDi
         {
 #if ANDROID
             if (_androidProcess is not null) await _androidProcess.DisposeAsync().ConfigureAwait(false);
-            if (_androidService is not null) await _androidService.DisposeAsync().ConfigureAwait(false);
 #endif
             if (_listenerLifetime is not null)
             {

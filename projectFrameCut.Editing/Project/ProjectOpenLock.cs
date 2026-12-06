@@ -7,7 +7,7 @@ public sealed class ProjectInUseException() : IOException("This project is alrea
 
 public sealed class ProjectOpenLock : IDisposable
 {
-    internal const string DirectoryName = ".projectFrameCut-locks";
+    public static bool EnabledProjectLocking { get; set; } = true;
     private FileStream? _stream;
     public string Root { get; }
 
@@ -19,16 +19,14 @@ public sealed class ProjectOpenLock : IDisposable
 
     public static ProjectOpenLock Acquire(string root)
     {
+        if(!EnabledProjectLocking) return new ProjectOpenLock(root, null!);
         root = Canonicalize(root);
-        var parent = Path.GetDirectoryName(root) ?? throw new ArgumentException("A project must have a parent directory.");
-        var directory = Path.Combine(parent, DirectoryName);
-        Directory.CreateDirectory(directory);
-        if (File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint))
-            throw new IOException("The project lock directory is a link.");
+        if (File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException("The project directory is a link. Move your userdata, or try disable project locking from \"Misc Settings\".");
         string key = Path.GetFileName(root);
         if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()) key = key.ToUpperInvariant();
-        var path = Path.Combine(directory, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))) + ".lock");
-        if (new FileInfo(path).LinkTarget is not null) throw new IOException("The project lock file is a link.");
+        var path = Path.Combine(root, "project.lock");
+        if (new FileInfo(path).LinkTarget is not null) throw new IOException("The project lock file is a link. Move your userdata, or try disable project locking from \"Misc Settings\".");
         try { return new(root, new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)); }
         catch (IOException ex) when ((ex.HResult & 0xffff) is 11 or 32 or 33 or 35) { throw new ProjectInUseException(); }
     }

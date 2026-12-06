@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using System.Security.Cryptography.X509Certificates;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Editing;
+using projectFrameCut.Render.RPCProtocol;
 
 namespace projectFrameCut.IntegratedAPIServer;
 
@@ -35,6 +36,9 @@ public sealed class IntegratedApiServerOptions
     /// <see cref="ProjectRoot"/>.
     /// </summary>
     public IRpcDispatcher? EditingDispatcher { get; init; }
+
+    /// <summary>Editing state source used by the render backend when the editing endpoint is proxied.</summary>
+    public EditingStateClient? EditingState { get; init; }
 
     /// <summary>Optional application data root handed to the render backend.</summary>
     public string? DataRoot { get; init; }

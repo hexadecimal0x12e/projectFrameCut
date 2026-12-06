@@ -6,6 +6,8 @@
 		<ExtensionsVersion>11.0.0</ExtensionsVersion>
 		<ExtensionsConfigurationVersion>11.0.0</ExtensionsConfigurationVersion>
 		<MAUIGTK4Version>0.1.0-preview.14.26555.2</MAUIGTK4Version>
+		<!--We don't consider to trim app-->
+		<NoWarn>$(NoWarn);CsWinRT1032</NoWarn>
   </PropertyGroup>
 
 	<ItemGroup Condition="'$(FileBasedProgram)' != 'true'">

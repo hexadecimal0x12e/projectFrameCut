@@ -79,42 +79,12 @@ public partial class DraftPage
 
     private ClipArgumentProvider CreateGuiClipArguments(GuiEffectClip clip, Guid id)
     {
-        if (clip.ClipType == ClipMode.MaskClip)
-        {
-            var sourceProperties = new ClipArgumentProvider { Id = id };
-            var sourceFields = MaskClip.SourceFields(clip.ExtraData);
-            sourceProperties.Attach(sourceFields, key => sourceFields[key].ReadValue(null!));
-            return sourceProperties;
-        }
-        if (clip.ClipType is not (ClipMode.TextClip or ClipMode.SubtitleClip)) throw new NotSupportedException("Only text clips expose bindable text properties.");
+
         var provider = new ClipArgumentProvider { Id = id };
-        IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> fields = ClipArgumentHandler.DefaultFields;
-        var values = new Dictionary<string, object>();
-        try
-        {
-            var dto = clip.Dto;
-            using var owner = PluginManager.CreateClip(JsonSerializer.SerializeToElement(dto));
-            clip.SupportedStages = owner.SupportedStages.ToArray();
-            if (clip.Live is not null) clip.Live.DeclaredStages = clip.SupportedStages;
-            fields = owner.ArgumentFields;
-            foreach (var field in fields)
-            {
-                values[field.Key] = field.Value.ReadValue(owner);
-            }
-        }
-        catch (Exception ex)
-        {
-            Logger.Log(ex, $"Read argument fields for clip {clip.Id}", this);
-        }
-        provider.Attach(fields, key => key switch
-        {
-            nameof(IClip.TargetX) => clip.TargetX,
-            nameof(IClip.TargetY) => clip.TargetY,
-            nameof(IClip.TargetWidth) => clip.TargetWidth,
-            nameof(IClip.TargetHeight) => clip.TargetHeight,
-            nameof(IClip.Rotation) => clip.Rotation,
-            _ => values.GetValueOrDefault(key) ?? fields[key].DefaultValue,
-        });
+        using var owner = PluginManager.CreateClip(JsonSerializer.SerializeToElement(clip.Dto));
+        clip.SupportedStages = owner.SupportedStages.Concat([EffectStage.Parameters]).Distinct().ToArray();
+        if (clip.Live is not null) clip.Live.DeclaredStages = clip.SupportedStages;
+        ClipInfoBuilder.AttachClipArgumentFields(provider, owner);
         return provider;
     }
 
@@ -465,7 +435,6 @@ public partial class DraftPage
 
         ClipArgumentProvider GetClipArguments()
         {
-            if (clip.ClipType is not (ClipMode.TextClip or ClipMode.SubtitleClip)) throw new NotSupportedException("Only text clips expose bindable text properties.");
             var arguments = providers.Values.OfType<ClipArgumentProvider>().SingleOrDefault();
             if (arguments is null)
             {
@@ -481,8 +450,7 @@ public partial class DraftPage
             {
                 return GetProvider(GetGuid("ProviderId"));
             }
-            if (clip.ClipType is not (ClipMode.TextClip or ClipMode.SubtitleClip)
-                || GetString("FieldId") is RenderOutputProvider.AudioKey or RenderOutputProvider.PositionKey or RenderOutputProvider.ShouldRenderKey)
+            if (GetString("FieldId") is RenderOutputProvider.AudioKey or RenderOutputProvider.PositionKey or RenderOutputProvider.ShouldRenderKey)
                 return RenderOutputProvider.Ensure(providers);
             return GetClipArguments();
         }
@@ -660,7 +628,7 @@ public partial class DraftPage
             case GuiProjectOperation.SetClipEffectProvider:
                 {
                     bool add = operation == GuiProjectOperation.AddClipEffectProvider;
-                    if (add && GetString("TypeName") == ClipArgumentProvider.ProviderTypeName && providers.Values.Any(x => x is ClipArgumentProvider))
+                    if (add && GetString("TypeName") is (ClipArgumentProvider.ProviderTypeName or ClipArgumentProvider.LegacyProviderTypeName) && providers.Values.Any(x => x is ClipArgumentProvider))
                     {
                         throw new ArgumentException("Clip argument provider already exists.");
                     }
@@ -669,7 +637,7 @@ public partial class DraftPage
                     {
                         provider = GetProvider(GetGuid("ProviderId"));
                     }
-                    else if (GetString("TypeName") == ClipArgumentProvider.ProviderTypeName)
+                    else if (GetString("TypeName") is (ClipArgumentProvider.ProviderTypeName or ClipArgumentProvider.LegacyProviderTypeName))
                     {
                         provider = GetClipArguments();
                     }
@@ -1152,14 +1120,14 @@ public partial class DraftPage
         {
             var effects = errors.Count == 0 ? EffectBindingHelper.RebuildAllEffects(providers, live.Effects, extraData: clip.ExtraData) : null;
             live.EffectProviders = providers;
-            ClipInfoBuilder.SaveTextStyleClipArguments(live);
+            ClipInfoBuilder.SaveClipArguments(live);
             if (effects is not null) live.Effects = effects;
             EffectGroupHelper.Write(live.ExtraData, groups);
             EffectGroupBindingGuard.Capture(live);
         }
         else
         {
-            SaveGuiBatchTextArguments(clip.Dto, providers);
+            SaveGuiBatchClipArguments(clip.Dto, providers);
             clip.Dto.EffectProviders = providers.Values.Select(EffectBindingHelper.SerializeProvider).ToArray();
             EffectGroupHelper.Write(clip.ExtraData, groups);
             _guiBatch!.Put(clip.Dto);
@@ -1259,10 +1227,11 @@ public partial class DraftPage
                 inputStage == EffectStage.SpeedVariance ? "Speed input" : "Clip input", inputStage.GetContentType(), inputStage),
         };
         if (inputStage == EffectStage.SpeedVariance) sources.RemoveAll(s => s.ProviderId is null);
-        if (inputStage == EffectStage.Render)
+        if (inputStage == EffectStage.Parameters) sources.RemoveAll(s => s.ProviderId == IEffectProvider.InputAnchorGUID);
+        if (inputStage is EffectStage.Render or EffectStage.Parameters)
         {
             sources.Add((ValueProviderFrameContext.ClipPositionProviderId, null, null, "Clip position", EffectArgumentFieldType.SizeAndPosition, inputStage));
-            if (clip.ClipType == ClipMode.AudioClip || !string.IsNullOrWhiteSpace(clip.Dto.BindedSoundTrack))
+            if (inputStage == EffectStage.Render && (clip.ClipType == ClipMode.AudioClip || !string.IsNullOrWhiteSpace(clip.Dto.BindedSoundTrack)))
                 sources.Add((ValueProviderFrameContext.ClipAudioProviderId, null, null, "Clip audio", EffectArgumentFieldType.AudioSample, inputStage));
         }
         if (ValueProviderFrameContext.SupportsAudioSample(inputStage))
@@ -1273,12 +1242,10 @@ public partial class DraftPage
             {
                 continue;
             }
-            if (provider.Stage != inputStage || filterStage && provider.Stage != stage)
-            {
-                continue;
-            }
             foreach (var output in provider.GetOutputFields().Values)
             {
+                if ((provider.Stage != inputStage && !EffectStages.CanReadParameterValue(provider, inputStage, types.GetOutputType(provider, output.Id)))
+                    || filterStage && provider.Stage != stage) continue;
                 string sourceId = provider.Id.ToString();
                 if (provider is IMultipleOutputEffectProvider)
                 {

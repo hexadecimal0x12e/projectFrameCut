@@ -43,6 +43,7 @@ internal sealed class FullDynamicEffectExecution : IDisposable
     private readonly IPicture.PicturePixelMode? pixelMode;
     private readonly Action<IEffect, object?>? observer;
     private readonly Action<Guid> countStep;
+    private readonly IReadOnlyDictionary<string, object?>? initializedParameters;
     private readonly Scope root = new();
     private readonly Dictionary<Guid, object?> variables = [];
     private readonly List<Scope> scopes = [];
@@ -52,7 +53,8 @@ internal sealed class FullDynamicEffectExecution : IDisposable
 
     public FullDynamicEffectExecution(FullDynamicEffectPipeline pipeline, EffectExecutionContext frame, object source,
         ClipPositionTuple initialPosition, bool preserveAspect, bool processFromCanvas,
-        IPicture? underPicture, IPicture.PicturePixelMode? pixelMode, Action<IEffect, object?>? observer)
+        IPicture? underPicture, IPicture.PicturePixelMode? pixelMode, Action<IEffect, object?>? observer,
+        IReadOnlyDictionary<string, object?>? initializedParameters = null)
     {
         this.pipeline = pipeline;
         this.frame = frame;
@@ -63,6 +65,7 @@ internal sealed class FullDynamicEffectExecution : IDisposable
         this.underPicture = underPicture;
         this.pixelMode = pixelMode;
         this.observer = observer;
+        this.initializedParameters = initializedParameters;
         countStep = DynamicEffectCalculation.CreateCounter(frame.Clip, frame.FrameIndex, pipeline.Stage, DynamicEffectCalculation.MaxSteps);
         scopes.Add(root);
     }
@@ -104,7 +107,10 @@ internal sealed class FullDynamicEffectExecution : IDisposable
             frame.TargetWidth, frame.TargetHeight, IPicture.PicturePixelMode.Float16Picture)
         ?? throw new InvalidOperationException("A clip is required to read the source picture."));
 
-    public IAudioSamples<float> ReadAudio() => audio ??= source as IAudioSamples<float>
+    internal Func<IAudioSamples<float>, IAudioSamples<float>>? GenerateAudio { get; set; }
+    public IAudioSamples<float> ReadAudio() => audio ??= GenerateAudio?.Invoke(ReadRawAudio()) ?? ReadRawAudio();
+
+    internal IAudioSamples<float> ReadRawAudio() => source as IAudioSamples<float>
         ?? EffectProcessing.CurrentAudioSource?.ReadClipFrame(frame.Clip!, frame.FrameIndex, frame.CancellationToken)
         ?? new FloatAudioSamples { Channels = [[], []], SampleCount = 0, SamplePerSecond = 48000 };
 
@@ -121,13 +127,18 @@ internal sealed class FullDynamicEffectExecution : IDisposable
     private FullDynamicValue Resolve(string? binding, Scope scope)
     {
         frame.CancellationToken.ThrowIfCancellationRequested();
+        if (binding is not null && initializedParameters?.TryGetValue(binding, out var initialized) == true)
+            return Value(initialized);
         if (binding == IEffectProvider.InputAnchorGUID.ToString())
             return Value(pipeline.Stage == EffectStage.SpeedVariance ? source : ReadPicture());
         if (binding == ValueProviderFrameContext.ClipPositionProviderId) return Value(initialPosition);
         if (binding == ValueProviderFrameContext.ClipAudioProviderId) return Value(ReadAudio());
         if (binding is not null && ValueProviderFrameContext.IsBuiltInSource(binding)) return Value(ValueProviderFrameContext.Get(binding));
         if (!EffectProviderOutputExtensions.TryParseOutputSourceId(binding, out var id, out var port)) return Value(null);
-        if (!pipeline.Nodes.TryGetValue(id, out var node))
+        if (!pipeline.Nodes.TryGetValue(id, out var node)
+            && ClipArgumentBinding.TryReadOutput(frame.Clip, frame.FrameIndex, binding!, out var parameter))
+            return Value(parameter);
+        if (!pipeline.Nodes.TryGetValue(id, out node))
             return pipeline.ContentSources.Contains(id) ? Value(source)
                 : new(FullDynamicInputState.Failed, null, initialPosition, preserveAspect,
                     new InvalidOperationException($"Source {binding} is unavailable in {pipeline.Stage}."));

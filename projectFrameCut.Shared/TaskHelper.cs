@@ -119,7 +119,39 @@ namespace projectFrameCut.Shared
             }
             if (exc is not null) throw exc;
             return result;
-
+        }
+        /// <summary>
+        /// Wait for a <see cref="Task{T}"/> to complete with a CancellationToken. If the task does not complete within the timeout or is cancelled, throw a <see cref="TaskCanceledException"/>.
+        /// </summary>
+        public static void SyncWaitForVoid(Func<Task> task, CancellationToken cancellationToken)
+        {
+            Stopwatch sw = Stopwatch.StartNew();
+            bool done = false;
+            Exception exc = null!;
+            Thread t = new(async () =>
+            {
+                try
+                {
+                    await task();
+                }
+                catch (Exception ex)
+                {
+                    exc = ex;
+                    exc.Data["OriginalStacktrace"] = ex.StackTrace;
+                    done = true;
+                }
+                finally
+                {
+                    done = true;
+                }
+            });
+            t.Start();
+            while (!cancellationToken.IsCancellationRequested && !done)
+            {
+                Thread.Sleep(10);
+            }
+            if (exc is not null) throw exc;
+            cancellationToken.ThrowIfCancellationRequested();
         }
     }
 }

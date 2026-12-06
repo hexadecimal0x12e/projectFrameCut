@@ -101,6 +101,8 @@ internal sealed class InlineValueGraph(IReadOnlyDictionary<Guid, IEffectProvider
 
     private object? Resolve(string source)
     {
+        if (ClipArgumentBinding.TryReadOutput(ValueProviderFrameContext.CurrentClip, ValueProviderFrameContext.CurrentFrameIndex, source, out var parameter))
+            return parameter;
         if (ValueProviderFrameContext.IsBuiltInSource(source))
             return ValueProviderFrameContext.Get(source);
         if (!EffectProviderOutputExtensions.TryParseOutputSourceId(source, out var id, out var outputId)

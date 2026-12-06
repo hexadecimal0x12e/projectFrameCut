@@ -9,6 +9,7 @@ public sealed class IsUpstreamAvailableOrDefaultEffectProvider : EffectProviderB
     public override IReadOnlyList<EffectStage> SupportedStages => EffectStages.Values;
 
     public override bool IsDeterministic => true;
+        public override bool IsFrameIndependent => true;
 
     public IsUpstreamAvailableOrDefaultEffectProvider() => Name = "IsUpstreamAvailableOrDefault";
     public override string TypeName => "IsUpstreamAvailableOrDefault";

@@ -27,6 +27,7 @@ using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Shared;
+using projectFrameCut.IntegratedAPIServer;
 using projectFrameCut.DraftStuff;
 using projectFrameCut.Controls;
 
@@ -89,6 +90,7 @@ using projectFrameCut.Render.HwAccelEngine.Platforms.iOS;
 using projectFrameCut.Render.HwAccelEngine.Platforms.Android;
 using projectFrameCut.Render.HwAccelEngine;
 using Microsoft.Maui.Platform;
+using projectFrameCut.Render.RPCProtocol;
 #endif
 
 namespace projectFrameCut;
@@ -320,6 +322,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     public ICommand CleanRenderCacheCommand { get; private set; }
     public ICommand RestartBackendCommand { get; private set; }
     public ICommand CreateRpcTokenCommand { get; private set; }
+    public ICommand ToggleRemoteHttpRpcCommand { get; private set; }
     public ICommand ArrowRightCommand { get; private set; }
     public ICommand ArrowLeftCommand { get; private set; }
     public ICommand ArrowUpCommand { get; private set; }
@@ -721,6 +724,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         CleanRenderCacheCommand = new Command(async () => await CleanRenderCache());
         RestartBackendCommand = new Command(async () => await RestartRenderBackendAsync(showErrorDialog: true));
         CreateRpcTokenCommand = new Command(async () => await CreateRpcTokenAsync());
+        ToggleRemoteHttpRpcCommand = new Command(async () => await ShowRemoteHttpRpcPopupAsync());
         ArrowLeftCommand = new Command(async () => await HandleMoveArrowAsync(-SnapGridPixels, 0));
         ArrowRightCommand = new Command(async () => await HandleMoveArrowAsync(SnapGridPixels, 0));
         ArrowUpCommand = new Command(async () => await HandleMoveArrowAsync(0, -1));
@@ -1131,6 +1135,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             await HidePopup();
         };
         CurrentPlayheadLabel.Text = $"{TimeSpan.FromSeconds(_currentFrame * SecondsPerFrame):mm\\:ss\\.ff} / {TimeSpan.FromSeconds(ProjectDuration * SecondsPerFrame):mm\\:ss\\.ff}";
+        if (!SettingsManager.IsBoolSettingTrue("remote_EnableRemoteRPC")) ProjectNameMenuBarItem.Remove(RemoteHttpRpcMenuItem);
         StartAdaptiveFormMonitoring();
         await SwitchFormAsync(IsPreviewForm ? DraftPageForm.Preview : GetAdaptiveForm());
         RestoreInteractableEditorState();
@@ -4858,14 +4863,15 @@ public partial class DraftPage : ContentPage, IDraftPage
             return false;
         }
 
-        var clip = e.Id == "__EFFECT_BINDING_CHANGED__" ? e.Value as ClipElementUI ?? _selected : _selected;
+        bool ttsTextChanged = e.Id == TtsClip.TextKey && e.Value is ClipElementUI;
+        var clip = ttsTextChanged || e.Id == "__EFFECT_BINDING_CHANGED__" ? e.Value as ClipElementUI ?? _selected : _selected;
         if (clip is null) return;
 #if DIAGHUB_ENABLE_TRACE_SYSTEM
         using var propertyMark = new UserMarkRange("Properties.Change", $"clip={clip.Id}, property={e.Id}");
 #endif
         if (ShouldWarmClipPreview(e.Id)) DynamicPreviewProvider.CancelClipWarmup(clip.Id);
 
-        if (e.Id == "__EFFECT_BINDING_CHANGED__")
+        if (ttsTextChanged || e.Id == "__EFFECT_BINDING_CHANGED__")
         {
             var changedClip = e.Value as ClipElementUI ?? clip;
             Clips[changedClip.Id] = changedClip;
@@ -4875,13 +4881,16 @@ public partial class DraftPage : ContentPage, IDraftPage
                 Reason = ClipUpdateReason.PropertyChanged,
                 SourceId = changedClip.Id,
                 SourceName = changedClip.DisplayName,
-                DetailInfo = e.Id,
+                DetailInfo = "__EFFECT_BINDING_CHANGED__",
                 NoSave = false,
             });
             try
             {
-                await ReRenderUI(changedClip);
-                if (ReferenceEquals(_selected, changedClip)) RefreshPropertyPanel(changedClip);
+                if (!ttsTextChanged)
+                {
+                    await ReRenderUI(changedClip);
+                    if (ReferenceEquals(_selected, changedClip)) RefreshPropertyPanel(changedClip);
+                }
                 var d = DraftImportAndExportHelper.ExportFromDraftPage(
                     this,
                     includeUiOnlyClips: false,
@@ -9254,6 +9263,16 @@ public partial class DraftPage : ContentPage, IDraftPage
             //the window maybe closed; just ignore any exception here
         }
         AlreadyDisappeared = true;
+        if (_remoteHttpRpcServer is not null)
+        {
+            try { await _remoteHttpRpcServer.DisposeAsync(); } catch (Exception ex) { Log(ex, "Stop remote HTTP RPC server", this); }
+            _remoteHttpRpcServer = null;
+        }
+        if (_remoteHttpRpcEditingState is not null)
+        {
+            try { await _remoteHttpRpcEditingState.DisposeAsync(); } catch (Exception ex) { Log(ex, "Stop remote HTTP RPC editing state", this); }
+            _remoteHttpRpcEditingState = null;
+        }
         _remoteSaveCancellation?.Cancel();
         ScriptTemplateRunner.Cancel(this);
         if (PendingScriptTemplate is { } pendingScript) await pendingScript.DisposeAsync();

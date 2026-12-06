@@ -59,6 +59,7 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
         /// Indicates whether the effect is deterministic or not. Non-deterministic effects may produce different outputs for the same inputs.
         /// </summary>
         public abstract bool IsDeterministic { get; }
+        public virtual bool IsFrameIndependent => false;
 
         protected EffectProviderBase()
         {

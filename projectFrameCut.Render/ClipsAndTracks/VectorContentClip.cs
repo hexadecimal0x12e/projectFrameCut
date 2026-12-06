@@ -8,6 +8,7 @@ using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Plugins;
 using projectFrameCut.Render.RenderAPIBase.VectorContent;
 using projectFrameCut.Render.VectorContent.Components;
+using projectFrameCut.Render.VectorContent;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -78,6 +79,106 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public List<IVectorComponent> Components { get; set; } = new();
 
         public ISourceReplacementEffect? AlternativeSource { get; set; }
+
+        private const string ComponentPrefix = "Component.";
+        private static readonly EffectPortTypeContract PointsContract = new("projectFrameCut.Vector.Points", "Points");
+
+        private static object ReadComponentArgument(IVectorComponent component, EffectArgumentFieldDescriptor field)
+        {
+            object value = component.Parameters.GetValueOrDefault(field.Id) ?? field.DefaultValue;
+            return field.TypeContract == PointsContract ? PointsContract.CreateValue(value) : value;
+        }
+
+        private static object WriteComponentArgument(EffectArgumentFieldDescriptor field, object value)
+        {
+            var result = EffectFieldTypes.ConvertInput(field.FieldType, value) ?? value;
+            if (field.TypeContract != PointsContract) return result;
+            if (result is CustomEffectPortValue data && data.ContractId == PointsContract.Id && data.Data.ValueKind == JsonValueKind.Array)
+                return data.Data;
+            throw new ArgumentException($"Invalid vector argument '{field.Id}'.");
+        }
+
+        private List<IVectorComponent> GetParameterComponents() => Components.Count > 0 ? Components : DeserializeComponents();
+
+        private static IEnumerable<IVectorComponent> EnumerateComponents(IEnumerable<IVectorComponent> components)
+        {
+            foreach (var component in components)
+            {
+                yield return component;
+                if (component is ComponentGroup group)
+                    foreach (var child in EnumerateComponents(group.Children)) yield return child;
+            }
+        }
+
+        private static IEnumerable<EffectArgumentFieldDescriptor> GetComponentFields(IVectorComponent component)
+        {
+            if (component is not (BaseShapeComponent or TextComponent or ComponentGroup)) return component.ParameterFields.Values;
+            return component.Parameters.Where(p => p.Key is not ("Children" or "IsSVG" or "IsImportedGroup" or "SourceFile")
+                && !p.Key.StartsWith("TextStyleProvider_", StringComparison.Ordinal))
+                .Select(p => new EffectArgumentFieldDescriptor
+                {
+                    Id = p.Key,
+                    FieldType = EffectParamConvert.Normalize(p.Value) switch
+                    {
+                        bool => EffectArgumentFieldType.Boolean,
+                        string => EffectArgumentFieldType.String,
+                        int or long => p.Key is "LayerIndex" or "TextAlignment"
+                            ? EffectArgumentFieldType.Integer : EffectArgumentFieldType.Numeric,
+                        float or double or decimal or uint or ulong => EffectArgumentFieldType.Numeric,
+                        _ => EffectArgumentFieldType.Unknown,
+                    },
+                }).Where(f => f.FieldType != EffectArgumentFieldType.Unknown)
+                .Concat(component is BaseShapeComponent && component.Parameters.ContainsKey("Points")
+                    ? [new EffectArgumentFieldDescriptor { Id = "Points", FieldType = EffectArgumentFieldType.CustomType, TypeContract = PointsContract }]
+                    : Array.Empty<EffectArgumentFieldDescriptor>());
+        }
+
+        [JsonIgnore]
+        public virtual IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields
+        {
+            get
+            {
+                var fields = new Dictionary<string, ClipArgumentFieldDescriptor>(ClipArgumentHandler.DefaultFields);
+                foreach (var component in EnumerateComponents(GetParameterComponents()))
+                    foreach (var descriptor in GetComponentFields(component))
+                    {
+                        string key = $"{ComponentPrefix}{component.Id:D}.{descriptor.Id}";
+                        fields.TryAdd(key, new ClipArgumentFieldDescriptor
+                        {
+                            Id = key, FieldType = descriptor.FieldType, TypeContract = descriptor.TypeContract,
+                            DefaultValue = descriptor.DefaultValue, MinValue = descriptor.MinValue, MaxValue = descriptor.MaxValue,
+                            PresetOptions = descriptor.PresetOptions, Remarks = descriptor.Remarks,
+                            ReadValue = _ => ReadComponentArgument(component, descriptor),
+                            WriteValue = (c, value) =>
+                            {
+                                var clip = (VectorCanvasClip)c;
+                                if (clip.Components.Count == 0) clip.Components = clip.DeserializeComponents();
+                                var target = EnumerateComponents(clip.Components).First(x => x.Id == component.Id);
+                                target.Parameters[descriptor.Id] = WriteComponentArgument(descriptor, value);
+                                clip.SerializeComponents(clip.Components);
+                            },
+                        });
+                    }
+                return fields;
+            }
+        }
+
+        public virtual IClip CopyForFrame() => ClipArgumentHandler.Copy(this);
+
+        public virtual IClip HandleArguments(IReadOnlyDictionary<string, object> arguments)
+        {
+            var copy = (VectorCanvasClip)ClipArgumentHandler.Handle(this,
+                arguments.Where(p => !p.Key.StartsWith(ComponentPrefix, StringComparison.Ordinal)).ToDictionary());
+            if (arguments.Keys.Any(key => key.StartsWith(ComponentPrefix, StringComparison.Ordinal)))
+            {
+                copy.Components = GetParameterComponents().Select(VectorComponentSerializer.Clone).ToList();
+                foreach (var component in EnumerateComponents(copy.Components))
+                    foreach (var field in GetComponentFields(component))
+                        if (arguments.TryGetValue($"{ComponentPrefix}{component.Id:D}.{field.Id}", out var value))
+                            component.Parameters[field.Id] = WriteComponentArgument(field, value);
+            }
+            return copy;
+        }
 
         public virtual VectorPicture GetVectorPictureRelativeToStartPointOfSource(
             uint frameIndex, int requiredWidth, int requiredHeight)

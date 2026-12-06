@@ -15,8 +15,6 @@ internal static class AndroidPluginWorkerHost
     private static readonly object StartGate = new();
     private static Task<AndroidWorkerConnection>? _starting;
     private static AndroidWorkerConnection? _connection;
-    private static AndroidWorkerEndpoint? _renderWorkerEndpoint;
-    private static int _refreshRenderPlugins;
     private static Launch? _pending;
     private static string? WorkerDirectory => global::Android.App.Application.Context.GetExternalFilesDir(null)?.AbsolutePath is { } path
         ? Path.Combine(path, "PluginWorkers") : null;
@@ -26,30 +24,6 @@ internal static class AndroidPluginWorkerHost
     internal static bool AllowNonShell => Preferences.Default.Get(AllowNonShellSetting, true);
     internal static bool IsConnected => Volatile.Read(ref _connection) is { IsConnected: true };
     internal static bool WasConnected => Volatile.Read(ref _connection) is not null;
-    internal static AndroidWorkerEndpoint? ConnectedEndpoint =>
-        Volatile.Read(ref _connection) is { IsConnected: true } host ? host.Endpoint : null;
-
-    internal static void SetRenderWorkerEndpoint(AndroidWorkerEndpoint endpoint)
-    {
-        lock (StartGate)
-        {
-            if (_renderWorkerEndpoint != endpoint) _renderWorkerEndpoint = endpoint;
-            if (_connection is not { IsConnected: true }) Interlocked.Exchange(ref _refreshRenderPlugins, 1);
-        }
-    }
-
-    internal static bool TakeRenderPluginRefresh() => Interlocked.Exchange(ref _refreshRenderPlugins, 0) != 0 && !IsConnected;
-
-    internal static void ReleaseRenderWorkerEndpoint()
-    {
-        lock (StartGate)
-        {
-            _renderWorkerEndpoint = null;
-            _starting = null;
-            Interlocked.Exchange(ref _connection, null)?.Close();
-            Interlocked.Exchange(ref _refreshRenderPlugins, 0);
-        }
-    }
 
     internal static Task SetAllowNonShellAsync(bool allow)
     {
@@ -73,22 +47,6 @@ internal static class AndroidPluginWorkerHost
 
     private static async Task<AndroidWorkerConnection> ConnectCoreAsync(CancellationToken cancellationToken)
     {
-        if (MainApplication.IsRenderWorkerProcess)
-        {
-            var endpoint = Volatile.Read(ref _renderWorkerEndpoint) ?? throw new IOException(SettingsManager.SettingLocalizedResources.Plugin_AndroidWorker_Waiting);
-            var delegated = await AndroidWorkerConnection.ConnectAsync(endpoint, cancellationToken).ConfigureAwait(false);
-            lock (StartGate)
-            {
-                if (ReferenceEquals(endpoint, _renderWorkerEndpoint))
-                {
-                    Volatile.Write(ref _connection, delegated);
-                    return delegated;
-                }
-            }
-            delegated.Close();
-            throw new IOException("The Android render worker plugin endpoint changed during startup.");
-        }
-
         var launch = _pending ??= await PrepareAsync(cancellationToken).ConfigureAwait(false);
         var connection = await ConnectIfReadyAsync(launch, cancellationToken).ConfigureAwait(false)
             ?? await AndroidWorkerLaunchPage.ShowAsync(async (method, showAdb, ct) =>

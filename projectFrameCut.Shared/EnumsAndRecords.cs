@@ -1,4 +1,4 @@
-﻿﻿﻿﻿﻿﻿using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.Serialization;
@@ -98,10 +98,8 @@ namespace projectFrameCut.Shared
         SourceReplacement,
         Render,
         Composition,
-        /// <summary>
-        /// Speed / timing stage. Speed providers map timeline frames to source frames before decoding.
-        /// </summary>
         SpeedVariance = 105,
+        Parameters = 106,
     }
 
     /// <summary>

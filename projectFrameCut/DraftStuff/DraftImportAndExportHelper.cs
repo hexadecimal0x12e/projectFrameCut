@@ -76,7 +76,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                 e => PluginManager.CreateEffect(e, width, height)) ?? new();
             element.EffectProviders = EffectBindingHelper.MigrateToEffectProviders(dto.EffectProviders, null, out var diagnostics);
             if (diagnostics.Count != 0) throw new InvalidOperationException(string.Join(Environment.NewLine, diagnostics.Select(d => d.Message)));
-            ClipInfoBuilder.EnsureClipArgumentProvider(element, null);
+            ClipInfoBuilder.EnsureClipArgumentProvider(element, null, dto);
             ClipInfoBuilder.RebuildAllEffects(element);
         }
 
@@ -184,7 +184,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                         if (elem.ClipType == ClipMode.AudioClip)
                         {
                             bool generatedSoundTrack = SoundTrackMetadata.ReadBool(elem.ExtraData, SoundTrackMetadata.GeneratedFromVideoKey);
-                            if (wrapSoundtrackAsClip && !generatedSoundTrack)
+                            if (elem.ExtraData.ContainsKey(TtsClip.SourceKey) || wrapSoundtrackAsClip && !generatedSoundTrack)
                             {
                                 var clipDto = CreateClipDraftDTO(page, border, elem, (uint)trackKey, true);
                                 clips.Add(clipDto);
@@ -236,7 +236,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                 }
                 if (dto.ClipType == ClipMode.AudioClip)
                 {
-                    if (wrapSoundtrackAsClip) audMax = Math.Max((long)end, audMax);
+                    audMax = Math.Max((long)end, audMax);
                 }
                 else max = Math.Max((long)end, max);
             }
@@ -321,7 +321,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                     Name = name,
                     BindedSoundTrack = elem.BindedSoundTrack,
                     FromPlugin = InternalPluginBase.InternalPluginBaseID,
-                    TypeName = nameof(SoundTrackToClipWrapper),
+                    TypeName = normalizedMeta.ContainsKey(TtsClip.SourceKey) ? nameof(TtsClip) : nameof(SoundTrackToClipWrapper),
                     ClipType = ClipMode.AudioClip,
                     LayerIndex = layerIndex,
                     SubLayerIndex = (uint)Math.Max(0, elem.SubLayerIndex),
@@ -943,6 +943,8 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                 element.StartingX = dto.StartingX;
                 element.StartingY = dto.StartingY;
                 element.TypeName = dto.TypeName;
+                if (dto.ClipType == ClipMode.AudioClip && dto.TypeName == nameof(TtsClip))
+                    element.ExtraData.TryAdd(TtsClip.SourceKey, TtsClip.DefaultSource);
                 element.FromPlugin = dto.FromPlugin;
                 InitializeEffects(element, dto, proj.RelativeWidth, proj.RelativeHeight);
                 element.ApplySpeedRatio();

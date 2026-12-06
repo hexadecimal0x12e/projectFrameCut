@@ -1,6 +1,7 @@
 ﻿using projectFrameCut.Drawing.Vector;
 using System;
 using System.Collections.Generic;
+using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 
 namespace projectFrameCut.Render.RenderAPIBase.VectorContent
 {
@@ -33,6 +34,10 @@ namespace projectFrameCut.Render.RenderAPIBase.VectorContent
         /// Parameters of the component.
         /// </summary>
         public Dictionary<string, object> Parameters { get; }
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> ParameterFields =>
+            new Dictionary<string, EffectArgumentFieldDescriptor>();
 
         /// <summary>
         /// The layer index of the component in the component stack.

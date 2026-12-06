@@ -1473,7 +1473,7 @@ namespace projectFrameCut.StandaloneRender
                                 Console.Write($"Merging chunks{(target == "all" ? " and composing audio" : "")}: {mergeProgress:P1} complete, ETA {FormatEta(mergeEta)}       \r");
                         },
                         cts.Token,
-                        tracks.Count > 0 ? new AudioComposer<float> { Clips = [], SoundTracks = tracks.ToArray() } : null).ConfigureAwait(false);
+                        tracks.Count > 0 ? new AudioComposer<float> { Clips = audioClips, SoundTracks = tracks.ToArray() } : null).ConfigureAwait(false);
                     await ChunkRenderCoordinator.PublishAsync(merged, resultPath, cts.Token).ConfigureAwait(false);
                 }
                 finally
@@ -1503,7 +1503,7 @@ namespace projectFrameCut.StandaloneRender
 
                 var composer = new AudioComposer<float>
                 {
-                    Clips = [],
+                    Clips = clips,
                     SoundTracks = tracks.ToArray(),
                     Writer = writer
                 };

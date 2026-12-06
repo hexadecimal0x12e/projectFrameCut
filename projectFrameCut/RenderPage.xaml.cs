@@ -1490,6 +1490,7 @@ public partial class RenderPage : ContentPage
     async Task DoCompute(RenderPageViewModel vm, string outputPath, Dictionary<string, string>? metadata = null, string? audioPath = null, string? writerOverride = null)
     {
         IClip[] clips = [];
+        IClip[] draftClips = [];
         ISoundTrack[] audioTracks = [];
         Renderer? renderer = null;
         try
@@ -1565,9 +1566,10 @@ public partial class RenderPage : ContentPage
 
             var duration = Math.Max(draftSrc.Duration, draftSrc.AudioDuration);
 
-            clips = DraftImportAndExportHelper.JSONToIClips(draftSrc, false, projectAssets: _projectAssets).Where(c => c.ClipType != ClipMode.AudioClip).ToArray();
+            draftClips = DraftImportAndExportHelper.JSONToIClips(draftSrc, false, projectAssets: _projectAssets);
+            clips = draftClips.Where(c => c.ClipType != ClipMode.AudioClip).ToArray();
             var tracks = DraftImportAndExportHelper.JSONToISoundTracks(draftSrc, false, _projectAssets).ToList();
-            SoundTrackMetadata.AddMissingLegacyTracks(draftSrc, clips, tracks, log: message => Log(message, "warn"), initialize: false);
+            SoundTrackMetadata.AddMissingLegacyTracks(draftSrc, draftClips, tracks, log: message => Log(message, "warn"), initialize: false);
             audioTracks = tracks.ToArray();
 
             if (clips == null || clips.Length == 0)
@@ -1667,7 +1669,7 @@ public partial class RenderPage : ContentPage
 
             renderer = new Renderer
             {
-                AudioSamples = new AudioSampleSource(clips, audioTracks, fps, 96000),
+                AudioSamples = new AudioSampleSource(draftClips, audioTracks, fps, 96000),
                 builder = builder,
                 Clips = clips,
                 TargetWidth = width,
@@ -1882,7 +1884,7 @@ public partial class RenderPage : ContentPage
             renderer?.Composer?.Dispose();
             builder?.Dispose();
             builder = null;
-            foreach (var clip in clips) clip.Dispose();
+            foreach (var clip in draftClips) clip.Dispose();
             foreach (var track in audioTracks) track.Dispose();
         }
 
@@ -1895,13 +1897,13 @@ public partial class RenderPage : ContentPage
 
         Log($"Draft loaded: audio duration {draftSrc.AudioDuration}, saved on {draftSrc.SavedAt}, {draftSrc.Clips.Length} clips.");
 
-        if (draftSrc.Duration <= 1)
+        if (Math.Max(draftSrc.Duration, draftSrc.AudioDuration) <= 1)
         {
             await DisplayAlertAsync(Localized._Info, "Draft invalid", Localized._OK);
             return;
         }
 
-        var clips = DraftImportAndExportHelper.JSONToIClips(draftSrc, false, projectAssets: _projectAssets).Where(c => c.ClipType == ClipMode.AudioClip || c.ClipType == ClipMode.VideoClip).ToArray();
+        var clips = DraftImportAndExportHelper.JSONToIClips(draftSrc, false, projectAssets: _projectAssets);
         var tracks = DraftImportAndExportHelper.JSONToISoundTracks(draftSrc, projectAssets: _projectAssets).ToList();
         SoundTrackMetadata.AddMissingLegacyTracks(draftSrc, clips, tracks, log: message => Log(message, "warn"));
 
@@ -1918,7 +1920,7 @@ public partial class RenderPage : ContentPage
 
         var composer = new AudioComposer<float>
         {
-            Clips = [],
+            Clips = clips,
             SoundTracks = tracks.ToArray(),
             Writer = writer
         };

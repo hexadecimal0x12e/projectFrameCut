@@ -278,6 +278,9 @@ public class InternalPluginBase : IPluginBase
         {"AudioDecoder", (s) => new Float32bitAudioDecoder(s) }
     };
 
+    public virtual IReadOnlyDictionary<string, Func<ITtsSource>> TtsSourceProvider { get; } =
+        new Dictionary<string, Func<ITtsSource>>();
+
     public Dictionary<string, Func<string, IVideoWriter>> VideoWriterProvider =>
         new Dictionary<string, (Func<bool>, Func<string, IVideoWriter>)>
         {
@@ -299,6 +302,9 @@ public class InternalPluginBase : IPluginBase
             ClipMode.SolidColorClip => element.Deserialize<SolidColorClip>() ?? throw new NullReferenceException(),
             ClipMode.TextClip => element.Deserialize<TextClip>() ?? throw new NullReferenceException(),
             ClipMode.SubtitleClip => element.Deserialize<SubtitleClip>() ?? throw new NullReferenceException(),
+            ClipMode.AudioClip when element.TryGetProperty(TtsClip.SourceKey, out _)
+                || element.TryGetProperty("TypeName", out var typeName) && typeName.GetString() == nameof(TtsClip)
+                => element.Deserialize<TtsClip>() ?? throw new NullReferenceException(),
             ClipMode.AudioClip => element.Deserialize<SoundTrackToClipWrapper>() ?? throw new NullReferenceException(),
             ClipMode.MarkingClip => element.Deserialize<MarkingClip>() ?? throw new NullReferenceException(),
             ClipMode.TransformClip => throw new NotSupportedException("Standalone transform clips are no longer supported."),

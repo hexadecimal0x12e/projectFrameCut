@@ -45,7 +45,6 @@ public partial class AssetsLibraryPage : ContentPage
     {
         InitializeComponent();
         SourceSelector.IsVisible = MauiProgram.ShowRemoteSources;
-        if (!MauiProgram.ShowRemoteSources) ToolbarItems.Remove(ManageSourcesButton);
 
         instance = this;
         SourcePicker.SourceChanged += async (_, _) =>

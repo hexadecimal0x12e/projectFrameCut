@@ -5,15 +5,16 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 
 public sealed class ClipArgumentProvider : IEffectProvider
 {
-    public IReadOnlyList<EffectStage> SupportedStages => [EffectStage.Text];
+    public IReadOnlyList<EffectStage> SupportedStages => [EffectStage.Parameters];
     public EffectStage Stage
     {
-        get => EffectStage.Text;
-        set { if (value != EffectStage.Text) throw new ArgumentOutOfRangeException(nameof(value)); }
+        get => EffectStage.Parameters;
+        set { if (value != EffectStage.Parameters) throw new ArgumentOutOfRangeException(nameof(value)); }
     }
     public bool IsDeterministic => true;
 
-    public const string ProviderTypeName = "TextArguments";
+    public const string ProviderTypeName = "ClipArguments";
+    public const string LegacyProviderTypeName = "TextArguments";
     private readonly Dictionary<string, object> staticValues = new();
     private readonly Dictionary<string, IValueProviderEffect> runtimeFields = new();
     private IReadOnlyDictionary<string, ClipArgumentFieldDescriptor>? descriptors;
@@ -25,7 +26,7 @@ public sealed class ClipArgumentProvider : IEffectProvider
     public EffectTarget Target => EffectTarget.InternalUse | EffectTarget.IsNotVisibleInEffectEditor | EffectTarget.IsNotVisibleInNewEffectSelector;
     public bool Enabled { get; set; } = true;
     public Guid Id { get; set; } = Guid.NewGuid();
-    public string Name { get; set; } = "Text";
+    public string Name { get; set; } = "Parameters";
     public Dictionary<string, string> AnchorsBindingState { get; set; } = new();
     public Dictionary<string, object> MetaData { get; set; } = new();
     public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> InFields => descriptors?.ToDictionary(p => p.Key, p => (EffectArgumentFieldDescriptor)p.Value) ?? new();
@@ -35,7 +36,10 @@ public sealed class ClipArgumentProvider : IEffectProvider
     public void Attach(IClip clip)
     {
         var fields = clip.ArgumentFields;
-        Attach(fields, key => fields[key].ReadValue(clip));
+        Attach(fields, clip.ReadArgumentValue);
+        foreach (var id in fields.Keys)
+            if (!this.TryGetFieldBinding(id, out _) && clip.ReadArgumentBinding(id) is { Length: > 0 } binding)
+                this.SetFieldBinding(id, binding);
     }
 
     public void Attach(IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> fields, Func<string, object> read)
@@ -122,15 +126,17 @@ public sealed class ClipArgumentProvider : IEffectProvider
         };
     }
 
-    public Dictionary<string, object> Evaluate(IClip clip)
+    public Dictionary<string, object> Evaluate(IClip clip, IReadOnlyDictionary<string, object?>? resolved = null)
     {
         var values = new Dictionary<string, object>();
         var fields = clip.ArgumentFields;
         foreach (var (key, field) in Fields)
         {
             if (!fields.TryGetValue(key, out var descriptor)) throw new ArgumentException($"Unknown clip argument '{key}'.");
-            object fallback = staticValues.GetValueOrDefault(key) ?? descriptor.ReadValue(clip);
-            object? value = runtimeFields.TryGetValue(key, out var inline) ? inline.GetGetter()() : field.GetGetter()();
+            if (resolved is not null && !staticValues.ContainsKey(key) && !this.TryGetFieldBinding(key, out _)) continue;
+            object fallback = staticValues.GetValueOrDefault(key) ?? clip.ReadArgumentValue(key);
+            object? value = resolved is not null && resolved.TryGetValue(key, out var result) ? result
+                : runtimeFields.TryGetValue(key, out var inline) ? inline.GetGetter()() : field.GetGetter()();
             values[key] = (field.FieldType & (EffectArgumentFieldType)0xFFFF) switch
             {
                 EffectArgumentFieldType.Integer => EffectParamConvert.TryConvertToInt(value, out int i) ? i : fallback,

@@ -10,6 +10,7 @@ public sealed class EqualityComparisonNodeEffectProvider : EffectProviderBase
     public override IReadOnlyList<EffectStage> SupportedStages => EffectStages.Values;
 
     public override bool IsDeterministic => true;
+        public override bool IsFrameIndependent => true;
 
     public EqualityComparisonNodeEffectProvider() => Name = "EqualityComparisonNode";
     public override string TypeName => "EqualityComparisonNode";

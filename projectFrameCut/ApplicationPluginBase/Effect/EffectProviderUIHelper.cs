@@ -84,9 +84,10 @@ namespace projectFrameCut.ApplicationPluginBase.Effect
                 {
                     var current = GetString(field);
                     var defaultValue = Array.IndexOf(field.PresetOptions, current) >= 0 ? current : field.PresetOptions[0];
+                    var optionLabels = provider.InFields.GetValueOrDefault(field.Id)?.DataFormat as IReadOnlyDictionary<string, string>;
                     panel.AddPicker(componentId, Label(provider, field), field.PresetOptions, defaultValue,
                         p => p.ItemDisplayBinding = new Binding(".", BindingMode.OneWay,
-                            new PresetOptionConverter($"Effect_{provider.TypeName}_{field.Id.Replace('.', '_')}_")));
+                            new PresetOptionConverter($"Effect_{provider.TypeName}_{field.Id.Replace('.', '_')}_", optionLabels)));
                     MaybeWrapWithBind(panel, provider, field, componentId, bindingHost, isBound);
                     continue;
                 }
@@ -395,10 +396,12 @@ namespace projectFrameCut.ApplicationPluginBase.Effect
             return 0f;
         }
 
-        private sealed class PresetOptionConverter(string prefix) : IValueConverter
+        private sealed class PresetOptionConverter(string prefix, IReadOnlyDictionary<string, string>? labels) : IValueConverter
         {
             public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-                PresetOptionName(prefix, value);
+                value is string key && labels?.GetValueOrDefault(key) is { } label
+                    ? EffectProviderDisplayDefaults.ResolveLocalized(prefix + key, label, PluginManager.CurrentLocale)
+                    : PresetOptionName(prefix, value);
 
             public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
                 throw new NotSupportedException();

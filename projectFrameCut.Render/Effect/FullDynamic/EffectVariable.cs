@@ -9,7 +9,7 @@ namespace projectFrameCut.Render.Effect;
 public abstract class EffectVariableProvider : EffectProviderBase
 {
     public override bool IsDeterministic => false;
-    public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.Render, EffectStage.VectorContent, EffectStage.Composition, EffectStage.SpeedVariance];
+    public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.Render, EffectStage.VectorContent, EffectStage.Composition, EffectStage.SpeedVariance, EffectStage.Parameters];
     public override string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public override EffectType TypeOfEffect => EffectType.NormalEffect;
     public override EffectTarget Target => EffectTarget.Pipeline | EffectTarget.ValueProvider | EffectTarget.IsNotVisibleInNewEffectSelector;

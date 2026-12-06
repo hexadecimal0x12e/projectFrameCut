@@ -253,7 +253,7 @@ public static class TextStyleStore
 
     public static TextClipPreset Capture(DraftPage page, ClipElementUI clip, ITextClipStyleProvider style)
     {
-        ClipInfoBuilder.SaveTextStyleClipArguments(clip);
+        ClipInfoBuilder.SaveClipArguments(clip);
         style = TextClipStyles.Restore(clip.ExtraData) ?? style;
         var dto = DraftImportAndExportHelper.ExportClipElementFromDraftPage(page, clip);
         var preset = FromProvider(style, clip.DisplayName);

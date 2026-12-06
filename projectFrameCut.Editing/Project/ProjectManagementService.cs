@@ -101,7 +101,7 @@ public sealed class ProjectManagementService(string projectsRoot,
     private string LocalPath(ProjectManagementRequest request) => string.IsNullOrEmpty(request.ProjectId)
         ? ProjectOpenLock.Canonicalize(request.LocalPath) : Resolve(request.ProjectId);
 
-    private static bool IsInternal(string path) => Path.GetFileName(path) is ProjectOpenLock.DirectoryName or StagingName or ".projectFrameCut-uploads";
+    private static bool IsInternal(string path) => Path.GetFileName(path) is StagingName or ".projectFrameCut-uploads";
     private static bool IsLink(string path) => File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
     private static string Id(string path)
     {

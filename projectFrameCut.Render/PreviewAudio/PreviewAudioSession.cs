@@ -1,8 +1,8 @@
 using projectFrameCut.Render.Compose;
 using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
-using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Shared;
+using System.Collections.Concurrent;
 
 namespace projectFrameCut.Render.PreviewAudio;
 
@@ -10,6 +10,7 @@ public sealed class PreviewAudioSession(IAudioPreviewSinkFactory sinkFactory, IS
 {
     public const int SampleRate = 48000;
     public const int Channels = 2;
+    private const int OutputBlockFrames = SampleRate / 10;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private CancellationTokenSource? _cancellation;
     private IAudioPreviewSink? _sink;
@@ -52,13 +53,7 @@ public sealed class PreviewAudioSession(IAudioPreviewSinkFactory sinkFactory, IS
             if (_volume != 1) _sink.SetVolume(_volume);
             if (paused) await _sink.PauseAsync(cancellationToken).ConfigureAwait(false);
             _hasAudio = true;
-            var generation = _generation;
-            var token = _cancellation.Token;
-            _producer = Task.Factory.StartNew(
-                () => Produce(generation, token),
-                token,
-                TaskCreationOptions.LongRunning,
-                TaskScheduler.Default);
+            _producer = StreamAsync(_sink, startFrame, _frameRate, _generation, _cancellation);
             return GetState();
         }
         catch (PreviewAudioDeviceUnavailableException ex)
@@ -158,32 +153,70 @@ public sealed class PreviewAudioSession(IAudioPreviewSinkFactory sinkFactory, IS
             clock.IsRunning, _paused || clock.IsPaused, sink is not null && _hasAudio);
     }
 
-    private void Produce(long generation, CancellationToken cancellationToken)
+    private async Task StreamAsync(IAudioPreviewSink sink, uint startFrame, int frameRate, long generation, CancellationTokenSource cancellation)
     {
-        try
+        using var buffers = new BlockingCollection<FloatAudioSamples>(2);
+        var token = cancellation.Token;
+        var mixing = StartWorker(() =>
         {
-            try { Thread.CurrentThread.Priority = ThreadPriority.AboveNormal; } catch { }
-            var remaining = duration > _startFrame ? duration - _startFrame : 0;
-            if (remaining == 0 || _sink is null) return;
-            using var writer = new PreviewAudioWriter(_sink, cancellationToken);
-            new AudioComposer<float>
+            var source = audioSamples is { SamplePerSecond: SampleRate, ChannelCount: Channels } && audioSamples.FrameRate == frameRate
+                ? audioSamples
+                : new AudioSampleSource([], soundTracks, frameRate, SampleRate, Channels) { TotalProjectFrames = duration };
+            int end = checked((int)Math.Round((double)duration / frameRate * SampleRate));
+            for (int position = checked((int)Math.Round((double)startFrame / frameRate * SampleRate)); position < end;)
             {
-                Clips = [],
-                SoundTracks = soundTracks,
-                SampleSource = audioSamples?.FrameRate == _frameRate ? audioSamples : null,
-                Writer = writer,
-                StartFrame = _startFrame,
-                Duration = remaining,
-            }.Compose(_frameRate, SampleRate, Channels, SampleRate, cancellationToken);
-            writer.Finish();
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
-        catch (PreviewAudioDeviceUnavailableException ex) { Interlocked.Exchange(ref _deviceError, ex.HResult); }
-        catch (Exception ex)
+                token.ThrowIfCancellationRequested();
+                int count = Math.Min(SampleRate, end - position);
+                buffers.Add(source.ReadSamples(position, count, token), token);
+                position += count;
+            }
+            buffers.CompleteAdding();
+        });
+        var output = StartWorker(() =>
         {
-            _hasAudio = false;
-            Log(ex, $"Preview audio generation {generation}", this);
-        }
+            var interleaved = new float[OutputBlockFrames * Channels];
+            bool started = false;
+            foreach (var samples in buffers.GetConsumingEnumerable(token))
+            {
+                for (int position = 0; position < samples.SampleCount; position += OutputBlockFrames)
+                {
+                    token.ThrowIfCancellationRequested();
+                    int count = Math.Min(OutputBlockFrames, samples.SampleCount - position);
+                    for (int i = 0; i < count; i++)
+                    {
+                        interleaved[i * Channels] = samples.Channels[0][position + i];
+                        interleaved[i * Channels + 1] = samples.Channels[1][position + i];
+                    }
+                    sink.WriteAsync(interleaved.AsMemory(0, count * Channels), token).AsTask().GetAwaiter().GetResult();
+                }
+                if (started) continue;
+                token.ThrowIfCancellationRequested();
+                sink.StartAsync(token).AsTask().GetAwaiter().GetResult();
+                started = true;
+            }
+        });
+        await Task.WhenAll(mixing, output).ConfigureAwait(false);
+
+        Task StartWorker(Action work) => Task.Factory.StartNew(() =>
+        {
+            try
+            {
+                try { Thread.CurrentThread.Priority = ThreadPriority.AboveNormal; } catch { }
+                work();
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (PreviewAudioDeviceUnavailableException ex)
+            {
+                Interlocked.Exchange(ref _deviceError, ex.HResult);
+                cancellation.Cancel();
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                _hasAudio = false;
+                cancellation.Cancel();
+                Log(ex, $"Preview audio generation {generation}", this);
+            }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
     private async ValueTask StopCoreAsync()
@@ -216,49 +249,6 @@ public sealed class PreviewAudioSession(IAudioPreviewSinkFactory sinkFactory, IS
         await _gate.WaitAsync().ConfigureAwait(false);
         try { await StopCoreAsync().ConfigureAwait(false); }
         finally { _gate.Release(); _gate.Dispose(); }
-    }
-
-    private sealed class PreviewAudioWriter(IAudioPreviewSink sink, CancellationToken cancellationToken) : AudioWriterBase<float>
-    {
-        private const int StartupBufferFrames = 48000;
-        private readonly List<float[]> _startupBuffers = [];
-        private int _startupFrames;
-        private bool _started;
-
-        public override void Initialize() { }
-        public override bool SupportCodec(string codecName) => true;
-        public override void Write(float data, int channel) => throw new NotSupportedException();
-        public override void Append(IAudioSamples<float> samples)
-        {
-            var interleaved = new float[samples.SampleCount * samples.channelCount];
-            for (var c = 0; c < samples.channelCount; c++)
-            {
-                var source = samples.GetSamples(c);
-                for (var i = 0; i < samples.SampleCount; i++) interleaved[i * samples.channelCount + c] = source[i];
-            }
-            if (_started)
-            {
-                sink.WriteAsync(interleaved, cancellationToken).AsTask().GetAwaiter().GetResult();
-                return;
-            }
-
-            _startupBuffers.Add(interleaved);
-            _startupFrames += samples.SampleCount;
-            if (_startupFrames >= StartupBufferFrames) Start();
-        }
-
-        public override void Finish() => Start();
-        public override void Dispose() { }
-
-        private void Start()
-        {
-            if (_started || _startupBuffers.Count == 0) return;
-            foreach (var buffer in _startupBuffers)
-                sink.WriteAsync(buffer, cancellationToken).AsTask().GetAwaiter().GetResult();
-            sink.StartAsync(cancellationToken).AsTask().GetAwaiter().GetResult();
-            _startupBuffers.Clear();
-            _started = true;
-        }
     }
 }
 

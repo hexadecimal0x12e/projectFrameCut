@@ -558,6 +558,7 @@
                 <VerticalStackLayout Spacing="10" Padding="10">
                     <Button Text="{l:Localized Key=DraftPage_AddClipView_EmptyVideoSource}" Command="{Binding AddEmptyVideoClipCommand}"/>
                     <Button Text="{l:Localized Key=DraftPage_AddClipView_AddSolidColorClip}" Command="{Binding AddSolidColorClipCommand}"/>
+                    <Button Text="TTS" Command="{Binding AddTtsClipCommand}" IsVisible="{Binding CanAddTtsClip}"/>
                     <Button Text="{l:Localized Key=ProjectReference_Import}" Command="{Binding ImportProjectReferenceCommand}"/>
                     <Button Text="{l:Localized Key=DraftPage_AddClipView_AddFromAlternativeSrc}" Command="{Binding AddAlternativeSourceClipCommand}"/>
                 </VerticalStackLayout>

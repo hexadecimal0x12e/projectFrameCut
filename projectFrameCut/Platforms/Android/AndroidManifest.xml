@@ -1,8 +1,6 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.hexadecimal0x12e.projectframecut" android:versionCode="12" android:versionName="1.8.0.0">
 	<application android:largeHeap="true" android:hardwareAccelerated="true" android:allowBackup="true" android:icon="@mipmap/appicon" android:supportsRtl="true" android:label="projectFrameCut" android:theme="@style/AppTheme" android:requestLegacyExternalStorage="true" android:extractNativeLibs="true">
-		<service android:name="com.hexadecimal0x12e.projectFrameCut.RenderWorkerService" android:exported="false" android:process=":renderworker" android:stopWithTask="false" android:foregroundServiceType="mediaProcessing|mediaPlayback" />
-		<service android:name="com.hexadecimal0x12e.projectFrameCut.RenderRpcService" android:exported="false" android:process=":rpcserver" android:stopWithTask="false" android:foregroundServiceType="mediaProcessing|mediaPlayback" />
 		<provider android:name="rikka.shizuku.ShizukuProvider"
 			android:authorities="com.hexadecimal0x12e.projectframecut.shizuku"
 			android:multiprocess="false"
@@ -16,11 +14,7 @@
 	<uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
 	<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
 	<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
-	<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-	<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+	<uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
 	<uses-permission android:name="android.permission.VIBRATE" />
-	<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
-	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 </manifest>
