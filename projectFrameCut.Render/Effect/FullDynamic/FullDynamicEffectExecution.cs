@@ -465,7 +465,8 @@ internal sealed class FullDynamicEffectExecution : IDisposable
             {
                 var upper = parameters.GetValueOrDefault(MixtureProviderBase.UpperInputKey) as IPicture ?? throw new InvalidOperationException("Upper picture unavailable.");
                 var lower = parameters.GetValueOrDefault(MixtureProviderBase.LowerInputKey) as IPicture ?? throw new InvalidOperationException("Lower picture unavailable.");
-                var up = execution.ReadInput(node, MixtureProviderBase.UpperInputKey, scope).Position;
+                var up = parameters.GetValueOrDefault(MixtureProviderBase.ContentPositionKey) is ClipPositionTuple contentPosition
+                    ? contentPosition : execution.ReadInput(node, MixtureProviderBase.UpperInputKey, scope).Position;
                 var lo = execution.ReadInput(node, MixtureProviderBase.LowerInputKey, scope).Position;
                 upper = execution.Track(EffectRuntimeDefaults.ApplyOpacity(upper, up.Opacity));
                 lower = execution.Track(EffectRuntimeDefaults.ApplyOpacity(lower, lo.Opacity));

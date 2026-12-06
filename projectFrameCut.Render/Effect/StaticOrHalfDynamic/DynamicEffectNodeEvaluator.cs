@@ -182,7 +182,8 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                         if (parameters.GetValueOrDefault(MixtureProviderBase.UpperInputKey) is not IPicture upper
                             || parameters.GetValueOrDefault(MixtureProviderBase.LowerInputKey) is not IPicture lower)
                             throw new InvalidOperationException($"Mixture {id} requires upper and lower pictures.");
-                        var upperPosition = resolver.Resolve(node.Bindings.GetValueOrDefault(MixtureProviderBase.UpperInputKey)).Position;
+                        var upperPosition = parameters.GetValueOrDefault(MixtureProviderBase.ContentPositionKey) is ClipPositionTuple contentPosition
+                            ? contentPosition : resolver.Resolve(node.Bindings.GetValueOrDefault(MixtureProviderBase.UpperInputKey)).Position;
                         var lowerPosition = resolver.Resolve(node.Bindings.GetValueOrDefault(MixtureProviderBase.LowerInputKey)).Position;
                         upper = frame.Track(EffectRuntimeDefaults.ApplyOpacity(upper, upperPosition.Opacity));
                         lower = frame.Track(EffectRuntimeDefaults.ApplyOpacity(lower, lowerPosition.Opacity));

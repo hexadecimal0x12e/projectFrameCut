@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -25,6 +25,19 @@ namespace projectFrameCut.Shared
             }
             throw new FileNotFoundException("File not found", fileName);
         }
+        [DebuggerNonUserCode()]
+        public static async Task<string> ComputeStreamHashAsync(System.IO.Stream stream, HashAlgorithm? algorithm = null,
+            CancellationToken? ct = null)
+        {
+            algorithm ??= SHA256.Create();
+            try
+            {
+                byte[] buffer = await algorithm.ComputeHashAsync(stream, ct ?? CancellationToken.None);
+                return buffer.Select(c => c.ToString("x2")).Aggregate((a, b) => a + b);
+            }
+            finally { algorithm.Clear(); }
+        }
+
         [DebuggerNonUserCode()]
         public static string ComputeFileHash(string fileName, HashAlgorithm? algorithm = null)
         {

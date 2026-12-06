@@ -1,4 +1,4 @@
-﻿using projectFrameCut.Shared;
+using projectFrameCut.Shared;
 using projectFrameCut.Drawing.Processing.Converting;
 using projectFrameCut.Drawing.Base.ReadWriteConvert;
 using projectFrameCut.Render.ClipsAndTracks;
@@ -28,6 +28,14 @@ namespace projectFrameCut.Render.RPCProtocol;
 
 public sealed partial class RenderBackendService(IRenderArtifactStore? artifactStore = null, string? stateRoot = null, Action<RenderJob>? completionSink = null, Action<RenderJob>? progressSink = null, IAudioPreviewSinkFactory? previewAudioSinkFactory = null, EditingStateClient? editing = null) : IRenderService, IAsyncDisposable
 {
+    private bool _filePayloadAttached = AttachFilePayloadRuntime(editing);
+
+    private static bool AttachFilePayloadRuntime(EditingStateClient? state)
+    {
+        if (state is null) return false;
+        FilePayloadSourceRuntime.Attach(state.Client);
+        return true;
+    }
     //FOR AGENTS: DO NOT change these configuration values.
     public const string ClipPreviewCacheVersion = $"vfd-raw-cache_APIv8";
     public const string TimelineSegmentCacheVersion = $"audio-source_APIv8";
@@ -47,7 +55,11 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
     /// </summary>
     public void AttachEditing(EditingStateClient? editingState)
     {
+        if (_filePayloadAttached && Editing is { } previous && !ReferenceEquals(previous, editingState))
+            FilePayloadSourceRuntime.Detach(previous.Client);
         Editing = editingState;
+        _filePayloadAttached = editingState is not null;
+        if (editingState is not null) FilePayloadSourceRuntime.Attach(editingState.Client);
     }
 
     /// <summary>Whether an editing state source is attached.</summary>
@@ -319,6 +331,8 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                 static group => group.Key,
                 group => ResolveProjectSourcePath(root, group.Last().Path) ?? string.Empty,
                 StringComparer.Ordinal);
+        if (Editing is not null)
+            await MaterializeFilePayloadAssetsAsync(assets, cancellationToken).ConfigureAwait(false);
 
         var projectConfiguration = request.ProjectJson;
         if (useEditing && project is not null)
@@ -1575,6 +1589,43 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         return Path.IsPathRooted(path) ? Path.GetFullPath(path) : Path.GetFullPath(Path.Combine(projectRoot, path));
     }
 
+    /// <summary>
+    /// Video payloads keep the lazy RPC stream (decoders accept a seekable stream). Legacy
+    /// plugins for audio/image/font/vector only accept paths, so those payloads are copied to
+    /// a temporary cache file instead of the asset library.
+    /// </summary>
+    private async Task MaterializeFilePayloadAssetsAsync(Dictionary<string, string> assets, CancellationToken ct)
+    {
+        if (Editing is null) return;
+        foreach (var pair in assets.ToArray())
+        {
+            if (!FilePayloadReference.TryGetId(pair.Value, out var id)) continue;
+            try
+            {
+                var descriptor = (await Editing.Client.StatFilePayloadAsync(id, ct).ConfigureAwait(false)).File;
+                var type = AssetItem.GetAssetType(descriptor.Name);
+                if (type == AssetType.Video) continue;
+                if (type == AssetType.Image)
+                {
+                    try
+                    {
+                        assets[pair.Key] = await FilePayloadSourceRuntime.MaterializeImageAsPngAsync(pair.Value, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        Log(ex, $"Decode image file payload '{pair.Key}'");
+                    }
+                }
+                assets[pair.Key] = await FilePayloadSourceRuntime.MaterializeToCacheAsync(pair.Value, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log(ex, $"Materialize file payload asset '{pair.Key}'");
+            }
+        }
+    }
+
     private static uint ResolveDuration(DraftStructureJSON draft, IClip[] clips, ISoundTrack[] tracks, CancellationToken token)
     {
         ulong duration = Math.Max(draft.Duration, draft.AudioDuration);
@@ -1827,7 +1878,11 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                 await PluginManager.ProjectPluginUnloader().ConfigureAwait(false);
             PersistJobs();
         }
-        finally { _projectLifecycleGate.Release(); }
+        finally
+        {
+            if (_filePayloadAttached && Editing is not null) FilePayloadSourceRuntime.Detach(Editing.Client);
+            _projectLifecycleGate.Release();
+        }
     }
 
     private sealed class PreviewClipInitialization

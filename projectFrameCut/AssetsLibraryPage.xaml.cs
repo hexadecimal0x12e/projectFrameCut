@@ -7,6 +7,7 @@ using projectFrameCut.ApplicationAPIBase.Helpers;
 using projectFrameCut.Asset;
 using projectFrameCut.Controls;
 using projectFrameCut.Editing;
+using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Services;
 using projectFrameCut.Setting.SettingPages;
@@ -154,6 +155,14 @@ public partial class AssetsLibraryPage : ContentPage
             if (paths.Count == 0) return;
             var copyToLibrary = Source is null ? await AssetImportUi.PickImportModeAsync(this) : true;
             if (copyToLibrary is null) return;
+            var client = LocalAssetLibrary.Client;
+            if (copyToLibrary == false && Source is null && AssetImportUi.CanUseFilePayloads(client)
+                && client.FilePayloadProvider!.Capability.SupportsDragDrop)
+            {
+                var imported = await client.ImportLocalFilePayloadsAsync(new() { Sources = paths });
+                foreach (var payload in imported.Files) await AddFilePayloadAsset(payload);
+                return;
+            }
             foreach (var path in paths) await AddAsset(path, copyToLibrary.Value);
         }
         catch (AssetTransferCanceledException) { }
@@ -179,10 +188,18 @@ public partial class AssetsLibraryPage : ContentPage
         SourcePicker.IsEnabled = false;
         try
         {
+            bool? copyToLibrary = Source is null ? await AssetImportUi.PickImportModeAsync(this) : true;
+            if (copyToLibrary is null) return;
+            if (copyToLibrary == false && Source is null && AssetImportUi.CanUseFilePayloads(LocalAssetLibrary.Client))
+            {
+                var payloads = await AssetImportUi.PickFilePayloadsAsync(LocalAssetLibrary.Client, this);
+                foreach (var payload in payloads) await AddFilePayloadAsset(payload);
+                return;
+            }
             var result = await FilePicker.Default.PickAsync();
             if (result != null)
             {
-                await AddAsset(result.FullPath);
+                await AddAsset(result.FullPath, copyToLibrary);
             }
         }
         catch (AssetTransferCanceledException) { }
@@ -202,6 +219,16 @@ public partial class AssetsLibraryPage : ContentPage
     {
         var source = Source;
         var asset = await AssetImportUi.ImportGlobalAsync(path, this, copyToLibrary,
+            source is null ? null : await RemoteAssetSources.ConnectAsync(source));
+        if (asset?.AssetType == AssetType.Font && source is null)
+            await MainSettingsPage.RebootApp(this);
+        if (asset is not null && source == Source) await LoadAssetsAsync();
+    }
+
+    public async Task AddFilePayloadAsset(FilePayloadDescriptor payload, bool? copyToLibrary = null)
+    {
+        var source = Source;
+        var asset = await AssetImportUi.ImportGlobalPayloadAsync(payload, this,
             source is null ? null : await RemoteAssetSources.ConnectAsync(source));
         if (asset?.AssetType == AssetType.Font && source is null)
             await MainSettingsPage.RebootApp(this);
@@ -312,6 +339,11 @@ public partial class AssetsLibraryPage : ContentPage
         catch (Exception ex)
         {
             Log(ex, "Show asset preview", this);
+            if (AssetImportUi.IsSourceUnavailable(ex))
+            {
+                await AssetImportUi.ShowSourceUnavailableAsync(this, currentAsset.Name);
+                return;
+            }
             await DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
         }
     }
@@ -321,6 +353,11 @@ public partial class AssetsLibraryPage : ContentPage
         if (source is not null && asset.AssetId is { } id)
             return await AssetTransferPage.RunAsync(this, Localized.AssetPage_Downloading, asset.Name, async (progress, ct) =>
                 await (await RemoteAssetSources.ConnectAsync(source, ct)).ResolveAsync(id, ct: ct, progress: progress));
+        if (asset.FilePayloadId is { Length: > 0 })
+        {
+            var provider = LocalAssetLibrary.Client.FilePayloadProvider;
+            if (await AssetImportUi.TryMaterializeLocalPathAsync(provider, asset) is { } payloadPath) return payloadPath;
+        }
         if (asset.Path is { } path && File.Exists(path)) return path;
         throw new FileNotFoundException(asset.Name, asset.Path);
     }
@@ -385,6 +422,11 @@ public partial class AssetsLibraryPage : ContentPage
         catch (Exception ex)
         {
             Log(ex, $"Manage asset {asset.Name}", this);
+            if (AssetImportUi.IsSourceUnavailable(ex))
+            {
+                await AssetImportUi.ShowSourceUnavailableAsync(this, asset.Name);
+                return;
+            }
             await DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
         }
     }

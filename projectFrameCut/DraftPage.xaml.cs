@@ -24,6 +24,7 @@ using AssetCardItemViewModel = projectFrameCut.ViewModels.AssetItemViewModel;
 
 using projectFrameCut.Render;
 using projectFrameCut.Render.ClipsAndTracks;
+using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Shared;
@@ -5101,24 +5102,43 @@ public partial class DraftPage : ContentPage, IDraftPage
     #endregion
 
     #region asset
-    internal async Task<AssetItem?> AddAsset(string path, bool showAssetPanel = false, bool? copyToProject = null,
-        string? name = null, bool interactive = true, Page? transferOwner = null)
+    internal async Task<AssetItem?> AddAsset(string? path, bool showAssetPanel = false, bool? copyToProject = null,
+        string? name = null, bool interactive = true, Page? transferOwner = null, FilePayloadDescriptor? filePayload = null)
     {
         if (IsReadonly) return null;
+        if (path is null && filePayload is null) return null;
+        if (filePayload is not null && string.IsNullOrWhiteSpace(filePayload.Id)) return null;
         SetStateBusy(Localized.DraftPage_PrepareAsset);
         try
         {
             copyToProject = IsRemoteProject ? true : copyToProject ?? (interactive ? await AssetImportUi.PickImportModeAsync(this) : false);
             if (copyToProject is null) return null;
-            path = Path.GetFullPath(path);
-            name ??= Path.GetFileNameWithoutExtension(path);
+            if (filePayload is null && copyToProject == false && AssetImportUi.CanUseFilePayloads(EditingClient) && path is not null)
+            {
+                // Reference-mode imports that still arrive as a path (script/RPC callers)
+                // are converted to a persistent payload when the capability exists.
+                try
+                {
+                    var payloads = await EditingClient!.ImportLocalFilePayloadsAsync(new() { Sources = [path] });
+                    if (payloads.Files.Count == 1) filePayload = payloads.Files[0];
+                }
+                catch (Exception ex) { Log(ex, $"Convert reference import '{path}' to a file payload", this); }
+            }
+            if (filePayload is null) path = Path.GetFullPath(path!);
+            name ??= Path.GetFileNameWithoutExtension(filePayload?.Name ?? path!);
             var duplicate = interactive ? await AssetImportUi.CheckDuplicateAsync(this, name, Assets.Values) : (true, "");
             if (!duplicate.Item1) return null;
-            var item = await MutateProjectAssetAsync(new()
+            var importRequest = new AssetLibraryRequest
             {
-                Operation = AssetLibraryOperation.Import, SourcePath = path, Name = name, ReplaceId = duplicate.Item2,
-                AssetType = AssetItem.GetAssetType(path), Copy = copyToProject.Value
-            }, transferOwner: interactive ? transferOwner ?? this : null);
+                Operation = AssetLibraryOperation.Import,
+                Name = name,
+                ReplaceId = duplicate.Item2,
+                AssetType = AssetItem.GetAssetType(filePayload?.Name ?? path!),
+                Copy = copyToProject.Value,
+            };
+            if (filePayload is null) importRequest.SourcePath = path!;
+            else importRequest.FilePayloadId = filePayload.Id;
+            var item = await MutateProjectAssetAsync(importRequest, transferOwner: interactive ? transferOwner ?? this : null);
             if (item.AssetType == AssetType.VectorComposition) NotifyVectorAssetChanged();
             await AddClipView.RefreshAssetsAsync();
             if (showAssetPanel)
@@ -5126,7 +5146,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 await HidePopup();
                 await ShowAssetPanelAsync();
             }
-            bool createProxy = item.AssetType == AssetType.Video && ProxyOption != "never" && (ProxyOption == "always" ||
+            bool createProxy = filePayload is null && item.AssetType == AssetType.Video && ProxyOption != "never" && (ProxyOption == "always" ||
                 (interactive && await DisplayAlertAsync(Localized.DraftPage_CreateProxy(item.Name), Localized.DraftPage_CreateProxy_Info, Localized._Confirm, Localized._Cancel)));
             if (createProxy)
                 RunningTasks[item.AssetId!] = new DraftTasks(item.AssetId!,
@@ -5143,11 +5163,18 @@ public partial class DraftPage : ContentPage, IDraftPage
         {
             Log(ex, $"Importing file {path}", this);
             if (!interactive) throw;
-            await DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
+            if (AssetImportUi.IsSourceUnavailable(ex))
+                await AssetImportUi.ShowSourceUnavailableAsync(this, name ?? filePayload?.Name ?? path ?? "");
+            else
+                await DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
             return null;
         }
         finally { SetStateOK(); }
     }
+    internal Task<AssetItem?> AddFilePayloadAsset(FilePayloadDescriptor payload, bool showAssetPanel = false,
+        bool? copyToProject = false, bool interactive = true, Page? transferOwner = null)
+        => AddAsset(null, showAssetPanel, copyToProject, null, interactive, transferOwner, payload);
+
     private async void AssetPanelButton_Clicked(object sender, EventArgs e)
     {
         await ShowAssetPanelAsync();

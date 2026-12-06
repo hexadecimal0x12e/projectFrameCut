@@ -1,4 +1,4 @@
-﻿using Android.App;
+using Android.App;
 using Android.Content;
 using Android.Content.PM;
 using Android.OS;
@@ -111,5 +111,10 @@ namespace projectFrameCut.Platforms.Android
             Platform.OnNewIntent(intent);
         }
 
+        protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+        {
+            if (!AndroidFilePayloadProvider.HandleActivityResult(requestCode, resultCode, data))
+                base.OnActivityResult(requestCode, resultCode, data);
+        }
     }
 }

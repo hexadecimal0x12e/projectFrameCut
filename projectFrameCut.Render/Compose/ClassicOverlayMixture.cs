@@ -201,6 +201,14 @@ namespace projectFrameCut.Render.Compose
                 "Default", presetOptions: ["Default", "Accurate", "Approximate"])];
         }
 
+        protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() =>
+            new Dictionary<string, EffectArgumentFieldDescriptor>
+            {
+                [UpperInputKey] = Field(UpperInputKey, EffectArgumentFieldType.IPicture | EffectArgumentFieldType.Mandatory, ""),
+                [LowerInputKey] = Field(LowerInputKey, EffectArgumentFieldType.IPicture | EffectArgumentFieldType.Mandatory, ""),
+                [ContentPositionKey] = Field(ContentPositionKey, EffectArgumentFieldType.SizeAndPosition, ""),
+            };
+
         protected override EffectImplementType[] SupportedImplementTypes() => [EffectImplementType.HwAcceleration, EffectImplementType.IPicture];
     }
 }

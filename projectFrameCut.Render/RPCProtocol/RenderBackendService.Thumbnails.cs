@@ -18,7 +18,8 @@ public sealed partial class RenderBackendService
         using var operation = session.BeginOperation(cancellationToken);
         var sourcePath = session.CachedMedia is null ? request.SourcePath : session.Clips.FirstOrDefault(c => c.Id == request.ClipId)?.FilePath;
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
-        var directory = projectFrameCut.Shared.ProjectCachePaths.TimelineThumbnailPath(request.ClipId, session.CachedMedia is null ? null : sourcePath);
+        var cacheSource = session.CachedMedia is null || sourcePath.StartsWith('#') ? null : sourcePath;
+        var directory = projectFrameCut.Shared.ProjectCachePaths.TimelineThumbnailPath(request.ClipId, cacheSource);
         cancellationToken = operation.Token;
         using var sourceScope = ProjectExternalSourceRuntime.Use(session.ExternalSources);
         return await Task.Run(() =>

@@ -10,8 +10,15 @@ internal sealed class EditingBackendService(
     TemplateLibraryService templates,
     TextStyleLibraryService textStyles,
     bool readOnlyEndpoint,
-    IEffectEditingRuntime? effectRuntime = null) : IRpcDispatcher
+    IEffectEditingRuntime? effectRuntime = null,
+    FilePayloadProviderRegistry? filePayloads = null) : IRpcDispatcher, IRpcCallbackConnectionHost
 {
+    private readonly FilePayloadProviderRegistry _filePayloads = filePayloads ?? new();
+
+    IDisposable IRpcCallbackConnectionHost.Connect(string clientId,
+        Func<RenderRequestEnvelope, CancellationToken, ValueTask<RenderResponseEnvelope>> callback)
+        => _filePayloads.Connect(clientId, callback);
+
     private readonly EffectEditingService effects = new(
         effectRuntime ?? new UnavailableEffectEditingRuntime("No effect provider runtime is attached to this editing server."));
 
@@ -22,7 +29,8 @@ internal sealed class EditingBackendService(
             return Error(RenderErrorCode.ProtocolMismatch, "Unsupported editing RPC version.");
         if (readOnlyEndpoint && operation is not (EditingOperation.GetRenderProjectState or EditingOperation.GetProjectHistory
             or EditingOperation.GetAssetLibraries or EditingOperation.ListTemplates or EditingOperation.GetTemplate
-            or EditingOperation.ListTextStyles))
+            or EditingOperation.ListTextStyles or EditingOperation.GetFilePayloadCapability or EditingOperation.StatFilePayload
+            or EditingOperation.ReadFilePayload or EditingOperation.ReleaseFilePayload))
             return Error(RenderErrorCode.Unsupported, "The render endpoint allows only project state, history and library queries.");
 
         try
@@ -32,6 +40,30 @@ internal sealed class EditingBackendService(
             {
                 await assets.BuildTimelineThumbnailsAsync(thumbnails.AssetId, cancellationToken).ConfigureAwait(false);
                 return Reply(new AssetLibraryResponse());
+            }
+            // File payload capability operations never touch project state. In particular,
+            // PickFilePayloads waits for a user interaction and must not hold the state gate.
+            switch (operation)
+            {
+                case EditingOperation.GetFilePayloadCapability:
+                    return Reply(_filePayloads.GetCapability(request.ClientId) ?? new FilePayloadCapabilityInfo());
+                case EditingOperation.RegisterFilePayloadProvider:
+                    _ = _filePayloads.Register(request.ClientId, Read<FilePayloadCapabilityInfo>());
+                    return Reply(new EmptyResponse());
+                case EditingOperation.PickFilePayloads:
+                    return Reply(await _filePayloads.PickAsync(Read<FilePayloadPickRequest>(), request.ClientId, cancellationToken).ConfigureAwait(false));
+                case EditingOperation.ImportFilePayloads:
+                    return Reply(await _filePayloads.ImportAsync(Read<FilePayloadImportRequest>(), request.ClientId, cancellationToken).ConfigureAwait(false));
+                case EditingOperation.StatFilePayload:
+                    return Reply(new FilePayloadStatResponse
+                    {
+                        File = await _filePayloads.StatAsync(Read<FilePayloadStatRequest>().Id, request.ClientId, cancellationToken).ConfigureAwait(false)
+                    });
+                case EditingOperation.ReadFilePayload:
+                    return Reply(await _filePayloads.ReadAsync(Read<FilePayloadReadRequest>(), request.ClientId, cancellationToken).ConfigureAwait(false));
+                case EditingOperation.ReleaseFilePayload:
+                    await _filePayloads.ReleaseAsync(Read<FilePayloadReleaseRequest>().Id, request.ClientId, cancellationToken).ConfigureAwait(false);
+                    return Reply(new EmptyResponse());
             }
             await state.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try

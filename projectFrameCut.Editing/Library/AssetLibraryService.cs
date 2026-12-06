@@ -1,4 +1,5 @@
 using System.Text.Json;
+using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Shared;
 
@@ -8,9 +9,12 @@ namespace projectFrameCut.Editing;
 /// Holds the global asset library on the editing server. Project assets stay in the project timeline state.
 /// </summary>
 internal sealed partial class AssetLibraryService(string? userDataRoot, IAssetMediaRuntime? media = null,
-    string? databasePath = null)
+    string? databasePath = null, FilePayloadProviderRegistry? filePayloads = null)
 {
     private static readonly JsonSerializerOptions Options = ProjectPersistenceService.Options;
+
+    internal FilePayloadProviderRegistry? FilePayloads => filePayloads;
+    internal bool HasFilePayloadProvider => filePayloads?.HasProvider == true;
 
     internal string? UserDataRoot { get; } = string.IsNullOrWhiteSpace(userDataRoot)
         ? null : ProjectOpenLock.Canonicalize(userDataRoot);
@@ -59,6 +63,8 @@ internal sealed partial class AssetLibraryService(string? userDataRoot, IAssetMe
         foreach (var (id, asset) in items)
         {
             asset.AssetId = id;
+            if (string.IsNullOrWhiteSpace(asset.Path) && !string.IsNullOrWhiteSpace(asset.FilePayloadId))
+                asset.Path = FilePayloadReference.CreatePath(asset.FilePayloadId!);
             if (GlobalRoot is not { } root) continue;
             if (asset.Path is { Length: > 0 } file) asset.Path = ProjectAssetFile.ResolvePath(file, root);
             if (asset.ThumbnailPath is { Length: > 0 } thumbnail) asset.ThumbnailPath = ProjectAssetFile.ResolvePath(thumbnail, root);
@@ -84,7 +90,7 @@ internal sealed partial class AssetLibraryService(string? userDataRoot, IAssetMe
                 await File.WriteAllBytesAsync(staged, request.Content, ct).ConfigureAwait(false);
                 import.SourcePath = staged;
             }
-            return ProjectPersistenceService.Decode<AssetItem>((await ManageGlobalAsync(import, ct).ConfigureAwait(false)).Json);
+            return ProjectPersistenceService.Decode<AssetItem>((await ManageGlobalAsync(import, ct, null).ConfigureAwait(false)).Json);
         }
         finally { if (staged is not null) DeleteFile(staged); }
     }
@@ -93,7 +99,7 @@ internal sealed partial class AssetLibraryService(string? userDataRoot, IAssetMe
         => ManageGlobalAsync(new()
         {
             Operation = AssetLibraryOperation.Remove, AssetId = request.AssetId, DeleteFile = request.DeleteFile
-        }, ct);
+        }, ct, null);
 
     internal async Task<int> InstallPackagedAssetsAsync(IEnumerable<(string Id, AssetItem Asset, string Source)> items, CancellationToken ct)
     {
@@ -125,7 +131,7 @@ internal sealed partial class AssetLibraryService(string? userDataRoot, IAssetMe
                 finally { DeleteFile(temp); }
                 assets[id] = item with
                 {
-                    AssetId = id, Path = path, IsReference = false, RemoteSource = null,
+                    AssetId = id, Path = path, IsReference = false, RemoteSource = null, FilePayloadId = null,
                     ThumbnailPath = item.AssetType == AssetType.Image ? path : null,
                     CreatedAt = item.CreatedAt == default ? DateTime.Now : item.CreatedAt,
                     Name = string.IsNullOrWhiteSpace(item.Name) ? $"TemplateAsset-{id[..Math.Min(id.Length, 8)]}" : item.Name

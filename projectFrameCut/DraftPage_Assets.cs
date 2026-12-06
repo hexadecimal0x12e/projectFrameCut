@@ -1,4 +1,5 @@
 using projectFrameCut.Editing;
+using projectFrameCut.Asset;
 using projectFrameCut.ApplicationAPIBase.Workspace.Modules;
 using projectFrameCut.Controls;
 using projectFrameCut.DraftStuff;
@@ -102,6 +103,16 @@ public partial class DraftPage
             {
                 Operation = AssetLibraryOperation.ImportShared, AssetId = id
             }, ct);
+        if (localRead && asset.FilePayloadId is { Length: > 0 } payloadId)
+        {
+            var provider = EditingClient?.FilePayloadProvider ?? LocalAssetLibrary.Client.FilePayloadProvider;
+            if (provider is not null)
+            {
+                var descriptor = (await provider.StatAsync(new() { Id = payloadId }, ct).ConfigureAwait(false)).File;
+                var localPath = await AssetImportUi.MaterializePayloadToCacheAsync(provider, descriptor, ct).ConfigureAwait(false);
+                return asset with { Path = localPath };
+            }
+        }
         if (_remoteProjectSession is { } session)
         {
             if (!localRead) return asset;

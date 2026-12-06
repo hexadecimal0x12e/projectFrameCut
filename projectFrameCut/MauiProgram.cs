@@ -418,6 +418,9 @@ namespace projectFrameCut
                 HomePage.IsUserDataFailed = true;
             }
 
+            try { Services.FilePayloadProviderService.Initialize(); }
+            catch (Exception ex) { Log(ex, "initialize file payload provider", CreateMauiApp); }
+
 #if WINDOWS
             if (WinUI.App.IsPackaged())
             {

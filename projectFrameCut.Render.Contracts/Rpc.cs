@@ -21,6 +21,16 @@ public interface IRenderDuplexTransport : IRenderTransport
     IRenderService? CallbackService { get; set; }
 }
 
+/// <summary>
+/// Implemented by a server dispatcher that accepts client-provided RPC capabilities
+/// (for example <see cref="IFilePayloadProvider"/>) over the current duplex connection.
+/// The returned handle must be disposed when the connection closes.
+/// </summary>
+public interface IRpcCallbackConnectionHost
+{
+    IDisposable Connect(string clientId, Func<RenderRequestEnvelope, CancellationToken, ValueTask<RenderResponseEnvelope>> callback);
+}
+
 public interface IExternalVideoSourceProvider
 {
     IReadOnlyList<ExternalVideoSourceDescriptor> Sources { get; }
@@ -119,10 +129,35 @@ public interface IRenderClient : IAsyncDisposable
     ValueTask TestingBackendCrashAsync(CancellationToken cancellationToken = default) => ValueTask.FromException(new NotSupportedException("This render client does not support backend crash testing."));
 }
 
-public sealed class DirectRenderTransport(IRpcDispatcher service) : IRenderNotificationTransport
+public sealed class DirectRenderTransport : IRenderNotificationTransport, IRenderDuplexTransport
 {
-    private readonly IRpcDispatcher _service = service ?? throw new ArgumentNullException(nameof(service));
+    private readonly IRpcDispatcher _service;
+    private readonly IRpcCallbackConnectionHost? _callbackHost;
+    private IRenderService? _callbackService;
+    private IDisposable? _callbackRegistration;
+
+    public DirectRenderTransport(IRpcDispatcher service, IRpcCallbackConnectionHost? callbackHost = null)
+    {
+        _service = service ?? throw new ArgumentNullException(nameof(service));
+        _callbackHost = callbackHost;
+    }
+
+    public string? ClientId { get; set; }
+
     public event Action<DynamicPreviewClock>? DynamicPreviewClockReceived;
+
+    public IRenderService? CallbackService
+    {
+        get => _callbackService;
+        set
+        {
+            _callbackService = value;
+            _callbackRegistration?.Dispose();
+            _callbackRegistration = null;
+            if (value is not null && _callbackHost is not null && !string.IsNullOrWhiteSpace(ClientId))
+                _callbackRegistration = _callbackHost.Connect(ClientId, InvokeCallbackAsync);
+        }
+    }
 
     public async ValueTask<RenderResponseEnvelope> SendAsync(RenderRequestEnvelope request, CancellationToken cancellationToken = default)
     {
@@ -135,6 +170,18 @@ public sealed class DirectRenderTransport(IRpcDispatcher service) : IRenderNotif
         return RenderRpcSerializer.Clone(response);
     }
 
+    private async ValueTask<RenderResponseEnvelope> InvokeCallbackAsync(RenderRequestEnvelope request, CancellationToken cancellationToken)
+    {
+        if (_callbackService is null)
+            return new()
+            {
+                RequestId = request.RequestId,
+                Error = new() { Code = RenderErrorCode.Unsupported, Message = "This client does not provide RPC capabilities." }
+            };
+        var isolated = RenderRpcSerializer.Clone(request);
+        return RenderRpcSerializer.Clone(await _callbackService.DispatchAsync(isolated, cancellationToken).ConfigureAwait(false));
+    }
+
     private ValueTask PublishDynamicPreviewClockAsync(DynamicPreviewClock clock, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -142,7 +189,12 @@ public sealed class DirectRenderTransport(IRpcDispatcher service) : IRenderNotif
         return ValueTask.CompletedTask;
     }
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    public ValueTask DisposeAsync()
+    {
+        _callbackRegistration?.Dispose();
+        _callbackRegistration = null;
+        return ValueTask.CompletedTask;
+    }
 }
 
 public sealed class RenderClient : IRenderClient

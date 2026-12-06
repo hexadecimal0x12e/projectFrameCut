@@ -100,7 +100,7 @@ public sealed class ProjectAssetFile
             var updated = (original ?? replacement) with
             {
                 AssetId = id, Path = replacement.Path, IsReference = true, SourceHash = null, RemoteSource = null,
-                ThumbnailPath = replacement.ThumbnailPath, Duration = replacement.Duration,
+                FilePayloadId = replacement.FilePayloadId, ThumbnailPath = replacement.ThumbnailPath, Duration = replacement.Duration,
                 SecondPerFrame = replacement.SecondPerFrame, Width = replacement.Width, Height = replacement.Height
             };
             if (index >= 0) assets[index] = updated;
@@ -109,7 +109,7 @@ public sealed class ProjectAssetFile
         for (int i = 0; i < assets.Count; i++)
             if (Matches(assets[i].Path, projectRoot) && !AssetIds.Contains(assets[i].AssetId ?? string.Empty))
                 assets[i] = assets[i] with { Path = replacement.Path, IsReference = true, SourceHash = null,
-                    RemoteSource = null, ThumbnailPath = replacement.ThumbnailPath };
+                    RemoteSource = null, FilePayloadId = replacement.FilePayloadId, ThumbnailPath = replacement.ThumbnailPath };
         foreach (var clip in draft.Clips ?? [])
             if (clip.ClipType != ClipMode.ProjectReferenceClip && ProjectReferencePart.Read(clip.MetaData) is null && Matches(GetSource(clip.FilePath, clip.MetaData), projectRoot))
             {

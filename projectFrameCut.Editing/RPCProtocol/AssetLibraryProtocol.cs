@@ -38,6 +38,8 @@ public sealed class AssetLibraryRequest
     [ProtoMember(21)] public Guid EditingSessionId { get; set; }
     [ProtoMember(22)] public EditingChange? Change { get; set; }
     [ProtoMember(23)] public bool RenderMedia { get; set; }
+    /// <summary>Persistent identifier from the client's FilePayloadProvider. When set, the file is not read from SourcePath.</summary>
+    [ProtoMember(24)] public string FilePayloadId { get; set; } = "";
 }
 
 [ProtoContract]
@@ -58,4 +60,17 @@ public interface IAssetMediaRuntime
     void WriteAssetThumbnail(AssetItem asset, string destination);
     void WriteAssetTimelineThumbnails(AssetItem asset, string directory, CancellationToken ct);
     void EncodeAssetProxy(string source, string destination);
+
+    /// <summary>
+    /// Probes an asset whose bytes come from the FilePayloadProvider instead of a real file path.
+    /// <paramref name="openStream"/> must return a fresh readable stream each time it is called.
+    /// </summary>
+    void ProbePayload(AssetItem asset, Func<Stream> openStream, long length)
+        => throw new NotSupportedException("This media runtime cannot probe file payloads.");
+
+    void WritePayloadThumbnail(AssetItem asset, string destination, Func<Stream> openStream, long length)
+        => throw new NotSupportedException("This media runtime cannot render file payload thumbnails.");
+
+    void WritePayloadTimelineThumbnails(AssetItem asset, string directory, Func<Stream> openStream, long length, CancellationToken ct)
+        => throw new NotSupportedException("This media runtime cannot render file payload timeline thumbnails.");
 }

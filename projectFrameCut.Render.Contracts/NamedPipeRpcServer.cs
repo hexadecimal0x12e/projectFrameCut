@@ -93,6 +93,9 @@ public class NamedPipeRpcServer(IRpcDispatcher dispatcher, Action<Exception, str
             var externalConnection = service is IExternalVideoSourceConnectionHost host
                 ? host.Connect(handshake.ClientId, callbacks.InvokeAsync)
                 : null;
+            var capabilityConnection = service is IRpcCallbackConnectionHost capabilityHost
+                ? capabilityHost.Connect(handshake.ClientId, callbacks.InvokeAsync)
+                : null;
             var requests = new List<Task>();
             var requestCancellations = new ConcurrentDictionary<Guid, CancellationTokenSource>();
             try
@@ -119,7 +122,7 @@ public class NamedPipeRpcServer(IRpcDispatcher dispatcher, Action<Exception, str
                         }
                         continue;
                     }
-                    if (request.Operation == RenderOperation.CompleteExternalVideoSourceCallback)
+                    if (request.Operation is RenderOperation.CompleteExternalVideoSourceCallback or RenderOperation.CompleteRpcCallback)
                     {
                         callbacks.Complete(RenderRpcSerializer.Deserialize<RenderResponseEnvelope>(request.Payload));
                         continue;
@@ -148,6 +151,7 @@ public class NamedPipeRpcServer(IRpcDispatcher dispatcher, Action<Exception, str
             finally
             {
                 connectionCancellation.Cancel();
+                capabilityConnection?.Dispose();
                 externalConnection?.Dispose();
                 callbacks.Dispose();
                 pipe.Dispose();
@@ -211,7 +215,7 @@ public class NamedPipeRpcServer(IRpcDispatcher dispatcher, Action<Exception, str
 
         public void Dispose()
         {
-            var error = new RenderPipeException("External video source client disconnected.");
+            var error = new RenderPipeException("RPC capability client disconnected.");
             foreach (var completion in _pending.Values) completion.TrySetException(error);
             _pending.Clear();
         }

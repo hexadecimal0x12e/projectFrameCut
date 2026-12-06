@@ -5,6 +5,7 @@ using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Plugins;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.RenderAPIBase.Sources;
+using projectFrameCut.Render.Contracts;
 using projectFrameCut.Shared;
 using System;
 using System.Collections.Concurrent;
@@ -357,6 +358,12 @@ namespace projectFrameCut.Render.Plugin
         {
             if (ProjectExternalVideoSource.IsPath(filePath)) return ProjectExternalVideoSource.Open(filePath);
             if (RemoteRpcVideoSource.IsPath(filePath)) return RemoteRpcVideoSource.Open(filePath);
+            if (FilePayloadReference.IsPath(filePath))
+            {
+                var stream = FilePayloadSourceRuntime.OpenStream(filePath);
+                try { return CreateVideoSourceFromStream(stream, stream.Length, FilePayloadSourceRuntime.GetExtension(filePath)); }
+                catch { stream.Dispose(); throw; }
+            }
             if (filePath.StartsWith("#"))
             {
                 var part = filePath.Substring(1).Split(',', 2);
@@ -391,8 +398,41 @@ namespace projectFrameCut.Render.Plugin
             throw new NotSupportedException($"No suitable video source found for the given file '{filePath}'.");
         }
 
+        /// <summary>
+        /// Creates a decoder directly over a seekable stream. Used for file payload references
+        /// so the selected file never has to be copied into the asset library.
+        /// </summary>
+        public static IVideoSource CreateVideoSourceFromStream(Stream stream, long length, string extensionHint)
+        {
+            ArgumentNullException.ThrowIfNull(stream);
+            var extension = string.IsNullOrWhiteSpace(extensionHint) ? string.Empty :
+                extensionHint.StartsWith('.') ? extensionHint : "." + extensionHint;
+            foreach (var plugin in LoadedPlugins.Values)
+            {
+                foreach (var provider in plugin.VideoSourceProvider.Values)
+                {
+                    if (extension.Length > 0 && !provider.PreferredExtension.Contains(extension, StringComparer.OrdinalIgnoreCase)) continue;
+                    try
+                    {
+                        var source = provider.FromStream(stream, length);
+                        if (source is not null) return source;
+                    }
+                    catch (Exception ex)
+                    {
+                        if (Debugger.IsAttached) Log(ex, $"Create stream decoder for {extension}");
+                    }
+                    if (stream.CanSeek) stream.Position = 0;
+                    else throw new NotSupportedException($"The '{extension}' decoder consumed a non-seekable file payload stream.");
+                }
+            }
+            if (stream.CanSeek) stream.Position = 0;
+            return new DecoderContextFP16(stream, length);
+        }
+
         public static IAudioSource CreateAudioSource(string filePath)
         {
+            if (FilePayloadReference.IsPath(filePath))
+                filePath = FilePayloadSourceRuntime.MaterializeToCache(filePath);
             if (ProjectExternalAudioSource.IsPath(filePath) || RemoteRpcAudioSource.IsPath(filePath))
             {
                 var source = ProjectExternalAudioSource.IsPath(filePath) ? ProjectExternalAudioSource.Open(filePath) : RemoteRpcAudioSource.Open(filePath);

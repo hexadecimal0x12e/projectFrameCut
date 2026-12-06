@@ -228,7 +228,10 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         var clips = draft.Clips.Where(c => c.ClipType != ClipMode.MarkingClip).ToArray();
         var duration = (_preview is null ? _renderDuration : _previewDuration) ?? draft.Duration;
         var projectPaths = assets.Where(a => !string.IsNullOrWhiteSpace(a.AssetId))
-            .ToDictionary(a => a.AssetId!, a => a.Path ?? string.Empty, StringComparer.Ordinal);
+            .ToDictionary(a => a.AssetId!,
+                a => !string.IsNullOrWhiteSpace(a.Path) ? a.Path!
+                    : !string.IsNullOrWhiteSpace(a.FilePayloadId) ? FilePayloadReference.CreatePath(a.FilePayloadId!) : string.Empty,
+                StringComparer.Ordinal);
         var globalAssets = _globalAssets;
         if (_assetLibrary is not null)
             globalAssets = _assetLibrary.ReadGlobalAssets()

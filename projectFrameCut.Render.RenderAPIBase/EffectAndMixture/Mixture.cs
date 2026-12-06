@@ -6,8 +6,9 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
     {
         public const string UpperInputKey = "__Upper__";
         public const string LowerInputKey = "__Lower__";
+        public const string ContentPositionKey = "__ContentPosition__";
 
-        protected sealed override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() =>
+        protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() =>
             new Dictionary<string, EffectArgumentFieldDescriptor>
             {
                 [UpperInputKey] = Field(UpperInputKey, EffectArgumentFieldType.IPicture | EffectArgumentFieldType.Mandatory, ""),

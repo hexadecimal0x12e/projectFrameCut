@@ -246,7 +246,7 @@ public partial class ClipInfoBuilder
                     : $"Unknown asset: {clip.SourcePath.Substring(1)}";
             }
 
-            return System.IO.Path.GetFullPath(clip.SourcePath);
+            return clip.SourcePath.StartsWith('#') ? clip.SourcePath : System.IO.Path.GetFullPath(clip.SourcePath);
         }
 
         string currentVideoDecoderId = ReadStringValue(clip.ExtraData?.GetValueOrDefault("TargetDecoder")

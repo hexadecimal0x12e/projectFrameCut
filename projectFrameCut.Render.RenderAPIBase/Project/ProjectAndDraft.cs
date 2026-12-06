@@ -449,6 +449,11 @@ namespace projectFrameCut.Render.RenderAPIBase.Project
         public string? Path { get; set; }
         public bool IsReference { get; set; }
         public string? SourceHash { get; set; }
+        /// <summary>
+        /// Persistent identifier issued by the client's <c>FilePayloadProvider</c>. When set,
+        /// <see cref="Path"/> is the opaque <c>#FilePayload:&lt;id&gt;</c> reference rather than a file path.
+        /// </summary>
+        public string? FilePayloadId { get; set; }
         public RemoteAssetReference? RemoteSource { get; set; }
         private AssetType assetType = AssetType.Other;
         public AssetType AssetType
@@ -573,6 +578,9 @@ namespace projectFrameCut.Render.RenderAPIBase.Project
                 ".svg" or ".pjfcvec" => AssetType.VectorComposition,
                 ".srt" or ".vtt" or ".ass" or ".ssa" => AssetType.Subtitle,
                 ".ttf" or ".otf" or ".ttc" => AssetType.Font,
+                ".pjfcTemplate" => throw new InvalidOperationException("Don't add template here. Go to the template tab."),
+                ".pjfc" => throw new InvalidOperationException("Don't add project (bundle) here. Go to the project tab."),
+                ".pjfcPlugin" => throw new InvalidOperationException("Don't add plugin bundle here. Go to the extensibility settings."),
                 _ => AssetType.Other
             };
         }

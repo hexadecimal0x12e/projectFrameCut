@@ -13,16 +13,17 @@ public sealed class EditingServerHost : IAsyncDisposable
     public EditingServerHost(string? root = null, string? userDataRoot = null, IEffectEditingRuntime? effects = null,
         ProjectOpenLock? hostLock = null, bool restrictedFiles = false, string? globalAssetsDatabasePath = null)
     {
-        var assets = new AssetLibraryService(userDataRoot, effects as IAssetMediaRuntime, globalAssetsDatabasePath);
+        var filePayloads = new FilePayloadProviderRegistry();
+        var assets = new AssetLibraryService(userDataRoot, effects as IAssetMediaRuntime, globalAssetsDatabasePath, filePayloads);
         var templates = new TemplateLibraryService(userDataRoot);
         var textStyles = new TextStyleLibraryService(userDataRoot);
         _state = new(root is null ? null : ProjectOpenLock.Canonicalize(root), assets, hostLock, restrictedFiles);
-        _gui = new(_state, assets, templates, textStyles, readOnlyEndpoint: false, effects);
-        _render = new(_state, assets, templates, textStyles, readOnlyEndpoint: true);
+        _gui = new(_state, assets, templates, textStyles, readOnlyEndpoint: false, effects, filePayloads);
+        _render = new(_state, assets, templates, textStyles, readOnlyEndpoint: true, effectRuntime: null, filePayloads: filePayloads);
     }
 
     public EditingClient ConnectGui(string clientId = "editing-gui")
-        => new(new DirectRenderTransport(_gui), clientId);
+        => new(new DirectRenderTransport(_gui, _gui), clientId);
     public EditingClient ConnectRender(string clientId = "editing-render")
         => new(new DirectRenderTransport(_render), clientId);
 

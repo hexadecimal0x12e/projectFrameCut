@@ -2,6 +2,7 @@ using projectFrameCut.ApplicationAPIBase.Helpers;
 using projectFrameCut.Controls;
 using projectFrameCut.ViewModels;
 using projectFrameCut.Services;
+using projectFrameCut.Render.Contracts;
 
 namespace projectFrameCut.DraftStuff;
 
@@ -138,14 +139,20 @@ public partial class ProjectAddClipView : ContentView
                 await Services.ProjectExternalSourceService.AddAsync(_page);
                 return;
             }
+            var copyToProject = _page.IsRemoteProject ? true : await Asset.AssetImportUi.PickImportModeAsync(_page);
+            if (copyToProject is null) return;
+            var payloadClient = sourceType == "SharedAssets" ? Services.LocalAssetLibrary.Client : _page.EditingClient;
+            if (copyToProject == false && Asset.AssetImportUi.CanUseFilePayloads(payloadClient))
+            {
+                var payloads = await Asset.AssetImportUi.PickFilePayloadsAsync(payloadClient!, _page);
+                foreach (var payload in payloads) await AddAssetPayloadAsync(payload, sourceType);
+                return;
+            }
             var file = await FilePicker.Default.PickAsync(new PickOptions
             {
                 PickerTitle = Localized.AssetPage_AddAAsset
             });
             if (file is null) return;
-
-            var copyToProject = _page.IsRemoteProject ? true : await Asset.AssetImportUi.PickImportModeAsync(_page);
-            if (copyToProject is null) return;
             await AddAssetPathAsync(file.FullPath, sourceType, copyToProject.Value);
         }
         catch (AssetTransferCanceledException) { }
@@ -176,6 +183,15 @@ public partial class ProjectAddClipView : ContentView
             await Asset.AssetImportUi.ImportGlobalAsync(path, _page, copy: copyToProject, transferOwner: Window?.Page);
         else
             await _page.AddAsset(path, copyToProject: copyToProject, transferOwner: Window?.Page);
+    }
+
+    private async Task AddAssetPayloadAsync(FilePayloadDescriptor payload, string sourceType)
+    {
+        Log($"Referencing file payload '{payload.Name}' into {sourceType} from the clip panel.");
+        if (sourceType == "SharedAssets")
+            await Asset.AssetImportUi.ImportGlobalPayloadAsync(payload, _page, transferOwner: Window?.Page);
+        else
+            await _page.AddFilePayloadAsset(payload, copyToProject: false, transferOwner: Window?.Page);
     }
 
     private async Task RefreshSourceAssetsAsync(string sourceType)
@@ -255,6 +271,14 @@ public partial class ProjectAddClipView : ContentView
             if (paths.Count == 0) return;
             var copyToProject = _page.IsRemoteProject ? true : await Asset.AssetImportUi.PickImportModeAsync(_page);
             if (copyToProject is null) return;
+            var payloadClient = source.SourceType == "SharedAssets" ? Services.LocalAssetLibrary.Client : _page.EditingClient;
+            if (copyToProject == false && Asset.AssetImportUi.CanUseFilePayloads(payloadClient)
+                && payloadClient!.FilePayloadProvider!.Capability.SupportsDragDrop)
+            {
+                var imported = await payloadClient.ImportLocalFilePayloadsAsync(new() { Sources = paths });
+                foreach (var payload in imported.Files) await AddAssetPayloadAsync(payload, source.SourceType);
+                return;
+            }
             foreach (var path in paths)
             {
                 try

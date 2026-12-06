@@ -1,30 +1,109 @@
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RPCProtocol;
 using projectFrameCut.Rpc;
+using projectFrameCut.Shared;
 
 namespace projectFrameCut.Editing;
 
-public sealed class EditingClient(IRenderTransport transport, string clientId) : IAsyncDisposable, IRpcDispatcher
+public sealed class EditingClient : IAsyncDisposable, IRpcDispatcher
 {
+    /// <summary>
+    /// Process-wide fallback provider registered with every editing connection. The main
+    /// application installs the platform provider (for example the Android SAF provider) here.
+    /// </summary>
+    public static IFilePayloadProvider? DefaultFilePayloadProvider { get; set; }
+
+    private readonly IRenderTransport _transport;
     private readonly SemaphoreSlim _requests = new(1, 1);
+    private readonly IFilePayloadProvider? _filePayloadProvider;
+    private int _filePayloadRegistered;
+
+    public EditingClient(IRenderTransport transport, string clientId, IFilePayloadProvider? filePayloadProvider = null)
+    {
+        _transport = transport ?? throw new ArgumentNullException(nameof(transport));
+        ClientId = string.IsNullOrWhiteSpace(clientId) ? $"client-{Guid.NewGuid():N}" : clientId;
+        var provider = filePayloadProvider ?? DefaultFilePayloadProvider;
+        if (transport is DirectRenderTransport direct) direct.ClientId = ClientId;
+        if (provider is not null && transport is IRenderDuplexTransport duplex)
+        {
+            _filePayloadProvider = provider;
+            var callback = new FilePayloadCallbackService(provider);
+            duplex.CallbackService = duplex.CallbackService is null ? callback
+                : new CompositeCallbackService(duplex.CallbackService, callback);
+        }
+        else
+        {
+            // One-way transports (for example HTTP remote sessions) cannot receive the
+            // provider callback, so the capability is simply not offered there.
+            if (provider is not null)
+                Logger.Log("The editing transport does not support duplex callbacks; file payload capability is disabled.", "warn");
+            _filePayloadProvider = null;
+        }
+    }
+
+    public string ClientId { get; }
+    public IFilePayloadProvider? FilePayloadProvider => _filePayloadProvider;
+
+    /// <summary>False after the server explicitly reported that it does not support the capability.</summary>
+    public bool FilePayloadCapabilityAvailable
+        => _filePayloadProvider is not null && Volatile.Read(ref _filePayloadRegistered) != 2;
 
     public async ValueTask<RenderResponseEnvelope> DispatchAsync(RenderRequestEnvelope request, CancellationToken ct = default)
+    {
+        await EnsureFilePayloadRegisteredAsync(ct).ConfigureAwait(false);
+        return await SendCoreAsync(request, ct).ConfigureAwait(false);
+    }
+
+    private async ValueTask<RenderResponseEnvelope> SendCoreAsync(RenderRequestEnvelope request, CancellationToken ct)
     {
         await _requests.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return await transport.SendAsync(request, ct).ConfigureAwait(false);
+            return await _transport.SendAsync(request, ct).ConfigureAwait(false);
         }
         finally { _requests.Release(); }
     }
 
-    public static EditingClient Connect(EditingPipeEndpoint endpoint, string clientId) => new(
+    private async ValueTask EnsureFilePayloadRegisteredAsync(CancellationToken ct)
+    {
+        if (_filePayloadProvider is null || Volatile.Read(ref _filePayloadRegistered) != 0) return;
+        await _requests.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_filePayloadProvider is null || Volatile.Read(ref _filePayloadRegistered) != 0) return;
+            var request = new RenderRequestEnvelope
+            {
+                RequestId = Guid.NewGuid(),
+                ProtocolVersion = RenderProtocol.CurrentVersion,
+                ClientId = ClientId,
+                Operation = (RenderOperation)EditingOperation.RegisterFilePayloadProvider,
+                Payload = RenderRpcSerializer.Serialize(_filePayloadProvider.Capability),
+            };
+            var response = await _transport.SendAsync(request, ct).ConfigureAwait(false);
+            if (response.RequestId != request.RequestId) throw new RenderPipeException("Editing RPC response request ID mismatch.");
+            if (response.Error is { } error)
+            {
+                if (error.Code == RenderErrorCode.Unsupported) Volatile.Write(ref _filePayloadRegistered, 2);
+                else throw new RenderRpcException(error);
+                return;
+            }
+            Volatile.Write(ref _filePayloadRegistered, 1);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Log(ex, "Register file payload capability");
+            throw;
+        }
+        finally { _requests.Release(); }
+    }
+
+    public static EditingClient Connect(EditingPipeEndpoint endpoint, string clientId, IFilePayloadProvider? filePayloadProvider = null) => new(
         endpoint.LoopbackPort is int port
             ? new UnixSocketRenderClientTransport(port, endpoint.Token, clientId)
             : endpoint.UnixSocket
             ? new UnixSocketRenderClientTransport(endpoint.PipeName, endpoint.Token, clientId)
             : new NamedPipeRenderClientTransport(endpoint.PipeName, endpoint.Token, clientId),
-        clientId);
+        clientId, filePayloadProvider);
 
     public ValueTask<RenderCapabilities> GetCapabilitiesAsync(CancellationToken ct = default)
         => SendAsync<RenderCapabilities>(EditingOperation.GetCapabilities, ct);
@@ -110,6 +189,25 @@ public sealed class EditingClient(IRenderTransport transport, string clientId) :
         => SnapshotAsync(EditingOperation.FinalizeBatch, id, ct);
     public ValueTask<AssetLibrariesResponse> GetAssetLibrariesAsync(CancellationToken ct = default)
         => SendAsync<AssetLibrariesResponse>(EditingOperation.GetAssetLibraries, ct);
+    public ValueTask<FilePayloadCapabilityInfo> GetFilePayloadCapabilityAsync(CancellationToken ct = default)
+        => SendAsync<FilePayloadCapabilityInfo>(EditingOperation.GetFilePayloadCapability, ct);
+    public ValueTask<EmptyResponse> RegisterFilePayloadProviderAsync(FilePayloadCapabilityInfo capability, CancellationToken ct = default)
+        => SendAsync<FilePayloadCapabilityInfo, EmptyResponse>(EditingOperation.RegisterFilePayloadProvider, capability, ct);
+    public ValueTask<FilePayloadPickResponse> PickFilePayloadsAsync(FilePayloadPickRequest request, CancellationToken ct = default)
+        => SendAsync<FilePayloadPickRequest, FilePayloadPickResponse>(EditingOperation.PickFilePayloads, request, ct);
+    /// <summary>Converts drop sources using the local provider (the paths/URIs belong to this process).</summary>
+    public ValueTask<FilePayloadImportResponse> ImportLocalFilePayloadsAsync(FilePayloadImportRequest request, CancellationToken ct = default)
+        => _filePayloadProvider is { } provider
+            ? provider.ImportAsync(request, ct)
+            : ValueTask.FromException<FilePayloadImportResponse>(new FilePayloadUnavailableException());
+    public ValueTask<FilePayloadImportResponse> ImportFilePayloadsAsync(FilePayloadImportRequest request, CancellationToken ct = default)
+        => SendAsync<FilePayloadImportRequest, FilePayloadImportResponse>(EditingOperation.ImportFilePayloads, request, ct);
+    public ValueTask<FilePayloadStatResponse> StatFilePayloadAsync(string id, CancellationToken ct = default)
+        => SendAsync<FilePayloadStatRequest, FilePayloadStatResponse>(EditingOperation.StatFilePayload, new() { Id = id }, ct);
+    public ValueTask<FilePayloadReadResponse> ReadFilePayloadAsync(FilePayloadReadRequest request, CancellationToken ct = default)
+        => SendAsync<FilePayloadReadRequest, FilePayloadReadResponse>(EditingOperation.ReadFilePayload, request, ct);
+    public async ValueTask ReleaseFilePayloadAsync(string id, CancellationToken ct = default)
+        => _ = await SendAsync<FilePayloadReleaseRequest, EmptyResponse>(EditingOperation.ReleaseFilePayload, new() { Id = id }, ct).ConfigureAwait(false);
     public ValueTask<AssetLibraryResponse> ManageAssetsAsync(AssetLibraryRequest request, CancellationToken ct = default)
         => SendAsync<AssetLibraryRequest, AssetLibraryResponse>(EditingOperation.ManageAssets, request, ct);
 
@@ -218,7 +316,7 @@ public sealed class EditingClient(IRenderTransport transport, string clientId) :
         var requestId = Guid.NewGuid();
         var response = await DispatchAsync(new()
         {
-            RequestId = requestId, ProtocolVersion = RenderProtocol.CurrentVersion, ClientId = clientId,
+            RequestId = requestId, ProtocolVersion = RenderProtocol.CurrentVersion, ClientId = ClientId,
             OperationCode = (int)operation, Payload = RenderRpcSerializer.Serialize(payload)
         }, ct).ConfigureAwait(false);
         if (response.RequestId == Guid.Empty && response.Error is { Code: RenderErrorCode.Unauthorized } unauthorized)
@@ -228,5 +326,15 @@ public sealed class EditingClient(IRenderTransport transport, string clientId) :
         return RenderRpcSerializer.Deserialize<TResponse>(response.Payload);
     }
 
-    public ValueTask DisposeAsync() => transport.DisposeAsync();
+    public ValueTask DisposeAsync() => _transport.DisposeAsync();
+
+    private sealed class CompositeCallbackService(IRenderService first, IRenderService second) : IRenderService
+    {
+        public async ValueTask<RenderResponseEnvelope> DispatchAsync(RenderRequestEnvelope request, CancellationToken cancellationToken = default)
+        {
+            var response = await first.DispatchAsync(request, cancellationToken).ConfigureAwait(false);
+            if (response.Error?.Code != RenderErrorCode.Unsupported) return response;
+            return await second.DispatchAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+    }
 }

@@ -136,11 +136,11 @@ public class AssetItemViewModel
         File = file;
         Path = remote ? asset.Path ?? "" : ProjectAssetFile.ResolvePath(asset.Path ?? "", projectRoot);
         ThumbnailPath = remote ? "" : ProjectAssetFile.ResolvePath(asset.ThumbnailPath ?? "", projectRoot);
-        IsMissing = file?.IsMissing ?? (!remote && !System.IO.File.Exists(Path));
+        IsMissing = file?.IsMissing ?? (!remote && OriginalAsset.FilePayloadId is null && !System.IO.File.Exists(Path));
         References = Localized.DraftSettingPage_AssetFiles_References(file?.ReferenceCount ?? 0);
         CanEdit = parent.CanEdit;
         ProxyPath = remote ? "" : System.IO.Path.Combine(ProjectCachePaths.GetRoot(projectRoot), "proxy", $"{System.IO.Path.GetFileNameWithoutExtension(Path)}.proxy.mp4");
-        CanCreateProxy = parent.CanManageProxy && IsVideo && !IsMissing;
+        CanCreateProxy = parent.CanManageProxy && IsVideo && !IsMissing && OriginalAsset.FilePayloadId is null;
         CanRemoveProxy = parent.CanManageProxy && IsVideo && (System.IO.File.Exists(ProxyPath) || System.IO.File.Exists(ProxyPath + ".ready"));
     }
 }

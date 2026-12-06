@@ -93,20 +93,21 @@ internal sealed partial class ProjectStateService
                 request.Copy = true;
             }
             return request.Project
-                ? await ManageProjectAssetsAsync(library, request, ct).ConfigureAwait(false)
-                : await library.ManageGlobalAsync(request, ct).ConfigureAwait(false);
+                ? await ManageProjectAssetsAsync(library, request, owner, ct).ConfigureAwait(false)
+                : await library.ManageGlobalAsync(request, ct, owner).ConfigureAwait(false);
         }
         finally { if (uploaded) store.Remove(request.UploadId, owner); }
     }
 
-    private async Task<AssetLibraryResponse> ManageProjectAssetsAsync(AssetLibraryService library, AssetLibraryRequest request, CancellationToken ct)
+    private async Task<AssetLibraryResponse> ManageProjectAssetsAsync(AssetLibraryService library, AssetLibraryRequest request,
+        string owner, CancellationToken ct)
     {
         var root = _storage!.Root;
         var operation = request.Operation;
         if (operation == AssetLibraryOperation.List) return new() { Json = Encode(_assets), Version = Version() };
         var assets = _assets.Where(a => a.AssetId is not null).ToDictionary(a => a.AssetId!, StringComparer.Ordinal);
         if (operation is AssetLibraryOperation.Get or AssetLibraryOperation.FileInfo or AssetLibraryOperation.ReadFile)
-            return await AssetLibraryService.ReadAssetAsync(AssetLibraryService.Find(assets, request.AssetId), request, root, ct).ConfigureAwait(false);
+            return await library.ReadAssetAsync(AssetLibraryService.Find(assets, request.AssetId), request, root, ct, owner).ConfigureAwait(false);
 
         if (operation != AssetLibraryOperation.RefreshRemote) RequireWritable();
         if (_batch is not null || _projectEditBatch is not null) throw new InvalidOperationException("A project batch is active.");
@@ -134,7 +135,7 @@ internal sealed partial class ProjectStateService
                         ?? throw AssetLibraryService.MissingAsset(request.AssetId);
                     if (string.IsNullOrWhiteSpace(shared.Path)) throw AssetLibraryService.MissingAsset(request.AssetId);
                 }
-                updated = await library.PrepareImportAsync(request, root, project: true, ct, shared).ConfigureAwait(false);
+                updated = await library.PrepareImportAsync(request, root, project: true, ct, shared, owner).ConfigureAwait(false);
                 if (updated.AssetType == AssetType.VectorComposition)
                 {
                     updated.Width = _project.RelativeWidth;

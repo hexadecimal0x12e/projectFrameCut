@@ -96,9 +96,24 @@ public partial class ProjectAssetView : ContentView
 
     public Task AddAAsset(string? assetSource = null) => EditAssetAsync(async () =>
     {
-        var path = assetSource ?? (await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = Localized.AssetPage_AddAAsset }))?.FullPath;
-        if (path is null) return;
-        await workingDraft.AddAsset(path, transferOwner: Window?.Page);
+        if (assetSource is not null)
+        {
+            await workingDraft.AddAsset(assetSource, transferOwner: Window?.Page);
+            return;
+        }
+        var copyToProject = workingDraft.IsRemoteProject ? true : await AssetImportUi.PickImportModeAsync(workingDraft);
+        if (copyToProject is null) return;
+        var client = workingDraft.EditingClient;
+        if (copyToProject == false && AssetImportUi.CanUseFilePayloads(client))
+        {
+            var payloads = await AssetImportUi.PickFilePayloadsAsync(client!, workingDraft);
+            foreach (var payload in payloads)
+                await workingDraft.AddFilePayloadAsset(payload, copyToProject: false, transferOwner: Window?.Page);
+            return;
+        }
+        var file = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = Localized.AssetPage_AddAAsset });
+        if (file is null) return;
+        await workingDraft.AddAsset(file.FullPath, copyToProject: copyToProject, transferOwner: Window?.Page);
     });
 
     private async void OnRenameAssetClicked(object sender, EventArgs e)

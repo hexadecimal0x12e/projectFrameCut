@@ -11,7 +11,7 @@ namespace projectFrameCut.Rpc;
 /// format intentionally matches the named-pipe transport so Android workers do
 /// not need a second RPC protocol.
 /// </summary>
-public sealed class UnixSocketRenderClientTransport : IRenderNotificationTransport
+public sealed class UnixSocketRenderClientTransport : IRenderNotificationTransport, IRenderDuplexTransport
 {
     private readonly EndPoint _endpoint;
     private readonly string _token;
@@ -20,11 +20,14 @@ public sealed class UnixSocketRenderClientTransport : IRenderNotificationTranspo
     private readonly SemaphoreSlim _connectGate = new(1, 1);
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource<RenderResponseEnvelope>> _pending = new();
+    private readonly ConcurrentDictionary<Guid, Task> _callbacks = new();
+    private readonly CancellationTokenSource _lifetime = new();
     private Socket? _socket;
     private NetworkStream? _stream;
     private Task? _readerTask;
     private Exception? _connectionError;
     private int _disposed;
+    public IRenderService? CallbackService { get; set; }
     public event Action<DynamicPreviewClock>? DynamicPreviewClockReceived;
 
     public UnixSocketRenderClientTransport(string socketPath, string token, string clientId, IReadOnlyList<ExternalRpcClientAuthorization>? persistentAuthorizations = null)
@@ -47,8 +50,9 @@ public sealed class UnixSocketRenderClientTransport : IRenderNotificationTranspo
 
     public async ValueTask<RenderResponseEnvelope> SendAsync(RenderRequestEnvelope request, CancellationToken cancellationToken = default)
     {
-        await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
-        cancellationToken.ThrowIfCancellationRequested();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+        await EnsureConnectedAsync(cts.Token).ConfigureAwait(false);
+        cts.Token.ThrowIfCancellationRequested();
 
         var completion = new TaskCompletionSource<RenderResponseEnvelope>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!_pending.TryAdd(request.RequestId, completion))
@@ -57,18 +61,18 @@ public sealed class UnixSocketRenderClientTransport : IRenderNotificationTranspo
         try
         {
             var payload = RenderRpcSerializer.Serialize(request);
-            await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await _writeGate.WaitAsync(cts.Token).ConfigureAwait(false);
             try
             {
                 // Once the frame prefix is written, finish the payload even if the caller stops
                 // waiting. A partial frame would corrupt the shared stream for the next request.
-                cancellationToken.ThrowIfCancellationRequested();
+                cts.Token.ThrowIfCancellationRequested();
                 var stream = _stream ?? throw new RenderPipeException("Render worker socket is not connected.");
                 await RenderPipeFrame.WriteAsync(stream, payload, CancellationToken.None).ConfigureAwait(false);
             }
             finally { _writeGate.Release(); }
 
-            return await completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return await completion.Task.WaitAsync(cts.Token).ConfigureAwait(false);
         }
         catch
         {
@@ -142,6 +146,14 @@ public sealed class UnixSocketRenderClientTransport : IRenderNotificationTranspo
                     DynamicPreviewClockReceived?.Invoke(clock);
                     continue;
                 }
+                if (response.CallbackRequest is not null)
+                {
+                    var request = response.CallbackRequest;
+                    var task = HandleCallbackAsync(stream, request);
+                    _callbacks[request.RequestId] = task;
+                    _ = task.ContinueWith(completed => _callbacks.TryRemove(request.RequestId, out _), TaskScheduler.Default);
+                    continue;
+                }
                 if (_pending.TryRemove(response.RequestId, out var completion)) completion.TrySetResult(response);
             }
         }
@@ -155,17 +167,55 @@ public sealed class UnixSocketRenderClientTransport : IRenderNotificationTranspo
         }
     }
 
+    private async Task HandleCallbackAsync(NetworkStream stream, RenderRequestEnvelope request)
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        RenderResponseEnvelope response;
+        try
+        {
+            response = CallbackService is null
+                ? new() { RequestId = request.RequestId, Error = new() { Code = RenderErrorCode.Unsupported, Message = "This client does not provide RPC capabilities." } }
+                : await CallbackService.DispatchAsync(request, _lifetime.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            response = new() { RequestId = request.RequestId, Error = new(ex) };
+        }
+
+        var completion = new RenderRequestEnvelope
+        {
+            RequestId = Guid.NewGuid(),
+            ClientId = _clientId,
+            Operation = RenderOperation.CompleteRpcCallback,
+            Payload = RenderRpcSerializer.Serialize(response),
+        };
+        try
+        {
+            await _writeGate.WaitAsync(_lifetime.Token).ConfigureAwait(false);
+            try
+            {
+                _lifetime.Token.ThrowIfCancellationRequested();
+                await RenderPipeFrame.WriteAsync(stream, RenderRpcSerializer.Serialize(completion), CancellationToken.None).ConfigureAwait(false);
+            }
+            finally { _writeGate.Release(); }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException) { }
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _lifetime.Cancel();
         try { _stream?.Dispose(); } catch { }
         try { _socket?.Dispose(); } catch { }
         if (_readerTask is not null)
         {
             try { await _readerTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
         }
+        try { await Task.WhenAll(_callbacks.Values).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
         _connectGate.Dispose();
         _writeGate.Dispose();
+        _lifetime.Dispose();
     }
 }
 
@@ -249,6 +299,10 @@ public sealed class UnixSocketRenderServer(IRpcDispatcher service)
 
         using var connectionCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var writeGate = new SemaphoreSlim(1, 1);
+        var callbacks = new ConnectionCallbacks(stream, writeGate, connectionCancellation.Token);
+        var capabilityConnection = _service is IRpcCallbackConnectionHost capabilityHost
+            ? capabilityHost.Connect(handshake.ClientId, callbacks.InvokeAsync)
+            : null;
         var requests = new List<Task>();
         try
         {
@@ -257,6 +311,12 @@ public sealed class UnixSocketRenderServer(IRpcDispatcher service)
                 var bytes = await RenderPipeFrame.ReadAsync(stream, connectionCancellation.Token).ConfigureAwait(false);
                 if (bytes is null) break;
                 var request = RenderRpcSerializer.Deserialize<RenderRequestEnvelope>(bytes);
+                request.ClientId = handshake.ClientId;
+                if (request.Operation is RenderOperation.CompleteExternalVideoSourceCallback or RenderOperation.CompleteRpcCallback)
+                {
+                    callbacks.Complete(RenderRpcSerializer.Deserialize<RenderResponseEnvelope>(request.Payload));
+                    continue;
+                }
                 requests.Add(DispatchAndWriteAsync(stream, writeGate, request, connectionCancellation.Token));
                 requests.RemoveAll(static task => task.IsCompleted);
             }
@@ -264,7 +324,50 @@ public sealed class UnixSocketRenderServer(IRpcDispatcher service)
         finally
         {
             connectionCancellation.Cancel();
+            capabilityConnection?.Dispose();
+            callbacks.Dispose();
             try { await Task.WhenAll(requests).ConfigureAwait(false); } catch (OperationCanceledException) { }
+        }
+    }
+
+    private sealed class ConnectionCallbacks(Stream stream, SemaphoreSlim writeGate, CancellationToken lifetime) : IDisposable
+    {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, TaskCompletionSource<RenderResponseEnvelope>> _pending = new();
+
+        public async ValueTask<RenderResponseEnvelope> InvokeAsync(RenderRequestEnvelope request, CancellationToken ct)
+        {
+            var completion = new TaskCompletionSource<RenderResponseEnvelope>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!_pending.TryAdd(request.RequestId, completion))
+                throw new RenderPipeException($"Duplicate RPC callback ID '{request.RequestId}'.");
+            try
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime);
+                await writeGate.WaitAsync(linked.Token).ConfigureAwait(false);
+                try
+                {
+                    linked.Token.ThrowIfCancellationRequested();
+                    await RenderPipeFrame.WriteAsync(stream, RenderRpcSerializer.Serialize(new RenderResponseEnvelope
+                    {
+                        RequestId = Guid.Empty,
+                        CallbackRequest = request,
+                    }), CancellationToken.None).ConfigureAwait(false);
+                }
+                finally { writeGate.Release(); }
+                return await completion.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+            }
+            finally { _pending.TryRemove(request.RequestId, out _); }
+        }
+
+        public void Complete(RenderResponseEnvelope response)
+        {
+            if (_pending.TryRemove(response.RequestId, out var completion)) completion.TrySetResult(response);
+        }
+
+        public void Dispose()
+        {
+            var error = new RenderPipeException("RPC capability client disconnected.");
+            foreach (var completion in _pending.Values) completion.TrySetException(error);
+            _pending.Clear();
         }
     }
 

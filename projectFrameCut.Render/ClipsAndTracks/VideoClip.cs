@@ -9,6 +9,7 @@ using projectFrameCut.Drawing.Processing.Resizing;
 using projectFrameCut.Render.RenderAPIBase.Context;
 using FFmpeg.AutoGen;
 using projectFrameCut.Render.RPCProtocol;
+using projectFrameCut.Render.Contracts;
 
 namespace projectFrameCut.Render.ClipsAndTracks
 {
@@ -288,6 +289,8 @@ namespace projectFrameCut.Render.ClipsAndTracks
             {
                 if (ProjectExternalVideoSource.IsPath(file))
                     return ProjectExternalVideoSource.Open(file, _externalSourceHost ?? ProjectExternalSourceRuntime.Current);
+                if (FilePayloadReference.IsPath(file))
+                    return PluginManager.CreateVideoSource(file);
 
                 if (!string.IsNullOrWhiteSpace(decoder) && decoder != "auto")
                 {

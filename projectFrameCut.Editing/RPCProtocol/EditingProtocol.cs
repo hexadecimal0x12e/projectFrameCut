@@ -12,7 +12,9 @@ public enum EditingOperation
     ListTextStyles, SaveTextStyle, DeleteTextStyle, ImportTextStyle,
     GetClipEffectPanel, ApplyClipEffectEdit,
     StartProjectEditBatch, ReadProjectEditBatch, StageProjectEditBatch, CompleteProjectEditBatch, CancelProjectEditBatch,
-    ExecuteProjectEdit, ValidateEffectGraph, ProjectMaintenance, ManageAssets
+    ExecuteProjectEdit, ValidateEffectGraph, ProjectMaintenance, ManageAssets,
+    GetFilePayloadCapability, RegisterFilePayloadProvider, PickFilePayloads, ImportFilePayloads,
+    StatFilePayload, ReadFilePayload, ReleaseFilePayload
 }
 
 public enum ProjectEditKind { SplitClip, PatchClip, RemoveClip, RemoveTrack, JoinClips, UngroupClips, SetTrackMuted, SetSettings, RelinkAsset, SetVectorDefinition, SetEffectGraph, ImportProjectAsset, RemoveProjectAsset }

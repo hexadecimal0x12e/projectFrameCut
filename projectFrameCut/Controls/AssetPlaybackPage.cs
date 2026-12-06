@@ -85,10 +85,13 @@ public partial class AssetPlaybackPage : ContentPage
         {
             try
             {
-                if (!string.IsNullOrWhiteSpace(asset.Path) && File.Exists(asset.Path))
+                if (string.IsNullOrWhiteSpace(asset.Path) || !File.Exists(asset.Path))
                 {
-                    await FileSystemService.OpenFileAsync(asset.Path);
+                    if (App.GetCurrentPage() is { } missingPage)
+                        await missingPage.DisplayAlertAsync(Localized._Error, Localized.Effect_EndpointSourceMissing, Localized._OK);
+                    return;
                 }
+                await FileSystemService.OpenFileAsync(asset.Path);
             }
             catch (Exception ex)
             {

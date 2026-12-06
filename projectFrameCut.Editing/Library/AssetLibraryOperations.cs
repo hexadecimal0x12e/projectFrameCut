@@ -11,20 +11,20 @@ internal sealed partial class AssetLibraryService
 {
     internal string RequireGlobalRoot() => GlobalRoot ?? throw new InvalidOperationException("No global asset library is configured.");
 
-    internal async Task<AssetLibraryResponse> ManageGlobalAsync(AssetLibraryRequest request, CancellationToken ct)
+    internal async Task<AssetLibraryResponse> ManageGlobalAsync(AssetLibraryRequest request, CancellationToken ct, string? ownerClientId)
     {
         if (request.Operation is AssetLibraryOperation.List or AssetLibraryOperation.Get or AssetLibraryOperation.FileInfo or AssetLibraryOperation.ReadFile)
         {
             var items = ReadDatabase();
             return request.Operation == AssetLibraryOperation.List ? new() { Json = Encode(items.Values.ToList()) }
-                : await ReadAssetAsync(Find(items, request.AssetId), request, GlobalRoot, ct).ConfigureAwait(false);
+                : await ReadAssetAsync(Find(items, request.AssetId), request, GlobalRoot, ct, ownerClientId).ConfigureAwait(false);
         }
 
         var root = RequireGlobalRoot();
         AssetItem? updated = null;
         AssetItem? previous = null;
         if (request.Operation == AssetLibraryOperation.Import)
-            updated = await PrepareImportAsync(request, root, project: false, ct).ConfigureAwait(false);
+            updated = await PrepareImportAsync(request, root, project: false, ct, ownerClientId: ownerClientId).ConfigureAwait(false);
         try
         {
             await using var writeLock = await LockDatabaseAsync(ct).ConfigureAwait(false);
@@ -91,13 +91,22 @@ internal sealed partial class AssetLibraryService
         var stamp = Path.Combine(directory, ".sourceHash");
         if (File.Exists(stamp) && await File.ReadAllTextAsync(stamp, ct).ConfigureAwait(false) == (video.SourceHash ?? "")) return;
         Directory.CreateDirectory(directory);
-        media.WriteAssetTimelineThumbnails(video, directory, ct);
+        if (video.FilePayloadId is { Length: > 0 } payloadId && filePayloads is not null)
+        {
+            var descriptor = await filePayloads.StatAsync(payloadId, null, ct).ConfigureAwait(false);
+            media.WritePayloadTimelineThumbnails(video, directory,
+                () => OpenPayloadStream(payloadId, null), descriptor.Length, ct);
+        }
+        else media.WriteAssetTimelineThumbnails(video, directory, ct);
         await File.WriteAllTextAsync(stamp, video.SourceHash ?? "", ct).ConfigureAwait(false);
     }
 
     internal async Task<AssetItem> PrepareImportAsync(AssetLibraryRequest request, string root, bool project, CancellationToken ct,
-        AssetItem? shared = null)
+        AssetItem? shared = null, string? ownerClientId = null)
     {
+        string? payloadId = !string.IsNullOrWhiteSpace(request.FilePayloadId) ? request.FilePayloadId : shared?.FilePayloadId;
+        if (!string.IsNullOrWhiteSpace(payloadId))
+            return await PrepareFilePayloadImportAsync(request, payloadId, root, project, ct, shared, ownerClientId).ConfigureAwait(false);
         string source = Path.GetFullPath(shared?.Path ?? request.SourcePath);
         string id = !string.IsNullOrEmpty(request.ReplaceId) ? request.ReplaceId :
             string.IsNullOrEmpty(request.ProjectAssetId) ? Guid.NewGuid().ToString() : request.ProjectAssetId;
@@ -149,12 +158,123 @@ internal sealed partial class AssetLibraryService
         }
     }
 
+    private async Task<AssetItem> PrepareFilePayloadImportAsync(AssetLibraryRequest request, string payloadId, string root,
+        bool project, CancellationToken ct, AssetItem? shared, string? ownerClientId)
+    {
+        var registry = filePayloads ?? throw new FilePayloadUnavailableException();
+        var descriptor = await registry.StatAsync(payloadId, ownerClientId, ct).ConfigureAwait(false);
+        string id = !string.IsNullOrEmpty(request.ReplaceId) ? request.ReplaceId :
+            string.IsNullOrEmpty(request.ProjectAssetId) ? Guid.NewGuid().ToString() : request.ProjectAssetId;
+        var type = shared?.AssetType ?? (request.AssetType == AssetType.Other ? AssetItem.GetAssetType(descriptor.Name) : request.AssetType);
+        var asset = new AssetItem
+        {
+            AssetId = id,
+            Name = string.IsNullOrWhiteSpace(request.Name) ? shared?.Name ?? Path.GetFileNameWithoutExtension(descriptor.Name) : RequireName(request.Name),
+            AssetType = type,
+            Path = FilePayloadReference.CreatePath(payloadId),
+            FilePayloadId = payloadId,
+            IsReference = true,
+            CreatedAt = DateTime.Now,
+            Duration = 0,
+            RemoteSource = request.RemoteSourceId == Guid.Empty ? null : new(request.RemoteSourceId, request.RemoteAssetId)
+        };
+        asset.ClipType = asset.GetClipMode();
+        if (asset.RemoteSource is not null && (!project || request.Copy || string.IsNullOrWhiteSpace(request.RemoteAssetId)))
+            throw new ArgumentException("A remote reference must be imported into a local project.");
+        try
+        {
+            if (request.Copy)
+            {
+                var directory = project ? Path.Combine(root, "asset") : root;
+                var destination = Path.Combine(directory, Guid.NewGuid().ToString("N") + SafeExtension(descriptor.Name));
+                if (!ProjectMaintenanceService.IsProjectFile(root, destination))
+                    throw new UnauthorizedAccessException("Invalid asset directory.");
+                Directory.CreateDirectory(directory);
+                await using (var input = await registry.OpenReadAsync(payloadId, ownerClientId, ct).ConfigureAwait(false))
+                await using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+                    await input.CopyToAsync(output, ct).ConfigureAwait(false);
+                asset.Path = destination;
+                asset.FilePayloadId = null;
+                asset.IsReference = false;
+                ProbeAndThumbnail(asset, root, project, ct);
+                asset.SourceHash = await HashServices.ComputeFileHashAsync(destination, null, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                ct.ThrowIfCancellationRequested();
+                await ProbeFilePayloadAsync(asset, payloadId, descriptor.Length, ownerClientId, root, project, ct).ConfigureAwait(false);
+                // Never download the whole file just to fingerprint a reference. The provider's
+                // length + modification time is sufficient for thumbnail cache invalidation.
+                asset.SourceHash = "payload:" + FilePayloadProviderRegistry.MakeETag(descriptor);
+                if (request.Proxy) throw new NotSupportedException("Proxies are not available for referenced file payloads.");
+            }
+            ct.ThrowIfCancellationRequested();
+            return asset;
+        }
+        catch
+        {
+            DiscardImport(asset, root, project);
+            throw;
+        }
+    }
+
+    private async Task ProbeFilePayloadAsync(AssetItem asset, string payloadId, long length, string? ownerClientId,
+        string root, bool project, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        Stream Open() => OpenPayloadStream(payloadId, ownerClientId);
+        if (media is null)
+        {
+            if (asset.AssetType == AssetType.Image) asset.ThumbnailPath = null;
+            return;
+        }
+        media.ProbePayload(asset, Open, length);
+        if (asset.AssetType == AssetType.Image)
+        {
+            var directory = ThumbnailDirectory(root, project);
+            Directory.CreateDirectory(directory);
+            var path = Path.Combine(directory, $"{FileKey(asset.AssetId!)}.{Guid.NewGuid():N}.png");
+            try
+            {
+                media.WritePayloadThumbnail(asset, path, Open, length);
+                asset.ThumbnailPath = path;
+            }
+            catch (Exception ex)
+            {
+                DeleteFile(path);
+                Logger.Log(ex, $"Generate thumbnail for '{asset.Name}'");
+            }
+            return;
+        }
+        if (asset.AssetType is not (AssetType.Video or AssetType.Audio or AssetType.Font)) return;
+        var thumbnails = ThumbnailDirectory(root, project);
+        Directory.CreateDirectory(thumbnails);
+        var thumbnail = Path.Combine(thumbnails, $"{FileKey(asset.AssetId!)}.{Guid.NewGuid():N}.png");
+        try
+        {
+            media.WritePayloadThumbnail(asset, thumbnail, Open, length);
+            asset.ThumbnailPath = thumbnail;
+        }
+        catch (Exception ex)
+        {
+            DeleteFile(thumbnail);
+            Logger.Log(ex, $"Generate thumbnail for '{asset.Name}'");
+            if (asset.AssetType != AssetType.Audio || asset.ThumbnailPath is not null) throw;
+        }
+    }
+
+    private Stream OpenPayloadStream(string payloadId, string? ownerClientId)
+    {
+        var registry = filePayloads ?? throw new FilePayloadUnavailableException();
+        return registry.OpenReadAsync(payloadId, ownerClientId, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+    }
+
     internal async Task<AssetItem> RefreshRemoteAsync(AssetItem asset, string path, string root, CancellationToken ct)
     {
         if (asset.RemoteSource is null) throw new ArgumentException("The project asset has no remote source.");
         path = Path.GetFullPath(path);
         if (path == asset.Path && File.Exists(path)) return asset;
-        var updated = asset with { Path = path, ThumbnailPath = null, IsReference = true };
+        var updated = asset with { Path = path, ThumbnailPath = null, IsReference = true, FilePayloadId = null };
         ProbeAndThumbnail(updated, root, project: true, ct);
         updated.SourceHash = await HashServices.ComputeFileHashAsync(path, null, ct).ConfigureAwait(false);
         return updated;
@@ -213,6 +333,8 @@ internal sealed partial class AssetLibraryService
 
     internal void SetProxy(AssetItem asset, string root, bool project, bool enabled, CancellationToken ct)
     {
+        if (asset.FilePayloadId is { Length: > 0 })
+            throw new NotSupportedException("Proxies are not available for referenced file payloads.");
         if (asset.AssetType != AssetType.Video || string.IsNullOrWhiteSpace(asset.Path))
             throw new ArgumentException("Only video assets support proxies.");
         string path = ProxyPath(asset, root, project);
@@ -241,13 +363,25 @@ internal sealed partial class AssetLibraryService
 
     internal void DiscardImport(AssetItem asset, string root, bool project)
     {
-        if (!asset.IsReference && asset.Path is { } path && IsInside(root, path)) DeleteFile(path);
+        if (!asset.IsReference && asset.FilePayloadId is null && asset.Path is { } path && !path.StartsWith('#') && IsInside(root, path))
+            DeleteFile(path);
         if (IsThumbnail(asset, root, project)) DeleteFile(asset.ThumbnailPath!);
     }
 
-    internal static async Task<AssetLibraryResponse> ReadAssetAsync(AssetItem asset, AssetLibraryRequest request, string? root, CancellationToken ct)
+    internal static Task<AssetLibraryResponse> ReadAssetAsync(AssetItem asset, AssetLibraryRequest request, string? root,
+        CancellationToken ct)
+        => ReadAssetCoreAsync(null, asset, request, root, ct, null);
+
+    internal Task<AssetLibraryResponse> ReadAssetAsync(AssetItem asset, AssetLibraryRequest request, string? root,
+        CancellationToken ct, string? ownerClientId)
+        => ReadAssetCoreAsync(this, asset, request, root, ct, ownerClientId);
+
+    private static async Task<AssetLibraryResponse> ReadAssetCoreAsync(AssetLibraryService? service, AssetItem asset,
+        AssetLibraryRequest request, string? root, CancellationToken ct, string? ownerClientId)
     {
         if (request.Operation == AssetLibraryOperation.Get) return new() { Json = Encode(asset) };
+        if (!request.Thumbnail && asset.FilePayloadId is { Length: > 0 } payloadId)
+            return await service!.ReadPayloadAsync(asset, payloadId, request, ownerClientId, ct).ConfigureAwait(false);
         string? path = request.Thumbnail ? asset.ThumbnailPath : asset.Path;
         if (string.IsNullOrWhiteSpace(path)) throw MissingAsset(request.AssetId);
         if (root is not null && !Path.IsPathFullyQualified(path)) path = Path.GetFullPath(path, root);
@@ -273,6 +407,35 @@ internal sealed partial class AssetLibraryService
         }
         catch (FileNotFoundException) { throw MissingAsset(request.AssetId); }
         catch (DirectoryNotFoundException) { throw MissingAsset(request.AssetId); }
+    }
+
+    private async Task<AssetLibraryResponse> ReadPayloadAsync(AssetItem asset, string payloadId, AssetLibraryRequest request,
+        string? ownerClientId, CancellationToken ct)
+    {
+        var registry = filePayloads ?? throw new FilePayloadUnavailableException();
+        var descriptor = await registry.StatAsync(payloadId, ownerClientId, ct).ConfigureAwait(false);
+        long length = descriptor.Length;
+        var etag = FilePayloadProviderRegistry.MakeETag(descriptor);
+        var result = new AssetLibraryResponse
+        {
+            Length = length,
+            ETag = etag,
+            FileName = DownloadName(asset.Name, descriptor.Name)
+        };
+        if (request.Operation == AssetLibraryOperation.FileInfo) return result;
+        if (!string.Equals(request.ETag, etag, StringComparison.Ordinal))
+            throw new RenderRpcException(new() { Code = RenderErrorCode.VersionConflict, Message = "The asset changed during transfer." });
+        if (request.Offset < 0 || request.Offset >= length || request.Length is < 1 or > AssetLibraryRequest.ChunkBytes)
+            throw new ArgumentException("Invalid asset read range.");
+        var response = await registry.ReadAsync(new()
+        {
+            Id = payloadId,
+            Offset = request.Offset,
+            Length = (int)Math.Min(request.Length, length - request.Offset),
+            ETag = etag,
+        }, ownerClientId, ct).ConfigureAwait(false);
+        result.Content = response.Content;
+        return result;
     }
 
     internal static string FileETag(string path, long length, DateTime lastWriteTimeUtc)

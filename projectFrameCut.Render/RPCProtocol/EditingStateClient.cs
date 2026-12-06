@@ -7,6 +7,8 @@ public sealed class EditingStateClient(EditingClient client, bool ownsClient = t
 {
     private RenderProjectStateResponse? _lastState;
 
+    public EditingClient Client => client;
+
     public async ValueTask<RenderProjectStateResponse> GetStateAsync(OpenProjectRequest request, CancellationToken ct)
     {
         var previous = _lastState;

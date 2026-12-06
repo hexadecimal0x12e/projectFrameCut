@@ -249,7 +249,7 @@ public sealed class NamedPipeRenderClientTransport : IRenderDuplexTransport, IRe
             {
                 RequestId = Guid.NewGuid(),
                 ClientId = _clientId,
-                Operation = RenderOperation.CompleteExternalVideoSourceCallback,
+                Operation = RenderOperation.CompleteRpcCallback,
                 Payload = RenderRpcSerializer.Serialize(response),
             };
             await _writeGate.WaitAsync(_lifetime.Token).ConfigureAwait(false);

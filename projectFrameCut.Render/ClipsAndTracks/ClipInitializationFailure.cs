@@ -159,7 +159,7 @@ public static class ClipInitializationFailure
             {
                 "Initialization" => pp.ClipFallback_ClipInit,
                 "SourceReading" => pp.ClipFallback_Source,
-                "SourceNotFound" => pp.ClipFallback_SourceNotFound,
+                "SourceNotFound" => OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() ? pp.ClipFallback_SourceMayDeleted : pp.ClipFallback_SourceNotFound,
                 "SourceNotMatch" => pp.ClipFallback_SourceNotMatch,
                 "ResolveBinding" => pp.ClipFallback_ResolveBinding,
                 "ResolveEffect" => pp.ClipFallback_ResolveEffect,
@@ -172,7 +172,7 @@ public static class ClipInitializationFailure
             {
                 "Initialization" => "Clip initialization failed.",
                 "SourceReading" => "Source reading failed.",
-                "SourceNotFound" => "Source not found.",
+                "SourceNotFound" => "Source not found or deleted on filesystem.",
                 "SourceNotMatch" => "Source not match.",
                 "ResolveBinding" => "Resolve binding failed.",
                 "ResolveEffect" => "Resolve effect failed.",

@@ -149,6 +149,12 @@ public partial class AssetPicker : ContentView
 	{
 		try
 		{
+			if (currentAsset.FilePayloadId is { Length: > 0 })
+			{
+				var localPath = await AssetImportUi.TryMaterializeLocalPathAsync(
+					LocalAssetLibrary.Client.FilePayloadProvider, currentAsset);
+				if (localPath is not null) currentAsset = currentAsset with { Path = localPath };
+			}
 			if (currentAsset.AssetType is AssetType.Font or AssetType.Other or AssetType.VectorComposition)
 			{
 				if (!string.IsNullOrWhiteSpace(currentAsset.Path) && File.Exists(currentAsset.Path))
@@ -174,6 +180,11 @@ public partial class AssetPicker : ContentView
 			Log(ex, "Showing asset playback in picker", this);
 			if (GetHostPage() is Page page)
 			{
+				if (AssetImportUi.IsSourceUnavailable(ex))
+				{
+					await AssetImportUi.ShowSourceUnavailableAsync(page, currentAsset.Name);
+					return;
+				}
 				await page.DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
 			}
 		}
