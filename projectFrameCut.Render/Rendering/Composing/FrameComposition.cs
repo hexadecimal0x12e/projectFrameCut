@@ -11,6 +11,20 @@ internal static class FrameComposition
     public static IPicture Compose(IEnumerable<RenderClipContent?> clips, uint frameIndex, RenderComposerOptions options, IPicture blankFrame,
         CancellationToken token, bool clipLocalOutput = false, bool keepHwAccelPicture = false)
     {
+        var active = clips.Where(clip => clip is not null).Select(clip => (Clip: clip!.Clip, Content: clip)).ToArray();
+        return ComposeCore(active, frameIndex, options, blankFrame, token, clipLocalOutput, keepHwAccelPicture);
+    }
+
+    internal static IPicture Compose(IReadOnlyList<IClip> activeClips, IReadOnlyDictionary<Guid, RenderClipContent?> contents,
+        uint frameIndex, RenderComposerOptions options, IPicture blankFrame, CancellationToken token)
+    {
+        var active = activeClips.Select(clip => (Clip: clip, Content: contents.GetValueOrDefault(clip.Id))).ToArray();
+        return ComposeCore(active, frameIndex, options, blankFrame, token, clipLocalOutput: false, keepHwAccelPicture: false);
+    }
+
+    private static IPicture ComposeCore(IReadOnlyList<(IClip Clip, RenderClipContent? Content)> activeClips, uint frameIndex,
+        RenderComposerOptions options, IPicture blankFrame, CancellationToken token, bool clipLocalOutput, bool keepHwAccelPicture)
+    {
         using var diagnostic = RenderFrameDiagnostics.Current?.Measure("Compositing");
         var temporary = new HashSet<IPicture>(ReferenceEqualityComparer.Instance);
         IPicture? result = null, output = null;
@@ -28,29 +42,38 @@ internal static class FrameComposition
         }
         try
         {
-            foreach (var clip in clips)
+            foreach (var (activeClip, content) in activeClips)
             {
                 token.ThrowIfCancellationRequested();
-                if (clip is null) continue;
-                using var endpointClip = ClipValueFrameContext.Current?.EnterClip(clip.Clip.Id, independent: true);
-                using var clipScope = ValueProviderFrameContext.PushClip(clip.Clip);
+                if (activeClip is RenderOutputClip marker)
+                {
+                    if (options.RenderOutputs is { } outputs && outputs.Contains(marker.Id))
+                    {
+                        var lower = result ?? blankFrame;
+                        outputs.Capture(marker, frameIndex, lower, token);
+                    }
+                    continue;
+                }
+                if (content is null) continue;
+                using var endpointClip = ClipValueFrameContext.Current?.EnterClip(content.Clip.Id, independent: true);
+                using var clipScope = ValueProviderFrameContext.PushClip(content.Clip);
                 using var frameScope = ValueProviderFrameContext.PushFrame(frameIndex,
-                    Math.Clamp(((float)frameIndex - clip.Clip.StartFrame) / Math.Max(1u, clip.Clip.GetEffectiveDuration()), 0, 1), false, token);
-                using var clipTiming = RenderFrameDiagnostics.Current?.Measure($"Compose clip {clip.Clip.Name} ({clip.Clip.Id})", "Compose clip");
+                    Math.Clamp(((float)frameIndex - content.Clip.StartFrame) / Math.Max(1u, content.Clip.GetEffectiveDuration()), 0, 1), false, token);
+                using var clipTiming = RenderFrameDiagnostics.Current?.Measure($"Compose clip {content.Clip.Name} ({content.Clip.Id})", "Compose clip");
                 IPicture frame;
                 using (RenderFrameDiagnostics.Current?.Measure("Copy picture"))
-                    frame = Track(DynamicEffectGraph.CopyPicture(clip.Picture));
-                frame = Replace(frame, EffectRuntimeDefaults.ApplyOpacity(frame, clip.Position.Opacity));
+                    frame = Track(DynamicEffectGraph.CopyPicture(content.Picture));
+                frame = Replace(frame, EffectRuntimeDefaults.ApplyOpacity(frame, content.Position.Opacity));
                 int x = 0, y = 0;
-                if (!clip.IsCanvas)
+                if (!content.IsCanvas)
                 {
                     using var layoutTiming = RenderFrameDiagnostics.Current?.Measure("Layout, resize and rotation");
-                    var pos = clip.Position;
+                    var pos = content.Position;
                     if (pos.TargetWidth > 0 && pos.TargetHeight > 0 && (frame.Width != pos.TargetWidth || frame.Height != pos.TargetHeight))
-                        frame = Replace(frame, Resize(frame, pos.TargetWidth, pos.TargetHeight, clip.PreserveAspect));
+                        frame = Replace(frame, Resize(frame, pos.TargetWidth, pos.TargetHeight, content.PreserveAspect));
                     x = ScaleCoordinateToTarget(pos.TargetX, options.ProjectRelativeWidth, options.TargetWidth);
                     y = ScaleCoordinateToTarget(pos.TargetY, options.ProjectRelativeHeight, options.TargetHeight);
-                    if (options.AutoCenterImplicitClip && (clip.CenterImplicit ?? ShouldAutoCenterImplicitClip(clip.Clip)) && y == 0 && frame.Height < options.TargetHeight)
+                    if (options.AutoCenterImplicitClip && (content.CenterImplicit ?? ShouldAutoCenterImplicitClip(content.Clip)) && y == 0 && frame.Height < options.TargetHeight)
                         y += (options.TargetHeight - frame.Height) / 2;
                     frame = Replace(frame, VideoClipRotation.Rotate(frame, pos.Rotation));
                     if (clipLocalOutput)
@@ -61,20 +84,20 @@ internal static class FrameComposition
                     x += (int)Math.Round((pos.TargetWidth - frame.Width) / 2d);
                     y += (int)Math.Round((pos.TargetHeight - frame.Height) / 2d);
                 }
-                if (result is null && !PreviewRenderComposer.RequiresBackdrop(clip.Clip)
+                if (result is null && !PreviewRenderComposer.RequiresBackdrop(content.Clip)
                     && !frame.HasAlphaChannel
                     && x == 0 && y == 0 && frame.Width == options.TargetWidth && frame.Height == options.TargetHeight)
                     result = frame;
                 else
                 {
-                    using var blendTiming = RenderFrameDiagnostics.Current?.Measure($"Blend ({(clip.Clip.MixtureInstance ?? ClassicOverlayMixture.Default).GetType().Name})");
-                    var mixed = Track(EffectPictureProcessing.Mix(clip.Clip.MixtureInstance ?? ClassicOverlayMixture.Default,
+                    using var blendTiming = RenderFrameDiagnostics.Current?.Measure($"Blend ({(content.Clip.MixtureInstance ?? ClassicOverlayMixture.Default).GetType().Name})");
+                    var mixed = Track(EffectPictureProcessing.Mix(content.Clip.MixtureInstance ?? ClassicOverlayMixture.Default,
                         result ?? blankFrame, frame, IPicture.PicturePixelMode.Float16Picture, x, y, options.TargetWidth, options.TargetHeight));
                     if (result is not null && !ReferenceEquals(result, mixed)) Release(result);
                     if (!ReferenceEquals(frame, mixed)) Release(frame);
                     result = mixed;
                 }
-                clip.Clip.EffectStagePlan?.Complete(clip.Clip, EffectStage.Composition, frameIndex);
+                content.Clip.EffectStagePlan?.Complete(content.Clip, EffectStage.Composition, frameIndex);
             }
             if (result is not null && (result.Width != options.TargetWidth || result.Height != options.TargetHeight))
             {

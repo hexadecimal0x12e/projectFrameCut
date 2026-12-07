@@ -225,7 +225,8 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
 
     private RenderProjectStateResponse BuildRenderState(ProjectJSONStructure project, DraftStructureJSON draft, List<AssetItem> assets)
     {
-        var clips = draft.Clips.Where(c => c.ClipType != ClipMode.MarkingClip).ToArray();
+        var clips = draft.Clips.Where(c => c.ClipType != ClipMode.MarkingClip
+            || string.Equals(c.TypeName, "RenderOutputClip", StringComparison.Ordinal)).ToArray();
         var duration = (_preview is null ? _renderDuration : _previewDuration) ?? draft.Duration;
         var projectPaths = assets.Where(a => !string.IsNullOrWhiteSpace(a.AssetId))
             .ToDictionary(a => a.AssetId!,

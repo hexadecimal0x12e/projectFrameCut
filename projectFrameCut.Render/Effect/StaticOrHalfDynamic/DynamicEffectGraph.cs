@@ -448,6 +448,8 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
                     result = result with { Position = initialPosition.Apply(pos), PreserveAspect = result.PreserveAspect && position.PreserveAspect };
                 }
             }
+            else if (stage == EffectStage.Composition && requestedOutput == RenderOutputProvider.ShouldRenderKey)
+                result = Terminal(RenderOutputProvider.ShouldRenderKey, true);
             else result = finalSource is not null ? Resolve(finalSource) : new(source, initialPosition, preserveAspect);
             cancellationToken.ThrowIfCancellationRequested();
             if (speedStage && requestedBinding is null && (result.IsInactive || result.Value is null))

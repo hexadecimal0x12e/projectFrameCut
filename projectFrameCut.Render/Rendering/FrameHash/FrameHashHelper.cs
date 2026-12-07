@@ -118,8 +118,8 @@ public static class FrameHashHelper
             var analysis = new FrameHashAnalysis(clips, token);
             // Speed maps can execute effects. Include all clips when membership is not statically known.
             bool runtimeTiming = clips.Any(c => c.SpeedVarianceProviderInstance is not null);
-            var active = clips.Where(c => runtimeTiming || c.ExtendToWholeDraft
-                || frame >= c.StartFrame && (ulong)frame < (ulong)c.StartFrame + c.Duration)
+            var active = clips.Where(c => c is not RenderOutputClip && (runtimeTiming || c.ExtendToWholeDraft
+                || frame >= c.StartFrame && (ulong)frame < (ulong)c.StartFrame + c.Duration))
                 .OrderBy(c => c, ClipLayerOrder.BottomToTop);
             var configuration = JsonSerializer.SerializeToElement(active.Select(c => analysis.DescribeClip(c, true)).ToArray(), configurationOptions);
             token.ThrowIfCancellationRequested();

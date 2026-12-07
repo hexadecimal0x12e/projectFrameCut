@@ -265,6 +265,15 @@ namespace projectFrameCut.DraftStuff
                     });
                 }
             }
+            else if (clip.ClipType == ClipMode.MarkingClip && RenderOutputClip.IsRenderOutputMarker(clip.TypeName))
+            {
+                tabs.Add(new TabbedViewItem
+                {
+                    Header = PPLocalizedResources.Tabs_Effect,
+                    LazyAsyncContentFactory = () => BuildEffectTab(clip, handler),
+                    Tag = "effect"
+                });
+            }
 
             if (addClipView is not null)
             {
@@ -487,7 +496,7 @@ namespace projectFrameCut.DraftStuff
                     return clip.ClipColor ?? GetDefaultColorHex(clip.ClipType);
                 }), "clipColor", currentColorHex);
 
-            if (clip.ClipType == ClipMode.MarkingClip)
+            if (clip.ClipType == ClipMode.MarkingClip && !RenderOutputClip.IsRenderOutputMarker(clip.TypeName))
                 ppb.AddSeparator()
                     .AddButton(PPLocalizedResources.General_Unbind, async (s, e) => await RunPanelActionAsync(async () => await page.UnbindGroupingMarkerAsync(clip)));
 

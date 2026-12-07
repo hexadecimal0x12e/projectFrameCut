@@ -149,6 +149,12 @@ namespace projectFrameCut.Render.RenderAPIBase.ClipAndTrack
         public bool ExtendToWholeDraft { get; set; }
 
         /// <summary>
+        /// Whether this clip contributes to the timeline duration. UI-only markers override this to false.
+        /// </summary>
+        [JsonIgnore]
+        public bool ContributesToTimelineDuration => true;
+
+        /// <summary>
         /// The effects applied to this clip's Data.
         /// Used in serialization and deserialization.
         /// </summary>

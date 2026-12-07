@@ -240,6 +240,7 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
     public ICommand AddTtsClipCommand { get; set; } = null!;
     public bool CanAddTtsClip => OperatingSystem.IsWindows();
     public ICommand AddEmptyVideoClipCommand { get; set; } = null!;
+    public ICommand AddEmptyAudioClipCommand { get; set; } = null!;
     public ICommand AddPassthroughMaskClipCommand { get; set; } = null!;
     public ICommand GenerateTextPreviewCommand { get; set; } = null!;
     public ICommand AddSubTitleClipCommand { get; set; } = null!;
@@ -260,6 +261,7 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
         AddSolidColorClipCommand = new Command(async () => await AddSolidColorClip());
         AddTtsClipCommand = new Command(AddTtsClip, () => CanAddTtsClip);
         AddEmptyVideoClipCommand = new Command(AddEmptyVideoClip);
+        AddEmptyAudioClipCommand = new Command(AddEmptyAudioClip);
         AddPassthroughMaskClipCommand = new Command(() => AddMaskSource("Passthrough", Localized.DraftPage_AddClipView_PassthroughMaskSource));
         GenerateTextPreviewCommand = new Command(async () => await InitializeTextStyles());
         AddAlternativeSourceClipCommand = new Command(async () => await AddAlternativeSourceClip());
@@ -1916,6 +1918,22 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
             Log($"Created empty video clip {clip.Id}, source {clip.SourcePath}.");
             return clip;
         }, name: Localized.DraftPage_AddClipView_EmptyVideoSource);
+        ClipAdded?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void AddEmptyAudioClip()
+    {
+        BeginTimelineClipPlacement((track, start) =>
+        {
+            var clip = _draftPage.CreateAndAddClip(start, _draftPage.FrameToPixel(90), track, null,
+                Localized.DraftPage_AddClipView_EmptyAudioSource, ClipElementUI.DetermineAssetColor(ClipMode.AudioClip), resolveOverlap: true);
+            clip.ClipType = ClipMode.AudioClip;
+            clip.TypeName = nameof(SoundTrackToClipWrapper);
+            clip.FromPlugin = InternalPluginBase.InternalPluginBaseID;
+            clip.isInfiniteLength = true;
+            clip.SourcePath = EmptyAudioSource.CreatePath();
+            return clip;
+        }, useSubTrack: true, name: Localized.DraftPage_AddClipView_EmptyAudioSource);
         ClipAdded?.Invoke(this, EventArgs.Empty);
     }
 

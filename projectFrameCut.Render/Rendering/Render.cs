@@ -55,6 +55,17 @@ namespace projectFrameCut.Render.Rendering
         public IRenderComposer? Composer { get; set; }
         public bool ComposeInTimelineOrder { get; set; } = true;
 
+        /// <summary>Base directory for relative render-output marker paths.</summary>
+        public string? RenderOutputBaseDirectory { get; set; }
+        /// <summary>Disables independent render-output marker videos (for preview/void renders).</summary>
+        public bool EnableRenderOutputs { get; set; } = true;
+        /// <summary>Optional host override, used by tests or specialized hosts.</summary>
+        public IRenderOutputHost? RenderOutputsOverride { get; set; }
+        /// <summary>Per-render output path/size/format overrides keyed by render output id.</summary>
+        public IReadOnlyDictionary<Guid, RenderOutputRequest>? RenderOutputOverrides { get; set; }
+        private IRenderOutputHost? renderOutputs;
+        private string? renderOutputTempDirectory;
+
         public bool LogRenderState = false;
         public bool LogStaticsData = false;
         public bool LogProcessStack = false;
@@ -348,6 +359,7 @@ namespace projectFrameCut.Render.Rendering
                         ClipInitializationFailure.Mark(clip, "ResolveEffect", ex);
                         Log(ex, $"Initialize preview effects for clip {clip.Id}; using checkerboard fallback", this);
                     }
+                    if (clip is RenderOutputClip) continue;
                     clipWorkers.Add(clip.Id, new(clip,
                         clip.ExtendToWholeDraft ? StartFrame : Math.Max(StartFrame, clip.StartFrame),
                         clip.ExtendToWholeDraft ? (ulong)StartFrame + Duration
@@ -364,6 +376,7 @@ namespace projectFrameCut.Render.Rendering
                 BlankFrame.CanBeDisposed = false;
                 preparedHashOptions = HashOptions;
                 orderedClips = Clips.OrderBy(c => c, ClipLayerOrder.BottomToTop).ToArray();
+                InitializeRenderOutputs(token);
                 prepared = true;
             }
             catch
@@ -423,6 +436,13 @@ namespace projectFrameCut.Render.Rendering
                         OnHashPreparationProgressChanged?.Invoke(0, 0);
                     }
                     Log($"[Render] Deferred composition: cache composed frames for caller-owned encoding. Resume={ResumeInterruptedRender}.");
+                    if (renderOutputs is RenderOutputCoordinator coordinator
+                        && Composer is DeferredRenderComposer deferredComposer
+                        && deferredComposer.CacheDirectory is { } cacheDirectory
+                        && deferredComposer.CacheEncoder is { } cacheEncoder)
+                    {
+                        coordinator.UseDeferredCapture(Path.Combine(cacheDirectory, "multiOutput", "captures"), cacheEncoder);
+                    }
                 }
                 else if (LogRenderSummary && serialRendering)
                 {
@@ -457,11 +477,18 @@ namespace projectFrameCut.Render.Rendering
                 }, cancellation.Token, Fail, serialRendering ? workerAffinity : null, isCompositor: serialRendering);
                 await completed.Task.ConfigureAwait(false);
                 compositor.Join();
+                if (!EnableDeferredComposition)
+                    await Composer!.CompleteRenderOutputsAsync(cancellation.Token).ConfigureAwait(false);
                 renderSucceeded = failures.IsEmpty && !token.IsCancellationRequested;
             }
             finally
             {
-                if (!renderSucceeded) Composer?.Cancel();
+                if (!renderSucceeded)
+                {
+                    Composer?.Cancel();
+                    try { renderOutputs?.Abort(); }
+                    catch (Exception ex) { Log(ex, "Abort render outputs", this); }
+                }
                 cancellation.Cancel();
                 lock (cacheGate) released = true;
                 Thread[] workers;
@@ -949,6 +976,58 @@ namespace projectFrameCut.Render.Rendering
         #endregion
 
         #region compose
+        private void InitializeRenderOutputs(CancellationToken token)
+        {
+            renderOutputs = null;
+            renderOutputTempDirectory = null;
+            if (!EnableRenderOutputs) return;
+            var markers = orderedClips.OfType<RenderOutputClip>().ToArray();
+            if (markers.Length == 0) return;
+            if (RenderOutputsOverride is { } overridden)
+            {
+                renderOutputs = overridden;
+                return;
+            }
+
+            token.ThrowIfCancellationRequested();
+            string baseDirectory = Path.GetFullPath(RenderOutputBaseDirectory ?? Directory.GetCurrentDirectory());
+            string root = Path.Combine(ProjectCachePaths.GetRoot(baseDirectory), "cache", "render", "multiOutput",
+                "temp", Guid.NewGuid().ToString("N"));
+            string captureDirectory = Path.Combine(root, "captures");
+            string videoDirectory = Path.Combine(root, "video");
+            Directory.CreateDirectory(captureDirectory);
+            Directory.CreateDirectory(videoDirectory);
+            renderOutputTempDirectory = root;
+
+            int frameRate = builder?.Writer?.FramePerSecond ?? 0;
+            if (frameRate <= 0) frameRate = Math.Max(1, (int)Math.Round(FrameRate));
+            string encoder = builder?.Writer?.CodecName is { Length: > 0 } codec ? codec : "libx264";
+            string pixelFormat = builder?.Writer?.PixelFormat is { Length: > 0 } format ? format : "AV_PIX_FMT_YUV420P";
+            bool useDiskCapture = !EnableDeferredComposition && !ComposeInTimelineOrder;
+            var options = new RenderOutputRenderOptions(
+                StartFrame,
+                Duration,
+                TotalProjectFrames > 0 ? TotalProjectFrames : Duration,
+                TargetWidth,
+                TargetHeight,
+                baseDirectory,
+                captureDirectory,
+                videoDirectory,
+                builder?.Writer?.OutputPath,
+                frameRate,
+                encoder,
+                pixelFormat,
+                UseHDR,
+                AudioSamples,
+                VfdEncoder,
+                useDiskCapture,
+                EnableDeferredComposition,
+                new RenderOutputWriterContext(AutoSetupRenderContext ? this : IRenderContext.Current),
+                RenderOutputOverrides);
+            renderOutputs = new RenderOutputCoordinator(orderedClips, options);
+            if (!renderOutputs.IsEnabled) renderOutputs = null;
+        }
+
         private RenderComposerOptions CompositionOptions => new()
         {
             StartFrame = StartFrame,
@@ -964,6 +1043,7 @@ namespace projectFrameCut.Render.Rendering
             MaxBufferedBytes = MaxBufferedBytes,
             Clips = Clips,
             AudioSamples = AudioSamples,
+            RenderOutputs = renderOutputs,
             RenderContext = AutoSetupRenderContext ? this : IRenderContext.Current,
             EnterRuntime = EnterComposerRuntime,
             LogProcessStack = LogProcessStack,
@@ -1007,6 +1087,10 @@ namespace projectFrameCut.Render.Rendering
                 SetThreadWorking(frame, true);
                 ClipRequest[] requests = Composer is DeferredRenderComposer deferred && deferred.TryRestoreFrame(frame, token)
                     ? [] : GetFrameRequests(frame);
+                var activeMarkers = orderedClips.OfType<RenderOutputClip>().Where(c => c.IsActiveAtFrame(frame)).ToArray();
+                var requestIds = requests.Select(r => r.Clip.Id).ToHashSet();
+                var markerIds = activeMarkers.Select(c => c.Id).ToHashSet();
+                var frameClipIds = orderedClips.Where(c => requestIds.Contains(c.Id) || markerIds.Contains(c.Id)).Select(c => c.Id).ToArray();
                 var diagnostic = DiagnosticRender || LogFrameTimings || LogProcessStack
                     ? new RenderFrameDiagnostics(frame, report => FrameDiagnostics[report.FrameIndex] = report,
                         logTimings: DiagnosticRender || LogFrameTimings) : null;
@@ -1024,7 +1108,7 @@ namespace projectFrameCut.Render.Rendering
                     }
                     clipArgumentFrames.RemoveFrame(frame);
                 });
-                var output = new RenderCompositionFrame(frame, requests.Select(r => r.Clip.Id).ToArray(), Math.Max(1, requests.Sum(r => EstimateClipBytes(r.Clip))), inputs, context)
+                var output = new RenderCompositionFrame(frame, frameClipIds, Math.Max(1, requests.Sum(r => EstimateClipBytes(r.Clip))), inputs, context)
                 {
                     Elapsed = elapsed,
                     Diagnostics = diagnostic
@@ -1044,6 +1128,8 @@ namespace projectFrameCut.Render.Rendering
                     long started = Stopwatch.GetTimestamp();
                     Composer!.RegisterFrame(output, token);
                     registered = true;
+                    foreach (var marker in activeMarkers)
+                        Composer.Submit(frame, marker.Id, null);
                     Interlocked.Add(ref waitTicks, Stopwatch.GetElapsedTime(started).Ticks);
                     if (!serialRendering) QueueClipJobs(entries.ToArray(), token);
                     int remaining = entries.Count;
@@ -1288,6 +1374,7 @@ namespace projectFrameCut.Render.Rendering
 
         private RenderClipContent? RenderClip(IClip clip, uint frameIndex, CancellationToken token)
         {
+            if (clip is RenderOutputClip) return null;
             using var audio = EffectProcessing.OpenAudioFrame(AudioSamples, TotalProjectFrames > 0 ? TotalProjectFrames : AudioSamples?.TotalProjectFrames ?? Duration);
             using var diagnostic = RenderFrameDiagnostics.Current?.Measure($"Clip {clip.Name} ({clip.Id}), frame {frameIndex}", "Clip");
             EnsureClipDependencies(clip, frameIndex, token);
@@ -1405,7 +1492,7 @@ namespace projectFrameCut.Render.Rendering
 
         [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
         private ClipRequest[] GetFrameRequests(uint frame) => orderedClips
-            .Where(c => frame >= clipWorkers[c.Id].FirstFrame && frame < clipWorkers[c.Id].EndFrame)
+            .Where(c => c is not RenderOutputClip && frame >= clipWorkers[c.Id].FirstFrame && frame < clipWorkers[c.Id].EndFrame)
             .Select(c => CreateRequest(c, frame)).ToArray();
 
         [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
@@ -1891,6 +1978,7 @@ namespace projectFrameCut.Render.Rendering
             if (ClipSession is null)
                 foreach (var clip in Clips ?? [])
                 {
+                    if (clip is RenderOutputClip) continue;
                     try { EffectHelper.ReleaseClipEffects(clip); }
                     catch (Exception ex) { Log(ex, $"Release render effects for clip {clip.Id}", this); }
                 }
@@ -2044,3 +2132,4 @@ namespace projectFrameCut.Render.Rendering
 
     #endregion
 }
+

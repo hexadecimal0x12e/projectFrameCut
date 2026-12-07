@@ -26,6 +26,9 @@ public static class ClipPreviewRenderer
         bool beforeLayout, bool initializeClips, bool keepHwAccelPicture, bool canvasOutput, bool ignoreMixture)
     {
         token.ThrowIfCancellationRequested();
+        if (clip is RenderOutputClip marker)
+            return RenderOutputPreview(marker, allClips, canvasWidth, canvasHeight, projectWidth, projectHeight, frameIndex, token, pixelMode);
+
         using var project = ValueProviderFrameContext.ProjectFrameCount is null
             ? ValueProviderFrameContext.PushProject(ValueProviderFrameContext.GetTimelineFrameCount(allClips)) : null;
         canvasOutput |= ProjectReferenceRuntime.IsCanvasClip(clip);
@@ -115,6 +118,40 @@ public static class ClipPreviewRenderer
         {
             try { frame.Dispose(); } catch { }
             throw;
+        }
+    }
+
+    private static IPicture? RenderOutputPreview(RenderOutputClip marker, IReadOnlyList<IClip> allClips,
+        int canvasWidth, int canvasHeight, int projectWidth, int projectHeight, uint frameIndex,
+        CancellationToken token, IPicture.PicturePixelMode pixelMode)
+    {
+        var lower = allClips
+            .Where(c => c.ClipType is not (ClipMode.AudioClip or ClipMode.MarkingClip) && ClipLayerOrder.BottomToTop.Compare(c, marker) < 0)
+            .ToArray();
+        IPicture? lowerPicture = null;
+        try
+        {
+            lowerPicture = Timeline.MixtureLayers(Timeline.GetFramesInOneFrame(lower, frameIndex, canvasWidth, canvasHeight,
+                    pixelMode, projectWidth, projectHeight, initializeClips: false),
+                frameIndex, canvasWidth, canvasHeight, pixelMode.Value,
+                projectRelativeWidth: projectWidth, projectRelativeHeight: projectHeight,
+                transparentBackground: true, disposeIntermediateFrames: true,
+                cancellationToken: token, allClips: allClips);
+            var frameMarker = ClipArgumentBinding.InitializeFrame(marker, frameIndex);
+            using var clipScope = ValueProviderFrameContext.PushClip(frameMarker);
+            using var frameScope = ValueProviderFrameContext.PushFrame(frameIndex,
+                Math.Clamp((float)((long)frameIndex - frameMarker.StartFrame) / Math.Max(1u, frameMarker.GetEffectiveDuration()), 0f, 1f), false, token);
+            var pipeline = frameMarker.MixtureInstance as ICompositionOutputPipeline;
+            if (pipeline is not null && !pipeline.ShouldRender(frameMarker, frameIndex))
+                return null;
+            var output = pipeline is not null
+                ? pipeline.ProcessCompositionInput(lowerPicture, pixelMode, canvasWidth, canvasHeight)
+                : DynamicEffectGraph.CopyPicture(lowerPicture);
+            return ReferenceEquals(output, lowerPicture) ? DynamicEffectGraph.CopyPicture(lowerPicture) : output;
+        }
+        finally
+        {
+            lowerPicture?.Dispose();
         }
     }
 

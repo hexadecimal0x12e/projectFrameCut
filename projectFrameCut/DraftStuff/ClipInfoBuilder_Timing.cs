@@ -112,6 +112,8 @@ namespace projectFrameCut.DraftStuff
             var infoLabel = new Label { FontSize = 12, TextColor = Colors.Gray };
             var errorLabel = new Label { FontSize = 12, TextColor = Colors.Orange, IsVisible = false };
             var applyBtn = new Button { Text = Localized._Apply, HorizontalOptions = LayoutOptions.End };
+            var shortenBtn = new Button { Text = "-1s" };
+            var lengthenBtn = new Button { Text = "+1s" };
             ClipRangeSlider? rangeSlider = null;
             if (finite)
             {
@@ -163,14 +165,37 @@ namespace projectFrameCut.DraftStuff
                 Spacing = 8,
                 Children =
                 {
-                    new Button { Text = "-1s", Command = new Command(() => RunPanelAction(() => ChangeLength(-Math.Max(1L, (long)Math.Round(fps))))) },
-                    new Button { Text = "+1s", Command = new Command(() => RunPanelAction(() => ChangeLength(Math.Max(1L, (long)Math.Round(fps))))) }
+                    shortenBtn,
+                    lengthenBtn
                 }
             });
+            shortenBtn.Command = new Command(() => RunPanelAction(() => ChangeLength(-Math.Max(1L, (long)Math.Round(fps)))));
+            lengthenBtn.Command = new Command(() => RunPanelAction(() => ChangeLength(Math.Max(1L, (long)Math.Round(fps)))));
             fields.Children.Add(infoLabel);
             fields.Children.Add(errorLabel);
             fields.Children.Add(applyBtn);
             stack.Children.Add(fields);
+
+            var clipArguments = EnsureClipArgumentProvider(clip, page);
+            bool startBound = IsClipArgumentBound(clipArguments, nameof(IClip.StartFrame));
+            bool sourceStartBound = IsClipArgumentBound(clipArguments, nameof(IClip.RelativeStartFrame));
+            bool lengthBound = IsClipArgumentBound(clipArguments, nameof(IClip.Duration));
+            DisableBoundClipArgument(clipArguments, nameof(IClip.StartFrame), startEntry);
+            DisableBoundClipArgument(clipArguments, nameof(IClip.RelativeStartFrame), sourceEntry);
+            DisableBoundClipArgument(clipArguments, nameof(IClip.Duration), lengthEntry);
+            if (lengthBound)
+            {
+                DisableBoundClipArgument(clipArguments, nameof(IClip.Duration), shortenBtn, lengthenBtn);
+            }
+            if (rangeSlider is not null)
+                rangeSlider.IsEnabled = !startBound && !sourceStartBound && !lengthBound;
+            applyBtn.IsEnabled = !startBound && !sourceStartBound && !lengthBound;
+            if (startBound || sourceStartBound || lengthBound)
+            {
+                string message = PPLocalizedResources.Effect_ClipArgument_BoundInParameters;
+                if (rangeSlider is not null) Microsoft.Maui.Controls.ToolTipProperties.SetText(rangeSlider, message);
+                Microsoft.Maui.Controls.ToolTipProperties.SetText(applyBtn, message);
+            }
 
             uint ReadStartFrame() => page.GetClipFrameRange(clip).Start;
 
@@ -190,7 +215,7 @@ namespace projectFrameCut.DraftStuff
             {
                 if (updating) return;
                 bool valid = TryReadFrames(out _, out var sourceStart, out var length);
-                applyBtn.IsEnabled = valid;
+                applyBtn.IsEnabled = valid && !startBound && !sourceStartBound && !lengthBound;
                 errorLabel.IsVisible = !valid;
                 errorLabel.Text = valid ? string.Empty : PPLocalizedResources.Timing_InvalidFrames;
                 infoLabel.Text = valid && fps > 0 ? PPLocalizedResources.Timing_LengthInfo_Start(sourceStart, length, fps) : string.Empty;

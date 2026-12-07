@@ -1116,6 +1116,7 @@ namespace projectFrameCut.InteractableEditor
         {
             BindingContext = this;
             InitializeComponent();
+            InitializeOutputPickerAutoHide();
             Unloaded += (_, _) => StopHdrDisplayMonitor();
             CheckerboardBackgroundView.Drawable = new CheckerboardDrawable();
             ThicknessEntry.Text = DefaultReferenceLineThickness.ToString("F1");
@@ -3443,6 +3444,7 @@ namespace projectFrameCut.InteractableEditor
 
         private void UpdateRenderRectOverlay(Rect renderRect)
         {
+            AbsoluteLayout.SetLayoutBounds(OutputPlaceholder, renderRect);
             var visible = ShowRenderRectOverlay
                 && renderRect.Width > 0
                 && renderRect.Height > 0;
@@ -5408,6 +5410,7 @@ namespace projectFrameCut.InteractableEditor
             Dispatcher.Dispatch(() =>
             {
                 InfoDetailsOverlay.Margin = new Thickness(8d, 8d, 8d, Math.Max(64d, zoomStackHeight + 16d));
+                UpdateOutputPickerVisibility(renderRect);
                 if (!_autoHideBottomControls)
                 {
                     CancelHideBottomControlsDebounce();

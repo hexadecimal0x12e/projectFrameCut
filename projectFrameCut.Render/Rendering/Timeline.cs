@@ -76,6 +76,7 @@ namespace projectFrameCut.Render.Rendering
             List<OneFrame> result = new List<OneFrame>();
             foreach (var original in video)
             {
+                if (original is RenderOutputClip) continue;
                 var clip = argumentFrames.Get(original, targetFrame, c =>
                 {
                     if (initializeClips)

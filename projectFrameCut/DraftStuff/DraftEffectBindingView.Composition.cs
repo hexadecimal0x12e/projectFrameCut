@@ -9,6 +9,12 @@ namespace projectFrameCut.DraftStuff;
 
 public partial class DraftEffectBindingView
 {
+    private void OnCompositionPictureEffectsChanged(object? sender, CheckedChangedEventArgs e)
+    {
+        _addEffectsContext = null;
+        UpdateAddEffectsPanel();
+    }
+
     private enum CompositionPipeline { Mixture, LeftTransform, RightTransform }
 
     private const string CompositionPipelineKey = "__DraftEffectBindingView_CompositionPipeline__";
@@ -43,7 +49,7 @@ public partial class DraftEffectBindingView
         var saved = TransformProcessing.ReadEnum<CompositionPipeline>(clip.ExtraData, CompositionPipelineTabKey);
         _compositionPipeline = _compositionPipelines.Any(p => p.Pipeline == saved) ? saved : CompositionPipeline.Mixture;
         CompositionPipelinePicker.ItemsSource = _compositionPipelines.Select(p => p.Name).ToArray();
-        CompositionPipelinePicker.IsVisible = _compositionPipelines.Length > 1 && _stage == EffectStage.Composition;
+        CompositionPipelinePicker.IsVisible = !IsRenderOutputMarker && _compositionPipelines.Length > 1 && _stage == EffectStage.Composition;
         CompositionPipelinePicker.SelectedIndex = Array.FindIndex(_compositionPipelines, p => p.Pipeline == _compositionPipeline);
     }
 
@@ -68,6 +74,7 @@ public partial class DraftEffectBindingView
     {
         if (_clip?.EffectProviders is not { } providers) return;
         bool needed = _stage == EffectStage.Composition
+            && !IsRenderOutputMarker
             && _compositionPipeline == CompositionPipeline.Mixture
             && _clip.ClipType != ClipMode.AudioClip
             && !providers.Values.Any(p => p.TypeOfEffect == EffectType.MixtureProvider);

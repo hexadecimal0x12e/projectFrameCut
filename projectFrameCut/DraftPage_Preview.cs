@@ -1,4 +1,4 @@
-using Microsoft.Maui.Controls.Shapes;
+﻿using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Devices;
 using Microsoft.Maui.Storage;
 using System.Collections.Concurrent;
@@ -194,6 +194,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private void PreparePreviewFrameLayout(uint frame, bool reusePrepared = false)
     {
+        ConfigurePreviewOutputs();
         if (ActivePreviewEditor is LightweightInteractableEditor editor)
             editor.PrepareFrameLayout(frame, DynamicPreviewProvider.Clips, reusePrepared);
         else
@@ -202,6 +203,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private bool ApplyPreparedPreviewFrame(IInteractableEditor editor, IReadOnlyList<PreparedPreview> previews, uint frame)
     {
+        if (ClipEditor.SelectedRenderOutputId is not null) return false;
         var applied = editor is LightweightInteractableEditor lightweight
             ? lightweight.ApplyPreparedPreviews(previews, frame)
             : ClipEditor.ApplyPreparedPreviews(previews, frame);
@@ -213,6 +215,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private async Task RefreshPreviewFromCurrentProviderAsync(CancellationToken cancellationToken, bool throwOnFailure = false)
     {
+        ConfigurePreviewOutputs();
         throwOnFailure |= IsGuiRpcRequest;
         if ((ClipEditor.IsInteractiveManipulationInProgress || maskInteractivePreviewApplied)
             && Clips.Values.Any(c => c.ClipType == ClipMode.MaskClip))
@@ -230,7 +233,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 #if DIAGHUB_ENABLE_TRACE_SYSTEM
         using var refreshMark = new UserMarkRange("Preview.RefreshProvider", $"frame={_currentFrame}, dynamic={UseDynamicPreview}");
 #endif
-        if (UseDynamicPreviewForCurrentForm)
+        if (UseDynamicPreviewForCurrentForm && ClipEditor.SelectedRenderOutputId is null)
         {
             await RefreshDynamicPreviewOverlay(throwOnFailure);
             return;
@@ -241,6 +244,8 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private async Task<bool> RefreshDynamicPreviewOverlay(bool throwOnFailure = false)
     {
+        ConfigurePreviewOutputs();
+
         throwOnFailure |= IsGuiRpcRequest;
 #if DIAGHUB_ENABLE_TRACE_SYSTEM
         using var overlayMark = new UserMarkRange("Preview.RefreshDynamicOverlay", $"frame={_currentFrame}");
@@ -253,25 +258,25 @@ public partial class DraftPage : ContentPage, IDraftPage
         {
             await PrepareRemotePreviewAssetsAsync(token);
             var frame = (uint)_currentFrame;
+            if (ClipEditor.SelectedRenderOutputId is { } outputId)
+                return await RenderSelectedOutputPreviewAsync(outputId, frame, previewWidth, previewHeight, token);
+
             var editor = ActivePreviewEditor;
             var view = (VisualElement)editor;
-            if (!await Dispatcher.DispatchAsync(() =>
+            if (token.IsCancellationRequested || AlreadyDisappeared || frame != (uint)_currentFrame || !ReferenceEquals(editor, ActivePreviewEditor)) return false;
+            if (await Task.WhenAny(Dispatcher.DispatchAsync(() => PreparePreviewFrameLayout(frame, reusePrepared: true)), Task.Delay(-1, token)) is Task<bool> prepareTask)
             {
-                token.ThrowIfCancellationRequested();
-                if (AlreadyDisappeared || frame != (uint)_currentFrame || !ReferenceEquals(editor, ActivePreviewEditor)) return false;
-                PreparePreviewFrameLayout(frame, reusePrepared: true);
-                return true;
-            })) return false;
-            var preparedPreviews = await DynamicPreviewProvider.PrepareFrameAsync(frame,
-                Math.Max(1, ProjectInfo.RelativeWidth), Math.Max(1, ProjectInfo.RelativeHeight),
-                view.Width, view.Height, token, interactivePreview: true);
-            token.ThrowIfCancellationRequested();
-            return await Dispatcher.DispatchAsync(() =>
+                if (!await prepareTask) return false;
+            }
+            if (token.IsCancellationRequested) return false;
+
+            var preparedPreviews = await DynamicPreviewProvider.PrepareFrameAsync(frame, Math.Max(1, ProjectInfo.RelativeWidth), Math.Max(1, ProjectInfo.RelativeHeight), view.Width, view.Height, token, interactivePreview: true);
+            if (token.IsCancellationRequested || AlreadyDisappeared || frame != (uint)_currentFrame || !ReferenceEquals(editor, ActivePreviewEditor)) return false;
+            if (await Task.WhenAny(Dispatcher.DispatchAsync(() => ApplyPreparedPreviewFrame(editor, preparedPreviews, frame)), Task.Delay(-1, token)) is Task<bool> applyTask)
             {
-                token.ThrowIfCancellationRequested();
-                if (AlreadyDisappeared || frame != (uint)_currentFrame || !ReferenceEquals(editor, ActivePreviewEditor)) return false;
-                return ApplyPreparedPreviewFrame(editor, preparedPreviews, frame);
-            });
+                return await applyTask;
+            }
+            return false;
         }
         catch (OperationCanceledException)
         {
@@ -396,6 +401,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private async Task RenderOneFrame(uint duration, int? width = null, int? height = null, bool throwOnFailure = false)
     {
+        ConfigurePreviewOutputs();
         throwOnFailure |= IsGuiRpcRequest;
         if (AlreadyDisappeared || duration != (uint)_currentFrame) return;
         using var busy = new PreviewBusyScope(this);
@@ -421,7 +427,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 #if DIAGHUB_ENABLE_TRACE_SYSTEM
         using (new UserMarkRange("Preview.WaitRenderLock"))
 #endif
-            await renderingLock.WaitAsync();
+        await renderingLock.WaitAsync();
         try
         {
             // A newer render request arrived while we waited for the lock; drop this one quietly.
@@ -438,6 +444,14 @@ public partial class DraftPage : ContentPage, IDraftPage
 #endif
             var targetWidth = width ?? previewWidth;
             var targetHeight = height ?? previewHeight;
+
+            if (ClipEditor.SelectedRenderOutputId is { } outputId)
+            {
+                await PrepareRemotePreviewAssetsAsync(cts.Token);
+                await RenderSelectedOutputPreviewAsync(outputId, duration, targetWidth, targetHeight, cts.Token);
+                SetStateOK();
+                return;
+            }
 
             if (UseDynamicPreviewForCurrentForm)
             {
@@ -503,6 +517,20 @@ public partial class DraftPage : ContentPage, IDraftPage
         }
     }
 
+    private async Task<bool> RenderSelectedOutputPreviewAsync(Guid outputId, uint frame, int width, int height, CancellationToken token)
+    {
+        var content = await previewer.RenderOutputForDisplayAsync(outputId, frame, width, height, token);
+        return await Dispatcher.DispatchAsync(() =>
+        {
+            token.ThrowIfCancellationRequested();
+            if (AlreadyDisappeared || frame != (uint)_currentFrame || ClipEditor.SelectedRenderOutputId != outputId) return false;
+            LivePreviewPlayer.IsVisible = false;
+            ClipEditor.ApplyPreparedPreviews([]);
+            ClipEditor.SetRenderOutputFrame(content);
+            return true;
+        });
+    }
+
     private async Task RenderStaticPreviewProgressivelyAsync(uint frameIndex, int targetWidth, int targetHeight, CancellationToken token)
     {
 #if DIAGHUB_ENABLE_TRACE_SYSTEM
@@ -558,7 +586,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                         using var imageMark = new UserMarkRange("Preview.ApplyStaticImage", $"frame={frameIndex}, size={width}x{height}");
 #endif
                         token.ThrowIfCancellationRequested();
-                        if (AlreadyDisappeared || frameIndex != (uint)_currentFrame) return;
+                        if (AlreadyDisappeared || frameIndex != (uint)_currentFrame || ClipEditor.SelectedRenderOutputId is not null) return;
                         if (displayedTier < 0)
                         {
                             LivePreviewPlayer.IsVisible = false;
@@ -810,7 +838,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             _playbackStartFrame = _currentFrame;
             _nextPlaybackPath = null;
             var continuousAudioReady = false;
-            var useWorkerAudio = UseDynamicPreviewForCurrentForm && UsesLocalRenderBackend;
+            var useWorkerAudio = ClipEditor.SelectedRenderOutputId is null && UseDynamicPreviewForCurrentForm && UsesLocalRenderBackend;
             _continuousAudioStartFrame = _currentFrame;
 
             if (!useWorkerAudio)
@@ -873,6 +901,30 @@ public partial class DraftPage : ContentPage, IDraftPage
                             Log("The live-preview audio source could not be opened; video preview will continue without audio.", "warn");
                     }
                 }
+            }
+
+            if (ClipEditor.SelectedRenderOutputId is not null)
+            {
+                await Dispatcher.DispatchAsync(() =>
+                {
+                    if (continuousAudioReady) RemotePreviewAudioPlayer.Play();
+                    _continuousAudioStopwatch = Stopwatch.StartNew();
+                });
+                while (!token.IsCancellationRequested && isPlaying)
+                {
+                    var frame = (int)GetContinuousAudioFrame();
+                    if (frame >= Math.Max(previewer.TotalDuration, ProjectDuration)) break;
+                    await Dispatcher.DispatchAsync(() =>
+                    {
+                        _currentFrame = frame;
+                        SyncClipEditorCurrentFrame();
+                        UpdatePlayheadPosition();
+                    });
+                    await RenderOneFrame((uint)frame, throwOnFailure: true);
+                    await Task.Delay(15, token);
+                }
+                await PauseLivePreview();
+                return;
             }
 
             if (UseDynamicPreviewForCurrentForm)

@@ -144,7 +144,13 @@
                 </tv:TabbedViewItem>
                 <tv:TabbedViewItem Header="{l:Localized Key=DraftPage_EffectBindView_AddEffect}">
                     <ScrollView x:Name="AddEffectsScrollView" Padding="10">
-                        <VerticalStackLayout x:Name="AddEffectsPanel" Spacing="10"/>
+                        <VerticalStackLayout Spacing="10">
+                            <HorizontalStackLayout x:Name="CompositionPictureEffectsOption" IsVisible="False" Spacing="6">
+                                <CheckBox x:Name="CompositionPictureEffectsCheckBox" CheckedChanged="OnCompositionPictureEffectsChanged"/>
+                                <Label Text="{l:Localized Key=Effect_ShowRenderingPictureEffects}" VerticalOptions="Center"/>
+                            </HorizontalStackLayout>
+                            <VerticalStackLayout x:Name="AddEffectsPanel" Spacing="10"/>
+                        </VerticalStackLayout>
                     </ScrollView>
                 </tv:TabbedViewItem>
                 <tv:TabbedViewItem Header="{l:Localized Key=Effect_VariablesAndPassThrough}">

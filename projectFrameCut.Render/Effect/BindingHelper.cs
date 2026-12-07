@@ -464,7 +464,9 @@ namespace projectFrameCut.Render.Effect
                         var effects = inlineValues?.FindEffects(provider.Id) ?? BuildProviderEffects(provider, types);
 
                         if (!provider.Target.HasFlag(EffectTarget.ValueProvider)
-                            && effects.Any(e => e.TypeOfEffect.GetStage() != provider.Stage))
+                            && effects.Any(e => e.TypeOfEffect.GetStage() != provider.Stage
+                                && !(provider.Stage == EffectStage.Composition && provider.IsRenderingPictureEffect()
+                                    && e is INormalEffect or IContinuousEffect)))
                         {
                             foreach (var effect in effects.OfType<IDisposable>()) effect.Dispose();
                             throw new InvalidOperationException($"Provider {provider.Id} built effects for another content stage.");
@@ -1097,6 +1099,7 @@ namespace projectFrameCut.Render.Effect
                 return;
             }
             if (!newProvider.Target.HasFlag(EffectTarget.ValueProvider)
+                && !(newProvider.Stage == EffectStage.Composition && newProvider.IsRenderingPictureEffect())
                 && newProvider.Stage is not (EffectStage.Render or EffectStage.VectorContent or EffectStage.Text))
             {
                 newProvider.DisconnectMainInput();

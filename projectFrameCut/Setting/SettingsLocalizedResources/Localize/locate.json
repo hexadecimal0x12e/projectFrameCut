@@ -771,6 +771,14 @@
         "DontTranslate": false
       },
       {
+        "Id": "Edit_DisableProjectLocking",
+        "Value": "\u7981\u7528\u9879\u76EE\u9501 (\u53EF\u80FD\u9020\u6210\u610F\u5916\u7684\u7F16\u8F91\u51B2\u7A81)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Edit_DynamicPreviewBufferSeconds",
         "Value": "\u5355\u6B21\u7F13\u51B2\u65F6\u957F\uFF08\u79D2\uFF09",
         "Mode": "ConstString",
@@ -804,7 +812,7 @@
       },
       {
         "Id": "Edit_DynamicPreviewTargetResolution_Project",
-        "Value": "\u9879\u76EE\u5206\u8FA8\u7387",
+        "Value": "\u9002\u5E94\u9884\u89C8\u533A\u57DF\uFF08\u70B9\u5BF9\u70B9\uFF09",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -3300,6 +3308,14 @@
         "DontTranslate": false
       },
       {
+        "Id": "Render_RpcServerTokenOverride",
+        "Value": "\u8986\u76D6 HTTP RPC \u670D\u52A1\u7684\u8BBF\u95EE Token",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Render_SaveCheckpoint",
         "Value": "\u4FDD\u5B58\u6E32\u67D3\u8FC7\u7A0B\u7684\u4E2D\u95F4\u6570\u636E",
         "Mode": "ConstString",
@@ -3860,22 +3876,6 @@
       {
         "Id": "Security_Script_EnableScript",
         "Value": "\u542F\u7528 PowerShell \u811A\u672C\u5F15\u64CE",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "Edit_DisableProjectLocking",
-        "Value": "\u7981\u7528\u9879\u76EE\u9501 (\u53EF\u80FD\u9020\u6210\u610F\u5916\u7684\u7F16\u8F91\u51B2\u7A81)",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "Render_RpcServerTokenOverride",
-        "Value": "\u8986\u76D6 HTTP RPC \u670D\u52A1\u7684\u8BBF\u95EE Token",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],

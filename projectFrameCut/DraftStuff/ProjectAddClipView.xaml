@@ -263,6 +263,14 @@
                 </CollectionView>
             </Grid>
         </tv:TabbedViewItem>
+        <tv:TabbedViewItem Header="{l:Localized Key=DraftPage_AddClipView_CreateFromScratch}" Tag="Scratch" x:Name="CreateFromScratchTab" x:FieldModifier="public">
+            <ScrollView Orientation="Horizontal">
+                <VerticalStackLayout Spacing="10" Padding="10">
+                    <Button Text="{l:Localized Key=DraftPage_AddClipView_EmptyVideoSource}" Command="{Binding AddEmptyVideoClipCommand}"/>
+                    <Button Text="{l:Localized Key=DraftPage_AddClipView_EmptyAudioSource}" Command="{Binding AddEmptyAudioClipCommand}"/>
+                </VerticalStackLayout>
+            </ScrollView>
+        </tv:TabbedViewItem>
         <tv:TabbedViewItem Header="{l:Localized Key=DraftPage_AssetPanel_Templates}" Tag="Templates" x:Name="TemplatesTab" x:FieldModifier="public">
             <Grid RowDefinitions="Auto,*">
                 <Border Grid.Row="0"
@@ -504,61 +512,20 @@
             </Grid>
         </tv:TabbedViewItem>
         <tv:TabbedViewItem Header="{l:Localized Key=Subtitle_Title}" Tag="Subtitles">
-            <VerticalStackLayout Padding="16" Spacing="12">
-                <Label Text="{l:Localized Key=Subtitle_Formats}" />
-                <Button Text="{l:Localized Key=Subtitle_New}" Command="{Binding NewSubtitleCommand}" />
-                <Button Text="{l:Localized Key=Subtitle_Import}" Command="{Binding ImportSubtitleCommand}" />
-                <Button Text="{Binding CanGenerateSubtitles, Converter={toolkit:BoolToObjectConverter TrueObject={l:Localized Key=Subtitle_AsrGenerate}, FalseObject={l:Localized Key=Subtitle_AsrGenerateDisabled}}}" Command="{Binding GenerateSubtitleCommand}" IsEnabled="{Binding CanGenerateSubtitles}" />
-            </VerticalStackLayout>
+            <ScrollView Orientation="Horizontal">
+                <VerticalStackLayout Padding="16" Spacing="12">
+                    <Label Text="{l:Localized Key=Subtitle_Formats}" />
+                    <Button Text="{l:Localized Key=Subtitle_New}" Command="{Binding NewSubtitleCommand}" />
+                    <Button Text="{l:Localized Key=Subtitle_Import}" Command="{Binding ImportSubtitleCommand}" />
+                    <Button Text="{Binding CanGenerateSubtitles, Converter={toolkit:BoolToObjectConverter TrueObject={l:Localized Key=Subtitle_AsrGenerate}, FalseObject={l:Localized Key=Subtitle_AsrGenerateDisabled}}}" Command="{Binding GenerateSubtitleCommand}" IsEnabled="{Binding CanGenerateSubtitles}" />
+                    <Button Text="{l:Localized Key=Subtitle_TTS}" Command="{Binding AddTtsClipCommand}" IsVisible="{Binding CanAddTtsClip}"/>
+                </VerticalStackLayout>
+            </ScrollView>
         </tv:TabbedViewItem>
-        <!-- <tv:TabbedViewItem Header="{l:Localized Key=DraftPage_AddClipView_AddPicture}" Tag="Picture" x:Name="AddPictureTab" x:FieldModifier="public" >
-            <Button Text="➕" 
-                    BackgroundColor="Green"
-                    WidthRequest="50"
-                    HeightRequest="50"/>
-        </tv:TabbedViewItem>
-        <tv:TabbedViewItem Header="{l:Localized Key=DraftPage_AddClipView_AddSketch}" Tag="Sketch" x:Name="AddSketchTab" x:FieldModifier="public">
-            <Grid RowDefinitions="Auto,*">
-                <Border Grid.Row="0"
-                        BackgroundColor="{AppThemeBinding Light=#E8F4FD, Dark=#1A3A5C}"
-                        Padding="12,8"
-                        Margin="8,8,8,4"
-                        StrokeThickness="0"
-                        StrokeShape="RoundRectangle 6">
-                    <VerticalStackLayout>
-                        <Grid>
-                            <HorizontalStackLayout HorizontalOptions="Start">
-                                <Button Text="{l:Localized Key=DraftPage_MenuBar_Edit_Undo}" Command="{Binding DrawingContentUndoCommand}"/>
-                                <Button Text="{l:Localized Key=DraftPage_MenuBar_Edit_Redo}" Margin="8,0,0,0" Command="{Binding DrawingContentRedoCommand}"/>
-                            </HorizontalStackLayout>
-                            <HorizontalStackLayout HorizontalOptions="End">
-                                <Button Text="{l:Localized Key=DraftPage_AddClipView_AddSketch_SelectColor}" HorizontalOptions="End" Command="{Binding DrawingSelectPenColorCommand}"/>
-                                <Button Text="{l:Localized Key=DraftPage_CenterMenuBar_AddClip}" Margin="8,0,0,0" HorizontalOptions="End" Command="{Binding AddDrawingContentCommand}"/>
-                            </HorizontalStackLayout>
-                        </Grid>
-                        <Label Text="{l:Localized Key=DraftPage_AddClipView_AddSketch_DrawHere}"
-                               Margin="0,8,0,0"
-                               FontSize="12"
-                               TextColor="{AppThemeBinding Light=#1A5276, Dark=#85C1E9}"/>
-                    </VerticalStackLayout>
-                </Border>
-                <toolkit:DrawingView
-                    Grid.Row="1"
-                    x:Name="DrawingCanvas"
-                    LineColor="{Binding DrawingPenColor}"
-                    LineWidth="{Binding DrawingLineWidth}"
-                    Background="White"
-                    Margin="8,0,8,8"
-                    IsMultiLineModeEnabled="true"
-                    ShouldClearOnFinish="false" />
-            </Grid>
-        </tv:TabbedViewItem> -->
         <tv:TabbedViewItem Header="{l:Localized Key=DraftPage_AddClipView_AddMore}" Tag="More" x:Name="AddMoreTab" x:FieldModifier="public">
             <ScrollView Orientation="Horizontal">
                 <VerticalStackLayout Spacing="10" Padding="10">
-                    <Button Text="{l:Localized Key=DraftPage_AddClipView_EmptyVideoSource}" Command="{Binding AddEmptyVideoClipCommand}"/>
                     <Button Text="{l:Localized Key=DraftPage_AddClipView_AddSolidColorClip}" Command="{Binding AddSolidColorClipCommand}"/>
-                    <Button Text="TTS" Command="{Binding AddTtsClipCommand}" IsVisible="{Binding CanAddTtsClip}"/>
                     <Button Text="{l:Localized Key=ProjectReference_Import}" Command="{Binding ImportProjectReferenceCommand}"/>
                     <Button Text="{l:Localized Key=DraftPage_AddClipView_AddFromAlternativeSrc}" Command="{Binding AddAlternativeSourceClipCommand}"/>
                 </VerticalStackLayout>

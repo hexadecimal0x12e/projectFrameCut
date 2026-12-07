@@ -60,7 +60,8 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
         }
 
         public static uint GetTimelineFrameCount(IEnumerable<IClip> clips) => (uint)Math.Min(uint.MaxValue,
-            clips.Where(c => !c.ExtendToWholeDraft).Select(c => (ulong)c.StartFrame + c.GetEffectiveDuration()).DefaultIfEmpty(0UL).Max());
+            clips.Where(c => c.ContributesToTimelineDuration && !c.ExtendToWholeDraft)
+                .Select(c => (ulong)c.StartFrame + c.GetEffectiveDuration()).DefaultIfEmpty(0UL).Max());
 
         public const string ClipAudioProviderId = "builtin://clip-audio";
         public const string ClipPositionProviderId = "builtin://clip-position";

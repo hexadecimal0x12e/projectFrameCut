@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8" ?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="projectFrameCut.InteractableEditor.InteractableEditor"
@@ -23,6 +23,23 @@
               AnchorY="0"
               BackgroundColor="Transparent"
               InputTransparent="False">
+            <AbsoluteLayout InputTransparent="True"
+                            HorizontalOptions="Fill" VerticalOptions="Fill" ZIndex="-1">
+                <Border x:Name="RenderRectVisual"
+                    IsVisible="False"
+                    Stroke="#80ffffff"
+                    Background="{Binding EditorCanvasBackground}"
+                    StrokeThickness="2"
+                    BackgroundColor="Transparent"
+                    InputTransparent="True"
+                    ZIndex="100"
+                    AbsoluteLayout.LayoutFlags="None">
+                    <GraphicsView x:Name="CheckerboardBackgroundView"
+                                  IsVisible="{Binding UseCheckerboardBackground}"
+                                  InputTransparent="True" />
+                </Border>
+            </AbsoluteLayout>
+
             <Grid x:Name="StaticPreviewHost" InputTransparent="True">
                 <controls:PreviewImage x:Name="PreviewOverlayImage"
                        x:FieldModifier="public"
@@ -46,20 +63,6 @@
                          InputTransparent="True" />
 
             <AbsoluteLayout x:Name="EditorCanvas" BackgroundColor="Transparent" InputTransparent="False" ZIndex="100" HorizontalOptions="Fill" VerticalOptions="Fill">
-            <Border x:Name="RenderRectVisual"
-                IsVisible="False"
-                Stroke="#80ffffff"
-                Background="{Binding EditorCanvasBackground}"
-                StrokeThickness="2"
-                BackgroundColor="Transparent"
-                InputTransparent="True"
-                ZIndex="100"
-                AbsoluteLayout.LayoutFlags="None">
-                <GraphicsView x:Name="CheckerboardBackgroundView"
-                              IsVisible="{Binding UseCheckerboardBackground}"
-                              InputTransparent="True" />
-            </Border>
-
             <controls:PreviewClipLayout x:Name="ClipStatesHost"
                     BackgroundColor="Transparent"
                     InputTransparent="False"
@@ -72,6 +75,14 @@
                     ZIndex="500"
                     AbsoluteLayout.LayoutFlags="None" />
 
+
+            <Border x:Name="OutputPlaceholder" IsVisible="False" InputTransparent="True"
+                    BackgroundColor="#E0202020" StrokeThickness="0" Padding="24" ZIndex="1000"
+                    AbsoluteLayout.LayoutFlags="None">
+                <Label Text="{l:Localized Key=InteractableEditor_OutputInactive}"
+                       TextColor="#BBBBBB" HorizontalOptions="Center" VerticalOptions="Center"
+                       HorizontalTextAlignment="Center" />
+            </Border>
 
             <Border x:Name="DebugOverlay"
                 IsVisible="False"
@@ -94,6 +105,11 @@
 
             </AbsoluteLayout>
         </Grid>
+        <Picker x:Name="OutputPicker" IsVisible="False" MinimumWidthRequest="160" MaximumWidthRequest="320"
+                HorizontalOptions="Start" VerticalOptions="Start" Margin="8" ZIndex="9999"
+                Title="{l:Localized Key=InteractableEditor_Output}"
+                SizeChanged="OnBottomControlsHostSizeChanged"
+                SelectedIndexChanged="OutputPicker_SelectedIndexChanged" />
         <ActivityIndicator IsVisible="{Binding IsPreviewBusy}"
                            IsRunning="{Binding IsPreviewBusy}"
                            WidthRequest="40"

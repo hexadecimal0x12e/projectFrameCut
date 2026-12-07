@@ -161,9 +161,19 @@ public sealed partial class RenderBackendService
                         clip.TargetWidth > 0 ? Math.Max(1, (int)Math.Round((double)clip.TargetWidth * Width / ProjectWidth)) : Width,
                         clip.TargetHeight > 0 ? Math.Max(1, (int)Math.Round((double)clip.TargetHeight * Height / ProjectHeight)) : Height, ppb);
                 }
-                using var source = ReadSource();
-                result.Sources["input"] = Snapshot(source);
-                if ((EffectStage)request.Stage == EffectStage.VectorContent)
+                IPicture source;
+                if (owner is RenderOutputClip)
+                {
+                    source = under is null
+                        ? Timeline.CreateTransparentFrame(Width, Height, ppb)
+                        : DynamicEffectGraph.CopyPicture(under);
+                }
+                else
+                {
+                    source = ReadSource();
+                }
+                using var sourceLease = source;
+                result.Sources["input"] = Snapshot(source);                if ((EffectStage)request.Stage == EffectStage.VectorContent)
                 {
                     using var native = ReadSource(true);
                     result.Sources["input"] = Snapshot(native);
@@ -188,7 +198,9 @@ public sealed partial class RenderBackendService
                 try
                 {
                     object? value = null;
-                    if (provider is RenderOutputProvider && clip.EffectsInstances?.OfType<IRenderEffectPipeline>()
+                    if (provider is RenderOutputProvider && clip is RenderOutputClip && clip.MixtureInstance is ICompositionOutputPipeline composition)
+                        value = composition.EvaluateOutputValue(clip, frame, terminal.Fields[0], token);
+                    else if (provider is RenderOutputProvider && clip.EffectsInstances?.OfType<IRenderEffectPipeline>()
                         .FirstOrDefault(g => g.Stage == EffectStage.Render) is { } render)
                         value = render.EvaluateRenderValue(clip, frame, terminal.Fields[0],
                             clip.ClipType == ClipMode.AudioClip ? audio.ReadClipFrame(clip, frame, token) : null, token);

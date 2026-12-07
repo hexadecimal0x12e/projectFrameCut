@@ -1,4 +1,4 @@
-﻿using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.Contracts;
 using FFmpeg.AutoGen;
 using ILGPU;
 using ILGPU.Runtime;
@@ -1270,6 +1270,7 @@ namespace projectFrameCut.StandaloneRender
                     builder = localBuilder,
                     Clips = clips,
                     ClipSession = clipSession,
+                    RenderOutputBaseDirectory = workingPath,
                     ProjectRelativeWidth = project.RelativeWidth,
                     ProjectRelativeHeight = project.RelativeHeight,
                     StartFrame = startFrame,
@@ -1419,8 +1420,11 @@ namespace projectFrameCut.StandaloneRender
 
             async Task<ChunkRenderCoordinator?> composeVideo(string resultPath)
             {
-                if (!chunkOptions.Enabled)
+                bool hasRenderOutputs = timeline.Clips.Any(RenderOutputClip.IsRenderOutput);
+                if (!chunkOptions.Enabled || hasRenderOutputs)
                 {
+                    if (hasRenderOutputs && chunkOptions.Enabled)
+                        Log("Render-output markers disable chunk rendering for this job; falling back to a single render.", "warn");
                     using var progress = logProgress ? new RenderProgressDisplay(() => activeChunkRenderers.Values.ToArray()) : null;
                     await composeVideoRange(resultPath, 0, timeline.Duration, maxParallelThreads, 0, 1).ConfigureAwait(false);
                     return null;
@@ -2666,7 +2670,7 @@ namespace projectFrameCut.StandaloneRender
 
             foreach (var clip in clips)
             {
-                if (clip.ClipType == ClipMode.MarkingClip)
+                if (clip.ClipType == ClipMode.MarkingClip && !RenderOutputClip.IsRenderOutput(clip))
                 {
                     continue;
                 }

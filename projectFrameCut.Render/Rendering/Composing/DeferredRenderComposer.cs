@@ -16,12 +16,14 @@ public sealed class DeferredRenderComposer : RenderComposerBase
     private int writing;
     private bool completed;
     public string? CacheDirectory => cache?.DirectoryPath;
+    public IPictureEncoder? CacheEncoder { get; private set; }
 
     internal void InitializeCache(string? projectRoot, string? signature, bool resume, IPictureEncoder encoder,
         IReadOnlyDictionary<(Guid Clip, uint Frame), FrameHashResult> clipHashes,
         IReadOnlyDictionary<uint, FrameHashResult> frameHashes, CancellationToken token)
     {
         if (cache is not null) throw new InvalidOperationException("The deferred cache is already initialized.");
+        CacheEncoder = encoder;
         hashes = frameHashes.ToDictionary(p => p.Key, p => p.Value);
         cache = new(projectRoot, signature, resume, encoder);
         cache.WriteHashes(clipHashes.Select(p => (p.Key.Clip, p.Key.Frame, p.Value))
@@ -33,6 +35,7 @@ public sealed class DeferredRenderComposer : RenderComposerBase
 
     internal bool TryRestoreFrame(uint frame, CancellationToken token)
     {
+        if (Options.RenderOutputs?.HasAllCapturesForFrame(frame) == false) return false;
         var identity = hashes[frame];
         if (identity.CanReuse && cache!.TryReadReusable(cache.ComposedPath(frame), identity.Hash, true, token, out var info, out var picture))
         {
@@ -164,6 +167,7 @@ public sealed class DeferredRenderComposer : RenderComposerBase
                             builder.NotifyFrameWritten((uint)i, preview ?? picture);
                         }
                         NotifyWritten(frame, Stopwatch.GetElapsedTime(started));
+                        Options.RenderOutputs?.FlushFrame((uint)i, token);
                     }
                     finally
                     {
@@ -177,9 +181,11 @@ public sealed class DeferredRenderComposer : RenderComposerBase
                     }
                 }
                 token.ThrowIfCancellationRequested();
-                cache.SetStage("completed");
-                completed = true;
             }, CancellationToken.None).ConfigureAwait(false);
+            await CompleteRenderOutputsAsync(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            cache!.SetStage("completed");
+            completed = true;
         }
         finally { cache?.Dispose(); }
     }

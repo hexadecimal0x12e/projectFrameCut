@@ -37,6 +37,7 @@ public partial class DraftEffectBindingView
         EffectStage.Text => Localized.Effect_TextSource,
         EffectStage.VectorContent => EffectStageUI.Name(_stage),
         EffectStage.SpeedVariance => $"{Localized.Effect_Stage_SpeedVariance}{Localized.EffectGroup_Input}",
+        EffectStage.Composition when IsRenderOutputMarker => Localized.Effect_UnderClip,
         _ => PPLocalizedResources.EffectBind_SourcePicture,
     };
 
@@ -92,6 +93,8 @@ public partial class DraftEffectBindingView
         if (_clip.EffectProviders is { } providers)
             foreach (var terminal in EffectStages.GetTerminals(_stage, providers.Values))
             {
+                if (IsRenderOutputMarker && _stage == EffectStage.Composition
+                    && terminal.Id != RenderOutputProvider.ShouldRenderKey) continue;
                 if (_stage == EffectStage.Render && terminal.Id is RenderOutputProvider.AudioKey or RenderOutputProvider.PositionKey) continue;
                 if (_stage == EffectStage.Render && terminal.Id == RenderOutputProvider.TtsTextKey && !IsTtsClip) continue;
                 yield return new(TerminalSourceOutputKey(terminal.Id), StageTerminalName(terminal, providers[terminal.ProviderId!.Value]));

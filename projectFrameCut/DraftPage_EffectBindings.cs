@@ -91,9 +91,11 @@ public partial class DraftPage
     private Dictionary<Guid, IEffectProvider> CopyGuiEffectProviders(GuiEffectClip clip)
     {
         var result = new Dictionary<Guid, IEffectProvider>();
+        bool renderOutputMarker = clip.ClipType == ClipMode.MarkingClip && RenderOutputClip.IsRenderOutput(clip.Dto);
         if (clip.EffectProviders is null)
         {
-            RenderOutputProvider.Ensure(result);
+            if (renderOutputMarker) RenderOutputProvider.EnsureComposition(result);
+            else RenderOutputProvider.Ensure(result);
             return result;
         }
         var factories = EffectServices.GetAvailableEffectProviders();
@@ -139,7 +141,8 @@ public partial class DraftPage
             copy.AnchorsBindingState = new Dictionary<string, string>(original.AnchorsBindingState);
             result.Add(copy.Id, copy);
         }
-        RenderOutputProvider.Ensure(result);
+        if (renderOutputMarker) RenderOutputProvider.EnsureComposition(result);
+        else RenderOutputProvider.Ensure(result);
         EffectBindingHelper.MaterializeFields(result.Values);
         return result;
     }
@@ -451,7 +454,9 @@ public partial class DraftPage
                 return GetProvider(GetGuid("ProviderId"));
             }
             if (GetString("FieldId") is RenderOutputProvider.AudioKey or RenderOutputProvider.PositionKey or RenderOutputProvider.ShouldRenderKey)
-                return RenderOutputProvider.Ensure(providers);
+                return clip.ClipType == ClipMode.MarkingClip && RenderOutputClip.IsRenderOutput(clip.Dto)
+                    ? RenderOutputProvider.EnsureComposition(providers)
+                    : RenderOutputProvider.Ensure(providers);
             return GetClipArguments();
         }
 

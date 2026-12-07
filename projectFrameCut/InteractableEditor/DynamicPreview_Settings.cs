@@ -7,22 +7,10 @@ namespace projectFrameCut.InteractableEditor;
 
 public sealed partial class DynamicPreview
 {
-    public static string DiskCacheRoot { get; set { if (Directory.Exists(value)) field = value; } } = Path.Combine(MauiProgram.DataPath, "RenderCache", "clipLocalFallback");
+    public static string DiskCacheRoot { get; set { if (Directory.Exists(value)) field = value; } } = Path.Combine(MauiProgram.DataPath, "RenderCache", "legacyFallBackCache");
     public static NativePreviewOutputMode DefaultOutputMode { get; set; } = NativePreviewOutputMode.Required;
     public static bool IgnorePreviewWindowSize { get; set; }
     public static long TargetResolutionPixels { get; set; }
-
-    /// <summary>
-    /// Retained for settings compatibility. Dynamic preview effects are now always rendered by the
-    /// picture pipeline; View-based effect previews are no longer used.
-    /// </summary>
-    public static bool DisableEffectDynamicPreview { get; set; } = false;
-
-    /// <summary>
-    /// Retained for settings compatibility. Vector clips are rasterized by their render source just
-    /// like every other clip, so this value no longer changes the dynamic-preview path.
-    /// </summary>
-    public static bool DisableVectorPreviewPaths { get; set; } = false;
 
     /// <summary>
     /// When a <see cref="Render.VectorContent.Components.ComponentGroup"/> has more child components
@@ -64,11 +52,12 @@ internal static class DynamicPreviewSettings
     public static Dictionary<string, long> TargetResolutionOptions => new()
     {
         [SettingsManager.SettingLocalizedResources.Edit_DynamicPreviewTargetResolution_Project] = 0,
+        ["360P"] = 640L * 360,
+        ["480P"] = 853L * 480,
         ["720P"] = 1280L * 720,
         ["1080P"] = 1920L * 1080,
         ["2K"] = 2560L * 1440,
         ["4K"] = 3840L * 2160,
-        ["8K"] = 7680L * 4320
     };
 
     public static void SetTargetResolution(long pixels)

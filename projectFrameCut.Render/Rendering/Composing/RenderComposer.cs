@@ -37,6 +37,7 @@ public sealed class RenderComposer(VideoBuilder? builder) : RenderComposerBase
     protected override void StoreFrame(RenderCompositionFrame frame, IPicture? picture, CancellationToken token)
     {
         if (picture is null) throw new InvalidOperationException("The composed picture is missing.");
+        Options.RenderOutputs?.FrameComposed(frame.FrameIndex);
         if (Ordered || builder is null)
         {
             WriteFrame(frame, picture, token);

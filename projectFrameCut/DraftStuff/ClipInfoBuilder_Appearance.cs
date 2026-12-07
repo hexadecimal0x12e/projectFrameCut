@@ -41,6 +41,22 @@ namespace projectFrameCut.DraftStuff
 {
     public partial class ClipInfoBuilder
     {
+        private static bool DisableBoundClipArgument(ClipArgumentProvider? arguments, string argumentId, params View?[] controls)
+        {
+            if (arguments?.TryGetFieldBinding(argumentId, out _) != true) return false;
+
+            string message = PPLocalizedResources.Effect_ClipArgument_BoundInParameters;
+            foreach (var control in controls.OfType<View>())
+            {
+                control.IsEnabled = false;
+                Microsoft.Maui.Controls.ToolTipProperties.SetText(control, message);
+            }
+            return true;
+        }
+
+        private static bool IsClipArgumentBound(ClipArgumentProvider? arguments, string argumentId) =>
+            arguments?.TryGetFieldBinding(argumentId, out _) == true;
+
         #region size and pos
 
         public View BuildSizeAndPositionTab(ClipElementUI clip, EventHandler<PropertyPanelPropertyChangedEventArgs> handler)
@@ -177,6 +193,19 @@ namespace projectFrameCut.DraftStuff
                         .AddEntry("cropWidth", PPLocalizedResources._Width, cropView.CropWidth.ToString(), "1", e => e.Keyboard = Keyboard.Numeric, EntryUpdateEventCallMode.OnUnfocused)
                         .AddEntry("cropHeight", PPLocalizedResources._Height, cropView.CropHeight.ToString(), "1", e => e.Keyboard = Keyboard.Numeric, EntryUpdateEventCallMode.OnUnfocused)
                         );
+
+                var clipArguments = EnsureClipArgumentProvider(clip, page);
+                DisableBoundClipArgument(clipArguments, nameof(IClip.TargetX), transformPpb.Components.GetValueOrDefault("place_X"));
+                DisableBoundClipArgument(clipArguments, nameof(IClip.TargetY), transformPpb.Components.GetValueOrDefault("place_Y"));
+                DisableBoundClipArgument(clipArguments, nameof(IClip.TargetWidth), transformPpb.Components.GetValueOrDefault("place_W"));
+                DisableBoundClipArgument(clipArguments, nameof(IClip.TargetHeight), transformPpb.Components.GetValueOrDefault("place_H"));
+                DisableBoundClipArgument(clipArguments, nameof(IClip.Rotation), transformPpb.Components.GetValueOrDefault("rotationDeg"));
+                DisableBoundClipArgument(clipArguments, nameof(IClip.Opacity), transformPpb.Components.GetValueOrDefault("opacity"));
+                DisableBoundClipArgument(clipArguments, nameof(IClip.StartingX), transformPpb.Components.GetValueOrDefault("cropStartX"));
+                DisableBoundClipArgument(clipArguments, nameof(IClip.StartingY), transformPpb.Components.GetValueOrDefault("cropStartY"));
+                DisableBoundClipArgument(clipArguments, "Crop.Enabled", transformPpb.Components.GetValueOrDefault("cropEnable"));
+                DisableBoundClipArgument(clipArguments, "Crop.Width", transformPpb.Components.GetValueOrDefault("cropWidth"));
+                DisableBoundClipArgument(clipArguments, "Crop.Height", transformPpb.Components.GetValueOrDefault("cropHeight"));
 
                 cropView.ConfigurationChanged += (s, bundle) => RunPanelAction(() =>
                 {

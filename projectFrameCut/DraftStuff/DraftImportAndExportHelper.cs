@@ -175,7 +175,8 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                             RebuildEffectsForExport(elem);
 
                         // Ghost/Shadow check: Guid-based IDs cannot use string prefix matching.
-                        if (!includeUiOnlyClips && elem.ClipType == ClipMode.MarkingClip) continue;
+                        if (!includeUiOnlyClips && elem.ClipType == ClipMode.MarkingClip
+                            && !RenderOutputClip.IsRenderOutputMarker(elem.TypeName)) continue;
 
                         ResolveExportTiming(page, border, elem, out uint startFrame, out uint durationFrames);
 
@@ -238,7 +239,10 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                 {
                     audMax = Math.Max((long)end, audMax);
                 }
-                else max = Math.Max((long)end, max);
+                else if (!RenderOutputClip.IsRenderOutput(dto))
+                {
+                    max = Math.Max((long)end, max);
+                }
             }
 
             foreach (var track in soundtracks)
@@ -490,7 +494,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
 
             foreach (var clip in clips)
             {
-                if (clip.ClipType == ClipMode.MarkingClip)
+                if (clip.ClipType == ClipMode.MarkingClip && !RenderOutputClip.IsRenderOutput(clip))
                 {
                     continue;
                 }
@@ -950,7 +954,8 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                 element.ApplySpeedRatio();
                 element.ApplyInitializationFailureIndicator();
 
-                if (element.ClipType == ClipMode.TransformClip || element.ClipType == ClipMode.MarkingClip)
+                if (element.ClipType == ClipMode.TransformClip
+                    || element.ClipType == ClipMode.MarkingClip && !RenderOutputClip.IsRenderOutputMarker(element.TypeName))
                 {
                     element.LeftHandle.IsVisible = false;
                     element.RightHandle.IsVisible = false;
@@ -1062,7 +1067,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                 }
             }
 
-            var grouped = dtos.GroupBy(d => d.LayerIndex);
+            var grouped = dtos.Where(d => !RenderOutputClip.IsRenderOutput(d)).GroupBy(d => d.LayerIndex);
             foreach (var g in grouped)
             {
                 var list = g.OrderBy(d => d.StartFrame).ToList();
@@ -1201,7 +1206,8 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
             element.ApplyClipColor();
             element.ApplyInitializationFailureIndicator();
 
-            if (element.ClipType == ClipMode.TransformClip || element.ClipType == ClipMode.MarkingClip)
+            if (element.ClipType == ClipMode.TransformClip
+                || element.ClipType == ClipMode.MarkingClip && !RenderOutputClip.IsRenderOutputMarker(element.TypeName))
             {
                 element.LeftHandle.IsVisible = false;
                 element.RightHandle.IsVisible = false;

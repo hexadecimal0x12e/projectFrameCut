@@ -6,6 +6,7 @@
              xmlns:l="clr-namespace:LocalizedResources"
              xmlns:toolkit="http://schemas.microsoft.com/dotnet/2022/maui/toolkit"
              xmlns:vm="clr-namespace:projectFrameCut"
+             xmlns:tabs="clr-namespace:projectFrameCut.ApplicationAPIBase.Views.TabbedView;assembly=projectFrameCut.ApplicationAPIBase"
              x:DataType="vm:RenderPageViewModel"
              Title="RenderPage">
     <ContentPage.ToolbarItems>
@@ -46,6 +47,7 @@
                    HorizontalTextAlignment="Center"
                    FontSize="Large"/>
         </Grid>
+        <tabs:CompactTabView x:Name="OutputTabs" Grid.Row="0" IsVisible="False" />
         <ScrollView Grid.Row="0" Orientation="Vertical" x:Name="RenderOptionPanel">
             <VerticalStackLayout Padding="24">
                 <Picker

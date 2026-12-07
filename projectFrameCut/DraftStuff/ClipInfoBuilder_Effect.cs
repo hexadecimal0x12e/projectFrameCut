@@ -1,4 +1,4 @@
-﻿﻿using CommunityToolkit.Maui;
+﻿using CommunityToolkit.Maui;
 using CommunityToolkit.Maui.Extensions;
 using CommunityToolkit.Maui.Views;
 using Microsoft.Maui.Controls.Shapes;
@@ -72,7 +72,10 @@ namespace projectFrameCut.DraftStuff
         public static void RebuildAllEffects(ClipElementUI clip, bool diag = false)
         {
             clip.EffectProviders ??= new();
-            RenderOutputProvider.Ensure(clip.EffectProviders);
+            if (clip.ClipType == ClipMode.MarkingClip && RenderOutputClip.IsRenderOutputMarker(clip.TypeName))
+                RenderOutputProvider.EnsureComposition(clip.EffectProviders);
+            else
+                RenderOutputProvider.Ensure(clip.EffectProviders);
             EffectGroupBindingGuard.Synchronize(clip);
             if (clip.Effects?.TryGetValue(InternalRotationID, out var rotation) == true && rotation.TypeName == "Rotation")
             {

@@ -372,9 +372,13 @@ namespace projectFrameCut.DraftStuff
 
         public IReadOnlyList<EffectStage>? DeclaredStages { get; set; }
         public IReadOnlyList<EffectStage> SupportedStages => DeclaredStages ?? (ClipType == ClipMode.AudioClip ? EffectStages.Audio
+            : IsRenderOutputMarker ? [EffectStage.Composition]
             : ClipType is ClipMode.TextClip or ClipMode.SubtitleClip ? EffectStages.Text
             : ClipType is ClipMode.VectorCanvasClip or ClipMode.VectorComponentClip ? EffectStages.Vector
             : SupportsNativeEffects ? EffectStages.VectorImage : EffectStages.Picture);
+
+        public bool IsRenderOutputMarker => ClipType == ClipMode.MarkingClip
+            && RenderOutputClip.IsRenderOutputMarker(TypeName);
 
         public EffectTarget GetEffectSelectionTarget(EffectStage stage) => stage switch
         {
@@ -383,14 +387,16 @@ namespace projectFrameCut.DraftStuff
             EffectStage.VectorContent => EffectTarget.VectorComponent | EffectTarget.VectorPicture | EffectTarget.ValueProvider,
             EffectStage.SpeedVariance => EffectTarget.SpeedVariance | EffectTarget.ValueProvider,
             EffectStage.Composition => EffectTarget.Transform | EffectTarget.ValueProvider
-                | (ClipType == ClipMode.AudioClip ? 0 : EffectTarget.Mixture),
+                | (ClipType == ClipMode.AudioClip ? 0 : EffectTarget.Mixture | EffectTarget.Video | EffectTarget.ColorAdjustment),
             EffectStage.SourceReplacement => EffectTarget.SourceReplacement | EffectTarget.ValueProvider,
             EffectStage.Render => EffectTarget.ValueProvider | (ClipType == ClipMode.AudioClip ? EffectTarget.Audio
                 : EffectTarget.Video | EffectTarget.ColorAdjustment | EffectTarget.ClipPosition | (!string.IsNullOrWhiteSpace(BindedSoundTrack) ? EffectTarget.Audio : 0)),
             _ => EffectTarget.Video | EffectTarget.ColorAdjustment | EffectTarget.ClipPosition | EffectTarget.ValueProvider,
         };
 
-        public EffectTarget GetEffectTarget() => ClipType switch
+        public EffectTarget GetEffectTarget() => IsRenderOutputMarker
+            ? EffectTarget.Transform | EffectTarget.ValueProvider | EffectTarget.Mixture
+            : ClipType switch
         {
             ClipMode.Special or ClipMode.MarkingClip => EffectTarget.NotSpecified,
             ClipMode.AudioClip => EffectTarget.Audio,

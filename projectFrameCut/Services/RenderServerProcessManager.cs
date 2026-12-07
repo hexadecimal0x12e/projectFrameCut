@@ -445,6 +445,8 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
                 Add("externalSourceApprovals", Convert.ToBase64String(RenderRpcSerializer.Serialize(new SetProjectExternalSourcesRequest { AllowedSources = options.AllowedExternalSources })));
                 Add("output", options.OutputPath);
                 Add("output_options", $"{options.Width},{options.Height},{options.FrameRate},{options.PixelFormat},{options.Encoder}");
+                if (options.Outputs.Count > 0)
+                    Add("outputs", Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(options.Outputs)));
                 if (options.FinalVideoBitRate is long bitRate) Add("finalVideoBitRate", bitRate.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 Add("target", options.WriteToVoid ? "void" : "all");
                 Add("userDataRoot", options.UserDataRoot);
@@ -865,6 +867,7 @@ internal sealed record CliRenderProcessOptions
     public required string PixelFormat { get; init; }
     public required string Encoder { get; init; }
     public long? FinalVideoBitRate { get; init; }
+    public List<projectFrameCut.Render.Contracts.RenderOutputRequest> Outputs { get; init; } = [];
     public int MaxParallelThreads { get; init; } = Environment.ProcessorCount;
     public bool AllowWorkerOversubscription { get; init; } = true;
     public int RenderAheadFrames { get; init; }

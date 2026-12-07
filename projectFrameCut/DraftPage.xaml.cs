@@ -8521,8 +8521,8 @@ public partial class DraftPage : ContentPage, IDraftPage
     public async void OnRefreshButtonClicked(object sender, EventArgs e)
     {
         SetStateBusy();
-        await Save(true);
         await HidePopup(true);
+        await Save(true);
         UnSelectTapGesture_Tapped(sender, null!);
         UpdateTimelineWidth();
         if (LockScrollViewAfterSelection) SetTimelineScrollEnabled(true);
@@ -8540,6 +8540,14 @@ public partial class DraftPage : ContentPage, IDraftPage
         GC.Collect();
         GC.WaitForPendingFinalizers();
 #endif
+        try
+        {
+            if (RenderRpcBootstrap.TryGetEditorWorker(out var client, out _) && client is not null)
+            {
+                await client.ForceCollectAsync();
+            }
+        }
+        catch { }
         foreach (var item in new string[] { nameof(SelectedAnyClip), nameof(_ShouldShowClipMoveControlInCenterInfoBar), nameof(_ShouldShowCenterCompactControlGrid), nameof(UseCompactLayout), nameof(UnNullUseCompactLayout), nameof(MultiSelectEnabled), nameof(UseDynamicPreview) })
         {
             OnPropertyChanged(item);

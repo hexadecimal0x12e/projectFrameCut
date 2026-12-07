@@ -12,7 +12,7 @@ public static class DynamicEffectBindings
     public static bool IsGraphProvider(IEffectProvider p) => p is RenderOutputProvider
         || p.Stage == EffectStage.Parameters && p.Target.HasFlag(EffectTarget.ValueProvider)
         || p.Stage == EffectStage.SpeedVariance && (p.TypeOfEffect == EffectType.SpeedVarianceProvider || p.Target.HasFlag(EffectTarget.ValueProvider))
-        || p.Stage == EffectStage.Composition && (p.TypeOfEffect == EffectType.MixtureProvider || p.Target.HasFlag(EffectTarget.ValueProvider))
+        || p.Stage == EffectStage.Composition && (p.TypeOfEffect == EffectType.MixtureProvider || p.IsRenderingPictureEffect() || p.Target.HasFlag(EffectTarget.ValueProvider))
         || p.Stage is EffectStage.Render or EffectStage.VectorContent && p is not ClipArgumentProvider && p.TypeOfEffect is
         EffectType.NormalEffect or EffectType.ContinuousEffect or EffectType.ClipPositionProvider
         or EffectType.ContinuousClipPositionProvider or EffectType.NonIPictureOutputValueProvider or EffectType.VectorPictureEffect

@@ -1,4 +1,4 @@
-using projectFrameCut.Shared;
+﻿using projectFrameCut.Shared;
 using projectFrameCut.Drawing.Processing.Converting;
 using projectFrameCut.Drawing.Base.ReadWriteConvert;
 using projectFrameCut.Render.ClipsAndTracks;
@@ -367,7 +367,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
             && reusable.SoundTracks.All(track => !SoundTrackMetadata.IsSourceUnavailable(track.ExtraData)))
             return reusable.ToContract();
         await StopDynamicPreviewAsync(new() { SessionId = sessionId, ClearCache = true }, cancellationToken).ConfigureAwait(false);
-        var clipSignatures = draft.Clips.Where(dto => dto.ClipType != ClipMode.MarkingClip)
+        var clipSignatures = draft.Clips.Where(dto => dto.ClipType != ClipMode.MarkingClip || RenderOutputClip.IsRenderOutput(dto))
             .ToDictionary(dto => dto.Id, dto => GetClipSignature(dto, assets, root));
         var trackSignatures = draft.SoundTracks.ToDictionary(dto => dto.Id, dto => JsonSerializer.Serialize(new
         {
@@ -648,6 +648,8 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         cancellationToken = operation.Token;
         using var sourceScope = ProjectExternalSourceRuntime.Use(session.ExternalSources);
         using var audioScope = EffectProcessing.OpenAudioFrame(session.AudioSamples);
+        if (request.OutputId is { } outputId)
+            return await RenderOutputPreviewAsync(session, request, outputId, cancellationToken).ConfigureAwait(false);
         var width = Math.Max(1, request.Width);
         var height = Math.Max(1, request.Height);
         await session.RenderGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -999,7 +1001,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         cancellationToken = operation.Token;
         using var sourceScope = ProjectExternalSourceRuntime.Use(session.ExternalSources);
         using var audioScope = EffectProcessing.OpenAudioFrame(session.AudioSamples);
-        var clips = GetVisualClips(session.Clips);
+        var clips = GetRenderClips(session.Clips);
         var options = new FrameHashOptions { Width = request.Width, Height = request.Height,
             ProjectWidth = session.Width, ProjectHeight = session.Height, FrameRate = request.FrameRate, Stage = "segment" };
         var hashes = clips.Select(c => FrameHashHelper.GetClipOutputHash(clips, c, request.StartFrame, options, cancellationToken)).ToArray();
@@ -1148,7 +1150,8 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                         job.EstimatedRemainingTicks = eta.Ticks;
                     });
                     ReportProgress(entry);
-                }, request.Encoder, request.PixelFormat, session.CachedMedia is null ? null : request).ConfigureAwait(false);
+                }, request.Encoder, request.PixelFormat, session.CachedMedia is null ? null : request,
+                request.Outputs).ConfigureAwait(false);
             entry.Update(job =>
             {
                 job.State = RenderJobState.Completed;
@@ -1180,7 +1183,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         }
     }
 
-    private async ValueTask<RenderArtifact> RenderSegmentInternalAsync(BackendSession session, TimelineSegmentRequest request, string relativePath, bool isPreview, CancellationToken cancellationToken, Action<double, TimeSpan>? progress = null, string encoder = "libx264", string pixelFormat = "AV_PIX_FMT_YUV420P", RenderProjectRequest? localExport = null)
+    private async ValueTask<RenderArtifact> RenderSegmentInternalAsync(BackendSession session, TimelineSegmentRequest request, string relativePath, bool isPreview, CancellationToken cancellationToken, Action<double, TimeSpan>? progress = null, string encoder = "libx264", string pixelFormat = "AV_PIX_FMT_YUV420P", RenderProjectRequest? localExport = null, IReadOnlyList<RenderOutputRequest>? renderOutputs = null)
     {
         var width = Math.Max(2, request.Width + (request.Width & 1));
         var height = Math.Max(2, request.Height + (request.Height & 1));
@@ -1231,7 +1234,11 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                     Duration = length,
                     TotalProjectFrames = session.Duration,
                     builder = builder,
-                    Clips = GetVisualClips(session.Clips),
+                    Clips = GetRenderClips(session.Clips),
+                    RenderOutputBaseDirectory = session.ProjectRoot,
+                    RenderOutputOverrides = (renderOutputs ?? localExport?.Outputs) is { Count: > 0 } outputOverrides
+                        ? outputOverrides.GroupBy(output => output.OutputId).ToDictionary(group => group.Key, group => group.Last())
+                        : null,
                     Use16Bit = localExport is not null && pixelFormat != "AV_PIX_FMT_YUV420P",
                     UseHDR = hdr,
                     MaximumHDRBrightness = int.TryParse(properties?.GetValueOrDefault("HdrMaximumBrightness"), out var peak) ? peak : 1000,
@@ -1432,7 +1439,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
             foreach (var dto in draft.Clips)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (dto.ClipType == ClipMode.MarkingClip) continue;
+                if (dto.ClipType == ClipMode.MarkingClip && !RenderOutputClip.IsRenderOutput(dto)) continue;
                 ProjectReferenceRuntime.BindPart(dto.MetaData, projectRoot);
                 if (ProjectReferencePart.Read(dto.MetaData) is not null)
                 {
@@ -1634,6 +1641,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         var runtimeTracks = tracks.ToDictionary(t => t.Id);
         foreach (var dto in draft.Clips)
         {
+            if (RenderOutputClip.IsRenderOutput(dto)) continue;
             uint length = ReadLength(speedClips.GetValueOrDefault(dto.Id), dto.Duration);
             var end = (ulong)dto.StartFrame + length;
             if (end > uint.MaxValue)
@@ -1680,7 +1688,13 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         => session.SoundTracks.Any(track => SoundTrackMetadata.ReadBool(track.ExtraData, SoundTrackMetadata.EnabledKey, true));
 
     private static IClip[] GetVisualClips(IEnumerable<IClip> clips)
-        => ProjectReferenceRuntime.ExpandVisual(clips);
+        => ProjectReferenceRuntime.ExpandVisual(clips.Where(c => c is not RenderOutputClip));
+
+    private static IClip[] GetRenderClips(IEnumerable<IClip> clips)
+    {
+        var all = clips.ToArray();
+        return GetVisualClips(all).Concat(all.OfType<RenderOutputClip>()).ToArray();
+    }
 
     private void InitializePreviewClips(IReadOnlyList<IClip> clips, IPicture.PicturePixelMode pixelMode, uint frameIndex, CancellationToken token)
     {

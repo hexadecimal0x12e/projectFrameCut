@@ -1,4 +1,4 @@
-﻿using projectFrameCut.Editing;
+using projectFrameCut.Editing;
 using projectFrameCut.Rpc;
 using FFmpeg.AutoGen;
 using LocalizedResources;
@@ -1026,6 +1026,7 @@ namespace projectFrameCut
                 && long.TryParse(finalBitRateText, out var parsedFinalBitRate) && parsedFinalBitRate > 0
                     ? parsedFinalBitRate
                     : null;
+            IReadOnlyDictionary<Guid, RenderOutputRequest>? renderOutputOverrides = ParseRenderOutputs(switches);
             using var consoleCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var completedChunkCleanup = new ConcurrentDictionary<int, Action>();
 #if WINDOWS || LINUX || HEADLESS
@@ -1090,6 +1091,9 @@ namespace projectFrameCut
                     builder = builder,
                     Clips = clips,
                     ClipSession = clipSession,
+                    RenderOutputBaseDirectory = projectRoot,
+                    EnableRenderOutputs = !writeToVoid,
+                    RenderOutputOverrides = renderOutputOverrides,
                     AudioSamples = audioSamples ?? new AudioSampleSource(draftClips, audioTracks.ToArray(), fps, 96000),
                     TargetWidth = width,
                     TargetHeight = height,
@@ -1167,8 +1171,11 @@ namespace projectFrameCut
 
             async Task<ChunkRenderCoordinator?> RenderVideo(string path, bool writeToVoid = false)
             {
-                if (!chunkOptions.Enabled || writeToVoid)
+                bool hasRenderOutputs = timeline.Clips.Any(RenderOutputClip.IsRenderOutput);
+                if (!chunkOptions.Enabled || writeToVoid || hasRenderOutputs)
                 {
+                    if (hasRenderOutputs && chunkOptions.Enabled)
+                        Log("Render-output markers disable chunk rendering for this job; falling back to a single render.", "warn");
                     await RenderVideoRange(path, 0, duration, maxThreads,
                         (value, eta, currentFps, completedFrames, totalFrames) => progress?.Invoke(
                             target == "all" ? value * 0.9 : value, eta, currentFps, completedFrames, totalFrames),
@@ -1350,6 +1357,26 @@ namespace projectFrameCut
                 Resume = resume,
                 KeepChunkFiles = keepFiles
             };
+        }
+
+        private static IReadOnlyDictionary<Guid, RenderOutputRequest>? ParseRenderOutputs(
+            ConcurrentDictionary<string, string> switches)
+        {
+            if (!switches.TryGetValue("outputs", out var encoded) || string.IsNullOrWhiteSpace(encoded)) return null;
+            string json;
+            try { json = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(encoded)); }
+            catch (FormatException) { json = encoded; }
+            var outputs = JsonSerializer.Deserialize<List<RenderOutputRequest>>(json)
+                ?? throw new ArgumentException("-outputs contains invalid JSON.");
+            var result = new Dictionary<Guid, RenderOutputRequest>();
+            foreach (var output in outputs)
+            {
+                if (output.OutputId == Guid.Empty) throw new ArgumentException("-outputs entries require a non-empty output id.");
+                if (string.IsNullOrWhiteSpace(output.OutputPath)) throw new ArgumentException($"-outputs entry {output.OutputId} requires an output path.");
+                if (!result.TryAdd(output.OutputId, output))
+                    throw new ArgumentException($"-outputs contains duplicate output id {output.OutputId}.");
+            }
+            return result;
         }
 
         private static void ConfigureHardwareAcceleration(ConcurrentDictionary<string, string> switches)

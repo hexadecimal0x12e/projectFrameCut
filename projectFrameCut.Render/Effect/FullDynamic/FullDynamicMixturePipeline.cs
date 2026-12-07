@@ -1,11 +1,20 @@
 using projectFrameCut.Drawing.Base;
 using projectFrameCut.Render.Compose;
+using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 
 namespace projectFrameCut.Render.Effect;
 
-internal sealed class FullDynamicMixturePipeline(FullDynamicEffectPipeline graph) : IMixture, IDisposable
+internal sealed class FullDynamicMixturePipeline(FullDynamicEffectPipeline graph) : IMixture, ICompositionOutputPipeline, IDisposable
 {
+    public bool ShouldRender(IClip clip, uint frame) => graph.ShouldRender(clip, frame);
+
+    public object? EvaluateOutputValue(IClip clip, uint frame, string field, CancellationToken token)
+        => graph.EvaluateRenderValue(clip, frame, field, token: token);
+
+    public IPicture ProcessCompositionInput(IPicture input, IPicture.PicturePixelMode pixelMode, int width, int height)
+        => Mix(input, input, pixelMode, 0, 0, width, height);
+
     public bool IsDeterministic => graph.IsDeterministic;
     public bool AcceptsHwAccelPictures => true;
     public string TypeName => "__FullDynamicMixturePipeline__";

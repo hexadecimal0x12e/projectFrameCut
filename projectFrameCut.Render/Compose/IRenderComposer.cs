@@ -18,6 +18,8 @@ public interface IRenderComposer : IDisposable
     /// <summary>Pictures are borrowed from the registered frame lease; null also completes a clip.</summary>
     void Submit(uint frame, Guid clip, RenderClipContent? content);
     Task CompleteAsync(CancellationToken token);
+    /// <summary>Flushes render-output markers captured during composition and completes their videos.</summary>
+    Task CompleteRenderOutputsAsync(CancellationToken token);
     void Cancel();
 }
 
@@ -39,6 +41,7 @@ public sealed record RenderComposerOptions
     public int GCOption { get; init; }
     public IClip[] Clips { get; init; } = [];
     public AudioSampleSource? AudioSamples { get; init; }
+    public IRenderOutputHost? RenderOutputs { get; init; }
     public IRenderContext? RenderContext { get; init; }
     public Func<IDisposable>? EnterRuntime { get; init; }
     internal bool RunInline { get; init; }

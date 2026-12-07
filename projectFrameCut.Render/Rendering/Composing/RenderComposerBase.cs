@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.Context;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 
@@ -124,6 +125,9 @@ public abstract class RenderComposerBase : IRenderComposer
         await completion.ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
     }
+
+    public virtual Task CompleteRenderOutputsAsync(CancellationToken token)
+        => Options.RenderOutputs?.CompleteAsync(token) ?? Task.CompletedTask;
 
     private void Process(CancellationToken token)
     {
@@ -405,7 +409,12 @@ public abstract class RenderComposerBase : IRenderComposer
     protected virtual bool RestoreFrame(uint frame, CancellationToken token) => false;
     protected virtual IPicture? ComposeFrame(RenderCompositionFrame frame, IReadOnlyDictionary<Guid, RenderClipContent?> clips,
         IPicture blank, CancellationToken token)
-        => FrameComposition.Compose(frame.Clips.Select(id => clips[id]), frame.FrameIndex, Options, blank, token);
+    {
+        var clipById = Options.Clips.ToDictionary(c => c.Id);
+        var active = frame.Clips.Select(id => clipById.GetValueOrDefault(id))
+            .Where(c => c is not null).Cast<IClip>().ToArray();
+        return FrameComposition.Compose(active, clips, frame.FrameIndex, Options, blank, token);
+    }
     // Takes ownership of the picture and frame, including when output fails.
     protected abstract void StoreFrame(RenderCompositionFrame frame, IPicture? picture, CancellationToken token);
     protected void NotifyPrepared(RenderCompositionFrame frame)
@@ -450,6 +459,8 @@ public abstract class RenderComposerBase : IRenderComposer
         outputQueue?.Dispose();
         inlineBlank?.Dispose(true);
         Interlocked.Exchange(ref bufferedBytes, 0);
+        try { Options?.RenderOutputs?.Abort(); }
+        catch (Exception ex) { Log(ex, "Abort render outputs", this); }
         cancellation?.Dispose();
     }
 }

@@ -237,6 +237,21 @@ namespace projectFrameCut.LivePreview
             }
         }
 
+        public async Task<PreviewFrameSource?> RenderOutputForDisplayAsync(Guid outputId, uint frame, int width, int height, CancellationToken token)
+        {
+            var artifact = await (RpcClient ?? RenderRpcBootstrap.Client).RenderTimelineFrameAsync(new TimelineFrameRequest
+            {
+                SessionId = RenderSessionId, OutputId = outputId, FrameIndex = frame,
+                Width = width, Height = height,
+                PreferredPixelFormat = (DefaultOutputMode == NativePreviewOutputMode.Disabled || !OperatingSystem.IsWindows())
+                    ? PreviewPixelFormat.EncodedImage : PreviewPixelFormat.Rgba16FloatScRgb,
+            }, token).ConfigureAwait(false);
+            if (artifact.OutputInactive) return null;
+            var path = await ResolveArtifactPathAsync(artifact, token).ConfigureAwait(false);
+            return new PreviewFrameSource(path, artifact.Width, artifact.Height,
+                (DefaultOutputMode == NativePreviewOutputMode.Disabled || !OperatingSystem.IsWindows()) ? PreviewPixelFormat.EncodedImage : PreviewPixelFormat.Rgba16FloatScRgb, false);
+        }
+
         public PreviewFrameSource RenderFrameForDisplay(uint frameIndex, int targetWidth, int targetHeight, CancellationToken token)
         {
             (targetWidth, targetHeight) = NormalizeTargetSize(targetWidth, targetHeight, requireEven: false);

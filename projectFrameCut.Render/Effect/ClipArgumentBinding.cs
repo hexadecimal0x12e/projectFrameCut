@@ -21,7 +21,7 @@ internal interface IClipParameterStagePlan
 
 public static class ClipArgumentBinding
 {
-    private sealed record FrameCopy(IClip Source, uint Frame, IReadOnlyDictionary<string, object?>? Outputs = null,
+    private sealed record FrameCopy(IClip Source, uint Frame, int Revision, IReadOnlyDictionary<string, object?>? Outputs = null,
         IReadOnlyDictionary<Guid, object>? Exports = null)
     {
         public bool ShouldRender { get; set; } = true;
@@ -29,17 +29,55 @@ public static class ClipArgumentBinding
 
     private sealed class ParameterState
     {
+        public int Revision { get; init; }
         public Dictionary<string, string> FrameBindings { get; } = new(StringComparer.Ordinal);
         public Guid[] Endpoints { get; init; } = [];
         public IReadOnlyDictionary<string, object?> InitializedValues { get; init; } = new Dictionary<string, object?>();
     }
 
-    private static readonly ConditionalWeakTable<IClipParameterPipeline, Lazy<ParameterState>> States = new();
+    private sealed class ParameterStateCache
+    {
+        public readonly Lock Sync = new();
+        public ParameterState? State { get; set; }
+    }
 
-    private static ParameterState GetState(IClip clip, IClipParameterPipeline pipeline) =>
-        States.GetValue(pipeline, p => new(() => BuildState(clip, p))).Value;
+    private static readonly ConditionalWeakTable<IClipParameterPipeline, ParameterStateCache> States = new();
 
-    private static ParameterState BuildState(IClip clip, IClipParameterPipeline pipeline)
+    private static ParameterState GetState(IClip clip, IClipParameterPipeline pipeline)
+    {
+        var cache = States.GetValue(pipeline, _ => new ParameterStateCache());
+        int revision = GetStateRevision(clip);
+        lock (cache.Sync)
+        {
+            if (cache.State is null || cache.State.Revision != revision)
+                cache.State = BuildState(clip, pipeline, revision);
+            return cache.State;
+        }
+    }
+
+    private static int GetStateRevision(IClip clip)
+    {
+        var hash = new HashCode();
+        foreach (var provider in (clip.EffectProvidersInstances ?? []).OrderBy(p => p.Id))
+        {
+            hash.Add(provider.Id);
+            hash.Add(provider.Enabled);
+            hash.Add(provider.Stage);
+            foreach (var binding in provider.AnchorsBindingState.OrderBy(p => p.Key, StringComparer.Ordinal))
+            {
+                hash.Add(binding.Key, StringComparer.Ordinal);
+                hash.Add(binding.Value, StringComparer.Ordinal);
+            }
+        }
+        foreach (var field in clip.ArgumentFields.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            hash.Add(field.Key, StringComparer.Ordinal);
+            hash.Add(field.Value.Evaluation);
+        }
+        return hash.ToHashCode();
+    }
+
+    private static ParameterState BuildState(IClip clip, IClipParameterPipeline pipeline, int revision)
     {
         var providers = (clip.EffectProvidersInstances ?? []).ToDictionary(p => p.Id);
         var fields = clip.ArgumentFields;
@@ -67,6 +105,7 @@ public static class ClipArgumentBinding
 
         var state = new ParameterState
         {
+            Revision = revision,
             Endpoints = providers.Values.OfType<IClipValueEndpointProvider>().Where(p => p.Stage == EffectStage.Parameters
                 && p.IsExport && p.Enabled && p.GetMainInputSource() != IEffectProvider.NoConnectionGUID.ToString()).Select(p => p.Id).ToArray(),
             InitializedValues = constant.Count == 0 ? new Dictionary<string, object?>()
@@ -145,9 +184,10 @@ public static class ClipArgumentBinding
 
     private static IClip InitializeFrameCore(IClip clip, uint frame, bool readVisibility)
     {
+        int revision = GetStateRevision(clip);
         if (Copies.TryGetValue(clip, out var copy))
         {
-            if (copy.Frame == frame)
+            if (copy.Frame == frame && copy.Revision == revision)
             {
                 RememberFrame(clip, frame);
                 return clip;
@@ -170,7 +210,7 @@ public static class ClipArgumentBinding
                 if (graph is null) return clip;
                 var frameClip = clip.CopyForFrame();
                 bool visible = !readVisibility || graph.ShouldRender(clip, frame);
-                Copies.Add(frameClip, new(clip, frame) { ShouldRender = visible });
+                Copies.Add(frameClip, new(clip, frame, revision) { ShouldRender = visible });
                 RememberFrame(frameClip, frame);
                 return frameClip;
             }
@@ -202,7 +242,7 @@ public static class ClipArgumentBinding
             var result = arguments.Count > 0 ? clip.HandleArguments(arguments) : clip.CopyForFrame();
             if (ReferenceEquals(result, clip) || result.Id != clip.Id)
                 throw new InvalidOperationException("The clip argument handler must return a frame copy with the same id.");
-            var frameCopy = new FrameCopy(clip, frame, outputs, exports);
+            var frameCopy = new FrameCopy(clip, frame, revision, outputs, exports);
             Copies.Add(result, frameCopy);
             RememberFrame(result, frame);
             using var frameClipScope = ValueProviderFrameContext.PushClip(result);

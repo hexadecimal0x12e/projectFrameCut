@@ -96,6 +96,9 @@ public class InternalPluginBase : IPluginBase
         { "Jelly", () => new JellyEffectProvider() },
         { "Blur", () => new BlurEffectProvider() },
         { "Crop", () => new CropEffectProvider() },
+        { "Resize", () => new ResizeEffectProvider() },
+        { "Rotate", () => new RotateEffectProvider() },
+        { "Place", () => new PlaceEffectProvider() },
         { "ClipPosition", () => new ClipPositionProvider() },
         { "SplitClipPosition", () => new SplitClipPositionProvider() },
         { "Flip", () => new FlipEffectProvider() },
@@ -175,6 +178,9 @@ public class InternalPluginBase : IPluginBase
             [new("DifferenceMixture", EffectImplementType.IPicture)] = () => new DifferenceMixture(),
             [new("Blur", EffectImplementType.IPicture)] = () => new BlurEffect_IPicture(),
             [new("Crop", EffectImplementType.IPicture)] = () => new CropEffect_IPicture(),
+            [new("Resize", EffectImplementType.IPicture)] = () => new ResizeEffect(),
+            [new("Rotate", EffectImplementType.IPicture)] = () => new RotateEffect(),
+            [new("Place", EffectImplementType.IPicture)] = () => new PlaceEffect(),
             [new("ProgressCrop", EffectImplementType.IPicture)] = () => new ProgressCropper_IPicture(),
             [new("Flip", EffectImplementType.IPicture)] = () => new FlipEffect_IPicture(),
             [new("Sharpen", EffectImplementType.IPicture)] = () => new SharpenEffect_IPicture(),
@@ -306,6 +312,7 @@ public class InternalPluginBase : IPluginBase
                 || element.TryGetProperty("TypeName", out var typeName) && typeName.GetString() == nameof(TtsClip)
                 => element.Deserialize<TtsClip>() ?? throw new NullReferenceException(),
             ClipMode.AudioClip => element.Deserialize<SoundTrackToClipWrapper>() ?? throw new NullReferenceException(),
+            ClipMode.MarkingClip when IsRenderOutputMarker(element) => element.Deserialize<RenderOutputClip>() ?? throw new NullReferenceException(),
             ClipMode.MarkingClip => element.Deserialize<MarkingClip>() ?? throw new NullReferenceException(),
             ClipMode.TransformClip => throw new NotSupportedException("Standalone transform clips are no longer supported."),
             ClipMode.VectorCanvasClip => element.Deserialize<VectorCanvasClip>() ?? throw new NullReferenceException(),
@@ -315,6 +322,10 @@ public class InternalPluginBase : IPluginBase
             _ => throw new NotSupportedException($"Unknown or unsupported clip type {type}."),
         };
     }
+
+    private static bool IsRenderOutputMarker(JsonElement element) =>
+        element.TryGetProperty("TypeName", out var typeName)
+        && RenderOutputClip.IsRenderOutputMarker(typeName.GetString());
 
     private static IClip HandleVideoClip(JsonElement element)
     {

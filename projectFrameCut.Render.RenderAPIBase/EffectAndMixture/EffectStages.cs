@@ -63,10 +63,19 @@ public static class EffectStages
         => providers.Where(p => p.Stage == stage && p is ClipArgumentProvider or RenderOutputProvider)
             .SelectMany(p => p.InFields.Values.Select(f => new StageTerminal(f.Id, f.Id, [f], p.Id))).ToArray();
 
+    public static bool IsRenderingPictureEffect(this IEffectProvider provider) =>
+        provider.SupportedStages.Contains(EffectStage.Render)
+        && provider.TypeOfEffect is EffectType.NormalEffect or EffectType.ContinuousEffect
+        && (provider.Target & (EffectTarget.Video | EffectTarget.ColorAdjustment)) != 0;
+
+    public static bool SupportsStage(this IEffectProvider provider, EffectStage stage) =>
+        provider.SupportedStages.Contains(stage)
+        || stage == EffectStage.Composition && provider.IsRenderingPictureEffect();
+
     public static void Validate(IEffectProvider provider)
     {
         if (provider.SupportedStages.Count == 0 || provider.SupportedStages.Distinct().Count() != provider.SupportedStages.Count
-            || provider.SupportedStages.Any(s => !Enum.IsDefined(s)) || !provider.SupportedStages.Contains(provider.Stage))
+            || provider.SupportedStages.Any(s => !Enum.IsDefined(s)) || !provider.SupportsStage(provider.Stage))
             throw new InvalidOperationException($"Provider {provider.TypeName} ({provider.Id}) does not support stage {provider.Stage}.");
     }
 }

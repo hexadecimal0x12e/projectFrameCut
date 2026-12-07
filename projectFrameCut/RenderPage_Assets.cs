@@ -34,7 +34,7 @@ public partial class RenderPage
     }
 
     private async Task RenderProjectViaSessionAsync(RemoteProjectSession remote, RenderPageViewModel options, string resultPath,
-        string encoder, string pixelFormat, bool includeAudio, CancellationToken ct)
+        string encoder, string pixelFormat, bool includeAudio, IReadOnlyList<RenderOutputRequest>? outputs, CancellationToken ct)
     {
         var id = Guid.NewGuid();
         RenderJob? job = null;
@@ -51,7 +51,8 @@ public partial class RenderPage
                 PreserveAlpha = remote.LocalRenderRoot is not null && options.PreserveAlpha,
                 PreserveHdrBrightness = remote.LocalRenderRoot is not null && options.PreserveHdrBrightness,
                 ReuseDynamicPreviewCache = remote.LocalRenderRoot is not null && SettingsManager.IsBoolSettingTrue("render_reuseDynamicPreviewCache"),
-                MaxParallelWorkers = _renderSchedulingOptions.MaxParallelWorkers
+                MaxParallelWorkers = _renderSchedulingOptions.MaxParallelWorkers,
+                Outputs = outputs?.ToList() ?? [],
             }, ct);
             while (job.State is RenderJobState.Queued or RenderJobState.Running)
             {

@@ -704,6 +704,7 @@ public partial class DraftPage
             EffectProviders = EffectBindingHelper.MigrateToEffectProviders(CloneGuiData(dto.EffectProviders), null);
             if (EffectProviders.Count != (dto.EffectProviders?.Length ?? 0)) throw new InvalidOperationException("A clip effect provider is unavailable.");
             SupportedStages = dto.ClipType == ClipMode.AudioClip ? EffectStages.Audio
+                : dto.ClipType == ClipMode.MarkingClip && RenderOutputClip.IsRenderOutput(dto) ? [EffectStage.Composition]
                 : dto.ClipType is ClipMode.TextClip or ClipMode.SubtitleClip ? EffectStages.Text
                 : dto.ClipType is ClipMode.VectorCanvasClip or ClipMode.VectorComponentClip ? EffectStages.Vector
                 : dto.TypeName == nameof(projectFrameCut.Render.ClipsAndTracks.VectorPhotoClip) || string.Equals(Path.GetExtension(dto.FilePath), ".svg", StringComparison.OrdinalIgnoreCase)
@@ -716,7 +717,7 @@ public partial class DraftPage
             EffectStage.VectorContent => EffectTarget.VectorComponent | EffectTarget.VectorPicture | EffectTarget.ValueProvider,
             EffectStage.SpeedVariance => EffectTarget.SpeedVariance | EffectTarget.ValueProvider,
             EffectStage.Composition => EffectTarget.Transform | EffectTarget.ValueProvider
-                | (ClipType == ClipMode.AudioClip ? 0 : EffectTarget.Mixture),
+                | (ClipType == ClipMode.AudioClip ? 0 : EffectTarget.Mixture | EffectTarget.Video | EffectTarget.ColorAdjustment),
             EffectStage.SourceReplacement => EffectTarget.SourceReplacement | EffectTarget.ValueProvider,
             EffectStage.Render => EffectTarget.ValueProvider | (ClipType == ClipMode.AudioClip ? EffectTarget.Audio
                 : EffectTarget.Video | EffectTarget.ColorAdjustment | EffectTarget.ClipPosition | (!string.IsNullOrWhiteSpace(Dto.BindedSoundTrack) ? EffectTarget.Audio : 0)),

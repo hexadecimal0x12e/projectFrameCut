@@ -85,7 +85,7 @@ public partial class ProjectAddClipView : ContentView
         CollapseHeaderControls();
 
         OrderOptionContainer.IsVisible = e.Tag is "LocalAssets" or "SharedAssets" or "RpcSources" or "Templates";
-        SearchContainer.IsEnabled = e.Tag is not ("Subtitles" or "More");
+        SearchContainer.IsEnabled = e.Tag is not ("Subtitles" or "More" or "Scratch");
         SharedAssetSourcePicker.IsVisible = MauiProgram.ShowRemoteSources && e.Tag == "SharedAssets" && !_page.IsRemoteProject;
         if (SharedAssetSourcePicker.IsVisible)
         {

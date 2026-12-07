@@ -1,4 +1,4 @@
-﻿using projectFrameCut.ApplicationAPIBase.Interaction;
+using projectFrameCut.ApplicationAPIBase.Interaction;
 using CommunityToolkit.Maui;
 using CommunityToolkit.Maui.Extensions;
 using CommunityToolkit.Maui.Views;
@@ -72,6 +72,7 @@ public partial class DraftEffectBindingView : ContentView
     private const string ExtraDataViewPanYKey = "__DraftEffectBindingView_ViewPanY__";
 
     private const string ParamDirectionKey = "__DraftEffectBindingView_ParamDirection__";
+    private bool IsRenderOutputMarker => _clip?.IsRenderOutputMarker == true;
 
     private EffectStage _stage = EffectStage.Render;
     private EffectStage[] _availableStages = [];
@@ -312,6 +313,7 @@ public partial class DraftEffectBindingView : ContentView
                     continue;
 
                 if (bundle is not (ClipArgumentProvider or RenderOutputProvider)
+                    && !(IsRenderOutputMarker && bundle is MixtureSourceProvider { IsUnder: true })
                     && (bundle is not MixtureSourceProvider || IsSourceOutputEnabled("content"))) AddProviderNode(bundle);
             }
         }
@@ -336,8 +338,8 @@ public partial class DraftEffectBindingView : ContentView
     {
         if (_clip is null) return;
         _clip.EffectProviders ??= new();
-        RenderOutputProvider.Ensure(_clip.EffectProviders);
-
+        if (_clip.IsRenderOutputMarker) RenderOutputProvider.EnsureComposition(_clip.EffectProviders);
+        else RenderOutputProvider.Ensure(_clip.EffectProviders);
     }
 
     /// <summary>
@@ -375,7 +377,7 @@ public partial class DraftEffectBindingView : ContentView
             Id = provider.Id,
             Kind = provider is MixtureSourceProvider ? NodeKind.Input : NodeKind.Effect,
             Provider = provider,
-            DisplayName = ProviderNodeName(provider),
+            DisplayName = ProviderNodeNameForClip(provider),
         };
         node.BuildPortsFromProvider();
         if (provider is MixtureSourceProvider { IsUnder: false }) _inputNode = node;
@@ -404,6 +406,7 @@ public partial class DraftEffectBindingView : ContentView
         if (_clip?.EffectProviders is not { } providers) return;
         RefreshCompositionProviders();
         var visible = providers.Values.Where(p => IsCurrentPipelineProvider(p)
+            && !(IsRenderOutputMarker && p is MixtureSourceProvider { IsUnder: true })
             && (_showIsNotVisibleInEffectEditorEffect || !p.Target.HasFlag(EffectTarget.IsNotVisibleInEffectEditor)
                 && (p.Target.HasFlag(EffectTarget.Pipeline) || p.Target.HasFlag(EffectTarget.ValueProvider) || EffectBindingHelper.AreTargetsCompatible(p.Target, _clip.GetEffectSelectionTarget(_stage)))))
             .ToDictionary(p => p.Id);
@@ -426,7 +429,7 @@ public partial class DraftEffectBindingView : ContentView
                 continue;
             }
             node.Provider = provider;
-            node.DisplayName = ProviderNodeName(provider);
+            node.DisplayName = ProviderNodeNameForClip(provider);
             node.FieldTypes = _fieldTypes;
             node.BuildPortsFromProvider();
             if (node.VisualSignature != GetNodeVisualSignature(node)) RecreateNodeView(node);
@@ -610,6 +613,11 @@ public partial class DraftEffectBindingView : ContentView
 
     private static bool IsNodeInput(IEffectProvider provider, string key) =>
         provider is not ClipArgumentProvider && provider.InFields.ContainsKey(key);
+
+    private string ProviderNodeNameForClip(IEffectProvider provider) =>
+        IsRenderOutputMarker && provider is MixtureSourceProvider { IsUnder: false }
+            ? Localized.Effect_UnderClip
+            : ProviderNodeName(provider);
 
     private static string ProviderNodeName(IEffectProvider provider)
     {
@@ -2020,6 +2028,7 @@ public partial class DraftEffectBindingView : ContentView
             return;
         }
 
+        CompositionPictureEffectsOption.IsVisible = _stage == EffectStage.Composition && !IsTransformPipeline && _clip.ClipType != ClipMode.AudioClip;
         var target = _clip.GetEffectSelectionTarget(_stage);
         var context = (_clip, _page, target, _stage, _compositionPipeline);
         if (_addEffectsContext == context && AddEffectsPanel.Children.Count > 0) return;
@@ -2029,7 +2038,9 @@ public partial class DraftEffectBindingView : ContentView
             _page,
             EffectServices.GetAvailableEffectProviders()
                 .Where(p => p.Key is not ("ClipValueInput" or "ClipValueOutput")
-                    && (p.Value().Target.HasFlag(EffectTarget.Pipeline) || p.Value().SupportedStages.Contains(_stage))
+                    && (p.Value().Target.HasFlag(EffectTarget.Pipeline) || p.Value().SupportedStages.Contains(_stage)
+                        || _stage == EffectStage.Composition && !IsTransformPipeline
+                            && CompositionPictureEffectsCheckBox.IsChecked && p.Value().IsRenderingPictureEffect())
                     && CanAddToPipeline(p.Value(), _stage, _compositionPipeline))
                 .ToDictionary(p => p.Key, p => p.Value),
             new(),

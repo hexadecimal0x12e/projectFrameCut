@@ -279,7 +279,7 @@ public partial class DraftEffectBindingView
         foreach (var id in data.Providers.Select(p => p.Id))
         {
             var p = combined[id];
-            if (!p.SupportedStages.Contains(_stage) || !CanAddToPipeline(p, _stage, _compositionPipeline)
+            if (!p.SupportsStage(_stage) || !CanAddToPipeline(p, _stage, _compositionPipeline)
                 || !p.Target.HasFlag(EffectTarget.Pipeline)
                     && !EffectBindingHelper.AreTargetsCompatible(p.Target, _clip.GetEffectSelectionTarget(_stage)))
                 throw new InvalidOperationException(Localized.Effect_IncompatiblePipeline);

@@ -1,4 +1,4 @@
-﻿using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
+using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Shared;
 using projectFrameCut.ApplicationPluginBase.Effect;
 using System.Security.Cryptography;
@@ -90,11 +90,15 @@ public partial class DraftEffectBindingView
 
     private void AddStageTerminals()
     {
-        if (_stage is not (EffectStage.Parameters or EffectStage.Render) || _clip?.EffectProviders is not { } providers) return;
+        if (_stage is not (EffectStage.Parameters or EffectStage.Render)
+            && !(IsRenderOutputMarker && _stage == EffectStage.Composition)) return;
+        if (_clip?.EffectProviders is not { } providers) return;
         double x = _stage == EffectStage.Render && _outputNode is { } output ? output.X
             : Math.Max(600, _nodes.Values.Where(n => n.TerminalField is null).Select(n => n.X).DefaultIfEmpty(250).Max() + 200);
         foreach (var terminal in EffectStages.GetTerminals(_stage, providers.Values))
         {
+            if (IsRenderOutputMarker && _stage == EffectStage.Composition
+                && terminal.Id != RenderOutputProvider.ShouldRenderKey) continue;
             if (!IsSourceOutputEnabled(TerminalSourceOutputKey(terminal.Id))) continue;
             if (_stage == EffectStage.Render && (terminal.Id == RenderOutputProvider.AudioKey && !HasClipAudio
                 || terminal.Id == RenderOutputProvider.PositionKey && _clip.ClipType == ClipMode.AudioClip

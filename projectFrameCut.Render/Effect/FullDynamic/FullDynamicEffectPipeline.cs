@@ -218,6 +218,8 @@ public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IClipPara
                     result = result with { Position = initialPosition.Apply(pos), PreserveAspect = result.PreserveAspect && position.PreserveAspect };
                 }
             }
+            else if (Stage == EffectStage.Composition && requestedOutput == RenderOutputProvider.ShouldRenderKey)
+                result = Terminal(RenderOutputProvider.ShouldRenderKey, true);
             else result = finalSource is null ? new(FullDynamicInputState.Available, source, initialPosition, preserveAspect) : execution.Resolve(finalSource);
             var value = FullDynamicEffectExecution.Require(result);
             if (speedStage && requestedBinding is null && (result.State == FullDynamicInputState.Inactive || value is null))

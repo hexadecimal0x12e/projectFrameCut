@@ -160,6 +160,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
                         || ReadSourceClipId(t.MetaData) == clip.Id) == true)
                     continue;
                 if (EmptyVideoSource.IsPath(clip.FilePath)) continue;
+                if (EmptyAudioSource.IsPath(clip.FilePath) && clip.ClipType != ClipMode.AudioClip) continue;
                 if (ReadBool(clip.ExtraData, DetachedKey)) continue;
                 if (clip.ExtraData?.ContainsKey(ProbeHasStreamKey) == true
                     && !ReadBool(clip.ExtraData, ProbeHasStreamKey)) continue;
@@ -239,10 +240,11 @@ namespace projectFrameCut.Render.ClipsAndTracks
         [JsonIgnore]
         public IAudioSource? AudioSource { get; set; }
 
-        public int SamplePerSecond => IsTts ? 48000 : AudioSource?.SamplePerSecond ?? 0;
+        private bool IsEmpty => EmptyAudioSource.IsPath(FilePath);
+        public int SamplePerSecond => IsTts || IsEmpty ? 48000 : AudioSource?.SamplePerSecond ?? 0;
 
 
-        public IAudioSamples GetAudioSamplesRelatedToStartPointOfSource(uint startIndex, int length) => IsTts
+        public IAudioSamples GetAudioSamplesRelatedToStartPointOfSource(uint startIndex, int length) => IsTts || IsEmpty
             ? new FloatAudioSamples { Channels = [new float[length]], SampleCount = length, SamplePerSecond = SamplePerSecond }
             : AudioSource?.GetSample(startIndex, length) ?? throw new InvalidOperationException("AudioSource is not set.");
 
@@ -251,7 +253,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
             ClipInitializationFailure.Clear(ExtraData);
             AudioSource?.Dispose();
             AudioSource = null;
-            if (IsTts) return;
+            if (IsTts || IsEmpty) return;
             if (ProjectExternalAudioSource.IsPath(FilePath)) externalSourceHost ??= ProjectExternalSourceRuntime.Current;
             using var sourceScope = ProjectExternalSourceRuntime.Use(externalSourceHost ?? ProjectExternalSourceRuntime.Current);
             try

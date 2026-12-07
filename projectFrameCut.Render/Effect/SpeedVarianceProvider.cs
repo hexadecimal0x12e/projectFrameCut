@@ -15,7 +15,7 @@ namespace projectFrameCut.Render.Effect
         public override EffectTarget Target => EffectTarget.SpeedVariance;
         public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.SpeedVariance];
         public override bool IsDeterministic => true;
-        protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() => new Dictionary<string, EffectArgumentFieldDescriptor>();
+        protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() => base.DefineInFields();
         protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields() => [];
         protected override EffectImplementType[] SupportedImplementTypes() => [EffectImplementType.NotSpecified];
     }
@@ -43,7 +43,7 @@ namespace projectFrameCut.Render.Effect
 
         public override string FromPlugin => InternalPluginBase.InternalPluginBaseID;
 
-        protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() => new Dictionary<string, EffectArgumentFieldDescriptor>();
+        protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() => base.DefineInFields();
 
         protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields()
         {

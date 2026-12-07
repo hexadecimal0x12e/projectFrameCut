@@ -30,7 +30,7 @@ public partial class ProjectAddClipViewModel
         try
         {
             var catalog = await RenderCapabilityCatalogService.GetAsync(_draftPage);
-            var sources = MaskSources.GetAvailable().Where(s => s is not RemoteRpcMaskSource).ToDictionary(s => s.TypeName);
+            var sources = MaskSources.GetAvailable().Where(s => s is not RemoteRpcMaskSource).Where(s => s.TypeName != "Passthrough").ToDictionary(s => s.TypeName);
             if (version != maskLoadVersion) return;
             var cached = new Dictionary<string, MaskSourceItemViewModel>(maskItems);
             var descriptors = catalog?.Masks;

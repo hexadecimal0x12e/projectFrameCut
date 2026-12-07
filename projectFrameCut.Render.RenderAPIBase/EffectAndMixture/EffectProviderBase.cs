@@ -81,7 +81,7 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
         public virtual EffectStage Stage
         {
             get => stage ?? SupportedStages[0];
-            set => stage = SupportedStages.Contains(value) ? value
+            set => stage = this.SupportsStage(value) ? value
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "Unsupported effect stage.");
         }
 

@@ -1,4 +1,4 @@
-using ProtoBuf;
+﻿using ProtoBuf;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 
@@ -173,6 +173,7 @@ public enum RenderOperation
     [ProtoEnum] IsolationEditKeyFrames = 2067,
     [ProtoEnum] IsolationFullDynamicEffect = 2068,
 
+    [ProtoEnum] ForceCollect = int.MaxValue - 1, 
     [ProtoEnum] TestingBackendCrash = int.MaxValue, 
 
 }
@@ -447,6 +448,7 @@ public sealed class RenderArtifact
     [ProtoMember(14)] public string ColorSpace { get; set; } = string.Empty;
     [ProtoMember(15)] public string PreviewContainer { get; set; } = string.Empty;
     [ProtoMember(16)] public string PreviewEffectHash { get; set; } = string.Empty;
+    [ProtoMember(17)] public bool OutputInactive { get; set; }
 }
 
 [ProtoContract]
@@ -467,6 +469,7 @@ public sealed class TimelineFrameRequest
     [ProtoMember(3)] public int Width { get; set; }
     [ProtoMember(4)] public int Height { get; set; }
     [ProtoMember(5)] public PreviewPixelFormat PreferredPixelFormat { get; set; } = PreviewPixelFormat.EncodedImage;
+    [ProtoMember(6)] public Guid? OutputId { get; set; }
 }
 
 [ProtoContract]
@@ -674,6 +677,22 @@ public sealed class PreviewAudioClock
 }
 
 [ProtoContract]
+public sealed class RenderOutputRequest
+{
+    [ProtoMember(1)] public Guid OutputId { get; set; }
+    [ProtoMember(2)] public string Name { get; set; } = string.Empty;
+    [ProtoMember(3)] public string OutputPath { get; set; } = string.Empty;
+    [ProtoMember(4)] public int Width { get; set; }
+    [ProtoMember(5)] public int Height { get; set; }
+    [ProtoMember(6)] public bool FollowMainOutput { get; set; }
+    [ProtoMember(7)] public bool IncludeAudio { get; set; } = true;
+    [ProtoMember(8)] public string Encoder { get; set; } = string.Empty;
+    [ProtoMember(9)] public string PixelFormat { get; set; } = string.Empty;
+    [ProtoMember(10)] public int FrameRate { get; set; }
+    [ProtoMember(11)] public long BitRate { get; set; }
+}
+
+[ProtoContract]
 public sealed class RenderProjectRequest
 {
     [ProtoMember(1)] public Guid SessionId { get; set; }
@@ -696,6 +715,7 @@ public sealed class RenderProjectRequest
     [ProtoMember(18)] public bool PreserveHdrBrightness { get; set; }
     [ProtoMember(19)] public bool ReuseDynamicPreviewCache { get; set; }
     [ProtoMember(20)] public int MaxParallelWorkers { get; set; }
+    [ProtoMember(21)] public List<RenderOutputRequest> Outputs { get; set; } = [];
 }
 
 [ProtoContract]

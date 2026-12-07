@@ -1,8 +1,9 @@
-using System.Collections.Concurrent;
-using System.IO.Pipes;
-using System.Security.Cryptography;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Rpc;
+using System.Collections.Concurrent;
+using System.IO.Pipes;
+using System.Runtime;
+using System.Security.Cryptography;
 
 namespace projectFrameCut.Render.RPCProtocol;
 
@@ -116,6 +117,36 @@ public sealed class NamedPipeRenderServer(
             {
                 Environment.FailFast("TestingBackendCrash requested.");
             }
+            if (request.Operation == RenderOperation.ForceCollect)
+            {
+                Log($"ForceCollect requested.");
+                var memBefore = GC.GetTotalMemory(false);
+                if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+                {
+                    var origMode = GCSettings.LargeObjectHeapCompactionMode;
+                    GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+                    GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+                    GC.WaitForPendingFinalizers();
+                    GCSettings.LargeObjectHeapCompactionMode = origMode;
+                }
+                else
+                {
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                }
+                var memAfter = GC.GetTotalMemory(false);
+                Log($"ForceCollect done. Memory before: {memBefore:N0} bytes, after: {memAfter:N0} bytes, reclaimed: {memBefore - memAfter:N0} bytes.");
+                return new() { RequestId = request.RequestId, Payload = RenderRpcSerializer.Serialize(new EmptyResponse()) };
+
+            }
             if (request.Operation is RenderOperation.RegisterGuiProject or RenderOperation.UnregisterGuiProject
                 or RenderOperation.GetGuiProjectWork or RenderOperation.CompleteGuiProjectWork or RenderOperation.CreateGuiProjectPipe)
             {
@@ -134,8 +165,12 @@ public sealed class NamedPipeRenderServer(
                     return new() { RequestId = request.RequestId, Payload = RenderRpcSerializer.Serialize(await _gui.TakeAsync(session.SessionId, request.ClientId, ct).ConfigureAwait(false)) };
                 if (request.Operation == RenderOperation.CreateGuiProjectPipe)
                     return new() { RequestId = request.RequestId, Payload = RenderRpcSerializer.Serialize(new CreateAdditionalPipeResponse { Token = await CreatePipeAsync(ct, session.SessionId, clientName: session.ClientName, isolated: session.Isolated, suppressConnectionNotification: session.SuppressConnectionNotification).ConfigureAwait(false) }) };
-                return new() { RequestId = request.RequestId, Payload = request.Operation == RenderOperation.RegisterGuiProject
-                    ? RenderRpcSerializer.Serialize(session) : RenderRpcSerializer.Serialize(new EmptyResponse()) };
+                return new()
+                {
+                    RequestId = request.RequestId,
+                    Payload = request.Operation == RenderOperation.RegisterGuiProject
+                    ? RenderRpcSerializer.Serialize(session) : RenderRpcSerializer.Serialize(new EmptyResponse())
+                };
             }
             if (request.Operation is RenderOperation.GetExternalRpcRequest or RenderOperation.ResolveExternalRpcRequest)
             {
@@ -211,8 +246,12 @@ public sealed class NamedPipeRenderServer(
                 return new() { RequestId = request.RequestId, Payload = RenderRpcSerializer.Serialize(new EmptyResponse()) };
             }
             if (request.Operation == RenderOperation.ExternalMaskSourceProcess)
-                return new() { RequestId = request.RequestId, Payload = RenderRpcSerializer.Serialize(await ExternalMaskSourceRegistry.ProcessAsync(
-                    RenderRpcSerializer.Deserialize<ExternalMaskSourceProcessRequest>(request.Payload), ct).ConfigureAwait(false)) };
+                return new()
+                {
+                    RequestId = request.RequestId,
+                    Payload = RenderRpcSerializer.Serialize(await ExternalMaskSourceRegistry.ProcessAsync(
+                    RenderRpcSerializer.Deserialize<ExternalMaskSourceProcessRequest>(request.Payload), ct).ConfigureAwait(false))
+                };
             if (request.Operation != RenderOperation.CreateAdditionalPipe)
             {
                 var response = await service.DispatchAsync(request, ct).ConfigureAwait(false);

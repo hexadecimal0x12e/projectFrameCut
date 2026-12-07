@@ -40,7 +40,9 @@ internal sealed class ProjectEditWorkspace(ProjectJSONStructure project, DraftSt
         Draft.ProjectSettings = ProjectSettingsSnapshot.Capture(Project);
         foreach (var clip in Draft.Clips) TimelineEditing.NormalizeFrameSemantics(clip, Project.TargetFrameRate);
         var ends = Draft.Clips.Select(c => (Clip: c, End: End(c))).ToArray();
-        Draft.Duration = ends.Where(c => c.Clip.ClipType != ClipMode.AudioClip).Select(c => c.End).DefaultIfEmpty().Max();
+        Draft.Duration = ends.Where(c => c.Clip.ClipType != ClipMode.AudioClip
+                && !(c.Clip.ClipType == ClipMode.MarkingClip && string.Equals(c.Clip.TypeName, "RenderOutputClip", StringComparison.Ordinal)))
+            .Select(c => c.End).DefaultIfEmpty().Max();
         Draft.AudioDuration = ends.Where(c => c.Clip.ClipType == ClipMode.AudioClip).Select(c => c.End)
             .Concat(Draft.SoundTracks.Select(t => AddFrames(t.StartFrame, t.Duration))).DefaultIfEmpty().Max();
         return new()

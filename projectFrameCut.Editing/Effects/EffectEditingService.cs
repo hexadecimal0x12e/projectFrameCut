@@ -122,7 +122,7 @@ internal sealed partial class EffectEditingService(IEffectEditingRuntime runtime
                         throw new ArgumentException($"Effect provider type '{typeName}' is unavailable.");
                     var instance = factory();
                     instance.Stage = stage;
-                    if (!instance.SupportedStages.Contains(stage)
+                    if (!instance.SupportsStage(stage)
                         || stage == EffectStage.SourceReplacement && instance.TypeOfEffect != EffectType.SourceReplacement
                         || !CanSelectProvider(instance, selectionTarget, hideKeyFramedProviders: true))
                         throw new ArgumentException($"Effect provider '{typeName}' cannot be added to stage '{stage}'.");
@@ -352,7 +352,7 @@ internal sealed partial class EffectEditingService(IEffectEditingRuntime runtime
             try
             {
                 var instance = factory();
-                if (!instance.SupportedStages.Contains(stage)
+                if (!instance.SupportsStage(stage)
                     || (stage == EffectStage.SourceReplacement && instance.TypeOfEffect != EffectType.SourceReplacement)
                     || !CanSelectProvider(instance, selectionTarget, hideKeyFramedProviders: true)) continue;
                 snapshot.AddableProviderTypes.Add(new EffectPanelProviderType
@@ -558,7 +558,7 @@ internal sealed partial class EffectEditingService(IEffectEditingRuntime runtime
         EffectStage.VectorContent => EffectTarget.VectorComponent | EffectTarget.VectorPicture | EffectTarget.ValueProvider,
         EffectStage.SpeedVariance => EffectTarget.SpeedVariance | EffectTarget.ValueProvider,
         EffectStage.Composition => EffectTarget.Transform | EffectTarget.ValueProvider
-            | (clipType == ClipMode.AudioClip ? 0 : EffectTarget.Mixture),
+            | (clipType == ClipMode.AudioClip ? 0 : EffectTarget.Mixture | EffectTarget.Video | EffectTarget.ColorAdjustment),
         EffectStage.SourceReplacement => EffectTarget.SourceReplacement | EffectTarget.ValueProvider,
         EffectStage.Render => EffectTarget.ValueProvider | (clipType == ClipMode.AudioClip ? EffectTarget.Audio
             : EffectTarget.Video | EffectTarget.ColorAdjustment | EffectTarget.ClipPosition | (hasBoundSoundTrack ? EffectTarget.Audio : 0)),

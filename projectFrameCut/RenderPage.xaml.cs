@@ -23,6 +23,7 @@ using JsonElement = System.Text.Json.JsonElement;
 using System.Runtime.InteropServices;
 
 using projectFrameCut.ApplicationAPIBase.Helpers;
+using projectFrameCut.ApplicationAPIBase.Views.TabbedView;
 using System.Globalization;
 
 
@@ -36,6 +37,7 @@ using projectFrameCut.Render.RenderAPIBase.Context;
 using projectFrameCut.Render.Benchmark;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Drawing.Base.Picture;
+using Switch = Microsoft.Maui.Controls.Switch;
 
 
 
@@ -67,6 +69,24 @@ public enum PostRenderAction
     Standby,
 }
 
+public sealed class RenderOutputStreamConfig
+{
+    public Guid OutputId { get; init; }
+    public string Name { get; set; } = string.Empty;
+    public int MarkerCount { get; init; }
+    public bool FollowMainOutput { get; set; }
+    public string Resolution { get; set; } = string.Empty;
+    public string Width { get; set; } = string.Empty;
+    public string Height { get; set; } = string.Empty;
+    public string BitDepth { get; set; } = "8bit";
+    public string EncodingDisplay { get; set; } = string.Empty;
+    public string CustomEncoding { get; set; } = string.Empty;
+    public string BitRateDisplay { get; set; } = string.Empty;
+    public string CustomBitRateMbps { get; set; } = string.Empty;
+    public bool IncludeAudio { get; set; } = true;
+    public string OutputPath { get; set; } = string.Empty;
+}
+
 public partial class RenderPage : ContentPage
 {
     private string RenderCacheDirectory => RemoteSession?.LocalRenderRoot is { } root ? Path.Combine(root, "cache", "render")
@@ -76,6 +96,8 @@ public partial class RenderPage : ContentPage
     ProjectJSONStructure _project;
     DraftStructureJSON _draft;
     uint _duration;
+    private readonly List<RenderOutputStreamConfig> _renderOutputConfigs = [];
+    private bool _outputTabsInitialized;
     private readonly Dictionary<string, AssetItem> _projectAssets = new();
     private readonly bool _isRemoteProject;
     private GuiRenderOptions? _launchOptions;
@@ -155,6 +177,7 @@ public partial class RenderPage : ContentPage
         InitializeScreenSaverTimer();
         ScreenSaverOverlay.InputTransparent = true;
         ScreenSaverOverlay.CascadeInputTransparent = true;
+        InitializeOutputTabs();
     }
 
     public RenderPage(string path, uint projectDuration, ProjectJSONStructure projectInfo, DraftStructureJSON draft,
@@ -205,6 +228,8 @@ public partial class RenderPage : ContentPage
         InitializeLogTimer();
         InitializeLogPanel();
         InitializeScreenSaverTimer();
+        InitializeOutputTabs();
+        RebuildOutputTabs();
     }
 
     internal void ApplyLaunchOptions(GuiRenderOptions options)
@@ -316,6 +341,325 @@ public partial class RenderPage : ContentPage
                 ? ReadSchedulingNumber(GpuBufferPoolMiBEntry.Text, sl.Render_GpuBufferPoolMiB, 1, long.MaxValue / (1024 * 1024)) * 1024 * 1024
                 : options.GpuBufferPoolMaxBytes
         };
+    }
+
+    private void InitializeOutputTabs()
+    {
+        if (_outputTabsInitialized) return;
+        _outputTabsInitialized = true;
+        if (RenderOptionPanel.Parent is Microsoft.Maui.Controls.Layout parent)
+            parent.Children.Remove(RenderOptionPanel);
+        OutputTabs.TabItems.Clear();
+        OutputTabs.TabItems.Add(new TabbedViewItem
+        {
+            Header = "主输出",
+            Tag = "main",
+            Content = RenderOptionPanel,
+        });
+        OutputTabs.SelectedIndex = 0;
+        OutputTabs.IsTabBarVisible = false;
+        OutputTabs.IsVisible = RenderOptionPanel.IsVisible;
+    }
+
+    private void RebuildOutputTabs()
+    {
+        if (!_outputTabsInitialized) InitializeOutputTabs();
+        if (BindingContext is not RenderPageViewModel vm)
+            return;
+        while (OutputTabs.TabItems.Count > 1)
+            OutputTabs.TabItems.RemoveAt(1);
+        _renderOutputConfigs.Clear();
+        if (_draft?.Clips is null)
+        {
+            OutputTabs.IsTabBarVisible = false;
+            OutputTabs.IsVisible = RenderOptionPanel.IsVisible;
+            return;
+        }
+
+        var groups = _draft.Clips
+            .Where(RenderOutputClip.IsRenderOutput)
+            .GroupBy(RenderOutputClip.GetOutputId)
+            .OrderBy(group => group.Key)
+            .ToArray();
+        foreach (var group in groups)
+        {
+            var first = group.First();
+            var settings = RenderOutputSettings.FromExtraData(first.MetaData);
+            string name = string.IsNullOrWhiteSpace(settings.Name) ? first.Name : settings.Name;
+            string resolution = settings.FollowMainOutput || settings.Width <= 0 || settings.Height <= 0
+                ? vm.Resoultion
+                : $"{settings.Width}x{settings.Height}";
+            if (!vm.ExportOptions_Resolution.Contains(resolution, StringComparer.Ordinal))
+                resolution = Localized.RenderPage_CustomOption;
+            var config = new RenderOutputStreamConfig
+            {
+                OutputId = group.Key,
+                Name = name,
+                MarkerCount = group.Count(),
+                FollowMainOutput = settings.FollowMainOutput,
+                Resolution = resolution,
+                Width = (settings.Width > 0 ? settings.Width : ParseDimension(vm.Width, 1920)).ToString(CultureInfo.InvariantCulture),
+                Height = (settings.Height > 0 ? settings.Height : ParseDimension(vm.Height, 1080)).ToString(CultureInfo.InvariantCulture),
+                BitDepth = vm.BitDepth,
+                EncodingDisplay = vm.EncodingDisplay,
+                CustomEncoding = vm.CustomEncoding,
+                BitRateDisplay = vm.BitRateDisplay,
+                CustomBitRateMbps = vm.CustomBitRateMbps,
+                IncludeAudio = settings.IncludeAudio,
+                OutputPath = settings.OutputPath,
+            };
+            _renderOutputConfigs.Add(config);
+            OutputTabs.TabItems.Add(new TabbedViewItem
+            {
+                Header = name,
+                Tag = group.Key.ToString("N"),
+                Content = BuildSubOutputOptions(config, vm),
+            });
+        }
+
+        OutputTabs.IsTabBarVisible = OutputTabs.TabItems.Count > 1;
+        if (OutputTabs.SelectedIndex >= OutputTabs.TabItems.Count)
+            OutputTabs.SelectedIndex = 0;
+        OutputTabs.IsVisible = RenderOptionPanel.IsVisible;
+    }
+
+    private View BuildSubOutputOptions(RenderOutputStreamConfig config, RenderPageViewModel main)
+    {
+        var stack = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(24, 12, 24, 12) };
+        stack.Children.Add(new Label
+        {
+            Text = $"输出：{config.Name}（{config.MarkerCount} 个标记片段）",
+            FontAttributes = FontAttributes.Bold,
+        });
+        stack.Children.Add(new Label
+        {
+            Text = "输出位置将在开始渲染时选择。此处只配置该子流的画面和编码参数。",
+            FontSize = 12,
+            TextColor = Colors.Gray,
+        });
+
+        var followSwitch = new Switch { IsToggled = config.FollowMainOutput };
+        var resolutionPicker = new Picker
+        {
+            Title = "分辨率",
+            ItemsSource = main.ExportOptions_Resolution,
+            SelectedItem = config.Resolution,
+        };
+        var widthEntry = new Entry { Text = config.Width, Placeholder = "Width", Keyboard = Keyboard.Numeric };
+        var heightEntry = new Entry { Text = config.Height, Placeholder = "Height", Keyboard = Keyboard.Numeric };
+        var customResolutionRow = new HorizontalStackLayout
+        {
+            Spacing = 8,
+            Children = { widthEntry, heightEntry },
+        };
+        void UpdateResolutionState()
+        {
+            bool custom = resolutionPicker.SelectedItem?.ToString() == Localized.RenderPage_CustomOption;
+            bool enabled = !config.FollowMainOutput;
+            resolutionPicker.IsEnabled = enabled;
+            widthEntry.IsEnabled = enabled && custom;
+            heightEntry.IsEnabled = enabled && custom;
+            customResolutionRow.IsVisible = enabled && custom;
+        }
+        resolutionPicker.SelectedIndexChanged += (_, _) =>
+        {
+            config.Resolution = resolutionPicker.SelectedItem?.ToString() ?? Localized.RenderPage_CustomOption;
+            if (config.Resolution != Localized.RenderPage_CustomOption)
+            {
+                var parts = config.Resolution.Split('x', 2, StringSplitOptions.TrimEntries);
+                if (parts.Length == 2)
+                {
+                    config.Width = parts[0];
+                    config.Height = parts[1];
+                    widthEntry.Text = config.Width;
+                    heightEntry.Text = config.Height;
+                }
+            }
+            UpdateResolutionState();
+        };
+        widthEntry.TextChanged += (_, _) => config.Width = widthEntry.Text ?? string.Empty;
+        heightEntry.TextChanged += (_, _) => config.Height = heightEntry.Text ?? string.Empty;
+        followSwitch.Toggled += (_, _) => { config.FollowMainOutput = followSwitch.IsToggled; UpdateResolutionState(); };
+
+        stack.Children.Add(new HorizontalStackLayout
+        {
+            Spacing = 8,
+            Children = { new Label { Text = "跟随主输出分辨率", VerticalOptions = LayoutOptions.Center }, followSwitch },
+        });
+        stack.Children.Add(resolutionPicker);
+        stack.Children.Add(customResolutionRow);
+        UpdateResolutionState();
+
+        var advancedStack = new VerticalStackLayout { Spacing = 8 };
+        var bitDepthPicker = new Picker
+        {
+            Title = "像素位深",
+            ItemsSource = main.ExportOptions_BitDepth,
+            SelectedItem = config.BitDepth,
+        };
+        bitDepthPicker.SelectedIndexChanged += (_, _) => config.BitDepth = bitDepthPicker.SelectedItem?.ToString() ?? config.BitDepth;
+        advancedStack.Children.Add(bitDepthPicker);
+
+        var encodingPicker = new Picker
+        {
+            Title = "编码器",
+            ItemsSource = main.ExportOptions_Encoding,
+            SelectedItem = config.EncodingDisplay,
+        };
+        var customEncodingEntry = new Entry { Text = config.CustomEncoding, Placeholder = "libx264 / hevc_nvenc", IsVisible = false };
+        customEncodingEntry.IsVisible = config.EncodingDisplay == Localized.RenderPage_CustomOption;
+        encodingPicker.SelectedIndexChanged += (_, _) =>
+        {
+            config.EncodingDisplay = encodingPicker.SelectedItem?.ToString() ?? Localized._Default;
+            bool custom = config.EncodingDisplay == Localized.RenderPage_CustomOption;
+            customEncodingEntry.IsVisible = custom;
+            encodingPicker.IsEnabled = true;
+        };
+        customEncodingEntry.TextChanged += (_, _) => config.CustomEncoding = customEncodingEntry.Text ?? string.Empty;
+        advancedStack.Children.Add(encodingPicker);
+        advancedStack.Children.Add(customEncodingEntry);
+
+        var bitRatePicker = new Picker
+        {
+            Title = "码率",
+            ItemsSource = main.ExportOptions_BitRate,
+            SelectedItem = config.BitRateDisplay,
+        };
+        var customBitRateEntry = new Entry { Text = config.CustomBitRateMbps, Placeholder = "Mbps", Keyboard = Keyboard.Numeric, IsVisible = false };
+        bitRatePicker.SelectedIndexChanged += (_, _) =>
+        {
+            config.BitRateDisplay = bitRatePicker.SelectedItem?.ToString() ?? Localized.RenderPage_BitRateAuto;
+            customBitRateEntry.IsVisible = config.BitRateDisplay == Localized.RenderPage_CustomOption;
+        };
+        customBitRateEntry.TextChanged += (_, _) => config.CustomBitRateMbps = customBitRateEntry.Text ?? string.Empty;
+        customBitRateEntry.IsVisible = config.BitRateDisplay == Localized.RenderPage_CustomOption;
+        advancedStack.Children.Add(bitRatePicker);
+        advancedStack.Children.Add(customBitRateEntry);
+
+        var audioSwitch = new Switch { IsToggled = config.IncludeAudio };
+        audioSwitch.Toggled += (_, _) => config.IncludeAudio = audioSwitch.IsToggled;
+        advancedStack.Children.Add(new HorizontalStackLayout
+        {
+            Spacing = 8,
+            Children = { new Label { Text = "包含音频", VerticalOptions = LayoutOptions.Center }, audioSwitch },
+        });
+
+        var advanced = new CommunityToolkit.Maui.Views.Expander
+        {
+            IsExpanded = false,
+            Header = new Label
+            {
+                Text = "高级选项",
+                FontAttributes = FontAttributes.Bold,
+                FontSize = 16,
+                Padding = new Thickness(0, 4),
+            },
+            Content = advancedStack,
+        };
+        stack.Children.Add(advanced);
+
+        return new ScrollView { Content = stack };
+    }
+
+    private async Task<bool> ConfirmMultiOutputAsync()
+    {
+        if (_renderOutputConfigs.Count == 0 || _launchOptions?.OutputPath is not null) return true;
+        return await DisplayAlertAsync("多输出",
+            $"此项目包含 {_renderOutputConfigs.Count} 个额外输出。\n接下来会依次为主输出和每个子输出选择保存位置。",
+            Localized._Confirm, Localized._Cancel);
+    }
+
+    private async Task<List<RenderOutputRequest>?> PickRenderOutputRequestsAsync(RenderPageViewModel vm, string mainExtension)
+    {
+        if (_renderOutputConfigs.Count == 0) return [];
+
+        var requests = new List<RenderOutputRequest>(_renderOutputConfigs.Count);
+        foreach (var config in _renderOutputConfigs)
+        {
+            string extension = ResolveSubOutputExtension(config.EncodingDisplay == Localized._Default ? vm.Encoding : config.CustomEncoding, mainExtension);
+            string path = config.OutputPath;
+            if (_launchOptions?.OutputPath is null || string.IsNullOrWhiteSpace(path))
+            {
+                string defaultName = $"{RenderOutputSettings.SafeFileName(_project.ProjectName ?? "project")}_{RenderOutputSettings.SafeFileName(config.Name)}_{DateTime.Now:yyyyMMdd_HHmmss}{extension}";
+#if WINDOWS
+                if (_launchOptions?.OutputPath is null)
+                {
+                    path = await FileSystemService.PickASavePath(defaultName, MauiProgram.DataPath);
+                    if (string.IsNullOrWhiteSpace(path)) return null;
+                }
+                if (string.IsNullOrWhiteSpace(path))
+                    path = Path.Combine(RenderCacheDirectory, defaultName);
+#else
+                path = Path.Combine(RenderCacheDirectory, defaultName);
+#endif
+            }
+            if (string.IsNullOrWhiteSpace(path)) return null;
+            config.OutputPath = path;
+            var request = new RenderOutputRequest
+            {
+                OutputId = config.OutputId,
+                Name = config.Name,
+                OutputPath = path,
+                IncludeAudio = config.IncludeAudio,
+                FollowMainOutput = config.FollowMainOutput,
+                Width = ParseDimension(config.Width, 0),
+                Height = ParseDimension(config.Height, 0),
+                PixelFormat = PixelFormatForBitDepth(config.BitDepth),
+                Encoder = ResolveSubOutputEncoder(config, vm),
+                FrameRate = Math.Max(1, (int)Math.Round(double.Parse(vm.Framerate, CultureInfo.InvariantCulture))),
+            };
+            request.BitRate = ReadSubOutputBitRate(config, out long? bitRate) ? bitRate ?? 0 : throw new ArgumentException($"Invalid bit rate for output '{config.Name}'.");
+            requests.Add(request);
+        }
+        return requests;
+    }
+
+    private string ResolveSubOutputEncoder(RenderOutputStreamConfig config, RenderPageViewModel main)
+    {
+        string requested = config.EncodingDisplay switch
+        {
+            var display when display == Localized._Default => main.Encoding,
+            "H.264 (AVC)" => "h264",
+            "H.265 (HEVC)" => "hevc",
+            "AV1" => "av1",
+            "VP9" => "libvpx-vp9",
+            var display when display == Localized.RenderPage_CustomOption => config.CustomEncoding,
+            _ => config.EncodingDisplay,
+        };
+        if (string.IsNullOrWhiteSpace(requested)) return ResolveEncoderOptions(main).Encoder;
+        var available = GetAvailableVideoEncoders();
+        bool preferHardware = SettingsManager.IsBoolSettingTrueOrDefault("codec_PreferredHWAccelEncoding", true);
+        return ResolveRequestedEncoder(requested, available, preferHardware, ProjectUsesHDR).Encoder;
+    }
+
+    private static string ResolveSubOutputExtension(string encoder, string fallbackExtension)
+    {
+        if (encoder.Contains("ffv1", StringComparison.OrdinalIgnoreCase)) return ".mkv";
+        if (encoder.Contains("prores", StringComparison.OrdinalIgnoreCase)) return ".mov";
+        if (encoder.Contains("vp9", StringComparison.OrdinalIgnoreCase) || encoder.Contains("av1", StringComparison.OrdinalIgnoreCase)) return ".webm";
+        return string.IsNullOrWhiteSpace(fallbackExtension) ? ".mp4" : fallbackExtension;
+    }
+
+    private static string PixelFormatForBitDepth(string bitDepth) => bitDepth switch
+    {
+        "8bit" => "AV_PIX_FMT_YUV420P",
+        "10bit" => "AV_PIX_FMT_YUV420P10LE",
+        "12bit" => "AV_PIX_FMT_YUV420P12LE",
+        _ => "AV_PIX_FMT_GBRP16LE",
+    };
+
+    private static bool ReadSubOutputBitRate(RenderOutputStreamConfig config, out long? bitRate)
+    {
+        string mbps = config.BitRateDisplay == Localized.RenderPage_BitRateAuto ? string.Empty
+            : config.BitRateDisplay == Localized.RenderPage_CustomOption ? config.CustomBitRateMbps
+            : config.BitRateDisplay.Length > 5 ? config.BitRateDisplay[..^5] : config.BitRateDisplay;
+        return RenderPageViewModel.TryParseVideoBitRate(mbps, out bitRate);
+    }
+
+    private void SetRenderOptionsVisible(bool visible)
+    {
+        RenderOptionPanel.IsVisible = visible;
+        OutputTabs.IsVisible = visible;
     }
 
     private static long ReadSchedulingNumber(string? text, string name, long min, long max)
@@ -677,6 +1021,7 @@ public partial class RenderPage : ContentPage
         _projectAssets.Clear();
         foreach (var asset in assets)
             if (!string.IsNullOrWhiteSpace(asset.AssetId)) _projectAssets[asset.AssetId] = asset;
+        RebuildOutputTabs();
         await RefreshRenderAssetsAsync(_cts.Token);
     }
 
@@ -745,6 +1090,7 @@ public partial class RenderPage : ContentPage
                 string vidOutputPath = Path.Combine(cacheDir, $"{_project.ProjectName}_{DateTime.Now:yyyyMMdd_HHmmss}{ext}");
                 string audOutputPath = Path.Combine(cacheDir, $"{_project.ProjectName}_{DateTime.Now:yyyyMMdd_HHmmss}.wav");
                 string compOutputPath = Path.Combine(cacheDir, $"{_project.ProjectName}_{DateTime.Now:yyyyMMdd_HHmmss}.composed{ext}");
+                if (!await ConfirmMultiOutputAsync()) return;
 #if WINDOWS
                 var resultPath = _launchOptions?.OutputPath
                     ?? await FileSystemService.PickASavePath($"{_project.ProjectName}_{DateTime.Now:yyyyMMdd_HHmmss}{ext}", MauiProgram.DataPath);
@@ -753,6 +1099,8 @@ public partial class RenderPage : ContentPage
                 string resultPath = _launchOptions?.OutputPath ?? compOutputPath;
 #endif
                 if (_cts.IsCancellationRequested) return;
+                var renderOutputRequests = await PickRenderOutputRequestsAsync(vm, ext);
+                if (renderOutputRequests is null) return;
 
                 var mtdDict = new Dictionary<string, string>
                 {
@@ -767,7 +1115,8 @@ public partial class RenderPage : ContentPage
 
                 if (RemoteSession is { } remote)
                 {
-                    await RenderProjectViaSessionAsync(remote, vm, resultPath, enc, fmt, includeAudio: true, _cts.Token);
+                    await RenderProjectViaSessionAsync(remote, vm, resultPath, enc, fmt, includeAudio: true,
+                        renderOutputRequests, _cts.Token);
                     if (finalBitRate is long remoteBitRate)
                     {
                         SetSubProg("FinalEncoding");
@@ -786,7 +1135,8 @@ public partial class RenderPage : ContentPage
 
                 if (!vm.UseAlphaBrightnessPackage && RenderRpcBootstrap.SupportsCliRenderProcess && !string.IsNullOrWhiteSpace(_workingPath))
                 {
-                    var detached = await RenderProjectViaCliAsync(vm, resultPath, enc, fmt, encoderSelection.UseHardwareAcceleration, finalVideoBitRate: finalBitRate);
+                    var detached = await RenderProjectViaCliAsync(vm, resultPath, enc, fmt, encoderSelection.UseHardwareAcceleration,
+                        finalVideoBitRate: finalBitRate, outputs: renderOutputRequests);
                     if (detached) return;
                     if (new FileInfo(resultPath).Length == 0) throw new InvalidDataException("The renderer produced an empty output file.");
                     completed = true;
@@ -821,7 +1171,7 @@ public partial class RenderPage : ContentPage
 
                 try
                 {
-                    await DoCompute(vm, vidOutputPath, mtdDict, audOutputPath);
+                    await DoCompute(vm, vidOutputPath, mtdDict, audOutputPath, outputs: renderOutputRequests);
                 }
                 catch (Exception ex)
                 {
@@ -938,7 +1288,9 @@ public partial class RenderPage : ContentPage
 
     }
 
-    private async Task<bool> RenderProjectViaCliAsync(RenderPageViewModel vm, string resultPath, string encoder, string pixelFormat, bool useHardwareAcceleration, bool writeToVoid = false, long? finalVideoBitRate = null)
+    private async Task<bool> RenderProjectViaCliAsync(RenderPageViewModel vm, string resultPath, string encoder, string pixelFormat,
+        bool useHardwareAcceleration, bool writeToVoid = false, long? finalVideoBitRate = null,
+        IReadOnlyList<RenderOutputRequest>? outputs = null)
     {
         SetSubProg("PrepareDraft");
         _currentCliRenderStage = string.Empty;
@@ -960,6 +1312,7 @@ public partial class RenderPage : ContentPage
             FrameRate = (int)Math.Round(double.Parse(vm.Framerate)),
             Encoder = encoder,
             FinalVideoBitRate = finalVideoBitRate,
+            Outputs = outputs?.ToList() ?? [],
             PixelFormat = pixelFormat,
             MaxParallelThreads = _renderSchedulingOptions.MaxParallelWorkers,
             AllowWorkerOversubscription = _renderSchedulingOptions.AllowWorkerOversubscription,
@@ -1487,7 +1840,8 @@ public partial class RenderPage : ContentPage
         });
     }
 
-    async Task DoCompute(RenderPageViewModel vm, string outputPath, Dictionary<string, string>? metadata = null, string? audioPath = null, string? writerOverride = null)
+    async Task DoCompute(RenderPageViewModel vm, string outputPath, Dictionary<string, string>? metadata = null,
+        string? audioPath = null, string? writerOverride = null, IReadOnlyList<RenderOutputRequest>? outputs = null)
     {
         IClip[] clips = [];
         IClip[] draftClips = [];
@@ -1672,6 +2026,9 @@ public partial class RenderPage : ContentPage
                 AudioSamples = new AudioSampleSource(draftClips, audioTracks, fps, 96000),
                 builder = builder,
                 Clips = clips,
+                RenderOutputBaseDirectory = _workingPath,
+                EnableRenderOutputs = builder is not null,
+                RenderOutputOverrides = outputs?.ToDictionary(output => output.OutputId),
                 TargetWidth = width,
                 TargetHeight = height,
                 ProjectRelativeWidth = Math.Max(1, _project.RelativeWidth),
@@ -2159,7 +2516,7 @@ public partial class RenderPage : ContentPage
             ScreenSaverOverlay.IsVisible = false;
             StopMovingHint();
             await FlushLogQueue();
-            RenderOptionPanel.IsVisible = true;
+            SetRenderOptionsVisible(true);
             CancelRender.IsEnabled = false;
             MyLoggerExtensions.OnLog -= _WriteToLogBox;
 
@@ -2404,7 +2761,7 @@ public partial class RenderPage : ContentPage
             {
                 var encoder = ResolveEncoderOptions(vm);
                 await RenderProjectViaSessionAsync(remote, vm, resultPath, encoder.Encoder,
-                    vm.BitDepth == "10bit" ? "AV_PIX_FMT_YUV420P10LE" : "AV_PIX_FMT_YUV420P", includeAudio: false, _cts.Token);
+                    vm.BitDepth == "10bit" ? "AV_PIX_FMT_YUV420P10LE" : "AV_PIX_FMT_YUV420P", includeAudio: false, null, _cts.Token);
             }
             else await DoCompute(vm, resultPath);
             if (finalBitRate is long bitRate)
@@ -2471,7 +2828,7 @@ public partial class RenderPage : ContentPage
             };
             if (RemoteSession is { LocalRenderRoot: not null } remote)
                 await RenderProjectViaSessionAsync(remote, options, resultPath, ResolveEncoderOptions(options).Encoder,
-                    "AV_PIX_FMT_YUV420P10LE", includeAudio: false, _cts.Token);
+                    "AV_PIX_FMT_YUV420P10LE", includeAudio: false, null, _cts.Token);
             else await DoCompute(options, resultPath);
             if (finalBitRate is long bitRate)
             {
@@ -2505,7 +2862,7 @@ public partial class RenderPage : ContentPage
             await PrepareUIForRender();
             var options = new RenderPageViewModel { Encoding = "ffv1", BitDepth = "16bit", Width = vm.Width, Height = vm.Height, Framerate = vm.Framerate };
             if (RemoteSession is { LocalRenderRoot: not null } remote)
-                await RenderProjectViaSessionAsync(remote, options, resultPath, "ffv1", "AV_PIX_FMT_GBRP16LE", includeAudio: false, _cts.Token);
+                await RenderProjectViaSessionAsync(remote, options, resultPath, "ffv1", "AV_PIX_FMT_GBRP16LE", includeAudio: false, null, _cts.Token);
             else await DoCompute(options, resultPath);
         }
         catch (Exception ex)
@@ -2548,7 +2905,7 @@ public partial class RenderPage : ContentPage
         running = true;
         Shell.SetNavBarIsVisible(this, false);
         NavigationPage.SetHasNavigationBar(this, false);
-        RenderOptionPanel.IsVisible = false;
+        SetRenderOptionsVisible(false);
         PreviewLayout.IsVisible = true;
         ProgressBox.IsVisible = true;
         UpdateRenderLayoutForLogPanel();
@@ -2603,7 +2960,7 @@ public partial class RenderPage : ContentPage
         NavigationPage.SetHasNavigationBar(this, true);
         if (!completed || cancelled || _cts.IsCancellationRequested)
         {
-            RenderOptionPanel.IsVisible = true;
+            SetRenderOptionsVisible(true);
             MoreOptions.IsEnabled = true;
             UpdateRenderLayoutForLogPanel();
             return;
@@ -2841,6 +3198,7 @@ public class RenderPageViewModel : INotifyPropertyChanged
         get => PostRenderActionNames.ReverseLookup(_selectedPostRenderAction, Localized.RenderPage_PostRenderAction_None) ?? "None";
         set
         {
+            if (value is null) return;
             _selectedPostRenderAction = PostRenderActionNames.GetValueOrDefault(value, PostRenderAction.None);
             SetProperty(ref _selectedPostRenderAction, _selectedPostRenderAction);
         }
@@ -2876,6 +3234,7 @@ public class RenderPageViewModel : INotifyPropertyChanged
         get => _resoultion;
         set
         {
+            if (value is null) return;
             if (SetProperty(ref _resoultion, value))
             {
                 OnPropertyChanged(nameof(IsCustomResolutionVisible));
@@ -2923,6 +3282,7 @@ public class RenderPageViewModel : INotifyPropertyChanged
         }
         set
         {
+            if (value is null) return;
             if (value != Localized.RenderPage_CustomOption)
                 Framerate = value;
             else if (ExportOptions_Framerate.Contains(Framerate))
@@ -2946,6 +3306,7 @@ public class RenderPageViewModel : INotifyPropertyChanged
         get => _encodingDisplay;
         set
         {
+            if (value is null) return;
             if (!ExportOptions_Encoding.Contains(value) || !SetProperty(ref _encodingDisplay, value)) return;
             OnPropertyChanged(nameof(IsCustomEncodingVisible));
             OnPropertyChanged(nameof(Encoding));
@@ -3009,6 +3370,7 @@ public class RenderPageViewModel : INotifyPropertyChanged
         get => _bitRateDisplay;
         set
         {
+            if (value is null) return;
             if (!ExportOptions_BitRate.Contains(value) || !SetProperty(ref _bitRateDisplay, value)) return;
             OnPropertyChanged(nameof(IsCustomBitRateVisible));
             OnPropertyChanged(nameof(FinalBitRateMbps));
@@ -3070,6 +3432,7 @@ public class RenderPageViewModel : INotifyPropertyChanged
         }
         set
         {
+            if (value is null) return;
             BitDepth = value;
         }
     }
@@ -3116,3 +3479,5 @@ public class RenderPageViewModel : INotifyPropertyChanged
     }
 
 }
+
+

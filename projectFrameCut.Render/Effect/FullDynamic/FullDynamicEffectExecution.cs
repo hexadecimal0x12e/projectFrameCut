@@ -257,7 +257,10 @@ internal sealed class FullDynamicEffectExecution : IDisposable
         {
             pipeline.Types.ValidateValue(node.Provider, port, false, node.State.Outputs[port], speed, frame.FrameIndex);
             if (speed is not CustomToSpeedVarianceEffect) observer?.Invoke(speed, speed);
-            return Value(speed);
+            var input = node.State.Fields.ContainsKey(EffectProviderAnchorExtensions.InputKey)
+                ? ReadInput(node, EffectProviderAnchorExtensions.InputKey, scope).Value as ISpeedVarianceProvider
+                : null;
+            return Value(input is SpeedVarianceStage.InputProvider ? speed : SpeedVarianceComposition.Compose(speed, input));
         }
         if (node.Provider is Compose.MixtureSourceProvider mixtureSource)
             return mixtureSource.IsUnder
