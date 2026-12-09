@@ -1603,8 +1603,24 @@
         "DontTranslate": false
       },
       {
+        "Id": "DraftPage_AddClipView_CreateFromScratch",
+        "Value": "\u7A7A\u767D\u6E90",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "DraftPage_AddClipView_EmptyAudioSource",
         "Value": "\u7A7A\u767D\u97F3\u9891",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "DraftPage_AddClipView_EmptyVectorCanvas",
+        "Value": "\u7A7A\u767D\u77E2\u91CF\u753B\u5E03",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -9991,6 +10007,14 @@
         "DontTranslate": false
       },
       {
+        "Id": "Subtitle_TTS",
+        "Value": "\u6587\u5B57/\u5B57\u5E55\u8F6C\u8BED\u97F3",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "TemplateCreatePage_CountOfVariable",
         "Value": "\u5171 {n} \u4E2A\u53D8\u91CF",
         "Mode": "InterpolationString",
@@ -12082,16 +12106,16 @@
         "DontTranslate": false
       },
       {
-        "Id": "DraftPage_AddClipView_CreateFromScratch",
-        "Value": "\u7A7A\u767D\u6E90",
+        "Id": "VectorContentEditorView_Export",
+        "Value": "\u5BFC\u5165/\u5BFC\u51FA",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
       },
       {
-        "Id": "Subtitle_TTS",
-        "Value": "\u6587\u5B57/\u5B57\u5E55\u8F6C\u8BED\u97F3",
+        "Id": "VectorContentEditorView_Components_CreateGroup",
+        "Value": "\u7EC4\u5408\u5DF2\u6709\u7684\u7EC4\u4EF6",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -24904,6 +24928,14 @@
       {
         "Id": "DraftPage_AddClipView_EmptyAudioSource",
         "Value": "Add empty audio source",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "DraftPage_AddClipView_EmptyVectorCanvas",
+        "Value": "Empty vector canvas",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37731,6 +37763,14 @@
       {
         "Id": "DraftPage_AddClipView_EmptyAudioSource",
         "Value": "\u65B0\u589E\u7A7A\u767D\u97F3\u8A0A\u4F86\u6E90",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "DraftPage_AddClipView_EmptyVectorCanvas",
+        "Value": "\u7A7A\u767D\u5411\u91CF\u756B\u5E03",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -50568,6 +50608,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "DraftPage_AddClipView_EmptyVectorCanvas",
+        "Value": "\u7A7A\u306E\u30D9\u30AF\u30BF\u30FC\u30AD\u30E3\u30F3\u30D0\u30B9",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "ko-KR": [
@@ -63387,6 +63435,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "DraftPage_AddClipView_EmptyVectorCanvas",
+        "Value": "\uBE48 \uBCA1\uD130 \uCE94\uBC84\uC2A4",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "fr-FR": [
@@ -76199,6 +76255,14 @@
       {
         "Id": "DraftPage_AddClipView_EmptyAudioSource",
         "Value": "Ajouter une source audio vide",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "DraftPage_AddClipView_EmptyVectorCanvas",
+        "Value": "Canevas vectoriel vide",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -89028,6 +89092,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "DraftPage_AddClipView_EmptyVectorCanvas",
+        "Value": "\u0644\u0648\u062D\u0629 \u0645\u062A\u062C\u0647\u0627\u062A \u0641\u0627\u0631\u063A\u0629",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "de-DE": [
@@ -101852,6 +101924,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "DraftPage_AddClipView_EmptyVectorCanvas",
+        "Value": "Leere Vektorleinwand",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "es-ES": [
@@ -114669,6 +114749,14 @@
       {
         "Id": "DraftPage_AddClipView_EmptyAudioSource",
         "Value": "A\u00F1adir una fuente de audio vac\u00EDa",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "DraftPage_AddClipView_EmptyVectorCanvas",
+        "Value": "Lienzo vectorial vac\u00EDo",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -127498,6 +127586,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "DraftPage_AddClipView_EmptyVectorCanvas",
+        "Value": "Tela vettoriale vuota",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "pl-PL": [
@@ -140313,6 +140409,14 @@
       {
         "Id": "DraftPage_AddClipView_EmptyAudioSource",
         "Value": "Dodaj puste \u017Ar\u00F3d\u0142o d\u017Awi\u0119ku",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "DraftPage_AddClipView_EmptyVectorCanvas",
+        "Value": "Puste p\u0142\u00F3tno wektorowe",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -153133,6 +153237,14 @@
       {
         "Id": "DraftPage_AddClipView_EmptyAudioSource",
         "Value": "Adicionar uma fonte de \u00E1udio vazia",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "DraftPage_AddClipView_EmptyVectorCanvas",
+        "Value": "Tela vetorial vazia",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -165960,6 +166072,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "DraftPage_AddClipView_EmptyVectorCanvas",
+        "Value": "\u041F\u0443\u0441\u0442\u043E\u0439 \u0432\u0435\u043A\u0442\u043E\u0440\u043D\u044B\u0439 \u0445\u043E\u043B\u0441\u0442",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "tr-TR": [
@@ -178776,6 +178896,14 @@
       {
         "Id": "DraftPage_AddClipView_EmptyAudioSource",
         "Value": "Bo\u015F ses kayna\u011F\u0131 ekle",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "DraftPage_AddClipView_EmptyVectorCanvas",
+        "Value": "Bo\u015F vekt\u00F6r tuvali",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],

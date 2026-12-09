@@ -106,11 +106,12 @@ public partial class GeneralSettingPage : ContentPage
             .AddButton("userDataSelectButton", SettingLocalizedResources.General_UserData_SelectPath)
 #endif
             .AddButton("openUserDataButton", SettingLocalizedResources.General_UserData_Open(MauiProgram.DataPath))
-            .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.General_ProjectCache_Title, SettingLocalizedResources.General_ProjectCache_Description, 20, 12))
+            .AddButton(SettingLocalizedResources.General_UserData_ManagePageOpen, async (s, e) => await Navigation.PushAsync(new UserDataManagePage()))
+            .AddSeparator()
+            .AddText(new SingleLineLabel(SettingLocalizedResources.General_ProjectCache_Title,  20))
             .AddText(new Label { Text = $"{SettingLocalizedResources.General_ProjectCache_Path}: {(GetSetting(ProjectCachePaths.SettingKey, string.Empty) is { Length: > 0 } cacheRoot ? cacheRoot : SettingLocalizedResources.General_ProjectCache_Default)}", FontSize = 12 })
             .AddButton("selectProjectCache", SettingLocalizedResources.General_ProjectCache_Select)
             .AddButton("resetProjectCache", SettingLocalizedResources.General_ProjectCache_Reset)
-            .AddButton(SettingLocalizedResources.General_UserData_ManagePageOpen, async (s, e) => await Navigation.PushAsync(new UserDataManagePage()))
             .ListenToChanges(SettingInvoker);
         Content = rootPPB.BuildWithScrollView();
     }

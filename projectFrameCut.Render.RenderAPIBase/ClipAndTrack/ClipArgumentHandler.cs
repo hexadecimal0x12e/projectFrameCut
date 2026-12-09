@@ -13,7 +13,7 @@ public enum ClipArgumentEvaluation
 public record ClipArgumentFieldDescriptor : EffectArgumentFieldDescriptor
 {
     [System.Text.Json.Serialization.JsonIgnore]
-    public required Func<IClip, object> ReadValue { get; init; }
+    public Func<IClip, object> ReadValue { get; init; } = null!;
     [System.Text.Json.Serialization.JsonIgnore]
     public Action<IClip, object>? WriteValue { get; init; }
     public ClipArgumentEvaluation Evaluation { get; init; }

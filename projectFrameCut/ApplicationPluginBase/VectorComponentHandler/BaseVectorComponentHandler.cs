@@ -59,10 +59,12 @@ public abstract class BaseVectorComponentHandler : IVectorComponentHandler
     /// Creates the full property panel UI for the given component.
     /// Builds from <see cref="AddCommonProperties"/> + <see cref="AddShapeSpecificProperties"/>.
     /// </summary>
-    public PropertyPanelBuilder CreatePropertyUI(IVectorComponent component)
+    public PropertyPanelBuilder CreatePropertyUI(IVectorComponent component) => CreatePropertyUI(component, true);
+
+    public PropertyPanelBuilder CreatePropertyUI(IVectorComponent component, bool includeCanvasTransform)
     {
         var builder = new PropertyPanelBuilder();
-        AddCommonProperties(builder, component);
+        AddCommonProperties(builder, component, includeCanvasTransform);
         AddShapeSpecificProperties(builder, component);
         return builder;
     }
@@ -70,11 +72,18 @@ public abstract class BaseVectorComponentHandler : IVectorComponentHandler
     /// <summary>
     /// Adds common property sections (Position and Appearance) that apply to all shape types.
     /// </summary>
-    protected static void AddCommonProperties(PropertyPanelBuilder builder, IVectorComponent component)
+    protected static void AddCommonProperties(PropertyPanelBuilder builder, IVectorComponent component, bool includeCanvasTransform)
     {
         // ── Position section ──
         builder.AddCollapsibleSection(PPLocalizedResources.VectorContentHandler_Section_Position, b =>
         {
+            if (includeCanvasTransform)
+            {
+                b.AddSlider("RelativeX", "X", 0, 1, GetParam(component, "RelativeX", 0.5f),
+                    eventCallMode: SliderUpdateEventCallMode.OnValueChanged);
+                b.AddSlider("RelativeY", "Y", 0, 1, GetParam(component, "RelativeY", 0.5f),
+                    eventCallMode: SliderUpdateEventCallMode.OnValueChanged);
+            }
             b.AddSlider("Rotation", PPLocalizedResources.VectorContentHandler_Rotation, -3.1416, 3.1416, GetParam(component, "Rotation", 0.0f),
                 eventCallMode: SliderUpdateEventCallMode.OnValueChanged);
         }, defaultExpanded: true);
@@ -82,6 +91,9 @@ public abstract class BaseVectorComponentHandler : IVectorComponentHandler
         // ── Appearance section ──
         builder.AddCollapsibleSection(PPLocalizedResources.VectorContentHandler_Section_Appearance, b =>
         {
+            if (includeCanvasTransform)
+                b.AddSlider("Opacity", PPLocalizedResources.General_Opacity, 0, 1, GetParam(component, "Opacity", 1f),
+                    eventCallMode: SliderUpdateEventCallMode.OnValueChanged);
             b.AddSlider("Thickness", Localized.VectorContentHandler_StrokeWidth, 0.0, 20.0, GetParam(component, component is projectFrameCut.Render.VectorContent.Components.TextComponent ? "StrokeThickness" : "Thickness", 2.0f),
                 eventCallMode: SliderUpdateEventCallMode.OnValueChanged);
 

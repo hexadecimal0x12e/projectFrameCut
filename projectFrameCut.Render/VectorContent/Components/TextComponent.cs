@@ -60,6 +60,7 @@ public class TextComponent : IVectorComponent
         Parameters.TryAdd("RelativeX", 0.5f);
         Parameters.TryAdd("RelativeY", 0.5f);
         Parameters.TryAdd("Rotation", 0f);
+        Parameters.TryAdd("Opacity", 1f);
         Parameters.TryAdd("LayerIndex", 0);
 
         // ── Fill (white by default for text) ──
@@ -167,11 +168,11 @@ public class TextComponent : IVectorComponent
             FillR = (ushort)Math.Clamp(Parameters.GetFloat("FillR", ushort.MaxValue), 0f, 65535f),
             FillG = (ushort)Math.Clamp(Parameters.GetFloat("FillG", ushort.MaxValue), 0f, 65535f),
             FillB = (ushort)Math.Clamp(Parameters.GetFloat("FillB", ushort.MaxValue), 0f, 65535f),
-            FillA = (Half)Parameters.GetFloat("FillA", 1f),
+            FillA = (Half)(Parameters.GetFloat("FillA", 1f) * Parameters.GetFloat("Opacity", 1f)),
             StrokeR = (ushort)Math.Clamp(Parameters.GetFloat("StrokeR", 0f), 0f, 65535f),
             StrokeG = (ushort)Math.Clamp(Parameters.GetFloat("StrokeG", 0f), 0f, 65535f),
             StrokeB = (ushort)Math.Clamp(Parameters.GetFloat("StrokeB", 0f), 0f, 65535f),
-            StrokeA = (Half)Parameters.GetFloat("StrokeA", 0f),
+            StrokeA = (Half)(Parameters.GetFloat("StrokeA", 0f) * Parameters.GetFloat("Opacity", 1f)),
             StrokeThickness = Parameters.GetFloat("StrokeThickness", 2f),
             CharacterSpacing = Parameters.GetFloat("CharacterSpacing", 0f),
             LineSpacing = Parameters.GetFloat("LineSpacing", 0.3f),

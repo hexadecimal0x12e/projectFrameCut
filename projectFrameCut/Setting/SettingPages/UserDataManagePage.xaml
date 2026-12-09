@@ -47,7 +47,7 @@
                                     <VerticalStackLayout BindableLayout.ItemsSource="{Binding LegendItems}" Spacing="5">
                                         <BindableLayout.ItemTemplate>
                                             <DataTemplate>
-                                                <Grid ColumnDefinitions="14,*,Auto" ColumnSpacing="8">
+                                                <Grid ColumnDefinitions="14,*,Auto" ColumnSpacing="8" BackgroundColor="{Binding WithGrayBackground, Converter={toolkit:BoolToObjectConverter TrueObject=#20808080, FalseObject=Transparent}}">
                                                     <BoxView WidthRequest="12" HeightRequest="12" CornerRadius="3"
                                                              VerticalOptions="Center" Color="{Binding Color}" />
                                                     <Label Grid.Column="1" Text="{Binding Name}" LineBreakMode="TailTruncation" />

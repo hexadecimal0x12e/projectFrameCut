@@ -120,6 +120,7 @@ public partial class UserDataManagePage : ContentPage
         public required string ValueText { get; init; }
         public required Color Color { get; init; }
         public long Value { get; init; }
+        public bool WithGrayBackground { get; init; }
     }
 
     public sealed class DiskChartItem
@@ -484,12 +485,13 @@ public partial class UserDataManagePage : ContentPage
             }
 
             long denominator = disk.HasDiskInfo ? disk.TotalSize : Math.Max(1, disk.ManagedSize);
-            var legends = values.Where(x => x.Value > 0).Select(x => new ChartLegendItem
+            var legends = values.Where(x => x.Value > 0).Index().Select(x => new ChartLegendItem
             {
-                Name = x.Name,
-                Value = x.Value,
-                Color = x.Color,
-                ValueText = $"{FormatSize(x.Value)} · {100d * x.Value / denominator:0.##}%"
+                Name = x.Item.Name,
+                Value = x.Item.Value,
+                Color = x.Item.Color,
+                ValueText = $"{FormatSize(x.Item.Value)} · {100d * x.Item.Value / denominator:0.##}%",
+                WithGrayBackground = x.Index % 2 == 0
             }).ToList();
             string title = disk.IsCombined
                 ? Localized.UserDataManagePage_DiskCombined

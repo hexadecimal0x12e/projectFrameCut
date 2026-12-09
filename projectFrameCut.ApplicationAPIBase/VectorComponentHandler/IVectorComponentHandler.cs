@@ -62,6 +62,7 @@ public interface IVectorComponentHandler : projectFrameCut.Render.RenderAPIBase.
     /// <param name="component"></param>
     /// <returns></returns>
     public PropertyPanelBuilder CreatePropertyUI(IVectorComponent component);
+    public PropertyPanelBuilder CreatePropertyUI(IVectorComponent component, bool includeCanvasTransform) => CreatePropertyUI(component);
     /// <summary>
     /// Handles changes made to the properties of the vector component through the property panel UI. This method updates the component's parameters based on the new values provided in the event arguments.
     /// </summary>

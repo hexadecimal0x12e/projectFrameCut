@@ -241,6 +241,7 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
     public bool CanAddTtsClip => OperatingSystem.IsWindows();
     public ICommand AddEmptyVideoClipCommand { get; set; } = null!;
     public ICommand AddEmptyAudioClipCommand { get; set; } = null!;
+    public ICommand AddEmptyVectorCanvasClipCommand { get; set; } = null!;
     public ICommand AddPassthroughMaskClipCommand { get; set; } = null!;
     public ICommand GenerateTextPreviewCommand { get; set; } = null!;
     public ICommand AddSubTitleClipCommand { get; set; } = null!;
@@ -262,6 +263,7 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
         AddTtsClipCommand = new Command(AddTtsClip, () => CanAddTtsClip);
         AddEmptyVideoClipCommand = new Command(AddEmptyVideoClip);
         AddEmptyAudioClipCommand = new Command(AddEmptyAudioClip);
+        AddEmptyVectorCanvasClipCommand = new Command(AddEmptyVectorCanvasClip);
         AddPassthroughMaskClipCommand = new Command(() => AddMaskSource("Passthrough", Localized.DraftPage_AddClipView_PassthroughMaskSource));
         GenerateTextPreviewCommand = new Command(async () => await InitializeTextStyles());
         AddAlternativeSourceClipCommand = new Command(async () => await AddAlternativeSourceClip());
@@ -1934,6 +1936,25 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
             clip.SourcePath = EmptyAudioSource.CreatePath();
             return clip;
         }, useSubTrack: true, name: Localized.DraftPage_AddClipView_EmptyAudioSource);
+        ClipAdded?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void AddEmptyVectorCanvasClip()
+    {
+        BeginTimelineClipPlacement((track, start) =>
+        {
+            var clip = _draftPage.CreateAndAddClip(start, _draftPage.FrameToPixel(90), track, null,
+                Localized.DraftPage_AddClipView_EmptyVectorCanvas, ClipElementUI.DetermineAssetColor(ClipMode.VectorCanvasClip), resolveOverlap: true);
+            clip.ClipType = ClipMode.VectorCanvasClip;
+            clip.TypeName = nameof(VectorCanvasClip);
+            clip.FromPlugin = InternalPluginBase.InternalPluginBaseID;
+            clip.TargetWidth = Math.Max(1, _draftPage.ProjectInfo.RelativeWidth);
+            clip.TargetHeight = Math.Max(1, _draftPage.ProjectInfo.RelativeHeight);
+            clip.sourceSecondPerFrame = 1f / Math.Max(1u, _draftPage.ProjectInfo.TargetFrameRate);
+            clip.isInfiniteLength = true;
+            clip.maxFrameCount = 0;
+            return clip;
+        }, name: Localized.DraftPage_AddClipView_EmptyVectorCanvas);
         ClipAdded?.Invoke(this, EventArgs.Empty);
     }
 

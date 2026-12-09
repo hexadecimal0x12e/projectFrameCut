@@ -169,8 +169,20 @@
                     </Picker>
                 </Grid>
 
-                <Picker x:Name="SharedAssetSourcePicker" IsVisible="False"
-                        Title="{l:Localized Key=AssetPage_Source}" SelectedIndexChanged="OnSharedAssetSourceChanged" />
+                <Grid x:Name="SharedAssetSourceContainer" IsVisible="False">
+                    <Button x:Name="SharedAssetSourceExpandButton"
+                            Text="{l:Localized Key=AssetPage_Source}"
+                            FontSize="14"
+                            HeightRequest="34"
+                            Padding="10,0"
+                            CornerRadius="6"
+                            Clicked="OnSharedAssetSourceExpandButtonClicked"/>
+                    <Picker x:Name="SharedAssetSourcePicker"
+                            IsVisible="False"
+                            WidthRequest="220"
+                            Title="{l:Localized Key=AssetPage_Source}"
+                            SelectedIndexChanged="OnSharedAssetSourceChanged" />
+                </Grid>
 
                 <Grid x:Name="SearchContainer">
                     <Button x:Name="SearchExpandButton"
@@ -268,6 +280,7 @@
                 <VerticalStackLayout Spacing="10" Padding="10">
                     <Button Text="{l:Localized Key=DraftPage_AddClipView_EmptyVideoSource}" Command="{Binding AddEmptyVideoClipCommand}"/>
                     <Button Text="{l:Localized Key=DraftPage_AddClipView_EmptyAudioSource}" Command="{Binding AddEmptyAudioClipCommand}"/>
+                    <Button Text="{l:Localized Key=DraftPage_AddClipView_EmptyVectorCanvas}" Command="{Binding AddEmptyVectorCanvasClipCommand}"/>
                 </VerticalStackLayout>
             </ScrollView>
         </tv:TabbedViewItem>

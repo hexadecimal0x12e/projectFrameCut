@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Security;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -13,7 +14,6 @@ public sealed class ProjectManagementService(string projectsRoot,
     Func<string, bool, CancellationToken, Task<OpenEditingProjectResponse>>? startLocal = null) : IRpcDispatcher
 {
     private readonly string _root = Path.GetFullPath(projectsRoot);
-    private const string StagingName = ".projectFrameCut-staging";
 
     public ProjectCatalog List(bool local)
     {
@@ -64,7 +64,10 @@ public sealed class ProjectManagementService(string projectsRoot,
             };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested ||
-            (startLocal is not null && request.OperationCode == (int)ProjectManagementOperation.OpenProjectSession)) { throw; }
+                                                (startLocal is not null && request.OperationCode == (int)ProjectManagementOperation.OpenProjectSession))
+        { 
+            throw; 
+        }
         catch (Exception ex)
         {
             if (ex is not (ProjectInUseException or FileNotFoundException or DirectoryNotFoundException or ArgumentException))
@@ -75,12 +78,14 @@ public sealed class ProjectManagementService(string projectsRoot,
 
     public static RenderResponseEnvelope Reply<T>(RenderRequestEnvelope request, T value) => new()
     {
-        RequestId = request.RequestId, Payload = RenderRpcSerializer.Serialize(value)
+        RequestId = request.RequestId,
+        Payload = RenderRpcSerializer.Serialize(value)
     };
 
     public static RenderResponseEnvelope Error(RenderRequestEnvelope request, RenderErrorCode code, string message) => new()
     {
-        RequestId = request.RequestId, Error = new RemoteError { Code = code, Message = message }
+        RequestId = request.RequestId,
+        Error = new RemoteError { Code = code, Message = message }
     };
 
     public static RenderResponseEnvelope Failure(RenderRequestEnvelope request, Exception ex)
@@ -101,7 +106,7 @@ public sealed class ProjectManagementService(string projectsRoot,
     private string LocalPath(ProjectManagementRequest request) => string.IsNullOrEmpty(request.ProjectId)
         ? ProjectOpenLock.Canonicalize(request.LocalPath) : Resolve(request.ProjectId);
 
-    private static bool IsInternal(string path) => Path.GetFileName(path) is StagingName or ".projectFrameCut-uploads";
+    private static bool IsInternal(string path) => Path.GetFileName(path).StartsWith(".projectFrameCut", StringComparison.InvariantCultureIgnoreCase);
     private static bool IsLink(string path) => File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
     private static string Id(string path)
     {
@@ -130,8 +135,11 @@ public sealed class ProjectManagementService(string projectsRoot,
         }
         return new()
         {
-            Id = Id(path), Name = project?.ProjectName ?? Path.GetFileName(path), LastChanged = project?.LastChanged,
-            LocalPath = local ? path : "", Thumbnail = local && project is not null ? Path.Combine(path, "thumbs", "_project.png") : "",
+            Id = Id(path),
+            Name = project?.ProjectName ?? Path.GetFileName(path),
+            LastChanged = project?.LastChanged,
+            LocalPath = local ? path : "",
+            Thumbnail = local && project is not null ? Path.Combine(path, "thumbs", "_project.png") : "",
             IsBroken = project is null
         };
     }
@@ -144,8 +152,10 @@ public sealed class ProjectManagementService(string projectsRoot,
         var (draft, assets) = ProjectSnapshotStore.ReadForRender(path, project, ProjectPersistenceService.Options);
         return new()
         {
-            ProjectRoot = path, ProjectJson = ProjectPersistenceService.Encode(project),
-            TimelineJson = ProjectPersistenceService.Encode(draft), AssetsJson = ProjectPersistenceService.Encode(assets)
+            ProjectRoot = path,
+            ProjectJson = ProjectPersistenceService.Encode(project),
+            TimelineJson = ProjectPersistenceService.Encode(draft),
+            AssetsJson = ProjectPersistenceService.Encode(assets)
         };
     }
 
@@ -256,12 +266,37 @@ public sealed class ProjectManagementService(string projectsRoot,
     }
 
     private EmptyResponse Delete(string source)
-    {
-        using var _ = ProjectOpenLock.Acquire(source);
-        var pending = CreateStagingPath();
-        Directory.Move(source, pending);
-        try { RemoveTree(pending); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Logger.Log(ex, $"Clean deleted project at {pending}"); }
+    { 
+        ProjectOpenLock locker, projectLocker;
+        try
+        {
+            locker = ProjectOpenLock.Acquire(Path.GetDirectoryName(source) ?? source, "project-management.lock");
+            projectLocker = ProjectOpenLock.Acquire(source);
+        }
+        catch (ProjectInUseException)
+        {
+            throw new IOException("Another project management operation is in progress or the project was in use. Please try again later.");
+        }
+        using (locker)
+        {
+            try
+            {
+                projectLocker.Dispose();
+                RemoveTree(source);
+            }
+            catch (IOException ex)
+            {
+                throw new IOException($"Failed to delete project because of an I/O error {ex.Message}.", ex);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                throw new UnauthorizedAccessException($"Failed to delete project because of an access error {ex.Message}.", ex);
+            }
+            catch (Exception ex)
+            {
+                throw new Exception($"Failed to delete project because of an unexpected error {ex.Message}.", ex);
+            }
+        }
         return new();
     }
 
@@ -279,28 +314,50 @@ public sealed class ProjectManagementService(string projectsRoot,
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
-    private string CreateStagingPath()
-    {
-        var parent = Path.Combine(_root, StagingName);
-        Directory.CreateDirectory(parent);
-        if (IsLink(parent)) throw new IOException("The project staging directory is a link.");
-        return Path.Combine(parent, Guid.NewGuid().ToString("N"));
-    }
-
     private ProjectCatalogEntry Publish(string destination, Action<string> write, CancellationToken ct, bool local = true)
     {
-        using var _ = ProjectOpenLock.Acquire(destination);
         if (Directory.Exists(destination) || File.Exists(destination)) throw new IOException("The project already exists.");
-        var stage = CreateStagingPath();
-        Directory.CreateDirectory(stage);
+
+        ProjectOpenLock locker;
         try
         {
-            write(stage);
-            ct.ThrowIfCancellationRequested();
-            Directory.Move(stage, destination);
-            return Describe(destination, local);
+            locker = ProjectOpenLock.Acquire(Path.GetDirectoryName(destination) ?? destination, "project-management.lock");
         }
-        finally { if (Directory.Exists(stage)) RemoveTree(stage); }
+        catch (ProjectInUseException)
+        {
+            throw new IOException("Another project management operation is in progress. Please try again later.");
+        }
+
+        using (locker)
+        {
+            try
+            {
+                Directory.CreateDirectory(destination);
+                using (ProjectOpenLock.Acquire(destination))
+                {
+                    write(destination);
+                    ct.ThrowIfCancellationRequested();
+                    return Describe(destination, local);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (IOException ex)
+            {
+                throw new IOException($"Failed to create project directory because of an I/O error {ex.Message}.", ex);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                throw new UnauthorizedAccessException($"Failed to create project directory because of an access error {ex.Message}.", ex);
+            }
+            catch (Exception ex)
+            {
+                throw new Exception($"Failed to create project directory because of an unexpected error {ex.Message}.", ex);
+            }
+        }
+
     }
 
     private static void Copy(string source, string target, CancellationToken ct)

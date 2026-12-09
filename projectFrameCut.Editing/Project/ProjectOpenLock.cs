@@ -18,15 +18,18 @@ public sealed class ProjectOpenLock : IDisposable
     }
 
     public static ProjectOpenLock Acquire(string root)
+        => Acquire(root, "project.lock");
+
+    public static ProjectOpenLock Acquire(string root, string lockerName = "project.lock")
     {
         if(!EnabledProjectLocking) return new ProjectOpenLock(root, null!);
         root = Canonicalize(root);
         if (File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint))
-            throw new IOException("The project directory is a link. Move your userdata, or try disable project locking from \"Misc Settings\".");
+            throw new IOException("The project directory is a link. Move your userdata, or try disable project locking from \"Misc Settings\" -> \"Advanced Option\".");
         string key = Path.GetFileName(root);
         if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()) key = key.ToUpperInvariant();
-        var path = Path.Combine(root, "project.lock");
-        if (new FileInfo(path).LinkTarget is not null) throw new IOException("The project lock file is a link. Move your userdata, or try disable project locking from \"Misc Settings\".");
+        var path = Path.Combine(root, lockerName);
+        if (new FileInfo(path).LinkTarget is not null) throw new IOException("The project lock file is a link. Move your userdata, or try disable project locking from \"Misc Settings\" -> \"Advanced Option\".");
         try { return new(root, new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)); }
         catch (IOException ex) when ((ex.HResult & 0xffff) is 11 or 32 or 33 or 35) { throw new ProjectInUseException(); }
     }

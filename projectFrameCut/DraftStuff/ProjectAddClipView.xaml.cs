@@ -8,6 +8,33 @@ namespace projectFrameCut.DraftStuff;
 
 public partial class ProjectAddClipView : ContentView
 {
+    public const string TabOrderSettingKey = "Edit_AddClipTabOrder";
+
+    public static (string Tag, string Header)[] GetTabOrderOptions() =>
+    [
+        ("LocalAssets", Localized.DraftPage_AssetPanel_LocalAssets),
+        ("SharedAssets", Localized.DraftPage_AssetPanel_SharedAssets),
+        ("RpcSources", Localized.DraftPage_AssetPanel_RpcSources),
+        ("Scratch", Localized.DraftPage_AddClipView_CreateFromScratch),
+        ("Templates", Localized.DraftPage_AssetPanel_Templates),
+        ("Graphics", Localized.DraftPage_AddClipView_Graphics),
+        ("Masks", Localized.Mask_Title),
+        ("Text", Localized.DraftPage_AddClipView_AddText),
+        ("Subtitles", Localized.Subtitle_Title),
+        ("More", Localized.DraftPage_AddClipView_AddMore)
+    ];
+
+    public static string[] GetTabOrder()
+    {
+        var defaults = GetTabOrderOptions().Select(t => t.Tag).ToArray();
+        return SettingsManager.GetSetting(TabOrderSettingKey)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(t => defaults.Contains(t))
+            .Concat(defaults)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+    }
+
     private readonly ProjectAddClipViewModel _viewModel = null!;
     private readonly DraftPage _page = null!;
 
@@ -21,6 +48,8 @@ public partial class ProjectAddClipView : ContentView
     public ProjectAddClipView(ref DraftPage draftPage)
     {
         InitializeComponent();
+        var order = GetTabOrder();
+        MainTabView.TabItems = new(MainTabView.TabItems.OrderBy(t => Array.IndexOf(order, t.Tag)));
         _page = draftPage;
         _viewModel = new ProjectAddClipViewModel(ref draftPage);
         _ = _viewModel.LoadVectorComponentsAsync();
@@ -86,8 +115,8 @@ public partial class ProjectAddClipView : ContentView
 
         OrderOptionContainer.IsVisible = e.Tag is "LocalAssets" or "SharedAssets" or "RpcSources" or "Templates";
         SearchContainer.IsEnabled = e.Tag is not ("Subtitles" or "More" or "Scratch");
-        SharedAssetSourcePicker.IsVisible = MauiProgram.ShowRemoteSources && e.Tag == "SharedAssets" && !_page.IsRemoteProject;
-        if (SharedAssetSourcePicker.IsVisible)
+        SharedAssetSourceContainer.IsVisible = MauiProgram.ShowRemoteSources && e.Tag == "SharedAssets" && !_page.IsRemoteProject;
+        if (SharedAssetSourceContainer.IsVisible)
         {
             UpdateAssetSources();
             var index = SharedAssetSourcePicker.SelectedIndex;
@@ -117,6 +146,7 @@ public partial class ProjectAddClipView : ContentView
     {
         int index = SharedAssetSourcePicker.SelectedIndex;
         if (_updatingAssetSourcePicker || index < 0) return;
+        CollapseSharedAssetSource();
         await _viewModel.SelectAssetSourceAsync(index == 0 ? null : _assetSources[index - 1]);
     }
 
@@ -312,6 +342,7 @@ public partial class ProjectAddClipView : ContentView
     private void OnOrderOptionExpandButtonClicked(object? sender, EventArgs e)
     {
         CollapseSearch();
+        CollapseSharedAssetSource();
         OrderOptionExpandButton.IsVisible = false;
         OrderOptionPicker.IsVisible = true;
         OrderOptionPicker.Focus();
@@ -325,9 +356,19 @@ public partial class ProjectAddClipView : ContentView
     private void OnSearchExpandButtonClicked(object? sender, EventArgs e)
     {
         CollapseOrderOption();
+        CollapseSharedAssetSource();
         SearchExpandButton.IsVisible = false;
         SearchInputEntry.IsVisible = true;
         SearchInputEntry.Focus();
+    }
+
+    private void OnSharedAssetSourceExpandButtonClicked(object? sender, EventArgs e)
+    {
+        CollapseOrderOption();
+        CollapseSearch();
+        SharedAssetSourceExpandButton.IsVisible = false;
+        SharedAssetSourcePicker.IsVisible = true;
+        SharedAssetSourcePicker.Focus();
     }
 
     private void OnSearchInputSearchButtonPressed(object? sender, EventArgs e)
@@ -340,6 +381,7 @@ public partial class ProjectAddClipView : ContentView
     {
         CollapseOrderOption();
         CollapseSearch();
+        CollapseSharedAssetSource();
     }
 
     private void CollapseOrderOption()
@@ -352,6 +394,12 @@ public partial class ProjectAddClipView : ContentView
     {
         SearchInputEntry.IsVisible = false;
         SearchExpandButton.IsVisible = true;
+    }
+
+    private void CollapseSharedAssetSource()
+    {
+        SharedAssetSourcePicker.IsVisible = false;
+        SharedAssetSourceExpandButton.IsVisible = true;
     }
 
     public event EventHandler? ClipAdded

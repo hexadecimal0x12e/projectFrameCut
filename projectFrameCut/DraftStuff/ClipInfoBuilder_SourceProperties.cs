@@ -25,6 +25,7 @@ using System.Text;
 using System.Text.Json;
 using static LocalizedResources.SimpleLocalizerBaseGeneratedHelper_PropertyPanel;
 using Path = System.IO.Path;
+using CommunityToolkit.Maui.Views;
 
 namespace projectFrameCut.DraftStuff;
 
@@ -439,8 +440,18 @@ public partial class ClipInfoBuilder
             if (component is ComponentGroup group)
             {
                 var builder = new PropertyPanelBuilder();
-                foreach (string field in timedGroup ? new[] { "Rotation" } : new[] { "Width", "Height", "Rotation" })
-                    builder.AddEntry(field, field, group.Parameters.GetFloat(field, 0).ToString(CultureInfo.InvariantCulture), "");
+                foreach (string field in timedGroup
+                    ? new[] { "Rotation" }
+                    : clip.ClipType == ClipMode.VectorCanvasClip
+                        ? new[] { "RelativeX", "RelativeY", "Width", "Height", "Rotation", "Opacity" }
+                        : new[] { "Width", "Height", "Rotation" })
+                    builder.AddEntry(field, field, group.Parameters.GetFloat(field, field switch
+                    {
+                        "RelativeX" or "RelativeY" => 0.5f,
+                        "Width" or "Height" => 0.3f,
+                        "Opacity" => 1f,
+                        _ => 0f
+                    }).ToString(CultureInfo.InvariantCulture), "");
                 builder.PropertyChanged += GuardPanelChange((_, e) =>
                 {
                     if (float.TryParse(e.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
@@ -454,10 +465,22 @@ public partial class ClipInfoBuilder
                         foreach (var child in parent.Children)
                         {
                             properties.Children.Add(new Label { Text = child.Name });
-                            if (child is ComponentGroup nested) AddChildren(nested);
+                            if (child is ComponentGroup nested)
+                            {
+                                var nestedBuilder = new PropertyPanelBuilder();
+                                foreach (string field in new[] { "RelativeX", "RelativeY", "Rotation", "Opacity" })
+                                    nestedBuilder.AddEntry(field, field, nested.Parameters.GetFloat(field, field == "Opacity" ? 1 : 0).ToString(CultureInfo.InvariantCulture), "");
+                                nestedBuilder.PropertyChanged += GuardPanelChange((_, e) =>
+                                {
+                                    if (float.TryParse(e.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+                                    { nested.Parameters[e.Id] = value; Save(true); }
+                                });
+                                properties.Children.Add(nestedBuilder.Build());
+                                AddChildren(nested);
+                            }
                             else if (VectorClipServices.GetHandler(child) is { } childHandler)
                             {
-                                var childBuilder = childHandler.CreatePropertyUI(child);
+                                var childBuilder = childHandler.CreatePropertyUI(child, true);
                                 childBuilder.PropertyChanged += GuardPanelChange((_, e) => { childHandler.HandlePropertyChange(child, e); Save(); });
                                 properties.Children.Add(childBuilder.Build());
                             }
@@ -468,20 +491,11 @@ public partial class ClipInfoBuilder
             }
             else if (handler is not null)
             {
-                var builder = handler.CreatePropertyUI(component);
+                var builder = handler.CreatePropertyUI(component, clip.ClipType == ClipMode.VectorCanvasClip);
                 builder.PropertyChanged += GuardPanelChange((_, e) => { handler.HandlePropertyChange(component, e); Save(true); });
                 properties.Children.Add(builder.Build());
             }
         }
-        if (components.Count > 0) selector.SelectedIndex = 0;
-
-        if (components.Count > 1)
-        {
-            selector.SelectedIndexChanged += (_, _) => RunPanelAction(() => ShowComponent());
-            layout.Children.Add(selector);
-        }
-        ShowComponent();
-        layout.Children.Add(properties);
         if (clip.ClipType == ClipMode.VectorCanvasClip)
         {
             var add = new Button { Text = Localized.VectorContentEditorView_AddShape };
@@ -494,6 +508,22 @@ public partial class ClipInfoBuilder
                 selector.SelectedIndex = components.Count - 1;
                 Save();
             });
+            layout.Children.Add(add);
+        }
+        selector.SelectedIndex = 0;
+        if (components.Count > 1)
+        {
+            selector.SelectedIndexChanged += (_, _) => RunPanelAction(() => ShowComponent());
+        }
+        else
+        {
+            selector.IsEnabled = false;
+        }
+        layout.Children.Add(selector);
+        ShowComponent();
+        layout.Children.Add(properties);
+        if (clip.ClipType == ClipMode.VectorCanvasClip)
+        {
             var remove = new Button { Text = Localized._Remove };
             remove.Clicked += (_, _) => RunPanelAction(() =>
             {
@@ -503,45 +533,34 @@ public partial class ClipInfoBuilder
                 selector.SelectedIndex = components.Count > 0 ? 0 : -1;
                 ShowComponent(); Save();
             });
-            var import = new Button { Text = Localized.VectorContentEditorView_Import };
-            import.Clicked += async (_, _) => await RunPanelActionAsync(async () =>
-            {
-                try
-                {
-                    var path = await VectorClipServices.PickFile();
-                    if (path is null) return;
-                    components.Add(VectorClipServices.Import(path));
-                    selector.ItemsSource = components.Select(c => c.Name).ToList();
-                    selector.SelectedIndex = components.Count - 1;
-                    Save();
-                }
-                catch (Exception ex) { Log(ex, "Import vector canvas component", this); page.SetStateFail(ex.Message); }
-            });
-            var merge = new Button { Text = Localized.VectorContentEditorView_History_Group };
-            merge.Clicked += (_, _) => RunPanelAction(() =>
-            {
-                if (components.Count < 2) return;
-                var group = new ComponentGroup { Name = Localized.VectorContentEditorView_Components_GroupProperties };
-                group.SetChildren(components.OrderBy(c => c.Index));
-                components.Clear(); components.Add(group);
-                selector.ItemsSource = components.Select(c => c.Name).ToList();
-                selector.SelectedIndex = 0; ShowComponent(); Save();
-            });
-            layout.Children.Add(import);
-            layout.Children.Add(merge);
-            layout.Children.Add(add);
             layout.Children.Add(remove);
         }
 
-        if (components.Count > 1)
+        var exportJson = new Button { Text = Localized.VectorContentEditorView_ExportJson };
+        exportJson.Clicked += async (_, _) => await RunPanelActionAsync(async () => await ExportVectorClip(clip, false));
+        var import = new Button { Text = Localized.VectorContentEditorView_Import, IsVisible = clip.ClipType == ClipMode.VectorCanvasClip };
+        import.Clicked += async (_, _) => await RunPanelActionAsync(async () =>
         {
-            var exportJson = new Button { Text = Localized.VectorContentEditorView_ExportJson };
-            exportJson.Clicked += async (_, _) => await RunPanelActionAsync(async () => await ExportVectorClip(clip, false));
-            var exportSvg = new Button { Text = Localized.VectorContentEditorView_ExportSVG };
-            exportSvg.Clicked += async (_, _) => await RunPanelActionAsync(async () => await ExportVectorClip(clip, true));
-            layout.Children.Add(exportJson);
-            layout.Children.Add(exportSvg);
-        }
+            try
+            {
+                var path = await VectorClipServices.PickFile();
+                if (path is null) return;
+                components.Add(VectorClipServices.Import(path));
+                selector.ItemsSource = components.Select(c => c.Name).ToList();
+                selector.SelectedIndex = components.Count - 1;
+                Save();
+            }
+            catch (Exception ex) { Log(ex, "Import vector canvas component", this); page.SetStateFail(ex.Message); }
+        });
+        var exportSvg = new Button { Text = Localized.VectorContentEditorView_ExportSVG };
+        exportSvg.Clicked += async (_, _) => await RunPanelActionAsync(async () => await ExportVectorClip(clip, true));
+        var exporting = new VerticalStackLayout
+        {
+            Spacing = 6,
+            Children = { import, exportJson, exportSvg }
+        };
+
+        layout.Children.Add(new PropertyPanelBuilder().AddSeparator().AddCollapsibleSection(Localized.VectorContentEditorView_Export, c => c.AddCustomChild(exporting), false).Build());
 
         layout.Children.Add(BuildVectorAntiAliasProperties(clip, changed, true).Build());
         return layout;
@@ -679,9 +698,18 @@ public partial class ClipInfoBuilder
 
     private static projectFrameCut.Render.RenderAPIBase.Project.ClipDraftDTO CreateArgumentDto(ClipElementUI clip) => new()
     {
-        Id = clip.Id, Name = clip.DisplayName, FromPlugin = clip.FromPlugin, TypeName = clip.TypeName,
-        ClipType = clip.ClipType, FilePath = clip.SourcePath, TargetWidth = clip.TargetWidth, TargetHeight = clip.TargetHeight,
-        TargetX = clip.TargetX, TargetY = clip.TargetY, Rotation = clip.Rotation, MetaData = new(clip.ExtraData),
+        Id = clip.Id,
+        Name = clip.DisplayName,
+        FromPlugin = clip.FromPlugin,
+        TypeName = clip.TypeName,
+        ClipType = clip.ClipType,
+        FilePath = clip.SourcePath,
+        TargetWidth = clip.TargetWidth,
+        TargetHeight = clip.TargetHeight,
+        TargetX = clip.TargetX,
+        TargetY = clip.TargetY,
+        Rotation = clip.Rotation,
+        MetaData = new(clip.ExtraData),
     };
 
     internal static Dictionary<string, object> ApplyClipArgumentEdits(

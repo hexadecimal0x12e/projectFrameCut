@@ -49,6 +49,7 @@ public abstract class BaseShapeComponent : IVectorComponent
         Parameters.TryAdd("RelativeX", 0.5f);
         Parameters.TryAdd("RelativeY", 0.5f);
         Parameters.TryAdd("Rotation", 0f);
+        Parameters.TryAdd("Opacity", 1f);
         Parameters.TryAdd("BaseX", 0f);
         Parameters.TryAdd("BaseY", 0f);
         Parameters.TryAdd("LayerIndex", 0);
@@ -90,6 +91,7 @@ public abstract class BaseShapeComponent : IVectorComponent
         shape.RelativeX = Parameters.GetFloat("RelativeX", 0.5f);
         shape.RelativeY = Parameters.GetFloat("RelativeY", 0.5f);
         shape.Rotation = Parameters.GetFloat("Rotation", 0f);
+        VectorComponentOpacity.Apply(shape, Parameters.GetFloat("Opacity", 1f));
         shape.BaseX = Parameters.GetFloat("BaseX", 0f);
         shape.BaseY = Parameters.GetFloat("BaseY", 0f);
         shape.LayerIndex = (int)Parameters.GetFloat("LayerIndex", Index);

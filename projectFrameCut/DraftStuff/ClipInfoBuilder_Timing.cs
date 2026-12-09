@@ -76,6 +76,10 @@ namespace projectFrameCut.DraftStuff
                 }
                 return bool.TryParse(raw.ToString(), out var fallback) && fallback;
             }
+            var clipArguments = EnsureClipArgumentProvider(clip, page);
+            bool startBound = IsClipArgumentBound(clipArguments, nameof(IClip.StartFrame));
+            bool sourceStartBound = IsClipArgumentBound(clipArguments, nameof(IClip.RelativeStartFrame));
+            bool lengthBound = IsClipArgumentBound(clipArguments, nameof(IClip.Duration));
 
             float fps = page.ProjectInfo.TargetFrameRate;
             bool finite = !clip.isInfiniteLength && clip.maxFrameCount > 0 && clip.ClipType != ClipMode.ProjectReferenceClip;
@@ -176,10 +180,6 @@ namespace projectFrameCut.DraftStuff
             fields.Children.Add(applyBtn);
             stack.Children.Add(fields);
 
-            var clipArguments = EnsureClipArgumentProvider(clip, page);
-            bool startBound = IsClipArgumentBound(clipArguments, nameof(IClip.StartFrame));
-            bool sourceStartBound = IsClipArgumentBound(clipArguments, nameof(IClip.RelativeStartFrame));
-            bool lengthBound = IsClipArgumentBound(clipArguments, nameof(IClip.Duration));
             DisableBoundClipArgument(clipArguments, nameof(IClip.StartFrame), startEntry);
             DisableBoundClipArgument(clipArguments, nameof(IClip.RelativeStartFrame), sourceEntry);
             DisableBoundClipArgument(clipArguments, nameof(IClip.Duration), lengthEntry);

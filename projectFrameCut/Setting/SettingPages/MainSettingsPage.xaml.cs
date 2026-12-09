@@ -24,6 +24,7 @@ using projectFrameCut.ApplicationAPIBase.Views.MarkdownToXAML;
 using projectFrameCut.Render.HwAccelEngine.VectorRasterizer;
 using System.ComponentModel;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
+using projectFrameCut.Editing;
 
 namespace projectFrameCut
 {
@@ -226,6 +227,8 @@ namespace projectFrameCut
                 NormalTypesettingEngine.DebugDumpAdvance = Debugger.IsAttached && IsBoolSettingTrue("diag_TypesettingEngineDiagMode");
                 TextClip.DiagMode = IsBoolSettingTrue("diag_TypesettingEngineDiagMode");
 
+                ProjectOpenLock.EnabledProjectLocking = !IsBoolSettingTrueOrDefault("Edit_DisableProjectLocking", false);
+
                 DynamicPreview.DefaultOutputMode = ParsePreviewOutputMode(GetSetting("Edit_PreviewOutputMode", nameof(NativePreviewOutputMode.Required)));
                 DynamicPreview.IgnorePreviewWindowSize = IsBoolSettingTrue("Edit_IgnorePreviewWindowSize");
                 DynamicPreview.TargetResolutionPixels = Math.Max(0, GetSettingAs<long>(DynamicPreviewSettings.TargetPixelsSettingKey, 0, 0));
@@ -242,7 +245,6 @@ namespace projectFrameCut
 
                 HttpDecoderContext.Enabled = IsBoolSettingTrueOrDefault("Security_RemoteContent_EnableHttpDecoder", true);
 
-                if (!IsSettingExists("Edit_UseDynamicPreview")) WriteSetting("Edit_UseDynamicPreview", "True");
             }
             catch (Exception ex)
             {

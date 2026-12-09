@@ -168,6 +168,7 @@ public class ComponentGroup : IVectorComponent
             element.RelativeX = groupRelX + scaleX * localX * cos - scaleY * localY * sin;
             element.RelativeY = groupRelY + scaleX * localX * sin + scaleY * localY * cos;
             element.Rotation = groupRot;
+            VectorComponentOpacity.Apply(element, GetFloatParam("Opacity", 1f));
 
             element.TransformSegments(s => TransformSegment(s, scaleX, scaleY, MathF.Cos(childRot), MathF.Sin(childRot)));
 
@@ -341,6 +342,7 @@ public class ComponentGroup : IVectorComponent
         Parameters.TryAdd("Width", 0.3f);
         Parameters.TryAdd("Height", 0.3f);
         Parameters.TryAdd("Rotation", 0f);
+        Parameters.TryAdd("Opacity", 1f);
         Parameters.TryAdd("BaseX", 0f);
         Parameters.TryAdd("BaseY", 0f);
         Parameters.TryAdd("LayerIndex", 0);
