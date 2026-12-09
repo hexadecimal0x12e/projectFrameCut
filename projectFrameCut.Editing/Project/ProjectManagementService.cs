@@ -243,18 +243,29 @@ public sealed class ProjectManagementService(string projectsRoot,
         }, ct);
     }
 
-    private ProjectCatalogEntry Rename(string source, string name)
+    internal ProjectCatalogEntry RenameRemote(string projectId, string name)
+        => Rename(Resolve(projectId), name, local: false);
+
+    internal EmptyResponse DeleteRemote(string projectId) => Delete(Resolve(projectId));
+
+    private ProjectCatalogEntry Rename(string source, string name, bool local = true)
     {
         var target = Destination(name);
-        using var _ = ProjectOpenLock.Acquire(source);
         var same = string.Equals(source, target, ProjectOpenLock.PathComparison);
-        using var targetLock = same ? null : ProjectOpenLock.Acquire(target);
-        if (!same && (Directory.Exists(target) || File.Exists(target))) throw new IOException("The project already exists.");
         if (same)
         {
+            using var _ = ProjectOpenLock.Acquire(source);
             RewriteProject(source, source, source, name, false);
-            return Describe(source, true);
+            return Describe(source, local);
         }
+        if (Directory.Exists(target) || File.Exists(target)) throw new IOException("The project already exists.");
+
+        // Hold the parent management lock, verify the project is not open, then release its
+        // lock before moving the directory. Keeping the project.lock stream open would block
+        // the directory rename on Windows, and the target directory does not exist yet so it
+        // cannot be locked in advance.
+        using var managementLock = ProjectOpenLock.Acquire(Path.GetDirectoryName(source) ?? source, "project-management.lock");
+        using (ProjectOpenLock.Acquire(source)) { }
         Directory.Move(source, target);
         try { RewriteProject(target, source, target, name, false); }
         catch
@@ -262,7 +273,7 @@ public sealed class ProjectManagementService(string projectsRoot,
             Directory.Move(target, source);
             throw;
         }
-        return Describe(target, true);
+        return Describe(target, local);
     }
 
     private EmptyResponse Delete(string source)

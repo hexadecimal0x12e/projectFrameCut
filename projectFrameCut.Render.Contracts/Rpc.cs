@@ -125,6 +125,9 @@ public interface IRenderClient : IAsyncDisposable
     ValueTask<HeadlessJsonResponse> RemoveHeadlessEffectProviderAsync(RemoveHeadlessEffectProviderRequest request, CancellationToken cancellationToken = default);
     ValueTask<HeadlessProjectSnapshot> SaveHeadlessProjectAsync(HeadlessSaveProjectRequest request, CancellationToken cancellationToken = default);
     ValueTask<HeadlessJsonResponse> ApplyHeadlessProjectEditAsync(HeadlessProjectEditRequest request, CancellationToken cancellationToken = default);
+    ValueTask<EffectGroupSerializeResponse> SerializeEffectGroupAsync(EffectGroupSerializeRequest request, CancellationToken cancellationToken = default);
+    ValueTask<ExternalSourcePathResponse> CreateExternalSourcePathAsync(ExternalSourcePathRequest request, CancellationToken cancellationToken = default);
+    ValueTask<ImportVectorFileResponse> ImportVectorFileAsync(ImportVectorFileRequest request, CancellationToken cancellationToken = default);
 
     ValueTask TestingBackendCrashAsync(CancellationToken cancellationToken = default) => ValueTask.FromException(new NotSupportedException("This render client does not support backend crash testing."));
     ValueTask<EmptyResponse> ForceCollectAsync(CancellationToken cancellationToken = default);
@@ -306,6 +309,9 @@ public sealed class RenderClient : IRenderClient
     public ValueTask<HeadlessJsonResponse> RemoveHeadlessEffectProviderAsync(RemoveHeadlessEffectProviderRequest request, CancellationToken ct = default) => SendAsync<RemoveHeadlessEffectProviderRequest, HeadlessJsonResponse>(RenderOperation.RemoveHeadlessEffectProvider, request, ct);
     public ValueTask<HeadlessProjectSnapshot> SaveHeadlessProjectAsync(HeadlessSaveProjectRequest request, CancellationToken ct = default) => SendAsync<HeadlessSaveProjectRequest, HeadlessProjectSnapshot>(RenderOperation.SaveHeadlessProject, request, ct);
     public ValueTask<HeadlessJsonResponse> ApplyHeadlessProjectEditAsync(HeadlessProjectEditRequest request, CancellationToken ct = default) => SendAsync<HeadlessProjectEditRequest, HeadlessJsonResponse>(RenderOperation.ApplyHeadlessProjectEdit, request, ct);
+    public ValueTask<EffectGroupSerializeResponse> SerializeEffectGroupAsync(EffectGroupSerializeRequest request, CancellationToken ct = default) => SendAsync<EffectGroupSerializeRequest, EffectGroupSerializeResponse>(RenderOperation.SerializeEffectGroup, request, ct);
+    public ValueTask<ExternalSourcePathResponse> CreateExternalSourcePathAsync(ExternalSourcePathRequest request, CancellationToken ct = default) => SendAsync<ExternalSourcePathRequest, ExternalSourcePathResponse>(RenderOperation.CreateExternalSourcePath, request, ct);
+    public ValueTask<ImportVectorFileResponse> ImportVectorFileAsync(ImportVectorFileRequest request, CancellationToken ct = default) => SendAsync<ImportVectorFileRequest, ImportVectorFileResponse>(RenderOperation.ImportVectorFile, request, ct);
 
     private async ValueTask<TResponse> SendAsync<TRequest, TResponse>(RenderOperation operation, TRequest request, CancellationToken cancellationToken)
     {

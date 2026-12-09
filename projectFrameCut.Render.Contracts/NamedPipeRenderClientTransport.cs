@@ -47,6 +47,10 @@ public sealed class NamedPipeRenderClientTransport : IRenderDuplexTransport, IRe
             !pipeName.StartsWith(RenderProtocol.AdditionalPipePrefix, StringComparison.Ordinal))
             throw new ArgumentException("An additional render pipe name is required.", nameof(pipeName));
         var token = pipeName[RenderProtocol.AdditionalPipePrefix.Length..];
+        if (token.EndsWith(RenderProtocol.EditingPipeSuffix, StringComparison.Ordinal))
+            token = token[..^RenderProtocol.EditingPipeSuffix.Length];
+        else if (token.EndsWith(RenderProtocol.RenderingPipeSuffix, StringComparison.Ordinal))
+            token = token[..^RenderProtocol.RenderingPipeSuffix.Length];
         if (token.Length != 64 || !token.All(Uri.IsHexDigit))
             throw new ArgumentException("The additional render pipe name has an invalid identifier.", nameof(pipeName));
         return token;

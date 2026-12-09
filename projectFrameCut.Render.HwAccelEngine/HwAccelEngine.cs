@@ -144,6 +144,7 @@ namespace projectFrameCut.Render.HwAccelEngine
         public Dictionary<string, Func<string, IVideoWriter>> VideoWriterProvider => new Dictionary<string, Func<string, IVideoWriter>> { };
         public IMessagingService MessagingQueue { get; set; }
 
+        public Dictionary<string, Func<IMaskSource>> MaskSourceProvider => new();
 
         public IClip ClipCreator(JsonElement element)
         {

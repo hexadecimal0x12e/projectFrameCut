@@ -4,7 +4,7 @@ Before connecting, [locate and import the module](offline-projects.md#find-and-i
 
 ## Connect
 
-The target project must already be open in the projectFrameCut GUI. The ordinary flow asks the user to approve an external RPC request:
+The target project must already be open in the projectFrameCut GUI. The module connects two RPC channels: Editing (project state, history, assets, saving) and Rendering (catalog, previews, frame sequences, audio). The ordinary flow asks the user to approve an external RPC request; one approval creates both channels with a shared token:
 
 ```powershell
 Connect-ProjectFrameCut -Name 'Batch editor' -Author 'Agent' `
@@ -14,14 +14,14 @@ Get-ProjectInfo
 
 Use `-ExecutablePath` if `pjfc` is not on `PATH`, and `-RequestDirectory` when the GUI is configured with a non-default request directory. The approval window determines the project being edited.
 
-For an already issued pipe:
+For an already issued pipe token:
 
 ```powershell
 Connect-ProjectFrameCut -PipeId $pipeId
-Connect-ProjectFrameCut -PipeName $connection.PipeName
+Connect-ProjectFrameCut -PipeName 'projectFrameCut-rpc-<token>-editing_rpc'
 ```
 
-`PipeId` is a 64-character hexadecimal token. Treat it and the token as secrets.
+`PipeId` is a 64-character hexadecimal token shared by the editing and rendering pipes. Treat it as a secret. `-PipeName` accepts either full channel name and extracts the token.
 
 ### Windows sandbox connection
 
@@ -50,10 +50,10 @@ For persistent authorization:
 
 ```powershell
 Connect-ProjectFrameCutPersistent `
-  -ClientId '<client-guid>' -PrivateKey '.\pjfc-client-private.pem' -Service rpc
+  -ClientId '<client-guid>' -PrivateKey '.\pjfc-client-private.pem'
 ```
 
-This requests fresh short-lived pipe information using the client private key, then connects to the currently authorized project. `Service` is routing metadata and is limited to 1–24 letters, digits, `.`, `_`, or `-`; it is not a replacement for public-key authorization.
+This requests fresh short-lived pipe information for both services using the client private key, then connects to the currently authorized project. It submits `--service=editing` and `--service=rendering`; the persistent authorization itself still comes from the public key.
 
 Always verify the session after connection:
 
@@ -84,7 +84,7 @@ Disconnect-ProjectFrameCut
 
 ## Batch editing
 
-For loops that create clips, subtitles, vector components, effects, or keyframes, prefer one batch per logical group of saved edits. Read [batch operations](batch-operations.md) for the `Start-ProjectBatch` / `Complete-ProjectBatch` / `Stop-ProjectBatch` workflow, restrictions, and timeout recovery. Finish a batch before taking previews or using history commands.
+For loops that create clips, subtitles, vector components, effects, or keyframes, prefer one batch per logical group of saved edits. Batches are staged in the PowerShell session (not in the GUI); read [batch operations](batch-operations.md) for the `Start-ProjectBatch` / `Complete-ProjectBatch` / `Stop-ProjectBatch` workflow, restrictions, and timeout recovery. Finish a batch before taking previews or using history commands.
 
 ## Command catalog
 

@@ -107,6 +107,13 @@ public sealed class EditingClient : IAsyncDisposable, IRpcDispatcher
 
     public ValueTask<RenderCapabilities> GetCapabilitiesAsync(CancellationToken ct = default)
         => SendAsync<RenderCapabilities>(EditingOperation.GetCapabilities, ct);
+    public ValueTask<EmptyResponse> CreateAdditionalPipeAsync(string token, CancellationToken ct = default)
+        => CreateAdditionalPipeAsync(token, [], ct);
+    public ValueTask<EmptyResponse> CreateAdditionalPipeAsync(string token, IReadOnlyList<string> additionalSids, CancellationToken ct = default)
+        => SendAsync<CreateEditingPipeRequest, EmptyResponse>(EditingOperation.CreateAdditionalPipe,
+            new() { Token = token, AdditionalSids = additionalSids.ToList() }, ct);
+    public ValueTask<EmptyResponse> RevokeAdditionalPipeAsync(string token, CancellationToken ct = default)
+        => SendAsync<CreateEditingPipeRequest, EmptyResponse>(EditingOperation.CreateAdditionalPipe, new() { Token = token, Revoke = true }, ct);
     public ValueTask<OpenEditingProjectResponse> OpenProjectAsync(OpenEditingProjectRequest request, CancellationToken ct = default)
         => SendAsync<OpenEditingProjectRequest, OpenEditingProjectResponse>(EditingOperation.OpenProject, request, ct);
     public ValueTask<EmptyResponse> CloseProjectAsync(CancellationToken ct = default)

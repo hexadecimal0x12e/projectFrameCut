@@ -46,14 +46,18 @@ public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
     {
         try
         {
-            return (ProjectManagementOperation)request.OperationCode switch
+            var operation = (ProjectManagementOperation)request.OperationCode;
+            var args = operation == ProjectManagementOperation.ListProjects
+                ? new ProjectManagementRequest()
+                : RenderRpcSerializer.Deserialize<ProjectManagementRequest>(request.Payload);
+            return operation switch
             {
                 ProjectManagementOperation.ListProjects => Reply(request, _projects.List(false)),
-                ProjectManagementOperation.CreateProject => Reply(request, _projects.CreateRemote(
-                    RenderRpcSerializer.Deserialize<ProjectManagementRequest>(request.Payload), cancellationToken)),
+                ProjectManagementOperation.CreateProject => Reply(request, _projects.CreateRemote(args, cancellationToken)),
+                ProjectManagementOperation.RenameProject => Reply(request, _projects.RenameRemote(args.ProjectId, args.Name)),
+                ProjectManagementOperation.DeleteProject => Reply(request, _projects.DeleteRemote(args.ProjectId)),
                 ProjectManagementOperation.OpenProjectSession or ProjectManagementOperation.OpenEditingSession => Reply(request, await OpenAsync(
-                    RenderRpcSerializer.Deserialize<ProjectManagementRequest>(request.Payload).ProjectId,
-                    request.OperationCode == (int)ProjectManagementOperation.OpenProjectSession, cancellationToken).ConfigureAwait(false)),
+                    args.ProjectId, request.OperationCode == (int)ProjectManagementOperation.OpenProjectSession, cancellationToken).ConfigureAwait(false)),
                 _ => Error(request, RenderErrorCode.Unsupported, "Unsupported project management operation.")
             };
         }

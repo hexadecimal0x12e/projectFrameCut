@@ -35,15 +35,17 @@ Do not treat the module as an in-process page API. It returns serialized snapsho
 
 ## Non-obvious invariants
 
-- GUI connections are scoped to the current PowerShell runspace. A new successful connection replaces the old one; a failed replacement leaves the old connection intact.
-- The authorization approval selects the target GUI project. The module does not choose a project for the user.
+- Connected mode uses two RPC channels: Editing owns project state/history/saving; Rendering owns catalogs, previews, frame sequences, and audio. The module no longer relays edit requests through the GUI window.
+- Connected sessions are scoped to the current PowerShell runspace. A new successful connection replaces the old one; a failed replacement leaves the old connection intact.
+- The authorization approval selects the target project. One-time approval creates both channels with a shared token; persistent authorization needs both `editing` and `rendering` service requests.
 - In a Windows sandbox, pass the actual sandbox SID list to `Connect-ProjectFrameCut -AddSID $sandboxSids` for a one-time authorization request. Each entry is forwarded as `pjfc rpc_request --addSID=<SID>`; follow [the sandbox connection workflow](references/gui-projects.md#windows-sandbox-connection).
 - All timeline positions and durations are project frames, not seconds. Convert using the frame rate from `Get-ProjectInfo`.
 - Pixel geometry uses `WidthPixels`, `HeightPixels`, `XPixels`, and `YPixels`; do not reuse old pixel/time property names.
 - Query `Get-ProjectEffectProviderField` or `Get-ProjectTextStyleField` before constructing `-Fields` hashtables.
-- `Undo-ProjectHistory`, `Redo-ProjectHistory`, and `Restore-ProjectHistory` change the current GUI state but do not save it.
-- A batch belongs to the current connection/runspace and cannot nest. The GUI overlay blocks interaction and other RPC connections cannot edit. `Stop-ProjectBatch` or disconnection discards uncommitted data; neither undoes a batch already saved.
-- A timeout or cancellation does not roll back a mutation that already started. Re-read ordinary edits before retrying. For a batch commit timeout, keep the same connection and retry only `Complete-ProjectBatch`, which reuses the batch history node; never replay the editing loop.
+- `Undo-ProjectHistory`, `Redo-ProjectHistory`, and `Restore-ProjectHistory` change the editing state but do not save it.
+- Ordinary writes update the Editing service's in-memory state. The open GUI window polls the editing revision and applies external changes to the timeline/preview; local unsaved GUI edits keep priority until the editor is clean. Concurrent writers resolve to the last applied draft.
+- A batch is a script-side draft owned by the current connection/runspace and cannot nest. `Stop-ProjectBatch` or disconnection discards it; neither undoes a batch already saved.
+- A timeout or cancellation does not roll back a mutation that already started. Re-read ordinary edits before retrying. For a batch commit timeout, keep the same connection and retry only `Complete-ProjectBatch`; never replay the editing loop.
 - Do not expose `PipeId`, `Token`, private keys, request files, or pipe names in logs or user-facing output.
 
 ## Completion report

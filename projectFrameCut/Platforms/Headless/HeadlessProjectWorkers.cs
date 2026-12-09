@@ -21,14 +21,16 @@ internal sealed class HeadlessProjectWorkers : IManagedProjectWorkers
     private EditingClient? _editingClient;
     private NamedPipeRenderClientTransport? _renderTransport;
     private string? _uploadDirectory;
+    private static bool _redirectWorkerLog;
 
     public IRpcDispatcher Editing { get; private set; } = null!;
     public IRpcDispatcher? Rendering { get; private set; }
     public Task Exited { get; private set; } = Task.CompletedTask;
 
     internal static async Task<int> RunManagerAsync(Uri listen, string token, string userDataRoot, string appDataRoot,
-        string? allowed, string? ffmpegRoot, int timeoutSeconds, CancellationToken ct)
+        string? allowed, string? ffmpegRoot, int timeoutSeconds, bool redirectWorkerLog, CancellationToken ct)
     {
+        _redirectWorkerLog = redirectWorkerLog;
         var manifestPath = Path.Combine(userDataRoot, ProjectServerManifest.FileName);
         ProjectServerManifest manifest;
         try
@@ -85,7 +87,8 @@ internal sealed class HeadlessProjectWorkers : IManagedProjectWorkers
         var renderer = Endpoint("render");
         try
         {
-            var editingProcess = workers._editingProcess = StartProcess("editing_server", "Editing", gui, reader, ffmpegRoot,
+            string projectName = Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            var editingProcess = workers._editingProcess = StartProcess("editing_server", "Editing", projectName, gui, reader, ffmpegRoot,
                 $"--projectRoot={root}", $"--dataRoot={appDataRoot}", $"--userDataRoot={userDataRoot}", "--readOnlyRenderPipe");
             var transport = new NamedPipeRenderClientTransport(gui.PipeName, gui.Token, "managed-editing");
             workers._editingClient = new(transport, "managed-editing");
@@ -99,7 +102,7 @@ internal sealed class HeadlessProjectWorkers : IManagedProjectWorkers
             workers.Exited = editingProcess.Exited;
             if (!startRenderer) return workers;
 
-            var renderProcess = workers._renderProcess = StartProcess("managed_render_server", "Rendering", renderer, reader, ffmpegRoot,
+            var renderProcess = workers._renderProcess = StartProcess("managed_render_server", "Rendering", projectName, renderer, reader, ffmpegRoot,
                 $"--projectRoot={opened.State.ProjectRoot}", $"--dataRoot={appDataRoot}", $"--userDataRoot={userDataRoot}",
                 $"--allowExternalSources={allowed}");
             CLIProgram.WriteServerStatus($"[Headless] Started Rendering worker (PID {renderProcess.Process.Id}) for '{root}'. Waiting for RPC readiness.");
@@ -136,7 +139,7 @@ internal sealed class HeadlessProjectWorkers : IManagedProjectWorkers
         }
     }
 
-    private static WorkerProcess StartProcess(string command, string role, EditingPipeEndpoint primary, EditingPipeEndpoint reader,
+    private static WorkerProcess StartProcess(string command, string role, string projectName, EditingPipeEndpoint primary, EditingPipeEndpoint reader,
         string? ffmpegRoot, params string[] args)
     {
         var executable = CliProcessLauncher.GetExecutableCandidates().FirstOrDefault()
@@ -146,6 +149,13 @@ internal sealed class HeadlessProjectWorkers : IManagedProjectWorkers
         info.ArgumentList.Add($"--guiPipe={primary.PipeName}");
         info.ArgumentList.Add($"--renderPipe={reader.PipeName}");
         info.ArgumentList.Add($"--parentPid={Environment.ProcessId}");
+        if (_redirectWorkerLog)
+        {
+            info.RedirectStandardOutput = true;
+            info.RedirectStandardError = true;
+            info.ArgumentList.Add($"--consoleLog");
+        }
+        if (MyLoggerExtensions.LoggingDiagnosticInfo) info.ArgumentList.Add($"--logDiagnostic");
         info.Environment["PJFC_MANAGED_GUI_TOKEN"] = primary.Token;
         info.Environment["PJFC_MANAGED_RENDER_TOKEN"] = reader.Token;
         if (!string.IsNullOrWhiteSpace(ffmpegRoot)) info.ArgumentList.Add($"--ffmpegRoot={ffmpegRoot}");
@@ -153,7 +163,7 @@ internal sealed class HeadlessProjectWorkers : IManagedProjectWorkers
         var process = Process.Start(info) ?? throw new IOException("Cannot start the project worker.");
         try
         {
-            return new WorkerProcess(process, role);
+            return new WorkerProcess(process, role, projectName);
         }
         catch
         {
@@ -166,23 +176,29 @@ internal sealed class HeadlessProjectWorkers : IManagedProjectWorkers
     private sealed class WorkerProcess
     {
         private readonly string _role;
+        private readonly string _projectName;
         private string? _firstError;
         public Process Process { get; }
         public Task Exited { get; }
 
-        public WorkerProcess(Process process, string role)
+        public WorkerProcess(Process process, string role, string projectName)
         {
             Process = process;
             _role = role;
+            _projectName = projectName;
             process.ErrorDataReceived += (_, e) =>
             {
                 if (string.IsNullOrWhiteSpace(e.Data)) return;
                 Interlocked.CompareExchange(ref _firstError, e.Data[..Math.Min(e.Data.Length, 1024)], null);
                 Logger.Log(e.Data, "error");
+                if (_redirectWorkerLog) Console.Error.WriteLine($"[{_projectName} {_role}] {e.Data}");
             };
-            process.OutputDataReceived += (_, _) => { };
-            process.BeginErrorReadLine();
-            process.BeginOutputReadLine();
+            process.OutputDataReceived += (_, e) =>
+            {
+                if (e.Data is not null) Console.Out.WriteLine($"[{_projectName} {_role}] {e.Data}");
+            };
+            if (process.StartInfo.RedirectStandardOutput) process.BeginOutputReadLine();
+            if (process.StartInfo.RedirectStandardError) process.BeginErrorReadLine();
             Exited = process.WaitForExitAsync();
         }
 

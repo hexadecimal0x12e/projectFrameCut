@@ -1,4 +1,4 @@
-﻿using ProtoBuf;
+using ProtoBuf;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 
@@ -7,6 +7,8 @@ namespace projectFrameCut.Render.Contracts;
 public static class RenderProtocol
 {
     public const string AdditionalPipePrefix = "projectFrameCut-rpc-";
+    public const string EditingPipeSuffix = "-editing_rpc";
+    public const string RenderingPipeSuffix = "-rendering_rpc";
     public const int CurrentVersion = 2;
     public const int MinimumSupportedVersion = 2;
     public const int PipeProtocolVersion = 1;
@@ -84,6 +86,12 @@ public enum RenderOperation
     [ProtoEnum] FilePayloadRead = 66,
     [ProtoEnum] FilePayloadRelease = 67,
     [ProtoEnum] CompleteRpcCallback = 68,
+    /// <summary>Serializes an effect group template JSON into the stored Mermaid representation.</summary>
+    [ProtoEnum] SerializeEffectGroup = 130,
+    /// <summary>Builds the persisted path reference for a project or RPC external source.</summary>
+    [ProtoEnum] CreateExternalSourcePath = 131,
+    /// <summary>Imports an SVG or vector component JSON file and returns serialized components.</summary>
+    [ProtoEnum] ImportVectorFile = 132,
     [ProtoEnum] RegisterGuiProject = 30,
     [ProtoEnum] UnregisterGuiProject = 31,
     [ProtoEnum] GetGuiProjectWork = 32,
@@ -313,6 +321,7 @@ public sealed class RemoteLogEntry
 public sealed class CreateAdditionalPipeResponse
 {
     [ProtoMember(1)] public string Token { get; set; } = string.Empty;
+    [ProtoMember(2)] public string Prefix { get; set; } = string.Empty;
 }
 
 [ProtoContract]
@@ -449,6 +458,8 @@ public sealed class RenderArtifact
     [ProtoMember(15)] public string PreviewContainer { get; set; } = string.Empty;
     [ProtoMember(16)] public string PreviewEffectHash { get; set; } = string.Empty;
     [ProtoMember(17)] public bool OutputInactive { get; set; }
+    /// <summary>Absolute path of the produced file, when the backend can provide it.</summary>
+    [ProtoMember(18)] public string FullPath { get; set; } = string.Empty;
 }
 
 [ProtoContract]
@@ -1027,4 +1038,52 @@ public class RemoteRenderException : Exception
 
     public RenderErrorCode ErrorCode { get; }
     public string Details { get; }
+}
+
+[ProtoContract]
+public sealed class EffectGroupSerializeRequest
+{
+    [ProtoMember(1)] public string TemplateJson { get; set; } = string.Empty;
+}
+
+[ProtoContract]
+public sealed class EffectGroupSerializeResponse
+{
+    [ProtoMember(1)] public string MermaidText { get; set; } = string.Empty;
+}
+
+[ProtoContract]
+public sealed class ExternalSourcePathRequest
+{
+    [ProtoMember(1)] public string ProjectRoot { get; set; } = string.Empty;
+    [ProtoMember(2)] public Guid ImportId { get; set; }
+    [ProtoMember(3)] public Guid ClientId { get; set; }
+    [ProtoMember(4)] public string SourceId { get; set; } = string.Empty;
+    [ProtoMember(5)] public string SourceKind { get; set; } = string.Empty;
+}
+
+[ProtoContract]
+public sealed class ExternalSourcePathResponse
+{
+    [ProtoMember(1)] public string Path { get; set; } = string.Empty;
+    [ProtoMember(2)] public string Name { get; set; } = string.Empty;
+    [ProtoMember(3)] public long Duration { get; set; }
+    [ProtoMember(4)] public double Fps { get; set; }
+    [ProtoMember(5)] public int Width { get; set; }
+    [ProtoMember(6)] public int Height { get; set; }
+    [ProtoMember(7)] public int BitsPerPixel { get; set; }
+}
+
+[ProtoContract]
+public sealed class ImportVectorFileRequest
+{
+    [ProtoMember(1)] public string FilePath { get; set; } = string.Empty;
+    [ProtoMember(2)] public string Name { get; set; } = string.Empty;
+}
+
+[ProtoContract]
+public sealed class ImportVectorFileResponse
+{
+    [ProtoMember(1)] public string ComponentsJson { get; set; } = "[]";
+    [ProtoMember(2)] public string Name { get; set; } = string.Empty;
 }

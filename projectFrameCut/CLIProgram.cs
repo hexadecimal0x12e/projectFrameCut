@@ -393,6 +393,9 @@ namespace projectFrameCut
                 if (!serverMode && string.IsNullOrWhiteSpace(projectRoot))
                     throw new ArgumentException("headless requires --projectRoot=<path>. Use pjfc server for project management mode.");
                 string? timeout = GetOption(args, "sessionTimeoutSeconds", required: false);
+                bool redirectWorkerLog = args.Contains("--redirectWorkerLog", StringComparer.OrdinalIgnoreCase);
+                if (!serverMode && redirectWorkerLog)
+                    throw new ArgumentException("--redirectWorkerLog requires the server command.");
                 if (!serverMode && timeout is not null)
                     throw new ArgumentException("--sessionTimeoutSeconds requires the server command.");
                 int timeoutSeconds = 120;
@@ -427,7 +430,7 @@ namespace projectFrameCut
 #if HEADLESS
                 if (serverMode)
                     return HeadlessProjectWorkers.RunManagerAsync(listenUri, token, dataRoot, MauiProgram.BasicDataPath,
-                        allowed, ffmpegRoot, timeoutSeconds, cancellation.Token).GetAwaiter().GetResult();
+                        allowed, ffmpegRoot, timeoutSeconds, redirectWorkerLog, cancellation.Token).GetAwaiter().GetResult();
 #endif
                 return RunBackendAsync(listenUri, token, projectRoot!, dataRoot, cancellation.Token, allowed, ffmpegRoot).GetAwaiter().GetResult();
             }
@@ -529,7 +532,8 @@ namespace projectFrameCut
             // lazily on the first effect panel request instead of slowing down project open.
             await using var host = new EditingServerHost(root, userDataRoot,
                 new projectFrameCut.Render.RPCProtocol.EditingEffectRuntime(() => InitializeRenderRuntime(dataRoot)),
-                restrictedFiles: readOnlyRenderPipe);
+                restrictedFiles: readOnlyRenderPipe,
+                additionalPipeFactory: (name, sids) => ExternalRpcPipePermissions.CreatePipe(name, dataRoot, additionalSids: sids));
             await host.RunAsync(gui, render, parentPid, ct, http, httpToken, readOnlyRenderPipe).ConfigureAwait(false);
         }
 
@@ -1858,11 +1862,24 @@ namespace projectFrameCut
                             var connection = JsonSerializer.Deserialize<ExternalRpcConnection>(rsa.Decrypt(
                                 Convert.FromBase64String(response.EncryptedConnection), RSAEncryptionPadding.OaepSHA256))
                                 ?? throw new ArgumentException("Empty RPC connection.");
-                            var pipeToken = connection.PipeName.StartsWith(RenderProtocol.AdditionalPipePrefix, StringComparison.Ordinal)
-                                ? connection.PipeName[RenderProtocol.AdditionalPipePrefix.Length..] : "";
+                            static string PipeToken(string name)
+                            {
+                                if (!name.StartsWith(RenderProtocol.AdditionalPipePrefix, StringComparison.Ordinal)) return "";
+                                var value = name[RenderProtocol.AdditionalPipePrefix.Length..];
+                                foreach (var suffix in new[] { RenderProtocol.EditingPipeSuffix, RenderProtocol.RenderingPipeSuffix })
+                                    if (value.EndsWith(suffix, StringComparison.Ordinal))
+                                    {
+                                        value = value[..^suffix.Length];
+                                        break;
+                                    }
+                                return value;
+                            }
+                            var pipeToken = connection.Token;
+                            bool oneTimeRenderingOnly = request.ServiceId == "" && connection.ServiceId == "rendering";
                             if (connection.RequestId != request.RequestId || pipeToken.Length != 64 ||
-                                !pipeToken.All(Uri.IsHexDigit) ||
-                                connection.ClientId != request.ClientId || connection.ServiceId != request.ServiceId)
+                                !pipeToken.All(Uri.IsHexDigit) || PipeToken(connection.PipeName) != pipeToken ||
+                                connection.ClientId != request.ClientId ||
+                                connection.ServiceId != request.ServiceId && !oneTimeRenderingOnly)
                                 throw new ArgumentException("Invalid RPC connection response.");
                             Console.Error.WriteLine(JsonSerializer.Serialize(new { status = "success", connection }));
                             return 0;

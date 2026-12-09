@@ -6,6 +6,8 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using projectFrameCut.Editing;
+using projectFrameCut.Render.Contracts;
 #if WINDOWS
 using Windows.ApplicationModel;
 using Windows.ApplicationModel.Core;
@@ -27,6 +29,11 @@ public sealed class OfflineProjectInfo
     public string LastOpenAppIdentifier { get; init; } = "";
     public bool IsValid { get; init; }
     public string? Error { get; init; }
+    /// <summary>Base URL of the project server that owns this project, or empty for a local project.</summary>
+    public string Server { get; init; } = "";
+    /// <summary>Opaque project ID used by a remote project server.</summary>
+    public string RemoteProjectId { get; init; } = "";
+    public bool IsRemote => !string.IsNullOrEmpty(Server);
 }
 
 public sealed class ProjectInstanceInfo
@@ -51,10 +58,56 @@ public abstract class OfflineProjectRootCmdlet : CancellableCmdlet
 {
     [Parameter] public string? ProjectRoot { get; set; }
     [Parameter] public string PjfcExecutablePath { get; set; } = "pjfc";
+    /// <summary>Base URL of a projectFrameCut project server. When supplied, the command operates on that server.</summary>
+    [Parameter] public string? Server { get; set; }
+    /// <summary>Bearer token used to authenticate with <see cref="Server"/>.</summary>
+    [Parameter] public string Token { get; set; } = "";
+    /// <summary>Remote project ID or name, passed explicitly.</summary>
+    [Parameter] public string? ProjectId { get; set; }
+    /// <summary>Receives <see cref="OfflineProjectInfo.RemoteProjectId"/> from the pipeline.</summary>
+    [Parameter(ValueFromPipelineByPropertyName = true)] public string? RemoteProjectId { get; set; }
+
+    protected bool IsRemote => !string.IsNullOrWhiteSpace(Server);
 
     protected string ResolveProjectsRoot() => string.IsNullOrWhiteSpace(ProjectRoot)
         ? Path.Combine(OfflineProjectService.GetUserDataRoot(PjfcExecutablePath, Cancellation.Token), "My Drafts")
         : GetUnresolvedProviderPathFromPSPath(ProjectRoot);
+
+    private protected RemoteProjectServer OpenServer()
+    {
+        if (string.IsNullOrWhiteSpace(Server)) throw new InvalidOperationException("A project server address is required.");
+        if (string.IsNullOrWhiteSpace(Token)) throw new InvalidOperationException("The project server requires a bearer token. Pass -Token.");
+        return RemoteProjectServer.Discover(RemoteServerAddress.Parse(Server), Token, Cancellation.Token);
+    }
+
+    private protected RemoteProjectServer OpenProjectServer()
+    {
+        RemoteProjectServer server = OpenServer();
+        if (!server.IsProjectServer)
+            throw new InvalidOperationException(
+                $"'{server.Address}' is a single-project RPC server, not a project server. Use Connect-ProjectFrameCut -Server to connect to it.");
+        return server;
+    }
+
+    private protected string ResolveRemoteProjectId(RemoteProjectServer server, string? project)
+    {
+        string value = !string.IsNullOrWhiteSpace(ProjectId) ? ProjectId!
+            : !string.IsNullOrWhiteSpace(RemoteProjectId) ? RemoteProjectId!
+            : project ?? "";
+        if (string.IsNullOrWhiteSpace(value))
+            throw new ArgumentException("Specify the remote project with -ProjectId (or -Project), or pipe a project from Get-Project -Server.");
+        return server.ResolveProjectId(value, Cancellation.Token);
+    }
+
+    private protected static OfflineProjectInfo RemoteProject(ProjectCatalogEntry entry, RemoteProjectServer server) => new()
+    {
+        Name = entry.Name,
+        RemoteProjectId = entry.Id,
+        Server = server.Address.AbsoluteUri,
+        LastChanged = entry.LastChanged,
+        IsValid = !entry.IsBroken,
+        Error = entry.IsBroken ? "The project is broken or unreadable on the server." : null,
+    };
 }
 
 [Cmdlet(VerbsCommon.Get, "Project")]
@@ -67,6 +120,24 @@ public sealed class GetProjectCommand : OfflineProjectRootCmdlet
     {
         try
         {
+            if (IsRemote)
+            {
+                RemoteProjectServer server = OpenProjectServer();
+                ProjectCatalog catalog = server.ListProjects(Cancellation.Token);
+                IEnumerable<ProjectCatalogEntry> entries = catalog.Projects;
+                string? projectId = !string.IsNullOrWhiteSpace(RemoteProjectId) ? RemoteProjectId : ProjectId;
+                if (!string.IsNullOrWhiteSpace(projectId)) entries = entries.Where(entry => entry.Id.Equals(projectId, StringComparison.OrdinalIgnoreCase));
+                if (!string.IsNullOrWhiteSpace(Project))
+                {
+                    string filter = Project.Trim();
+                    entries = entries.Where(entry => entry.Id.Equals(filter, StringComparison.OrdinalIgnoreCase)
+                        || entry.Name.Equals(filter, StringComparison.OrdinalIgnoreCase)
+                        || entry.Name.Contains(filter, StringComparison.CurrentCultureIgnoreCase));
+                }
+                foreach (ProjectCatalogEntry entry in entries) WriteObject(RemoteProject(entry, server));
+                return;
+            }
+
             if (!string.IsNullOrWhiteSpace(Project))
             {
                 WriteObject(OfflineProjectService.ReadProject(GetUnresolvedProviderPathFromPSPath(Project)));
@@ -98,6 +169,26 @@ public sealed class NewProjectCommand : OfflineProjectRootCmdlet
     {
         try
         {
+            if (IsRemote)
+            {
+                if (!string.IsNullOrWhiteSpace(Template) || Variables.Count > 0)
+                    throw new NotSupportedException("Remote project creation does not support -Template or -Variables.");
+                RemoteProjectServer server = OpenProjectServer();
+                string remoteTarget = server.Address.AbsoluteUri + Name.Trim();
+                if (!ShouldProcess(remoteTarget, "Create remote project")) return;
+                ProjectCatalogEntry entry = server.Send<ProjectCatalogEntry>("projects",
+                    ProjectManagementOperation.CreateProject,
+                    new ProjectManagementRequest
+                    {
+                        Name = Name.Trim(),
+                        Width = Math.Max(1, Width ?? 1920),
+                        Height = Math.Max(1, Height ?? 1080),
+                        FrameRate = Math.Max(1u, FrameRate ?? 60),
+                    }, Cancellation.Token);
+                if (PassThru) WriteObject(RemoteProject(entry, server));
+                return;
+            }
+
             string root = Path.GetFullPath(ResolveProjectsRoot());
             string target = OfflineProjectService.GetNewProjectPath(root, Name);
             if (!ShouldProcess(target, "Create project")) return;
@@ -133,7 +224,7 @@ public sealed class NewProjectCommand : OfflineProjectRootCmdlet
 [OutputType(typeof(OfflineProjectInfo))]
 public sealed class RenameProjectCommand : OfflineProjectRootCmdlet
 {
-    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)][Alias("Path")] public string Project { get; set; } = "";
+    [Parameter(Position = 0, ValueFromPipelineByPropertyName = true)][Alias("Path")] public string Project { get; set; } = "";
     [Parameter(Mandatory = true, Position = 1)][ValidateNotNullOrEmpty] public string NewName { get; set; } = "";
     [Parameter] public SwitchParameter PassThru { get; set; }
 
@@ -141,6 +232,20 @@ public sealed class RenameProjectCommand : OfflineProjectRootCmdlet
     {
         try
         {
+            if (IsRemote)
+            {
+                RemoteProjectServer server = OpenProjectServer();
+                string projectId = ResolveRemoteProjectId(server, Project);
+                if (!ShouldProcess(projectId, $"Rename remote project to '{NewName}'")) return;
+                ProjectCatalogEntry entry = server.Send<ProjectCatalogEntry>("projects",
+                    ProjectManagementOperation.RenameProject,
+                    new ProjectManagementRequest { ProjectId = projectId, Name = NewName.Trim() },
+                    Cancellation.Token);
+                if (PassThru) WriteObject(RemoteProject(entry, server));
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(Project)) throw new ArgumentException("Specify the local project with -Project.");
             OfflineProjectInfo source = OfflineProjectService.RequireProject(GetUnresolvedProviderPathFromPSPath(Project));
             string root = Path.GetFullPath(ResolveProjectsRoot());
             OfflineProjectService.EnsureProjectIsUnderRoot(source.Path, root);
@@ -156,13 +261,29 @@ public sealed class RenameProjectCommand : OfflineProjectRootCmdlet
 [Cmdlet(VerbsCommon.Remove, "Project", SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.High)]
 public sealed class RemoveProjectCommand : OfflineProjectRootCmdlet
 {
-    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)][Alias("Path")] public string Project { get; set; } = "";
+    [Parameter(Position = 0, ValueFromPipelineByPropertyName = true)][Alias("Path")] public string Project { get; set; } = "";
     [Parameter] public SwitchParameter PassThru { get; set; }
 
     protected override void ProcessRecord()
     {
         try
         {
+            if (IsRemote)
+            {
+                RemoteProjectServer server = OpenProjectServer();
+                string value = !string.IsNullOrWhiteSpace(ProjectId) ? ProjectId!
+                    : !string.IsNullOrWhiteSpace(RemoteProjectId) ? RemoteProjectId! : Project;
+                if (string.IsNullOrWhiteSpace(value))
+                    throw new ArgumentException("Specify the remote project with -ProjectId (or -Project), or pipe a project from Get-Project -Server.");
+                ProjectCatalogEntry entry = server.ResolveProjectEntry(value, Cancellation.Token);
+                if (!ShouldProcess($"{server.Name}/{entry.Name}", "Delete remote project")) return;
+                server.Send<EmptyResponse>("projects", ProjectManagementOperation.DeleteProject,
+                    new ProjectManagementRequest { ProjectId = entry.Id }, Cancellation.Token);
+                if (PassThru) WriteObject(RemoteProject(entry, server));
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(Project)) throw new ArgumentException("Specify the local project with -Project.");
             OfflineProjectInfo source = OfflineProjectService.RequireProject(GetUnresolvedProviderPathFromPSPath(Project));
             OfflineProjectService.EnsureProjectIsUnderRoot(source.Path, Path.GetFullPath(ResolveProjectsRoot()));
             if (!ShouldProcess(source.Path, "Delete project directory")) return;
@@ -173,20 +294,74 @@ public sealed class RemoveProjectCommand : OfflineProjectRootCmdlet
     }
 }
 
-[Cmdlet(VerbsLifecycle.Start, "Project")]
+[Cmdlet(VerbsLifecycle.Start, "Project", DefaultParameterSetName = "Local")]
 public sealed class StartProjectCommand : CancellableCmdlet
 {
-    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)][Alias("Path")] public string Project { get; set; } = "";
-    [Parameter] public string? Instance { get; set; }
+    [Parameter(Mandatory = true, Position = 0, ParameterSetName = "Local", ValueFromPipelineByPropertyName = true)]
+    [Parameter(Position = 0, ParameterSetName = "Server")]
+    [Alias("Path")]
+    public string Project { get; set; } = "";
+    [Parameter(ParameterSetName = "Local")] public string? Instance { get; set; }
+    /// <summary>Base URL of a projectFrameCut HTTP RPC server.</summary>
+    [Parameter(Mandatory = true, ParameterSetName = "Server")] public string Server { get; set; } = "";
+    [Parameter(ParameterSetName = "Server")] public string Token { get; set; } = "";
+    [Parameter(ParameterSetName = "Server")] public string? ProjectId { get; set; }
+    [Parameter(ParameterSetName = "Server", ValueFromPipelineByPropertyName = true)] public string? RemoteProjectId { get; set; }
+    [Parameter(ParameterSetName = "Server")][ValidateRange(5, 3600)] public int TimeoutSeconds { get; set; } = 120;
 
     protected override void ProcessRecord()
     {
         try
         {
+            if (ParameterSetName == "Server")
+            {
+                StartRemote();
+                return;
+            }
             OfflineProjectInfo project = OfflineProjectService.RequireProject(GetUnresolvedProviderPathFromPSPath(Project));
             WriteObject(OfflineProjectService.StartProject(project, Instance, Cancellation.Token));
         }
         catch (Exception ex) { Fail(ex); }
+    }
+
+    private void StartRemote()
+    {
+        if (string.IsNullOrWhiteSpace(Token))
+            throw new InvalidOperationException("The remote server requires a bearer token. Pass -Token.");
+        Cancellation.CancelAfter(TimeSpan.FromSeconds(TimeoutSeconds + 30));
+        RemoteProjectServer server = RemoteProjectServer.Discover(
+            RemoteServerAddress.Parse(Server), Token, Cancellation.Token);
+        if (!server.IsProjectServer)
+        {
+            Connection connection = RemoteProjectConnector.ConnectSingle(server, Cancellation.Token);
+            WriteVerbose($"Connected to the single-project server at {server.Address}.");
+            WriteObject(new PSObject(new
+            {
+                Server = server.Address.AbsoluteUri,
+                ProjectRoot = connection.Current.ProjectRoot,
+                SessionId = connection.SessionId,
+                RemoteSessionId = Guid.Empty,
+                ProjectId = "",
+                Connected = true,
+            }));
+            return;
+        }
+
+        string value = !string.IsNullOrWhiteSpace(ProjectId) ? ProjectId!
+            : !string.IsNullOrWhiteSpace(RemoteProjectId) ? RemoteProjectId! : Project;
+        if (string.IsNullOrWhiteSpace(value))
+            throw new InvalidOperationException("Specify the remote project with -Project (ID or name) or -ProjectId.");
+        Connection managed = RemoteProjectConnector.StartManaged(server, value, Cancellation.Token);
+        WriteVerbose($"Opened remote project session {managed.RemoteSessionId:D} on {server.Address} and connected to its editing and rendering channels.");
+        WriteObject(new PSObject(new
+        {
+            Server = server.Address.AbsoluteUri,
+            ProjectRoot = managed.Current.ProjectRoot,
+            ProjectId = managed.RemoteProjectId ?? value,
+            RemoteSessionId = managed.RemoteSessionId,
+            SessionId = managed.SessionId,
+            Connected = true,
+        }));
     }
 }
 

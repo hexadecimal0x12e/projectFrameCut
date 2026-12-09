@@ -31,6 +31,7 @@ internal sealed class ILGPUPlugin : IPluginBase
     public IMessagingService MessagingQueue { get; set; } = null!;
     public IClip ClipCreator(JsonElement element) => throw new NotSupportedException();
     public ISoundTrack SoundTrackCreator(JsonElement element) => throw new NotSupportedException();
+    public Dictionary<string, Func<IMaskSource>> MaskSourceProvider => new();
 
     public bool OnLoaded(out string failedReason)
     {

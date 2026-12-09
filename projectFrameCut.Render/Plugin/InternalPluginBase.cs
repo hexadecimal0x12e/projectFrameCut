@@ -297,6 +297,13 @@ public class InternalPluginBase : IPluginBase
             { "BlackHoleWriter", (AlwaysTrue, new((_) => new BlackholeVideoWriter())) }
         }.ComputeCondition();
 
+    public Dictionary<string, Func<IMaskSource>> MaskSourceProvider => new Dictionary<string, Func<IMaskSource>>
+    {
+        {"Blur", () => new BlurMaskSource() },
+        {"Mosaic", () => new MosaicMaskSource() },
+        {"Passthrough", () => new PassthroughMaskSource() }
+    };  
+
     IClip IPluginBase.ClipCreator(JsonElement element)
     {
         ClipMode type = (ClipMode)element.GetProperty("ClipType").GetInt32();

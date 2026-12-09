@@ -109,7 +109,23 @@ public sealed class ExternalRpcConnection
     public Guid RequestId { get; set; }
     public Guid ClientId { get; set; }
     public string ServiceId { get; set; } = "";
-    public string PipeName { get; set; } = "";
+    /// <summary>
+    /// The shared pipe token. Pipe names are derived from it so the encrypted connection payload
+    /// stays inside the RSA-OAEP-SHA256 limit of a 3072-bit key.
+    /// </summary>
+    public string Token { get; set; } = "";
+
+    [JsonIgnore]
+    public string PipeName => RenderProtocol.AdditionalPipePrefix + Token + (ServiceId == "editing"
+        ? RenderProtocol.EditingPipeSuffix : RenderProtocol.RenderingPipeSuffix);
+
+    [JsonIgnore]
+    public string EditingPipeName => ServiceId is "" or "editing"
+        ? RenderProtocol.AdditionalPipePrefix + Token + RenderProtocol.EditingPipeSuffix : "";
+
+    [JsonIgnore]
+    public string RenderingPipeName => ServiceId is "" or "rendering" or "rpc" or "external-source"
+        ? RenderProtocol.AdditionalPipePrefix + Token + RenderProtocol.RenderingPipeSuffix : "";
 }
 
 [ProtoContract]

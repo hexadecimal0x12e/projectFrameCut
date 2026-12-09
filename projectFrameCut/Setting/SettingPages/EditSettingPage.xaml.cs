@@ -70,7 +70,7 @@ public partial class EditSettingPage : ContentPage
             .AddSeparator()
             .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.Edit_ClipInfoTabOrder, SettingLocalizedResources.Edit_ClipInfoTabOrder_Subtitle))
             .AddCustomChild(BuildClipInfoTabOrder())
-            .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.Edit_AddView, SettingLocalizedResources.Edit_AddView_Subtitle))
+            .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.Edit_AddView, SettingLocalizedResources.Edit_ClipInfoTabOrder_Subtitle))
             .AddCustomChild(BuildProjectAddClipTabOrder())
             .AddText(new TitleAndDescriptionLineLabel(Localized.EffectGroup_Library, Localized.EffectGroup_LibraryDescription))
             .AddButton(Localized.EffectGroup_Manage, ManageEffectGroups)

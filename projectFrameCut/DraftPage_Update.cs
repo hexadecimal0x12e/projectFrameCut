@@ -1149,4 +1149,72 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     #endregion
 
+
+    /// <summary>
+    /// Applies project state written by external editing RPC clients to the local editor UI.
+    /// Local GUI edits are mirrored into the editing server and therefore never look external:
+    /// their revisions are recorded by <see cref="InitializeEditingVersion"/> before this loop runs.
+    /// </summary>
+    private async Task MonitorLocalEditingChangesAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await Task.Delay(750, cancellationToken).ConfigureAwait(false);
+                if (AlreadyDisappeared || IsRemoteProject) return;
+                if (ProjectEditing is not { } editing || _editingVersion is not { } current) continue;
+                if (IsGuiRpcRequest || _guiBatch is not null || IsGuiBatchOverlayVisible) continue;
+                if (saveLocker.CurrentCount == 0 || _workspace.GetModule<ProjectModule>().IsDirty) continue;
+
+                EditingRevision latest;
+                try
+                {
+                    latest = await editing.GetRevisionAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return; }
+                catch (Exception ex)
+                {
+                    Log(ex, "Poll local editing revision", this);
+                    await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+                if (latest.SessionId != current.SessionId || latest.Revision <= current.Revision) continue;
+                var state = await editing.GetProjectStateAsync(cancellationToken).ConfigureAwait(false);
+                var draft = JsonSerializer.Deserialize<DraftStructureJSON>(state.TimelineJson, savingOpts)!;
+                var project = JsonSerializer.Deserialize<ProjectJSONStructure>(state.ProjectJson, savingOpts)!;
+                var assets = JsonSerializer.Deserialize<List<AssetItem>>(state.AssetsJson, savingOpts)!;
+                var tracks = draft.Clips.Select(clip => (int)clip.LayerIndex)
+                    .Concat(draft.SoundTracks.Select(track => (int)track.LayerIndex)).ToHashSet();
+                await Dispatcher.DispatchAsync(async () =>
+                {
+                    if (AlreadyDisappeared || IsRemoteProject || IsGuiRpcRequest || _guiBatch is not null || IsGuiBatchOverlayVisible) return;
+                    if (saveLocker.CurrentCount == 0 || _workspace.GetModule<ProjectModule>().IsDirty) return;
+                    if (_editingVersion is { } applied && applied.SessionId == latest.SessionId && applied.Revision >= latest.Revision) return;
+                    try
+                    {
+                        ProjectInfo.LastChanged = project.LastChanged;
+                        ProjectInfo.NormallyExited = project.NormallyExited;
+                        ProjectInfo.PluginUsed = project.PluginUsed;
+                        await ApplyGuiBatchDataToUiAsync(draft, project,
+                            assets.Where(asset => asset.AssetId is not null).ToDictionary(asset => asset.AssetId!), tracks);
+                        InitializeEditingVersion(state.Version);
+                        if (state.Version is { IsDirty: false }) _workspace.GetModule<ProjectModule>().MarkClean();
+                        MarkHistoryPanelDirty();
+                        SetStatusText(string.Empty);
+                        await RefreshPreviewFromCurrentProviderAsync();
+                        Log($"Applied external editing revision {state.Version?.Revision} to the editor UI.");
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+                    catch (Exception ex)
+                    {
+                        Log(ex, "Apply external editing state", this);
+                        SetStateFail(Localized._ExceptionTemplate(ex));
+                    }
+                });
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception ex) { Log(ex, "Monitor local editing changes", this); }
+    }
 }

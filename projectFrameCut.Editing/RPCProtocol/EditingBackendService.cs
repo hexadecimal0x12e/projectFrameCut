@@ -13,6 +13,7 @@ internal sealed class EditingBackendService(
     IEffectEditingRuntime? effectRuntime = null,
     FilePayloadProviderRegistry? filePayloads = null) : IRpcDispatcher, IRpcCallbackConnectionHost
 {
+    public Func<string, bool, IReadOnlyList<string>, CancellationToken, Task>? ManageAdditionalPipe { get; set; }
     private readonly FilePayloadProviderRegistry _filePayloads = filePayloads ?? new();
 
     IDisposable IRpcCallbackConnectionHost.Connect(string clientId,
@@ -35,6 +36,15 @@ internal sealed class EditingBackendService(
 
         try
         {
+            if (operation == EditingOperation.CreateAdditionalPipe)
+            {
+                var pipeRequest = Read<CreateEditingPipeRequest>();
+                var token = pipeRequest.Token;
+                if (token.Length != 64 || !token.All(Uri.IsHexDigit)) throw new ArgumentException("Pipe token must contain 64 hexadecimal characters.");
+                if (ManageAdditionalPipe is null) return Error(RenderErrorCode.Unsupported, "Additional editing pipes are unavailable.");
+                await ManageAdditionalPipe(token, pipeRequest.Revoke, pipeRequest.AdditionalSids, cancellationToken).ConfigureAwait(false);
+                return Reply(new EmptyResponse());
+            }
             var assetRequest = operation == EditingOperation.ManageAssets ? Read<AssetLibraryRequest>() : null;
             if (assetRequest is { Operation: AssetLibraryOperation.BuildTimelineThumbnails, Project: false } thumbnails)
             {

@@ -206,6 +206,14 @@ public partial class DraftPage : ContentPage, IDraftPage
     private const double QuickAddCardWidth = 180, QuickAddCardHeight = 160;
     private const double QuickAddHeaderHeight = 44;
     private const double QuickAddCardSpacing = 8, QuickAddCardPadding = 4;
+    private BoxView? _draftContextMenuScrim;
+    private GraphicsView? _draftContextMenuTail;
+    private Border? _draftContextMenu;
+    private Point _draftContextMenuAnchor;
+    private double _draftContextMenuNaturalHeight;
+    private const double DraftContextMenuWidth = 300;
+    private const double DraftContextMenuMaxHeight = 420;
+    private const string OverlayPopupExpandAnimationName = "OverlayPopupExpand";
 #if WINDOWS
     private Guid? _panAuthorizedClipId = null;
 #endif
@@ -250,6 +258,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     private bool _remoteSessionDetached;
     private const int RemoteProjectSyncIntervalMs = 2000;
     private CancellationTokenSource? _remoteProjectMonitorCts;
+    private CancellationTokenSource? _localEditingMonitorCts;
     private long _remoteChangePromptedRevision = -1;
     private string _remoteChangePromptedHash = string.Empty;
     private const int RenderBackendHealthCheckIntervalMs = 5000;
@@ -676,13 +685,25 @@ public partial class DraftPage : ContentPage, IDraftPage
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var client = RenderRpcBootstrap.Client;
             var sessionId = await EnsureGuiRpcSessionAsync(client, timeout.Token);
-            var result = await client.CreateGuiProjectPipeAsync(new GuiProjectSession() { SessionId = sessionId }, timeout.Token);
+            var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+            await EditingRpcBootstrap.Client.CreateAdditionalPipeAsync(token, timeout.Token);
+            CreateAdditionalPipeResponse result;
+            try
+            {
+                result = await client.CreateGuiProjectPipeAsync(new CreateGuiProjectPipeRequest { SessionId = sessionId, Token = token }, timeout.Token);
+            }
+            catch
+            {
+                try { await EditingRpcBootstrap.Client.RevokeAdditionalPipeAsync(token, CancellationToken.None); }
+                catch (Exception ex) { Log(ex, "Revoke incomplete external RPC pipe", this); }
+                throw;
+            }
             if (AlreadyDisappeared) return;
             ExternalRpcPipeSettings.EnsureAllowed(MauiProgram.BasicDataPath);
-            if (await DisplayAlertAsync(Localized._Warn, Localized.DraftPage_CreateRpcToken_Warn, Localized._Confirm, Localized._Cancel) && !string.IsNullOrWhiteSpace(await DisplayPromptAsync(Localized._Info, Localized.DraftPage_CreateRpcToken_SuccessCopy, Localized.DraftPage_MenuBar_Edit_Copy, Localized._OK, result.Token, result.Token.Length, Keyboard.Text, result.Token)))
+            if (await DisplayAlertAsync(Localized._Warn, Localized.DraftPage_CreateRpcToken_Warn, Localized._Confirm, Localized._Cancel) && !string.IsNullOrWhiteSpace(await DisplayPromptAsync(Localized._Info, Localized.DraftPage_CreateRpcToken_SuccessCopy, Localized.DraftPage_MenuBar_Edit_Copy, Localized._OK, result.Prefix, result.Prefix.Length, Keyboard.Text, result.Prefix)))
             {
                 ExternalRpcPipeSettings.EnsureAllowed(MauiProgram.BasicDataPath);
-                await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(result.Token);
+                await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(result.Prefix);
             }
         }
         catch (Exception ex)
@@ -788,6 +809,14 @@ public partial class DraftPage : ContentPage, IDraftPage
                     SetStateOK();
                     SetStatusText(Localized.DraftPage_Tasks_Status_Canceled);
                 }
+                else if (_draftContextMenu is not null)
+                {
+                    HideDraftContextMenu();
+                }
+                else if (_quickAddMenu is not null)
+                {
+                    HideQuickAddMenu();
+                }
                 else if (popupShowingDirection != "none")
                 {
                     await HidePopup();
@@ -857,6 +886,11 @@ public partial class DraftPage : ContentPage, IDraftPage
         await _workspace.StartAsync(cancellationToken);
         if (_editingVersion?.IsDirty == true)
             _workspace.GetModule<ProjectModule>().MarkDirty(_initialEditingChangeReason);
+        if (!IsRemoteProject && ProjectEditing is not null)
+        {
+            _localEditingMonitorCts = new();
+            _ = MonitorLocalEditingChangesAsync(_localEditingMonitorCts.Token);
+        }
         OnClipChanged += ForwardClipChangeToWorkspace;
         SelectedClipChanged += ForwardSelectionToWorkspace;
 
@@ -2608,9 +2642,12 @@ public partial class DraftPage : ContentPage, IDraftPage
         UnselectTapGesture.Tapped += UnSelectTapGesture_Tapped;
         var timelineTrackTapGesture = new TapGestureRecognizer();
         timelineTrackTapGesture.Tapped += TimelineTrackTapGesture_Tapped;
+        var contextTrackTapGesture = new TapGestureRecognizer { Buttons = ButtonsMask.Secondary };
+        contextTrackTapGesture.Tapped += (_, e) => ContextTrackTapGesture_Tapped(track, trackId, e);
 
         track.BindingContext = trackId;
         track.GestureRecognizers.Add(timelineTrackTapGesture);
+        track.GestureRecognizers.Add(contextTrackTapGesture);
         head.GestureRecognizers.Add(UnselectTapGesture);
         AttachTimelineLongPress(track, () => trackId, () => track);
 
@@ -2648,9 +2685,12 @@ public partial class DraftPage : ContentPage, IDraftPage
         UnselectTapGesture.Tapped += UnSelectTapGesture_Tapped;
         var timelineTrackTapGesture = new TapGestureRecognizer();
         timelineTrackTapGesture.Tapped += TimelineTrackTapGesture_Tapped;
+        var contextTrackTapGesture = new TapGestureRecognizer { Buttons = ButtonsMask.Secondary };
+        contextTrackTapGesture.Tapped += (_, e) => ContextTrackTapGesture_Tapped(track, trackId, e);
 
         track.BindingContext = trackId;
         track.GestureRecognizers.Add(timelineTrackTapGesture);
+        track.GestureRecognizers.Add(contextTrackTapGesture);
         head.GestureRecognizers.Add(UnselectTapGesture);
         AttachTimelineLongPress(track, () => trackId, () => track);
 
@@ -3319,50 +3359,23 @@ public partial class DraftPage : ContentPage, IDraftPage
         return Task.CompletedTask;
     }
 
-    private void ContextSelectTapGesture_Tapped(object? sender, TappedEventArgs e)
+    private async void ContextSelectTapGesture_Tapped(object? sender, TappedEventArgs e)
     {
         if (sender is not Border border) return;
         if (!IsTapWithinBorderInteractiveBounds(border, e)) return;
         if (border.BindingContext is not ClipElementUI clip) return;
-        IContextMenuBuilder? builder = null;
-#if WINDOWS
-        builder = new WindowsContextMenuBuilder();
+        if (clip.MovingStatus != ClipMovingStatus.Free) return;
+        if (IsClipMoving || _pendingClipPlacementFactory is not null) return;
+        if (GetOverlayAnchor(e, border) is not Point anchor) return;
 
-#endif
-        if (builder is not null)
-        {
-            builder
-            .AddCommand(Localized.DraftPage_ContextMenu_Edit, async () =>
-            {
-                await ShowAPopup(clip: clip, border: border);
-            })
-            .AddCommand(Localized.DraftPage_CenterMenuBar_Spilt, () => Split_Clicked(this, EventArgs.Empty))
-            .AddCommand(Localized.DraftPage_ContextMenu_Delete, () => DeleteAClip(clip));
-            if (clip.ClipType == ClipMode.ProjectReferenceClip)
-            {
-                builder.AddCommand(Localized.ProjectReference_Ungroup, async () => await UngroupProjectReferenceAsync(clip));
-                if (ProjectReference.Read(clip.ExtraData)?.Mode == ProjectReferenceMode.Linked)
-                    builder.AddCommand(Localized.ProjectReference_Refresh, async () => await RefreshProjectReferenceAsync(clip));
-            }
-            if (SettingsManager.IsBoolSettingTrue("DeveloperMode"))
-            {
-                builder.AddCommand("Show JSON", () =>
-                {
-                    var edit = new Editor
-                    {
-                        IsReadOnly = false,
-                        Text = JsonSerializer.Serialize(clip, savingOpts),
-                    };
-                    var wd = new MultiWindowItem
-                    {
-                        Content = edit
-                    };
-
-                    MainMultiWindowView.AddWindow(wd);
-                });
-            }
-            builder.TryShow(border);
-        }
+        var trackLayout = clip.origTrack is int trackId && Tracks.TryGetValue(trackId, out var layout)
+            ? layout
+            : null;
+        double startX = trackLayout is not null && e.GetPosition(trackLayout) is Point position
+            ? Math.Max(0, SnapPixels(position.X))
+            : Math.Max(0, clip.Clip.TranslationX);
+        await SelectContextClipAsync(clip);
+        ShowDraftContextMenu(clip, clip.origTrack, startX, anchor);
     }
 
     public async Task SelectAClip(Guid? id = null)
@@ -6758,7 +6771,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         public Action<int, double, double>? ResizeCards { get; set; }
     }
 
-    private sealed class QuickAddTailDrawable(Color color, double baseX, double baseWidth, double tipX, bool showAbove) : IDrawable
+    private sealed class PopupTailDrawable(Color color, double baseX, double baseWidth, double tipX, bool showAbove) : IDrawable
     {
         public void Draw(ICanvas canvas, RectF dirtyRect)
         {
@@ -6770,6 +6783,105 @@ public partial class DraftPage : ContentPage, IDraftPage
             path.LineTo((float)tipX, showAbove ? dirtyRect.Height : 0);
             path.Close();
             canvas.FillPath(path);
+        }
+    }
+
+    private Border CreateOverlayPopupShell(
+        View content,
+        Action dismiss,
+        out BoxView scrim,
+        out GraphicsView tail)
+    {
+        var host = GetPopupHostSize();
+        var colors = GetPopupColors();
+        scrim = new BoxView
+        {
+            Color = Colors.Black,
+            Opacity = 0,
+            WidthRequest = host.Width,
+            HeightRequest = host.Height
+        };
+        var scrimTap = new TapGestureRecognizer();
+        scrimTap.Tapped += (_, _) => dismiss();
+        scrim.GestureRecognizers.Add(scrimTap);
+
+        tail = new GraphicsView
+        {
+            InputTransparent = true,
+            Opacity = 0
+        };
+
+        var menu = new Border
+        {
+            BackgroundColor = colors.Background,
+            Stroke = colors.Border,
+            StrokeThickness = 1,
+            StrokeShape = new RoundRectangle { CornerRadius = 100 },
+            Padding = new Thickness(8, 6),
+            Content = content,
+            Opacity = 0
+        };
+        var nopTap = new TapGestureRecognizer();
+        nopTap.Tapped += (_, _) => { };
+        menu.GestureRecognizers.Add(nopTap);
+
+        OverlayLayer.IsVisible = true;
+        OverlayLayer.InputTransparent = false;
+        return menu;
+    }
+
+    private void PositionOverlayPopup(
+        Border menu,
+        View tail,
+        BoxView? scrim,
+        Point anchor,
+        double width,
+        double height)
+    {
+        var host = GetPopupHostSize();
+        if (host.Width <= 0 || host.Height <= 0) return;
+
+        anchor = new Point(Math.Clamp(anchor.X, 0, host.Width),
+            Math.Clamp(anchor.Y, 0, host.Height));
+        const double tailHeight = 12;
+        double margin = Math.Min(20, Math.Min(host.Width, host.Height) / 10);
+        double above = Math.Max(0, anchor.Y - margin - tailHeight);
+        double below = Math.Max(0, host.Height - margin - anchor.Y - tailHeight);
+        bool showAbove = above >= below;
+        double anchorSideHeight = Math.Max(above, below);
+        width = Math.Clamp(width, 1, Math.Max(1, host.Width - margin * 2));
+        height = Math.Clamp(height, 1, Math.Max(1, host.Height - margin * 2));
+        double x = Math.Clamp(anchor.X - width / 2, margin,
+            Math.Max(margin, host.Width - margin - width));
+        double y = showAbove ? anchor.Y - tailHeight - height : anchor.Y + tailHeight;
+        y = Math.Clamp(y, margin, Math.Max(margin, host.Height - margin - height));
+
+        AbsoluteLayout.SetLayoutBounds(menu, new Rect(x, y, width, height));
+        double tailWidth = Math.Min(26, width);
+        double tailInset = Math.Min(12, (width - tailWidth) / 2);
+        double tailX = Math.Clamp(anchor.X - tailWidth / 2, x + tailInset,
+            Math.Max(x + tailInset, x + width - tailWidth - tailInset));
+        double tailLeft = Math.Min(tailX, anchor.X);
+        tail.IsVisible = height <= anchorSideHeight;
+        if (tail.IsVisible)
+        {
+            AbsoluteLayout.SetLayoutBounds(tail, new Rect(tailLeft,
+                showAbove ? y + height - 2 : y - tailHeight,
+                Math.Max(tailX + tailWidth, anchor.X) - tailLeft, tailHeight + 2));
+            if (tail is GraphicsView graphics)
+            {
+                graphics.Drawable = new PopupTailDrawable(menu.BackgroundColor,
+                    tailX - tailLeft, tailWidth, anchor.X - tailLeft, showAbove);
+                graphics.Invalidate();
+            }
+        }
+
+        menu.AnchorX = (tailX + tailWidth / 2 - x) / width;
+        menu.AnchorY = showAbove ? 1 : 0;
+        if (scrim is not null)
+        {
+            scrim.WidthRequest = host.Width;
+            scrim.HeightRequest = host.Height;
         }
     }
 
@@ -6852,29 +6964,14 @@ public partial class DraftPage : ContentPage, IDraftPage
     private async void ShowQuickAddMenu(int trackId, double startX, Point anchor)
     {
         HideQuickAddMenu();
+        HideDraftContextMenu();
         _quickAddTrackId = trackId;
         _quickAddStartX = startX;
         var sources = BuildQuickAddSources();
         _quickAddSource = sources[0];
         var template = GetAddClipCardTemplate();
 
-        var colors = GetPopupColors();
-        var host = GetPopupHostSize();
         _quickAddAnchor = anchor;
-
-        OverlayLayer.IsVisible = true;
-        OverlayLayer.InputTransparent = false;
-
-        var scrim = new BoxView
-        {
-            Color = Colors.Black,
-            Opacity = 0,
-            WidthRequest = host.Width,
-            HeightRequest = host.Height
-        };
-        var scrimTap = new TapGestureRecognizer();
-        scrimTap.Tapped += (_, _) => HideQuickAddMenu();
-        scrim.GestureRecognizers.Add(scrimTap);
 
         var tabView = new TabbedView();
         tabView.HeadersPanel.HeightRequest = QuickAddHeaderHeight;
@@ -6919,26 +7016,10 @@ public partial class DraftPage : ContentPage, IDraftPage
         content.Children.Add(_quickAddErrorLabel);
         Grid.SetRow(_quickAddErrorLabel, 1);
 
-        _quickAddMenu = new Border
-        {
-            BackgroundColor = colors.Background,
-            Stroke = colors.Border,
-            StrokeThickness = 1,
-            StrokeShape = new RoundRectangle { CornerRadius = 100 },
-            Padding = new Thickness(8, 6),
-            Content = content,
-            Opacity = 0
-        };
-        var nopTap = new TapGestureRecognizer();
-        nopTap.Tapped += (_, _) => { };
-        _quickAddMenu.GestureRecognizers.Add(nopTap);
-
-        _quickAddTail = new GraphicsView
-        {
-            InputTransparent = true,
-            Opacity = 0
-        };
+        _quickAddMenu = CreateOverlayPopupShell(content, HideQuickAddMenu,
+            out var scrim, out var tail);
         _quickAddScrim = scrim;
+        _quickAddTail = tail;
         UpdateQuickAddLayout();
 
         OverlayLayer.Add(scrim);
@@ -7008,43 +7089,18 @@ public partial class DraftPage : ContentPage, IDraftPage
         _quickAddSource.ResizeCards?.Invoke(columns,
             Math.Clamp((panelWidth - widthPadding - (columns - 1) * QuickAddCardSpacing) / columns,
                 1, QuickAddCardWidth), cardHeight);
-        double x = Math.Clamp(anchor.X - panelWidth / 2, margin,
-            Math.Max(margin, host.Width - margin - panelWidth));
-        double y = showAbove ? anchor.Y - tailHeight - panelHeight : anchor.Y + tailHeight;
-        y = Math.Clamp(y, margin, Math.Max(margin, host.Height - margin - panelHeight));
-        AbsoluteLayout.SetLayoutBounds(_quickAddMenu, new Rect(x, y, panelWidth, panelHeight));
-        double tailWidth = Math.Min(26, panelWidth);
-        double tailInset = Math.Min(12, (panelWidth - tailWidth) / 2);
-        double tailX = Math.Clamp(anchor.X - tailWidth / 2, x + tailInset,
-            Math.Max(x + tailInset, x + panelWidth - tailWidth - tailInset));
-        double tailLeft = Math.Min(tailX, anchor.X);
-        tail.IsVisible = panelHeight <= anchorSideHeight;
-        if (tail.IsVisible)
-        {
-            AbsoluteLayout.SetLayoutBounds(tail, new Rect(tailLeft,
-                showAbove ? y + panelHeight - 2 : y - tailHeight,
-                Math.Max(tailX + tailWidth, anchor.X) - tailLeft, tailHeight + 2));
-            tail.Drawable = new QuickAddTailDrawable(_quickAddMenu.BackgroundColor,
-                tailX - tailLeft, tailWidth, anchor.X - tailLeft, showAbove);
-            tail.Invalidate();
-        }
-        _quickAddMenu.AnchorX = (tailX + tailWidth / 2 - x) / panelWidth;
-        _quickAddMenu.AnchorY = showAbove ? 1 : 0;
-        if (_quickAddScrim is not null)
-        {
-            _quickAddScrim.WidthRequest = host.Width;
-            _quickAddScrim.HeightRequest = host.Height;
-        }
+        PositionOverlayPopup(_quickAddMenu, tail, _quickAddScrim, anchor, panelWidth, panelHeight);
     }
-
-    private const string QuickAddExpandAnimationName = "QuickAddExpand";
 
     private async Task AnimateQuickAddExpandAsync()
     {
         var menu = _quickAddMenu;
         if (menu is null) return;
-        var tail = _quickAddTail;
-        var scrim = _quickAddScrim;
+        await AnimateOverlayPopupExpandAsync(menu, _quickAddTail, _quickAddScrim);
+    }
+
+    private async Task AnimateOverlayPopupExpandAsync(Border menu, View? tail, BoxView? scrim)
+    {
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         const double startScaleX = 0.25, startScaleY = 0.08;
@@ -7087,20 +7143,17 @@ public partial class DraftPage : ContentPage, IDraftPage
             if (scrim is not null) scrim.Opacity = 0.25 * opacity;
         }, 0, 1, Easing.Linear);
 
-        anim.Commit(menu, QuickAddExpandAnimationName, 16, (uint)totalDuration, finished: (_, _) => completion.TrySetResult(true));
+        anim.Commit(menu, OverlayPopupExpandAnimationName, 16, (uint)totalDuration, finished: (_, _) => completion.TrySetResult(true));
         // AbortAnimation 不会触发 finished 回调，超时兜底避免 async 方法悬挂
         await Task.WhenAny(completion.Task, Task.Delay((int)totalDuration + 250));
 
         // Animation.Commit 不保证最后一帧精确到达 t=1.0，手动复位最终状态
-        if (ReferenceEquals(_quickAddMenu, menu))
-        {
-            menu.ScaleX = endScaleX;
-            menu.ScaleY = endScaleY;
-            menu.Opacity = endOpacity;
-            menu.StrokeShape = new RoundRectangle { CornerRadius = endRadius };
-            if (tail is not null) tail.Opacity = 1;
-            if (scrim is not null) scrim.Opacity = 0.25;
-        }
+        menu.ScaleX = endScaleX;
+        menu.ScaleY = endScaleY;
+        menu.Opacity = endOpacity;
+        menu.StrokeShape = new RoundRectangle { CornerRadius = endRadius };
+        if (tail is not null) tail.Opacity = 1;
+        if (scrim is not null) scrim.Opacity = 0.25;
     }
 
     private void HideQuickAddMenu()
@@ -7109,7 +7162,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         if (_quickAddMenu is null && _quickAddScrim is null && _quickAddTail is null) return;
         _suppressTimelineTapOnce = false;
         _suppressClipTapOnce = false;
-        _quickAddMenu?.AbortAnimation(QuickAddExpandAnimationName);
+        _quickAddMenu?.AbortAnimation(OverlayPopupExpandAnimationName);
         foreach (var view in new View?[] { _quickAddScrim, _quickAddTail, _quickAddMenu })
         {
             if (view is null) continue;
@@ -7120,7 +7173,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         _quickAddMenu = null;
         _quickAddErrorLabel = null;
         _quickAddSource = null;
-        if (popupShowingDirection == "none")
+        if (popupShowingDirection == "none" && _draftContextMenu is null)
         {
             OverlayLayer.IsVisible = false;
             OverlayLayer.InputTransparent = true;
@@ -7301,6 +7354,343 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     #endregion
 
+    #region draft context menu
+
+    private sealed record DraftContextMenuAction(
+        string Text,
+        string Glyph,
+        Func<Task> ExecuteAsync,
+        bool IsEnabled = true,
+        bool IsDestructive = false,
+        bool StartsGroup = false);
+
+    private void ContextTrackTapGesture_Tapped(View track, int trackId, TappedEventArgs e)
+    {
+        if (IsClipMoving || _pendingClipPlacementFactory is not null) return;
+        if (GetOverlayAnchor(e, track) is not Point anchor) return;
+        double startX = e.GetPosition(track) is Point position
+            ? Math.Max(0, SnapPixels(position.X))
+            : FrameToPixel((uint)CurrentFrame);
+        ShowDraftContextMenu(null, trackId, startX, anchor);
+    }
+
+    private async Task SelectContextClipAsync(ClipElementUI clip)
+    {
+        if (_selectedClipIds.Contains(clip.Id)) return;
+        if (!MultiSelectEnabled) ClearSelectionInternal();
+        AddClipToSelection(clip);
+        OnPropertyChanged(nameof(_ShouldShowClipMoveControlInCenterInfoBar));
+        OnPropertyChanged(nameof(_ShouldShowCenterCompactControlGrid));
+        await RefreshSelectionUiAsync();
+    }
+
+    private Point? GetOverlayAnchor(TappedEventArgs e, VisualElement target)
+    {
+        if (e.GetPosition(OverlayLayer) is Point overlayPosition) return overlayPosition;
+        if (e.GetPosition(target) is not Point local) return null;
+        var targetOffset = GetAbsolutePosition(target, this);
+        var overlayOffset = GetAbsolutePosition(OverlayLayer, this);
+        return new Point(targetOffset.X + local.X - overlayOffset.X,
+            targetOffset.Y + local.Y - overlayOffset.Y);
+    }
+
+    private async void ShowDraftContextMenu(
+        ClipElementUI? clip,
+        int? trackId,
+        double startX,
+        Point anchor)
+    {
+        HideQuickAddMenu();
+        HideDraftContextMenu();
+        _draftContextMenuAnchor = anchor;
+
+        var selectedClips = _selectedClipIds
+            .Select(id => Clips.TryGetValue(id, out var selected) ? selected : null)
+            .Where(selected => selected is not null)
+            .Cast<IClipElementUI>()
+            .ToList();
+        var context = new DraftContextMenuContext(
+            clip is null ? DraftContextMenuTargetKind.Track : DraftContextMenuTargetKind.Clip,
+            clip,
+            trackId,
+            Math.Max(0, startX),
+            EditPixelToFrame(Math.Max(0, startX)),
+            IsReadonly,
+            selectedClips);
+        var actions = BuildDraftContextMenuActions(context, startX, anchor);
+        var colors = GetPopupColors();
+        var content = new VerticalStackLayout
+        {
+            Spacing = 0,
+            Padding = new Thickness(4, 2)
+        };
+        content.Add(new Label
+        {
+            Text = clip?.DisplayName ?? Localized.DraftPage_ContextMenu_Edit,
+            FontSize = 13,
+            FontAttributes = FontAttributes.Bold,
+            Margin = new Thickness(8, 4, 8, 6),
+            HeightRequest = 30,
+            VerticalTextAlignment = TextAlignment.Center,
+            LineBreakMode = LineBreakMode.TailTruncation,
+            MaxLines = 1
+        });
+
+        int groupBreakCount = 0;
+        foreach (var action in actions)
+        {
+            if (action.StartsGroup && content.Children.Count > 1)
+            {
+                content.Add(new BoxView
+                {
+                    HeightRequest = 1,
+                    Margin = new Thickness(8, 3),
+                    Color = colors.Border,
+                    Opacity = 0.55
+                });
+                groupBreakCount++;
+            }
+            content.Add(BuildDraftContextMenuActionRow(action));
+        }
+
+        _draftContextMenuNaturalHeight = 20 + 44 + actions.Count * 40 + groupBreakCount * 7;
+        _draftContextMenu = CreateOverlayPopupShell(
+            new ScrollView
+            {
+                Content = content,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Default
+            },
+            HideDraftContextMenu,
+            out var scrim,
+            out var tail);
+        _draftContextMenuScrim = scrim;
+        _draftContextMenuTail = tail;
+        UpdateDraftContextMenuLayout();
+        OverlayLayer.Add(scrim);
+        OverlayLayer.Add(tail);
+        OverlayLayer.Add(_draftContextMenu);
+        LogDiagnostic($"Open draft context menu: target={context.TargetKind}, track={trackId}, clip={clip?.Id}.");
+        await AnimateOverlayPopupExpandAsync(_draftContextMenu, tail, scrim);
+    }
+
+    private List<DraftContextMenuAction> BuildDraftContextMenuActions(
+        DraftContextMenuContext context,
+        double startX,
+        Point anchor)
+    {
+        var targetClip = context.Clip as ClipElementUI ?? SelectedClip;
+        bool hasSelection = targetClip is not null || SelectedAnyClip;
+        bool canEdit = !context.IsReadOnly;
+        var actions = new List<DraftContextMenuAction>
+        {
+            new(Localized.DraftPage_ContextMenu_Edit, "\ue8b8",
+                () => targetClip is null ? Task.CompletedTask
+                    : ShowAPopup(clip: targetClip, border: targetClip.Clip),
+                targetClip is not null),
+            new(Localized.DraftPage_MenuBar_Edit_Add, "\ue145", () =>
+            {
+                if (context.TrackId is not int trackId) return Task.CompletedTask;
+                ShowQuickAddMenu(trackId, Math.Max(0, startX), anchor);
+                return Task.CompletedTask;
+            }, context.TrackId is not null && canEdit),
+            new(Localized.DraftPage_MenuBar_Edit_Copy, "\ue14d", () =>
+            {
+                CaptureSelectionToClipboard(false);
+                return Task.CompletedTask;
+            }, hasSelection, StartsGroup: true),
+            new(Localized.DraftPage_MenuBar_Edit_Cut, "\ue14e", CutSelectionAsync,
+                hasSelection && canEdit),
+            new(Localized.DraftPage_MenuBar_Edit_Paste, "\ue14f", PasteClipboardAsync,
+                _timelineClipboard.Count > 0 && canEdit),
+            new(Localized.DraftPage_MenuBar_Edit_Duplicate, "\ue14d", DuplicateSelectionAsync,
+                hasSelection && canEdit),
+            new(Localized.DraftPage_CenterMenuBar_Spilt, "\ue14e", () =>
+            {
+                Split_Clicked(this, EventArgs.Empty);
+                return Task.CompletedTask;
+            }, hasSelection && canEdit)
+        };
+
+        if (targetClip is { ClipType: ClipMode.ProjectReferenceClip } projectReference)
+        {
+            actions.Add(new(Localized.ProjectReference_Ungroup, string.Empty,
+                async () => await UngroupProjectReferenceAsync(projectReference),
+                canEdit, StartsGroup: true));
+            if (ProjectReference.Read(projectReference.ExtraData)?.Mode == ProjectReferenceMode.Linked)
+            {
+                actions.Add(new(Localized.ProjectReference_Refresh, string.Empty,
+                    async () => await RefreshProjectReferenceAsync(projectReference), canEdit));
+            }
+        }
+
+        actions.Add(new(Localized.DraftPage_ContextMenu_Delete, "\ue14a",
+            () =>
+            {
+                DeleteAClip();
+                return Task.CompletedTask;
+            }, hasSelection && canEdit, IsDestructive: true, StartsGroup: true));
+
+        if (SettingsManager.IsBoolSettingTrue("DeveloperMode"))
+        {
+            actions.Add(new("Show JSON", string.Empty, () =>
+            {
+                if (targetClip is null) return Task.CompletedTask;
+                var editor = new Editor
+                {
+                    IsReadOnly = false,
+                    Text = JsonSerializer.Serialize(targetClip, savingOpts),
+                };
+                MainMultiWindowView.AddWindow(new MultiWindowItem { Content = editor });
+                return Task.CompletedTask;
+            }, targetClip is not null, StartsGroup: true));
+        }
+
+        bool firstPluginAction = true;
+        foreach (var plugin in PluginManager.LoadedPlugins.Values.OfType<IApplicationPluginBase>())
+        {
+            try
+            {
+                foreach (var item in plugin.GetContextMenuActions(this, context) ?? [])
+                {
+                    if (string.IsNullOrWhiteSpace(item.Text) || item.ExecuteAsync is null) continue;
+                    actions.Add(new(item.Text, item.Glyph, () => item.ExecuteAsync(context),
+                        item.IsEnabled, item.IsDestructive, firstPluginAction || item.StartsGroup));
+                    firstPluginAction = false;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log(ex, $"plugin {plugin.Name} draft context menu", this);
+            }
+        }
+
+        return actions;
+    }
+
+    private View BuildDraftContextMenuActionRow(DraftContextMenuAction action)
+    {
+        var icon = new Label
+        {
+            Text = action.Glyph,
+            FontFamily = MaterialIconFontFamily,
+            FontSize = 18,
+            WidthRequest = 24,
+            HorizontalTextAlignment = TextAlignment.Center,
+            VerticalTextAlignment = TextAlignment.Center,
+            IsVisible = !string.IsNullOrWhiteSpace(action.Glyph)
+        };
+        var text = new Label
+        {
+            Text = action.Text,
+            FontSize = 13,
+            VerticalTextAlignment = TextAlignment.Center,
+            LineBreakMode = LineBreakMode.TailTruncation,
+            MaxLines = 1
+        };
+        if (action.IsDestructive)
+        {
+            icon.SetAppThemeColor(Label.TextColorProperty, Color.FromArgb("#D92D20"), Color.FromArgb("#FF8A80"));
+            text.SetAppThemeColor(Label.TextColorProperty, Color.FromArgb("#D92D20"), Color.FromArgb("#FF8A80"));
+        }
+        else
+        {
+            icon.SetAppThemeColor(Label.TextColorProperty, Color.FromArgb("#3B3B3B"), Colors.White);
+            text.SetAppThemeColor(Label.TextColorProperty, Color.FromArgb("#202020"), Colors.White);
+        }
+
+        var grid = new Grid
+        {
+            ColumnDefinitions =
+            {
+                new ColumnDefinition(new GridLength(28)),
+                new ColumnDefinition(GridLength.Star)
+            }
+        };
+        grid.Add(icon);
+        grid.Add(text);
+        Grid.SetColumn(text, 1);
+
+        var row = new Border
+        {
+            Content = grid,
+            HeightRequest = 40,
+            Padding = new Thickness(8, 0),
+            BackgroundColor = Colors.Transparent,
+            StrokeThickness = 0,
+            StrokeShape = new RoundRectangle { CornerRadius = 6 },
+            Opacity = action.IsEnabled ? 1 : 0.38,
+            InputTransparent = !action.IsEnabled
+        };
+        if (!action.IsEnabled) return row;
+
+        Color hoverColor = Application.Current?.RequestedTheme == AppTheme.Dark
+            ? Color.FromArgb("#24FFFFFF")
+            : Color.FromArgb("#10000000");
+        var hover = new PointerGestureRecognizer();
+        hover.PointerEntered += (_, _) =>
+        {
+            row.BackgroundColor = hoverColor;
+            PointerCursorHelper.SetCursor(row, PointerCursorKind.Hand);
+        };
+        hover.PointerExited += (_, _) =>
+        {
+            row.BackgroundColor = Colors.Transparent;
+            PointerCursorHelper.SetCursor(row, null);
+        };
+        row.GestureRecognizers.Add(hover);
+
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += async (_, _) =>
+        {
+            HideDraftContextMenu();
+            try
+            {
+                await action.ExecuteAsync();
+            }
+            catch (Exception ex)
+            {
+                Log(ex, $"draft context menu action {action.Text}", this);
+                SetStateFail(Localized._ExceptionTemplate(ex));
+            }
+        };
+        row.GestureRecognizers.Add(tap);
+        return row;
+    }
+
+    private void UpdateDraftContextMenuLayout()
+    {
+        if (_draftContextMenu is null || _draftContextMenuTail is null) return;
+        var host = GetPopupHostSize();
+        double margin = Math.Min(20, Math.Min(host.Width, host.Height) / 10);
+        double width = Math.Min(DraftContextMenuWidth, Math.Max(1, host.Width - margin * 2));
+        double height = Math.Min(Math.Min(DraftContextMenuMaxHeight, _draftContextMenuNaturalHeight),
+            Math.Max(1, host.Height - margin * 2));
+        PositionOverlayPopup(_draftContextMenu, _draftContextMenuTail, _draftContextMenuScrim,
+            _draftContextMenuAnchor, width, height);
+    }
+
+    private void HideDraftContextMenu()
+    {
+        if (_draftContextMenu is null && _draftContextMenuScrim is null && _draftContextMenuTail is null) return;
+        _draftContextMenu?.AbortAnimation(OverlayPopupExpandAnimationName);
+        foreach (var view in new View?[] { _draftContextMenuScrim, _draftContextMenuTail, _draftContextMenu })
+        {
+            if (view is null) continue;
+            try { OverlayLayer.Remove(view); } catch { }
+        }
+        _draftContextMenuScrim = null;
+        _draftContextMenuTail = null;
+        _draftContextMenu = null;
+        _draftContextMenuNaturalHeight = 0;
+        if (popupShowingDirection == "none" && _quickAddMenu is null)
+        {
+            OverlayLayer.IsVisible = false;
+            OverlayLayer.InputTransparent = true;
+        }
+    }
+
+    #endregion
+
     #region popup
     private static (Color Background, Color Border) GetPopupColors()
     {
@@ -7345,6 +7735,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     public async Task ShowAPopup(View? content = null, View? border = null, ClipElementUI? clip = null, string mode = "bottom", bool disableScrollWrapping = false)
     {
+        HideDraftContextMenu();
         content ??= (border != null && clip != null) ? await BuildPropertyPanel(clip) : new Label { Text = $"No content to show. This SHOULD is a bug, please feedback.\r\n{Environment.StackTrace.Split(Environment.NewLine).Skip(1).Aggregate((a, b) => $"{a}{Environment.NewLine}{b}")}" };
         disableScrollWrapping |= clip?.ClipType == ClipMode.VideoClip || clip?.ClipType == ClipMode.PhotoClip;
 
@@ -7440,6 +7831,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     public async Task HidePopup(bool force = false)
     {
         if (!force && !IsPopupClosableByTapBackground) return;
+        HideDraftContextMenu();
         if (UseCommunityToolkitPopupInsteadOfOverlayLayer)
         {
             try
@@ -9298,6 +9690,12 @@ public partial class DraftPage : ContentPage, IDraftPage
             //the window maybe closed; just ignore any exception here
         }
         AlreadyDisappeared = true;
+        if (_localEditingMonitorCts is not null)
+        {
+            try { _localEditingMonitorCts.Cancel(); } catch (ObjectDisposedException) { }
+            _localEditingMonitorCts.Dispose();
+            _localEditingMonitorCts = null;
+        }
         if (_remoteHttpRpcServer is not null)
         {
             try { await _remoteHttpRpcServer.DisposeAsync(); } catch (Exception ex) { Log(ex, "Stop remote HTTP RPC server", this); }
@@ -9519,6 +9917,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     private void OverlayLayer_SizeChanged(object? sender, EventArgs e)
     {
         UpdateQuickAddLayout();
+        UpdateDraftContextMenuLayout();
         ReAdjustPopupForWindowSize();
     }
 

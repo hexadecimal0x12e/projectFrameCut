@@ -65,6 +65,7 @@ internal class IsolatedPluginProxy : IPluginBase
     public Dictionary<string, Func<string, IVideoWriter>> VideoWriterProvider { get; }
     public Dictionary<string, string> Configuration { get => Inner.Configuration; set => Inner.Configuration = value; }
     public Dictionary<string, Dictionary<string, string>> ConfigurationDisplayString => Inner.ConfigurationDisplayString;
+    public Dictionary<string, Func<IMaskSource>> MaskSourceProvider => Inner.MaskSourceProvider;
 
     public string? ReadLocalizationItem(string key, string locate) => Inner.ReadLocalizationItem(key, locate);
     public IClip ClipCreator(JsonElement element) => _client.CreateClip(element);
@@ -185,6 +186,7 @@ internal sealed class ExternalPluginProxy : IPluginBase
     public Dictionary<string, IVideoSource> VideoSourceProvider { get; }
     public Dictionary<string, Func<string, IAudioSource>> AudioSourceProvider { get; }
     public Dictionary<string, Func<string, IVideoWriter>> VideoWriterProvider { get; }
+    public Dictionary<string, Func<IMaskSource>> MaskSourceProvider { get; }
     public Dictionary<string, string> Configuration
     {
         get => _configuration;
@@ -232,6 +234,8 @@ internal sealed class IsolatedApplicationPluginProxy : IsolatedPluginProxy, IApp
     public void OnApplicationPluginLoaded() => _app.OnApplicationPluginLoaded();
     public void InjectUI(IDraftPage draftPage) => _app.InjectUI(draftPage);
     public List<MenuFlyoutItem> GetMenuItems(IDraftPage page) => _app.GetMenuItems(page);
+    public IReadOnlyList<DraftContextMenuItem> GetContextMenuActions(IDraftPage page, DraftContextMenuContext context)
+        => _app.GetContextMenuActions(page, context);
 }
 
 internal sealed class RemoteProjectPluginProxy : IApplicationPluginBase, IRemoteProjectPluginTools
@@ -292,6 +296,7 @@ internal sealed class RemoteProjectPluginProxy : IApplicationPluginBase, IRemote
     public Dictionary<string, Func<IEffectProvider, IEffectProviderUIProvider>> EffectProviderUIProvider { get; } = [];
     public Dictionary<string, Func<ITextClipStyleProvider>> TextClipStyleProvider { get; } = [];
     public Dictionary<string, Func<IVectorComponentHandler>> VectorComponentHandlerProvider { get; } = [];
+    public Dictionary<string, Func<IMaskSource>> MaskSourceProvider { get; } = [];
     public IReadOnlyList<ProjectPluginToolDeclaration> ToolDeclarations => _declaration.Tools;
 
     public IEffectProviderUIProvider? GetDefaultEffectProviderUIProvider(IEffectProvider source) => new EffectProviderUI(source);

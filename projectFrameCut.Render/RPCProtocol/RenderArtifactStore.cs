@@ -83,6 +83,7 @@ public sealed class RenderArtifactStore : IRenderArtifactStore
                 PixelFormat = pixelFormat,
                 Stride = stride,
                 ColorSpace = colorSpace ?? string.Empty,
+                FullPath = fullPath,
             };
             _artifacts[artifact.ArtifactId] = new ArtifactRegistration(sessionId, fullPath, isPreview);
             return artifact;

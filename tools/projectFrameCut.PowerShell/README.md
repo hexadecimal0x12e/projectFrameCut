@@ -1,6 +1,6 @@
 # projectFrameCut.PowerShell
 
-PowerShell 7.6.0+（Core）/ .NET 11 模块。既可以离线管理本地项目，也可以操作授权窗口中已打开的 GUI 项目。
+PowerShell 7.6.0+（Core）/ .NET 11 模块。既可以离线管理本地项目，也可以直接连接运行中的 Editing 和 Render RPC 服务编辑当前项目。模块不再通过 GUI 的 `InvokeGuiProject` 遥控器转发编辑请求：编辑状态由 Editing 服务持有，预览、缩略图、帧序列和音频由 Render 服务生成。
 
 ## 打包和导入
 
@@ -56,13 +56,20 @@ Start-Project -Project '/data/demo.pjfc' -Instance '/opt/projectFrameCut/pjfc'
 
 ## 连接
 
+模块同时建立两个 RPC 通道：
+
+- **Editing**：项目状态、历史、素材库、效果面板和保存。
+- **Rendering**：内容目录、帧预览、帧序列、缩略图和音频。
+
 在目标窗口打开项目，然后请求授权：
 
 ```powershell
 Connect-ProjectFrameCut -Name 'Batch editor' -Author 'Me' -Purpose '批量编辑当前项目'
+# 一次性授权只让 GUI 负责批准；实际连接的是 Editing + Rendering 两条独立服务管道，不经过 GUI RPC。
+# 一次性授权只让 GUI 负责批准；实际连接的是 Editing + Rendering 两条独立服务管道，不经过 GUI RPC。
 ```
 
-默认执行 `pjfc rpc_request --wait`。可选 `-ExecutablePath`、`-RequestDirectory`、`-TimeoutSeconds`（默认 300）。请求目录必须与目标应用配置一致。批准请求的窗口即为连接目标。
+默认执行 `pjfc rpc_request --wait`。一次批准会使用同一个令牌创建 Editing 和 Rendering 两条管道（`projectFrameCut-rpc-<token>-editing_rpc` 和 `...-rendering_rpc`），模块随即连接两者。可选 `-ExecutablePath`、`-RequestDirectory`、`-TimeoutSeconds`（默认 300）。请求目录必须与目标应用配置一致。批准请求的窗口决定目标项目。
 
 Windows 沙盒需要额外管道权限时，传入实际沙盒 SID 数组：
 
@@ -70,25 +77,63 @@ Windows 沙盒需要额外管道权限时，传入实际沙盒 SID 数组：
 Connect-ProjectFrameCut -Name 'Agent' -Author 'Me' -Purpose '编辑当前项目' -AddSID $sandboxSid1,$sandboxSid2
 ```
 
-`-AddSID` 为可选 `string[]`，逐项转发为 `rpc_request --addSID=<SID>`，仅用于 Windows 一次性授权请求。SID 由 CLI 校验、去重，只为本次管道追加读写权限；仍需应用审批和令牌校验。
+`-AddSID` 为可选 `string[]`，逐项转发为 `rpc_request --addSID=<SID>`，仅用于 Windows 一次性授权请求。SID 由 CLI 校验、去重，并为本次批准创建的 Editing 和 Rendering 两条管道同时追加读写权限；仍需应用审批和令牌校验。
 
-持久授权客户端可以直接使用独立 cmdlet：
+持久授权客户端直接使用独立 cmdlet；它会分别为 Editing 和 Rendering 申请服务管道：
 
 ```powershell
-Connect-ProjectFrameCutPersistent -ClientId '<ClientId>' -PrivateKey '.\pjfc-client-private.pem' -Service 'rpc'
+Connect-ProjectFrameCutPersistent -ClientId '<ClientId>' -PrivateKey '.\pjfc-client-private.pem'
 ```
 
-可选 `-ExecutablePath`、`-RequestDirectory` 和 `-TimeoutSeconds`。该命令通过 `pjfc rpc_request --wait` 获取由客户端公钥加密的新管道信息，再连接到当前授权项目。
+可选 `-ExecutablePath`、`-RequestDirectory` 和 `-TimeoutSeconds`。该命令通过两次 `pjfc rpc_request --wait --service=editing|rendering` 获取由客户端公钥加密的新管道信息，再连接到当前授权项目。两次请求都需要相同的持久客户端授权。
 
-也可以使用目标项目窗口生成的管道 ID：
+也可以直接使用目标项目窗口生成的管道令牌：
 
 ```powershell
 Connect-ProjectFrameCut -PipeId $pipeId
-# 或使用 rpc_request 返回的信息：
-Connect-ProjectFrameCut -PipeName $connection.PipeName
+# 或指定完整管道名（模块会从名称中提取令牌）：
+Connect-ProjectFrameCut -PipeName 'projectFrameCut-rpc-<token>-editing_rpc'
+Connect-ProjectFrameCut -PipeId '<token>' -Token '<token>'
 ```
 
-`PipeId` 是 64 位十六进制令牌，对应 `projectFrameCut-rpc-<PipeId>`。不要公开令牌。每个运行空间拥有一个当前连接；新连接验证失败会保留原连接。
+`PipeId` 是 64 位十六进制令牌，两条管道共享该令牌。不要公开令牌。每个运行空间拥有一个当前连接；新连接验证失败会保留原连接。连接要求 Editing 和 Rendering 两个服务都可用；只创建单一管道的旧授权不再受支持。
+
+## 远程 HTTP RPC 和多项目服务器
+
+模块内置 HTTP Transport，可以直接连接 `projectFrameCut.IntegratedAPIServer` 暴露的 `/editing/rpc` 和 `/render/rpc`。连接后使用与命名管道相同的编辑、预览和导出命令，RPC 客户端逻辑完全复用。
+
+单项目 headless 服务（`pjfc headless --projectRoot=... --listen=http://127.0.0.1:8090 --token=...`）：
+
+```powershell
+Connect-ProjectFrameCut -Server 'http://127.0.0.1:8090' -Token $serverToken
+Get-ProjectInfo
+Disconnect-ProjectFrameCut
+```
+
+多项目服务器（`pjfc server ...`）会在 `/server` 返回清单，并提供 `/projects/rpc` 项目管理入口。`Get/New/Rename/Remove-Project` 复用离线项目管理命令，只需额外指定 `-Server` 和 `-Token`；`Get-Project` 返回的 `Server`/`RemoteProjectId` 可用于后续命令或管道输入。
+
+```powershell
+Get-Project -Server $server -Token $serverToken
+$project = New-Project -Name Demo -Width 1920 -Height 1080 -FrameRate 60 -Server $server -Token $serverToken -PassThru
+Rename-Project -Server $server -Token $serverToken -ProjectId $project.RemoteProjectId -NewName Demo2 -PassThru
+Remove-Project -Server $server -Token $serverToken -ProjectId $project.RemoteProjectId -WhatIf
+
+# 管道输入
+Get-Project -Server $server -Token $serverToken |
+    Rename-Project -Server $server -Token $serverToken -NewName 'Renamed'
+```
+
+`Start-Project -Server ... -Project <项目 ID 或名称>` 会在项目服务器上创建远程会话，然后自动连接该会话的 Editing 和 Rendering 通道；后台会续租会话，`Disconnect-ProjectFrameCut` 或关闭 Runspace 时发送关闭请求。也可以使用 `Connect-ProjectFrameCut -Server ... -Token ... -ProjectId <ID>` 直接打开并连接会话。
+
+```powershell
+$session = Start-Project -Server $server -Token $serverToken -Project Demo
+$session.RemoteSessionId
+Get-ProjectInfo
+# 远程预览/导出返回的 Path 已下载到本机临时目录
+Get-ProjectFramePreview -FrameIndex 30
+```
+
+远程项目中的 `FilePath` 和项目根目录是服务器端路径。`Add-ProjectAsset` 会把本地文件分块上传到服务器后再导入；`Add-ProjectClip -FilePath` 和矢量文件导入仍按服务器可访问的路径解析，建议先上传素材，再用 `-AssetId` 创建片段。
 
 ```powershell
 Get-ProjectInfo
@@ -132,7 +177,7 @@ Add-ProjectClip -TrackId $track.TrackId -FilePath $TemplateParameters['Video'] -
 
 `-ChangeReason` 可用于记录更详细的更新原因。此原因会在用户的UI上显示，也可以在历史记录里查询到。如果不指定此参数，将使用默认的预设值。
 
-`Get-ProjectHistory` 返回当前快照状态和完整历史节点列表。历史节点包含前后继快照、保存时间、变更原因和操作者。Undo、Redo 和 Restore 只切换当前 GUI 项目的历史状态，不会隐式调用 `Save-Project`；Redo 遇到多个分支时选择保存时间最新的后继。
+`Get-ProjectHistory` 返回当前快照状态和完整历史节点列表。历史节点包含前后继快照、保存时间、变更原因和操作者。Undo、Redo 和 Restore 只切换当前编辑会话的历史状态，不会隐式调用 `Save-Project`；Redo 遇到多个分支时选择保存时间最新的后继。
 
 ## 片段属性和几何
 
@@ -282,7 +327,7 @@ Remove-ProjectClipTransform -ClipId $clip.ClipId -Side Right
 
 具体 `TypeName` 以查询结果为准。`Set` 支持 `InputMode OneInput/TwoInput`、`DurationFrames`、`RenderOrder BeforeEffects/AfterEffects`、`Enabled`、`Fields` 和 `ResetToDefaults`。创建时必须指定类型；修改时可省略类型并保留已有字段。省略输入模式时沿用已有模式，创建时优先使用可用的双输入模式。双输入转场自动匹配同层相邻片段，并按可用时长裁定最终长度。
 
-查询返回实际拥有转场的 `OwnerClipId`、邻接片段、provider、配置时长和解析时长。画面转场预览返回视频文件 `Path`；支持通过 `TypeName/Fields/InputMode` 预览尚未应用的配置。
+查询返回实际拥有转场的 `OwnerClipId`、邻接片段、provider、配置时长和解析时长。画面转场预览返回视频文件 `Path`；预览使用当前 Editing 状态中的转场配置，请先 `Set-ProjectClipTransform`。
 
 ## 项目设置
 
@@ -303,11 +348,12 @@ Save-Project
 
 | 命令 | 用途 |
 | --- | --- |
-| `Get-ProjectVectorComponentType [-TypeName ...] [-Name ...]` | 查询可用组件类型及 `DefaultParameters`，包含插件组件和 `ComponentGroup` |
+| `Get-ProjectVectorComponentType [-TypeName ...] [-Name ...]` | 查询可用组件类型（含插件组件和 `ComponentGroup`）；默认参数由 Render 后端在反序列化时补齐，因此 `DefaultParameters` 为空 |
 | `Get-ProjectVectorClip [-ClipId ...] [-TrackId ...] [-Name ...]` | 查询矢量剪辑、画布、视口和组件快照 |
 | `Add-ProjectVectorCanvasClip -TrackId ... [-Components ...]` | 创建空画布或带初始组件的画布 |
 | `Add-ProjectVectorComponentClip -TrackId ... -TypeName ... [-Parameters ...]` | 创建独立组件剪辑 |
 | `Add-ProjectVectorComponentClip -TrackId ... -FilePath ...` | 从 SVG 或组件 JSON 创建组件剪辑 |
+| `Import-ProjectVectorFile -FilePath ...` | 只解析 SVG/组件 JSON，返回组件结构而不创建剪辑 |
 | `Set-ProjectVectorClip -ClipId ...` | 设置名称、轨道、时间、抗锯齿，以及组件剪辑的画布和视口 |
 | `Get-ProjectVectorComponent -ClipId ... [-ComponentId ...] [-ParentComponentId ...] [-TypeName ...]` | 递归查询组件，返回所属剪辑、父组和组件 ID |
 | `Add-ProjectVectorComponent -ClipId ... -TypeName ... [-Parameters ...] [-ParentComponentId ...] [-Index ...]` | 添加组件或分组；省略父组时添加到根列表 |
@@ -436,13 +482,15 @@ Remove-ProjectClipEffectGroup -ClipId $clipId -GroupId $group.GroupId
 Save-Project
 ```
 
-`Add-ProjectClipEffectGroup` 的 `ProviderIds/ChildGroupIds` 可组合相同父组下的节点和子组。`Ports` 按数组顺序配置公开端口，每项包含 `ProviderId/FieldId/Name/IsInput`；外部连线需要的端口自动补齐。`Add/Set` 支持 `Collapsed/X/Y`，移动已有组会同步移动成员。Clip 参数、跨 Clip 端点和转场不能打包。
+`Add-ProjectClipEffectGroup` 的 `ProviderIds/ChildGroupIds` 可组合相同父组下的节点和子组。`Ports` 按数组顺序配置公开端口，每项包含 `ProviderId/FieldId/Name/IsInput`。`Add/Set` 支持 `Collapsed/X/Y`。Clip 参数、跨 Clip 端点和转场不能打包。
 
-`Remove-ProjectClipEffectGroup` 默认解组，加 `-RemoveProviders` 删除组及所有嵌套成员。导出返回可直接保存的 Mermaid；导入重新生成全部节点和分组 ID，保留内部连线，外部项目连线不导入，可用 `-X/-Y` 放置。`Save-ProjectClipEffectGroup [-ReplaceHash ...]` 保存到应用的效果组库；`Get-ProjectEffectGroupTemplate [-Hash ...]` 返回名称、哈希、`TemplateMermaid` 和加载错误。保存到库和导出均不替代 `Save-Project`。文件格式与从零创建示例见 [Effect 组 Mermaid](../../docs/effect-group-mermaid.md)。
+`Remove-ProjectClipEffectGroup` 默认解组，加 `-RemoveProviders` 删除组及所有嵌套成员。`Export-ProjectClipEffectGroup` 返回可保存的 Mermaid；`Get-ProjectClipEffectGroupTemplate` 返回模板 JSON（包含节点、分组和连线）。`Import-ProjectClipEffectGroup -TemplateMermaid`/`-Hash` 由 Editing 服务解析 Mermaid 并重建节点、分组 ID，外部项目连线不导入，可用 `-X/-Y` 放置。
+
+`Save-ProjectClipEffectGroup [-ReplaceHash ...]` 通过 Render 的 Mermaid 序列化器写入应用数据目录的 `EffectGroups/*.pjfcEBG`；`Get-ProjectEffectGroupTemplate [-Hash ...]` 读取同一目录。`Import-ProjectClipEffectGroup -Hash` 可直接从库导入。效果组库与 GUI 的组库共用同一目录，保存后无需重启应用即可在 GUI 中看到。
 
 ## 批量操作
 
-批量模式适用于已连接的可写本地 GUI 项目。每条命令仍立即发送并更新独立的内存数据，查询和 `-PassThru` 能读取批量中的最新状态；提交之前不保存、不写历史，也不更新预览或时间线。GUI 会显示阻止操作的遮罩，其他 RPC 连接不能编辑该项目。
+批量模式在脚本层暂存完整草稿。每条命令修改当前连接的草稿副本，查询和 `-PassThru` 能读取批量中的最新状态；提交之前不向 Editing 服务写入、不保存也不产生历史。其他 RPC 连接仍可读取已提交状态，但它们看不到未提交的批量修改。批量属于当前连接，不能嵌套。
 
 ```powershell
 Start-ProjectBatch
@@ -459,7 +507,7 @@ catch {
 }
 ```
 
-`Complete-ProjectBatch` 等待统一保存和界面刷新，整批生成一条历史；空批量不产生历史。返回 `BatchId`、`OperationCount` 和 `CurrentSnapshotId`。普通编辑失败只撤销该条请求，之前成功的操作仍在批量中；需要保留它们时，可在错误处理分支调用 `Complete-ProjectBatch`。
+`Complete-ProjectBatch` 一次性提交整个草稿并保存，整批生成一条历史；空批量不产生历史。返回 `BatchId`、`OperationCount` 和 `CurrentSnapshotId`。普通编辑失败只撤销该条请求（恢复修改前的草稿副本），之前成功的操作仍在批量中；需要保留它们时，可在错误处理分支调用 `Complete-ProjectBatch`。
 
 使用 `Complete-ProjectBatch -AsClipGroup -ChangeReason '创建片段组'` 可在提交时将本批量中新建且仍存在的可见 Clip 组合，原有 Clip 即使被修改也不会加入。组合规则与 `Join-ProjectClip` 相同；不足两个可组合片段时不创建组合。组合随本批量一起保存并计入同一条历史。
 
@@ -467,9 +515,9 @@ catch {
 
 批量期间不能单独执行 `Save-Project`、历史恢复、帧/转场预览、保存效果组到库或修改外部源注册；先提交或取消。`Add-ProjectAsset` 必须显式指定 `-CopyToProject $true/$false`，文件复制推迟到提交。其他连接的查询仍读取已提交项目。
 
-提交超时不会中止已开始的服务端操作，可在同一连接重试 `Complete-ProjectBatch`；同一批量复用历史节点。保存失败后保留批量供重试或取消；已保存但刷新失败时，重试提交完成刷新，取消不会撤销已保存的结果。
+提交超时不会中止已开始的服务端保存；服务端保存失败时草稿仍在脚本层，可在同一连接修正后重试 `Complete-ProjectBatch`。取消只丢弃脚本层草稿，不会撤销已经保存的批量。
 
-通用 GUI RPC 通过 `GuiProjectSession.SupportsBatch` 查询支持情况。使用新的 `BatchId` 调用 `StartBatch`，随后每条请求携带同一 `BatchId`，以 `CompleteBatch` 或 `StopBatch` 结束。连接归属由服务器生成的连接标识判断，与 `ClientName` 无关。
+批量的 `-AsClipGroup` 在本批次新建且仍存在的可见片段之间创建分组标记（矢量组仍按普通时间线分组处理）。
 
 ## PNG 帧预览
 
@@ -487,25 +535,9 @@ $clip | Get-ProjectClipFramePreview -FrameIndex 30
 
 服务器复用有效预览缓存或生成新预览，再转换为 PNG，保存在项目 `thumbs` 下。返回对象包含 `Path`、`ProjectRelativePath`、`FrameIndex`、`ClipId`、`WidthPixels`、`HeightPixels` 和 `CacheHit`；`CacheHit` 表示复用了 PNG 或源预览缓存。缓存 PNG 沿用预览缓存的 48 小时清理规则；禁止缓存的 Clip 使用会话临时目录，项目会话结束时清理。预览不改变项目内容，无需 `Save-Project`。
 
-## 迁移
-
-| 原接口 | 新接口 |
-| --- | --- |
-| 进程内运行空间、`$page`、`InnerClip` | 自行启动 pwsh、Import-Module、Connect-ProjectFrameCut；查询返回数据快照 |
-| `Id`（片段）、`Track` | `ClipId`、`TrackId` |
-| `StartX`、时间线 `Width` | `StartFrame`、`DurationFrames`；旧像素值需按当时缩放比例转换 |
-| `SourceStart` | `SourceStartFrame` |
-| `TargetWidth/TargetHeight/TargetX/TargetY` | `WidthPixels/HeightPixels/XPixels/YPixels` |
-| `Get-EffectProviderTypes/Field` | `Get-ProjectEffectProviderType/Field` |
-| `Get-TextStyleField` | `Get-ProjectTextStyleField` |
-| `Disabled` | `Enabled`（布尔值） |
-| `BindedInputId/BindedOutputId` | `InputProviderId/IsFinalOutput` |
-| `Force` | 标准 PowerShell `-Confirm:$false`，不绕过 `-WhatIf` |
-| `Get-EnvironmentInfo` | `Get-ProjectTextStyle` 与 `Get-ProjectEffectProviderType` |
-
 ### 导出节选预览帧
 
-连接 GUI 项目后，使用正式视频渲染器导出 PNG 序列（不输出音频）：
+连接项目后，使用正式视频渲染器导出 PNG 序列（不输出音频）：
 
 ```powershell
 Export-ProjectFrameSequence -StartFrame 120 -FrameCount 30 -WidthPixels 960 -HeightPixels 540 -TimeoutSeconds 300
@@ -517,10 +549,23 @@ Export-ProjectFrameSequence -StartFrame 120 -FrameCount 30 -WidthPixels 960 -Hei
 
 ### 导出节选音频
 
-连接 GUI 项目后，导出指定区间混音后的 PCM WAV 文件：
+连接项目后，导出指定区间混音后的 PCM WAV 文件：
 
 ```powershell
 Export-ProjectAudioSamples -StartFrame 120 -FrameCount 300 -SampleRate 48000 -Channels 2 -TimeoutSeconds 300
 ```
 
 范围为 `[StartFrame, StartFrame + FrameCount)`，单位为项目帧，不能超出项目时长。默认采样率为 96000 Hz、双声道，使用 16 位 PCM；`SampleRate` 至少为 8000，`Channels` 为 1–8。返回 `Path`、`StartFrame`、`FrameCount`、`FrameRate`、`SampleRate`、`Channels` 和 `BitsPerSample`。文件保存在项目音频预览缓存中，相同内容和参数可复用缓存。项目中没有启用的音频源时会报错；批处理必须先完成或取消。
+
+## 协议层限制
+
+模块直接使用 Editing/Render RPC，不再借道 GUI 的 `InvokeGuiProject`。由此带来一些边界：
+
+- 编辑结果写入 Editing 服务的内存状态并可通过 `Save-Project`/`Complete-ProjectBatch` 持久化。GUI 会轮询 Editing 修订并自动把外部修改应用到时间线和预览；如果本地有未保存编辑，GUI 会保留本地状态并在下次干净时应用。并发编辑仍以 Editing 服务的最后写入为准。
+- 名称、轨道、时间、拆分、组合、解组、删除轨道和项目设置在非批量模式下由 Editing 服务执行，因此会得到与 GUI 一致的校验、变速位置、音频同步和边界处理；效果图、值端点、效果分组和矢量定义由脚本层按相同的 JSON 模型修改后整体提交。批量模式在脚本层暂存，提交时再统一保存。
+- 通过 `Add-ProjectAsset` 导入素材时，由 Editing 服务探测编码、尺寸、时长和缩略图。直接给 `Add-ProjectClip -FilePath` 传入文件不会预先探测源长度；建议先导入素材再使用 `-AssetId`。
+- 转场预览返回 Render 服务生成的 30 帧级 MP4 片段路径，而不是交互式预览窗口；预览使用当前已保存到 Editing 状态的转场。
+- 项目外置来源片段由 Render 服务编码引用路径后创建，支持 `-ImportId` 和 `-ClientId`。
+- SVG 导入由 Render RPC 的 `ImportVectorFile` 操作完成，支持基本形状、路径和组件 JSON；文本、滤镜、渐变/图案等并非全部映射为可编辑组件，复杂元素会以 `EvaluatedVectorComponent` 保留绘制结果。
+- 效果组库位于应用进程内；模块通过模板 JSON/Mermaid 交换效果组，不支持直接读写该库。
+- `Get-ProjectFramePreview`/`Export-ProjectFrameSequence` 使用 Render 服务。渲染后端不可用时，查询类命令仍可使用，预览类命令会报错。

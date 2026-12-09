@@ -1,4 +1,4 @@
-﻿using projectFrameCut.Shared;
+using projectFrameCut.Shared;
 using projectFrameCut.Drawing.Processing.Converting;
 using projectFrameCut.Drawing.Base.ReadWriteConvert;
 using projectFrameCut.Render.ClipsAndTracks;
@@ -111,6 +111,9 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                 RenderOperation.GetAssetMetadata => Success(request, await GetAssetMetadataAsync(Read<AssetMetadataRequest>(request), cancellationToken).ConfigureAwait(false)),
                 RenderOperation.GetAvailableEffects => Success(request, GetAvailableEffects(Read<EffectCatalogRequest>(request))),
                 RenderOperation.GetContentCatalog => Success(request, GetContentCatalog()),
+                RenderOperation.SerializeEffectGroup => Success(request, SerializeEffectGroup(Read<EffectGroupSerializeRequest>(request))),
+                RenderOperation.CreateExternalSourcePath => Success(request, await CreateExternalSourcePathAsync(Read<ExternalSourcePathRequest>(request), cancellationToken).ConfigureAwait(false)),
+                RenderOperation.ImportVectorFile => Success(request, ImportVectorFile(Read<ImportVectorFileRequest>(request))),
                 RenderOperation.RenderTimelineFrame => Success(request, await RenderTimelineFrameAsync(Read<TimelineFrameRequest>(request), cancellationToken).ConfigureAwait(false)),
                 RenderOperation.RenderTimelineSegment => Success(request, await RenderTimelineSegmentAsync(Read<TimelineSegmentRequest>(request), cancellationToken).ConfigureAwait(false)),
                 RenderOperation.RenderAudioSegment => Success(request, await RenderAudioSegmentAsync(Read<AudioSegmentRequest>(request), cancellationToken).ConfigureAwait(false)),
@@ -2095,4 +2098,5 @@ public sealed class RenderServiceHost : IAsyncDisposable
             if (_service.Editing is { } editing) await editing.DisposeAsync().ConfigureAwait(false);
         }
     }
+
 }

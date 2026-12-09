@@ -2,6 +2,7 @@ using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
+using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Render.Rendering;
 using projectFrameCut.Render.Sources;
 using System.Text.Json.Serialization;
@@ -48,8 +49,10 @@ public sealed class MaskClip : IRotatableClip
     [JsonIgnore] public ISourceReplacementEffect? AlternativeSource { get; set; }
     [JsonIgnore] public Dictionary<string, object> SourceArguments { get; private set; } = new();
     [JsonIgnore] public string SourceType => ExtraData.GetValueOrDefault(SourceTypeKey)?.ToString() ?? "Blur";
+    [JsonIgnore] public IMaskSource? Source { get; set; }
 
-    [JsonIgnore] public IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields => new Dictionary<string, ClipArgumentFieldDescriptor>(ClipArgumentHandler.DefaultFields)
+    [JsonIgnore]
+    public IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields => new Dictionary<string, ClipArgumentFieldDescriptor>(ClipArgumentHandler.DefaultFields)
         .Concat(SourceFields(ExtraData)).ToDictionary();
 
     public IClip HandleArguments(IReadOnlyDictionary<string, object> arguments)
@@ -72,9 +75,14 @@ public sealed class MaskClip : IRotatableClip
         var source = MaskSources.Create(data.GetValueOrDefault(SourceTypeKey)?.ToString() ?? "Blur");
         return source.Fields.ToDictionary(f => ArgumentPrefix + f.Id, f => new ClipArgumentFieldDescriptor
         {
-            Id = ArgumentPrefix + f.Id, FieldType = f.FieldType, TypeContract = f.TypeContract,
-            DefaultValue = f.DefaultValue, MinValue = f.MinValue, MaxValue = f.MaxValue,
-            PresetOptions = f.PresetOptions, Remarks = f.Remarks,
+            Id = ArgumentPrefix + f.Id,
+            FieldType = f.FieldType,
+            TypeContract = f.TypeContract,
+            DefaultValue = f.DefaultValue,
+            MinValue = f.MinValue,
+            MaxValue = f.MaxValue,
+            PresetOptions = f.PresetOptions,
+            Remarks = f.Remarks,
             ReadValue = c => c is MaskClip mask && ClipArgumentBinding.IsFrameCopy(mask)
                 && mask.SourceArguments.TryGetValue(f.Id, out var value) ? value
                 : source.ReadArgument(f.Id, (c?.ExtraData ?? data).GetValueOrDefault(SourceArgumentKeyPrefix + f.Id)),
@@ -96,31 +104,35 @@ public sealed class MaskClip : IRotatableClip
 
     private IPicture RenderMask(uint frameIndex, int width, int height, IPicture.PicturePixelMode pixelMode)
     {
+        ArgumentNullException.ThrowIfNull(Source, "Mask source is not initialized. This is a bug in the rendering system.");
         var context = MaskFrameContext.Current ?? throw new InvalidOperationException("A mask source requires a timeline render scope.");
         uint frame = ClipArgumentBinding.GetFrameIndex(this,
             ValueProviderFrameContext.Get(ValueProviderFrameContext.BuiltInFrameProviderId) is float f && f >= 0 && f < uint.MaxValue
                 ? (uint)f : context.Frame);
         using var values = ValueProviderFrameContext.PushFrame(frame,
             Math.Clamp(((float)frame - StartFrame) / Math.Max(1u, ((IClip)this).GetEffectiveDuration()), 0, 1), true, context.Token);
-        using var backdrop = context.ReadBelow(this);
-        var processed = MaskSources.Create(SourceType).Process(backdrop, SourceArguments,
-            Math.Min((float)context.Width / context.ProjectWidth, (float)context.Height / context.ProjectHeight), context.Token);
-        using var ownedProcessed = ReferenceEquals(processed, backdrop) ? null : processed;
-        var result = MaskPictureSampler.Extract(processed, this, context, frame, width, height);
-        try
+        var backdrop = context.ReadBelow(this);
+        if (backdrop is IHwAccelPicture hwAccelPicture) backdrop = hwAccelPicture.Download();
+        using (backdrop)
         {
-            var converted = result.ToBitPerPixel(pixelMode);
-            if (!ReferenceEquals(result, converted)) result.Dispose();
-            return converted;
+            var processed = Source.Process(backdrop, SourceArguments, Math.Min((float)context.Width / context.ProjectWidth, (float)context.Height / context.ProjectHeight), context.Token);
+            using var ownedProcessed = ReferenceEquals(processed, backdrop) ? null : processed;
+            var result = MaskPictureSampler.Extract(processed, this, context, frame, width, height);
+            try
+            {
+                var converted = result.ToBitPerPixel(pixelMode);
+                if (!ReferenceEquals(result, converted)) result.Dispose();
+                return converted;
+            }
+            catch { result.Dispose(); throw; }
         }
-        catch { result.Dispose(); throw; }
     }
 
     public void ReInit(IPicture.PicturePixelMode pixelMode)
     {
         ClipInitializationFailure.Clear(this);
-        var source = MaskSources.Create(SourceType);
-        SourceArguments = source.Fields.ToDictionary(f => f.Id, f => source.ReadArgument(f.Id,
+        Source = MaskSources.Create(SourceType);
+        SourceArguments = Source.Fields.ToDictionary(f => f.Id, f => Source.ReadArgument(f.Id,
             ExtraData.GetValueOrDefault(SourceArgumentKeyPrefix + f.Id)));
         EffectHelper.ResolveClipEffects(this);
     }

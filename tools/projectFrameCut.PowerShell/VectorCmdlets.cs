@@ -61,6 +61,13 @@ public sealed class AddProjectVectorComponentClipCommand : ProjectVectorClipCrea
     [Parameter][ValidateRange(1, int.MaxValue)] public uint? SourceLengthFrames { get; set; }
 }
 
+[Cmdlet("Import", "ProjectVectorFile")]
+public sealed class ImportProjectVectorFileCommand : ProjectCmdlet
+{
+    protected override GuiProjectOperation Operation => GuiProjectOperation.ImportVectorFile;
+    [Parameter(Mandatory = true, Position = 0)][ValidateNotNullOrEmpty] public string FilePath { get; set; } = "";
+    [Parameter] public string? Name { get; set; }
+}
 [Cmdlet("Set", "ProjectVectorClip", SupportsShouldProcess = true)]
 public sealed class SetProjectVectorClipCommand : ProjectVectorClipWriteCmdlet
 {

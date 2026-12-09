@@ -14,7 +14,16 @@ public enum EditingOperation
     StartProjectEditBatch, ReadProjectEditBatch, StageProjectEditBatch, CompleteProjectEditBatch, CancelProjectEditBatch,
     ExecuteProjectEdit, ValidateEffectGraph, ProjectMaintenance, ManageAssets,
     GetFilePayloadCapability, RegisterFilePayloadProvider, PickFilePayloads, ImportFilePayloads,
-    StatFilePayload, ReadFilePayload, ReleaseFilePayload
+    StatFilePayload, ReadFilePayload, ReleaseFilePayload, CreateAdditionalPipe
+}
+
+[ProtoContract]
+public sealed class CreateEditingPipeRequest
+{
+    [ProtoMember(1)] public string Token { get; set; } = string.Empty;
+    [ProtoMember(2)] public bool Revoke { get; set; }
+    /// <summary>Optional Windows SIDs granted access to the additional editing pipe.</summary>
+    [ProtoMember(3)] public List<string> AdditionalSids { get; set; } = [];
 }
 
 public enum ProjectEditKind { SplitClip, PatchClip, RemoveClip, RemoveTrack, JoinClips, UngroupClips, SetTrackMuted, SetSettings, RelinkAsset, SetVectorDefinition, SetEffectGraph, ImportProjectAsset, RemoveProjectAsset }

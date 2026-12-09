@@ -107,7 +107,6 @@
         </Grid>
         <Picker x:Name="OutputPicker" IsVisible="False" MinimumWidthRequest="160" MaximumWidthRequest="320"
                 HorizontalOptions="Start" VerticalOptions="Start" Margin="8" ZIndex="9999"
-                Title="{l:Localized Key=InteractableEditor_Output}"
                 SizeChanged="OnBottomControlsHostSizeChanged"
                 SelectedIndexChanged="OutputPicker_SelectedIndexChanged" />
         <ActivityIndicator IsVisible="{Binding IsPreviewBusy}"
@@ -162,10 +161,6 @@
                         FontFamily="Icons"
                         Clicked="ZoomInButton_Clicked"
                         ToolTipProperties.Text="{l:Localized Key=DraftPage_MenuBar_View_ZoomIn}" />
-                <Button x:Name="FullScreenButton"
-                        Text="{l:Localized Key=DraftPage_Preview_FullScreen}"
-                        IsVisible="False"
-                        Clicked="FullScreenButton_Clicked" />
             </HorizontalStackLayout>
 
             <Border x:Name="OverviewHost"
@@ -214,6 +209,20 @@
                 <Button x:Name="RefreshButton" Text="&#xe5d5;" FontFamily="Icons" Clicked="RefreshButton_Clicked" ToolTipProperties.Text="{l:Localized Key=InteractableEditor_Refersh}" />
             </HorizontalStackLayout>
         </VerticalStackLayout>
+
+        <HorizontalStackLayout x:Name="FullScreenControlsHost"
+                               HorizontalOptions="End"
+                               VerticalOptions="Start"
+                               Margin="8"
+                               Spacing="8"
+                               InputTransparent="False"
+                               SizeChanged="OnFullScreenControlsHostSizeChanged"
+                               ZIndex="9999">
+            <Button x:Name="FullScreenButton"
+                    Text="{l:Localized Key=DraftPage_Preview_FullScreen}"
+                    IsVisible="False"
+                    Clicked="FullScreenButton_Clicked" />
+        </HorizontalStackLayout>
 
         <Border x:Name="InfoDetailsOverlay"
                 IsVisible="False"

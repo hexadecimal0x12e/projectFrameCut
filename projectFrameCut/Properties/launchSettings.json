@@ -22,7 +22,7 @@
     },
     "Headless Server": {
       "commandName": "Project",
-      "commandLineArgs": "server --listen=http://0.0.0.0:23456 \"--dataRoot=D:\\azert\\Documents\\projectFrameCut\" --ffmpegRoot=D:\\azert\\Downloads\\ffmpeg-8.1-full_build-shared\\bin --token=123456789012345678901234567890abcdefg --consoleLog --logDiagnostic "
+      "commandLineArgs": "server --listen=http://0.0.0.0:23456 \"--dataRoot=D:\\azert\\Documents\\projectFrameCut\" --ffmpegRoot=D:\\azert\\Downloads\\ffmpeg-8.1-full_build-shared\\bin --token=123456789012345678901234567890abcdefg --consoleLog --logDiagnostic --redirectWorkerLog"
     }
   }
 }

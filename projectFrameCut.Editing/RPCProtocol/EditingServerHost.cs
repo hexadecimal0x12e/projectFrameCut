@@ -9,10 +9,16 @@ public sealed class EditingServerHost : IAsyncDisposable
     private readonly ProjectStateService _state;
     private readonly EditingBackendService _gui;
     private readonly EditingBackendService _render;
+    private readonly Lock _additionalGate = new();
+    private readonly Dictionary<string, (CancellationTokenSource Lifetime, Task Listener)> _additional = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly Func<string, IReadOnlyList<string>, System.IO.Pipes.NamedPipeServerStream>? _additionalPipeFactory;
 
     public EditingServerHost(string? root = null, string? userDataRoot = null, IEffectEditingRuntime? effects = null,
-        ProjectOpenLock? hostLock = null, bool restrictedFiles = false, string? globalAssetsDatabasePath = null)
+        ProjectOpenLock? hostLock = null, bool restrictedFiles = false, string? globalAssetsDatabasePath = null,
+        Func<string, IReadOnlyList<string>, System.IO.Pipes.NamedPipeServerStream>? additionalPipeFactory = null)
     {
+        _additionalPipeFactory = additionalPipeFactory;
         var filePayloads = new FilePayloadProviderRegistry();
         var assets = new AssetLibraryService(userDataRoot, effects as IAssetMediaRuntime, globalAssetsDatabasePath, filePayloads);
         var templates = new TemplateLibraryService(userDataRoot);
@@ -20,6 +26,7 @@ public sealed class EditingServerHost : IAsyncDisposable
         _state = new(root is null ? null : ProjectOpenLock.Canonicalize(root), assets, hostLock, restrictedFiles);
         _gui = new(_state, assets, templates, textStyles, readOnlyEndpoint: false, effects, filePayloads);
         _render = new(_state, assets, templates, textStyles, readOnlyEndpoint: true, effectRuntime: null, filePayloads: filePayloads);
+        _gui.ManageAdditionalPipe = ManageAdditionalPipeAsync;
     }
 
     public EditingClient ConnectGui(string clientId = "editing-gui")
@@ -70,6 +77,36 @@ public sealed class EditingServerHost : IAsyncDisposable
     public Task ListenForRenderAsync(EditingPipeEndpoint endpoint, CancellationToken ct)
         => ListenAsync(endpoint, _gui, null, ct);
 
+    private Task ManageAdditionalPipeAsync(string token, bool revoke, IReadOnlyList<string> additionalSids, CancellationToken ct)
+    {
+        lock (_additionalGate)
+        {
+            if (revoke)
+            {
+                if (_additional.TryGetValue(token, out var existing)) existing.Lifetime.Cancel();
+                return Task.CompletedTask;
+            }
+            if (_additional.ContainsKey(token)) return Task.CompletedTask;
+            var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var endpoint = new EditingPipeEndpoint(RenderProtocol.AdditionalPipePrefix + token + RenderProtocol.EditingPipeSuffix, token);
+            var listener = additionalSids.Count > 0 && _additionalPipeFactory is not null
+                ? new EditingPipeRpcServer(_gui, (ex, message) => Logger.Log(ex, message)).ListenWithSidsAsync(
+                    endpoint.PipeName, endpoint.Token, additionalSids, _additionalPipeFactory, lifetime.Token)
+                : ListenAsync(endpoint, _gui, null, lifetime.Token);
+            _additional.Add(token, (lifetime, listener));
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class EditingPipeRpcServer(IRpcDispatcher dispatcher, Action<Exception, string> log)
+        : NamedPipeRpcServer(dispatcher, log)
+    {
+        public Task ListenWithSidsAsync(string pipeName, string token, IReadOnlyList<string> additionalSids,
+            Func<string, IReadOnlyList<string>, System.IO.Pipes.NamedPipeServerStream> factory, CancellationToken cancellationToken)
+            => RunListenerAsync(pipeName, token, dispatcher, cancellationToken,
+                pipeFactory: (name, _) => factory(name, additionalSids));
+    }
+
     private static Task ListenAsync(EditingPipeEndpoint endpoint, IRpcDispatcher dispatcher, string? parentPid, CancellationToken ct, bool stopOnDisconnect = false)
         => endpoint.UnixSocket
             ? new UnixSocketRenderServer(dispatcher).RunAsync(endpoint.PipeName, endpoint.Token, ct)
@@ -78,6 +115,16 @@ public sealed class EditingServerHost : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        lock (_additionalGate)
+        {
+            foreach (var pipe in _additional.Values) pipe.Lifetime.Cancel();
+        }
+        foreach (var pipe in _additional.Values)
+        {
+            try { await pipe.Listener.ConfigureAwait(false); } catch (OperationCanceledException) { }
+            pipe.Lifetime.Dispose();
+        }
+        _additional.Clear();
         await _state.Gate.WaitAsync().ConfigureAwait(false);
         try { _state.Close(); _state.ClearGlobalAssetUploads(); }
         finally { _state.Gate.Release(); }

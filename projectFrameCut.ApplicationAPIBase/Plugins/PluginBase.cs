@@ -128,6 +128,16 @@ namespace projectFrameCut.ApplicationAPIBase.Plugins
             return [];
         }
 
+        /// <summary>
+        /// Adds custom actions to the draft timeline context menu.
+        /// </summary>
+        public virtual IReadOnlyList<DraftContextMenuItem> GetContextMenuActions(
+            IDraftPage page,
+            DraftContextMenuContext context)
+        {
+            return [];
+        }
+
         public static string GetWhatProvided(IApplicationPluginBase pluginBase)
         {
             // re-use the base IPluginBase metadata dump

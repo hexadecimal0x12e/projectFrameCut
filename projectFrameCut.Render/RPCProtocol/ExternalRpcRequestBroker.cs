@@ -109,10 +109,12 @@ internal sealed class ExternalRpcRequestBroker : IAsyncDisposable
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
     }
 
-    public async Task ResolveAsync(ResolveExternalRpcRequest decision, Func<Guid, string, string[], Task<string>> createPipe, Action<string> revokePipe, CancellationToken ct)
+    public async Task ResolveAsync(ResolveExternalRpcRequest decision, Func<Guid, string, string[], string, Task<(string Token, bool Editing)>> createPipe,
+        Action<string, string> revokePipe, CancellationToken ct)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         string? token = null;
+        bool editingCreated = false;
         try
         {
             ExternalRpcPipeSettings.ThrowIfDisabled(_externalRpcAllowed());
@@ -140,16 +142,20 @@ internal sealed class ExternalRpcRequestBroker : IAsyncDisposable
                 if (!_request.VerifySignature()) throw new UnauthorizedAccessException("Persistent RPC request signature is invalid.");
             }
             using var rsa = _request.OpenPublicKey();
-            token = await createPipe(authorization?.ClientId ?? Guid.Empty, authorization?.AppName ?? _request.AppName, _request.AdditionalSids).ConfigureAwait(false);
+            (token, editingCreated) = await createPipe(authorization?.ClientId ?? Guid.Empty, authorization?.AppName ?? _request.AppName,
+                _request.AdditionalSids, _request.ServiceId).ConfigureAwait(false);
             ExternalRpcPipeSettings.ThrowIfDisabled(_externalRpcAllowed());
             ct.ThrowIfCancellationRequested();
             _lifetime.Token.ThrowIfCancellationRequested();
+            // An unqualified one-time request serves both channels with a single token. Persistent
+            // clients name the service they want; connecting both channels means two requests.
+            // Only the token is sent: full pipe names would exceed the RSA-OAEP payload limit.
             _request.EncryptedConnection = Convert.ToBase64String(rsa.Encrypt(JsonSerializer.SerializeToUtf8Bytes(new ExternalRpcConnection
             {
                 RequestId = _request.RequestId,
                 ClientId = _request.ClientId,
-                ServiceId = _request.ServiceId,
-                PipeName = RenderProtocol.AdditionalPipePrefix + token,
+                ServiceId = _request.ServiceId == "" && !editingCreated ? "rendering" : _request.ServiceId,
+                Token = token,
             }), RSAEncryptionPadding.OaepSHA256));
             if (authorization is not null && _request.LaunchClient)
             {
@@ -178,7 +184,7 @@ internal sealed class ExternalRpcRequestBroker : IAsyncDisposable
             });
             if (token is not null)
             {
-                try { revokePipe(token); }
+                try { revokePipe(token, _request.ServiceId); }
                 catch (Exception revokeError)
                 {
                     error.Details += $"{Environment.NewLine}Failed to revoke the RPC request pipe:{Environment.NewLine}{revokeError}";

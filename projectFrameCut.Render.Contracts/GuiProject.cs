@@ -32,6 +32,7 @@ public enum GuiProjectOperation
     StartBatch, CompleteBatch, StopBatch,
     ExportFrameSequence, GetRequestProgress,
     ExportAudioSamples,
+    ImportVectorFile,
 }
 
 [ProtoContract]
@@ -48,6 +49,7 @@ public sealed class CreateGuiProjectPipeRequest
     [ProtoMember(2)] public bool Isolated { get; set; }
     [ProtoMember(3)] public string ClientName { get; set; } = string.Empty;
     [ProtoMember(4)] public bool SuppressConnectionNotification { get; set; }
+    [ProtoMember(5)] public string Token { get; set; } = string.Empty;
 }
 
 [ProtoContract]

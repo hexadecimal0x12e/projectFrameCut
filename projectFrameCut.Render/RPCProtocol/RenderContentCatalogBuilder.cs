@@ -46,7 +46,7 @@ public static class RenderContentCatalogBuilder
                         DisplayNameKey = "DisplayName_Effect_" + typeName,
                         DescriptionKey = "Description_Effect_" + typeName,
                         SupportedStages = instance.SupportedStages.Select(s => s.ToString()).ToList(),
-                        Fields = instance.InFields.Values.Select(ToField).ToList()
+                        Fields = instance.Fields.Values.Select(ToInstanceField).ToList()
                     });
                 }
                 finally
@@ -137,6 +137,18 @@ public static class RenderContentCatalogBuilder
         }
     }
 
+    private static FieldCapability ToInstanceField(IEffectArgumentField field) => new()
+    {
+        Id = field.Id,
+        TypeName = field.TypeName,
+        FieldType = (int)field.FieldType,
+        DefaultValue = field.DefaultValue ?? string.Empty,
+        MinValue = field.MinValue ?? string.Empty,
+        MaxValue = field.MaxValue ?? string.Empty,
+        Remarks = field.Remarks ?? string.Empty,
+        IsDynamic = field.IsDynamic,
+        PresetOptions = field.PresetOptions?.ToList() ?? []
+    };
     private static FieldCapability ToField(EffectArgumentFieldDescriptor field) => new()
     {
         Id = field.Id,

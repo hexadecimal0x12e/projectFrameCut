@@ -163,12 +163,15 @@ namespace projectFrameCut.InteractableEditor
         private bool _isPointerOverBottomControls;
         private bool _autoHideZoomControls;
         private bool _isPointerOverZoomControls;
+        private bool _autoHideFullScreenControls;
+        private bool _isPointerOverFullScreenControls;
         private bool _autoHideInfoIndicator;
         private bool _isPointerOverInfoIndicator;
         private string? _infoIndicatorMessage;
         private long _infoIndicatorRevealUntilTick;
         private CancellationTokenSource? _hideBottomControlsCts;
         private CancellationTokenSource? _hideZoomControlsCts;
+        private CancellationTokenSource? _hideFullScreenControlsCts;
         private CancellationTokenSource? _hideInfoIndicatorCts;
 
         private const int PreviewRefreshThrottleMs = 180;
@@ -1135,6 +1138,11 @@ namespace projectFrameCut.InteractableEditor
             zoomHoverPointer.PointerExited += OnZoomControlsHostExited;
             ZoomControlsHost.GestureRecognizers.Add(zoomHoverPointer);
 
+            var fullScreenHoverPointer = new PointerGestureRecognizer();
+            fullScreenHoverPointer.PointerEntered += OnFullScreenControlsHostEntered;
+            fullScreenHoverPointer.PointerExited += OnFullScreenControlsHostExited;
+            FullScreenControlsHost.GestureRecognizers.Add(fullScreenHoverPointer);
+
             var infoHoverPointer = new PointerGestureRecognizer();
             infoHoverPointer.PointerEntered += OnInfoIndicatorEntered;
             infoHoverPointer.PointerExited += OnInfoIndicatorExited;
@@ -1594,6 +1602,13 @@ namespace projectFrameCut.InteractableEditor
         {
             _fullScreenPreviewCallback = callback;
             FullScreenButton.IsVisible = callback is not null;
+            if (callback is null)
+            {
+                _isPointerOverFullScreenControls = false;
+                CancelHideFullScreenControlsDebounce();
+            }
+
+            Dispatcher.Dispatch(() => UpdateBottomControlsVisibility(GetRenderRect()));
             return this;
         }
 
@@ -5399,12 +5414,19 @@ namespace projectFrameCut.InteractableEditor
                 && leftGap >= Math.Max(infoIndicatorWidth, zoomControlsWidth) + LeftControlsHost.Margin.Left;
             var hasInfoVerticalRoom = infoIndicatorHeight > 0d
                 && bottomGap >= infoIndicatorHeight + zoomStackHeight + 16d;
+            var fullScreenControlsWidth = FullScreenButton.IsVisible ? FullScreenControlsHost.Width : 0d;
+            var fullScreenControlsHeight = FullScreenButton.IsVisible ? FullScreenControlsHost.Height : 0d;
+            var hasFullScreenHorizontalRoom = fullScreenControlsWidth > 0d
+                && rightGap >= fullScreenControlsWidth + 8d;
+            var hasFullScreenVerticalRoom = fullScreenControlsHeight > 0d
+                && renderRect.Y >= fullScreenControlsHeight + 8d;
 
             // Keep the controls visible whenever they fit beside or below the preview.
             // Only fall back to hover-to-show when both directions would overlap it.
             var controlsHeight = BottomControlsHost.Height;
             _autoHideBottomControls = bottomGap < controlsHeight + 8d && !hasControlsHorizontalRoom;
             _autoHideZoomControls = !hasZoomVerticalRoom && !hasZoomHorizontalRoom;
+            _autoHideFullScreenControls = !hasFullScreenVerticalRoom && !hasFullScreenHorizontalRoom;
             _autoHideInfoIndicator = !hasInfoVerticalRoom && !hasInfoHorizontalRoom;
 
             Dispatcher.Dispatch(() =>
@@ -5429,6 +5451,16 @@ namespace projectFrameCut.InteractableEditor
                 else if (!_isPointerOverZoomControls)
                 {
                     ZoomControlsHost.Opacity = 0d;
+                }
+
+                if (!_autoHideFullScreenControls)
+                {
+                    CancelHideFullScreenControlsDebounce();
+                    FullScreenControlsHost.Opacity = 1d;
+                }
+                else if (!_isPointerOverFullScreenControls)
+                {
+                    FullScreenControlsHost.Opacity = 0d;
                 }
 
                 if (!InfoIndicatorHost.IsVisible)
@@ -5473,6 +5505,14 @@ namespace projectFrameCut.InteractableEditor
             }
         }
 
+        private void OnFullScreenControlsHostSizeChanged(object? sender, EventArgs e)
+        {
+            if (_videoWidth > 0d && _videoHeight > 0d && _canvasWidth > 0d && _canvasHeight > 0d)
+            {
+                UpdateBottomControlsVisibility(GetRenderRect());
+            }
+        }
+
         private void OnBottomControlsHostEntered(object? sender, PointerEventArgs e)
         {
             _isPointerOverBottomControls = true;
@@ -5504,6 +5544,27 @@ namespace projectFrameCut.InteractableEditor
             if (_autoHideZoomControls)
             {
                 ScheduleZoomControlsHide(250);
+            }
+        }
+
+        private void OnFullScreenControlsHostEntered(object? sender, PointerEventArgs e)
+        {
+            if (!FullScreenButton.IsVisible)
+            {
+                return;
+            }
+
+            _isPointerOverFullScreenControls = true;
+            CancelHideFullScreenControlsDebounce();
+            FullScreenControlsHost.Opacity = 1d;
+        }
+
+        private void OnFullScreenControlsHostExited(object? sender, PointerEventArgs e)
+        {
+            _isPointerOverFullScreenControls = false;
+            if (_autoHideFullScreenControls)
+            {
+                ScheduleFullScreenControlsHide(250);
             }
         }
 
@@ -5545,6 +5606,14 @@ namespace projectFrameCut.InteractableEditor
             _ = HideZoomControlsAfterDelayAsync(delayMs, cts);
         }
 
+        private void ScheduleFullScreenControlsHide(int delayMs)
+        {
+            CancelHideFullScreenControlsDebounce();
+            var cts = new CancellationTokenSource();
+            _hideFullScreenControlsCts = cts;
+            _ = HideFullScreenControlsAfterDelayAsync(delayMs, cts);
+        }
+
         private async Task HideBottomControlsAfterDelayAsync(int delayMs, CancellationTokenSource cts)
         {
             try
@@ -5584,6 +5653,29 @@ namespace projectFrameCut.InteractableEditor
             finally
             {
                 if (ReferenceEquals(Interlocked.CompareExchange(ref _hideZoomControlsCts, null, cts), cts))
+                {
+                    cts.Dispose();
+                }
+            }
+        }
+
+        private async Task HideFullScreenControlsAfterDelayAsync(int delayMs, CancellationTokenSource cts)
+        {
+            try
+            {
+                await Task.Delay(Math.Max(0, delayMs), cts.Token);
+                if (!_isPointerOverFullScreenControls && _autoHideFullScreenControls)
+                {
+                    FullScreenControlsHost.Opacity = 0d;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // 鼠标在延迟期间重新进入，取消隐藏。
+            }
+            finally
+            {
+                if (ReferenceEquals(Interlocked.CompareExchange(ref _hideFullScreenControlsCts, null, cts), cts))
                 {
                     cts.Dispose();
                 }
@@ -5635,6 +5727,16 @@ namespace projectFrameCut.InteractableEditor
         private void CancelHideZoomControlsDebounce()
         {
             var cts = Interlocked.Exchange(ref _hideZoomControlsCts, null);
+            if (cts is not null)
+            {
+                cts.Cancel();
+                cts.Dispose();
+            }
+        }
+
+        private void CancelHideFullScreenControlsDebounce()
+        {
+            var cts = Interlocked.Exchange(ref _hideFullScreenControlsCts, null);
             if (cts is not null)
             {
                 cts.Cancel();

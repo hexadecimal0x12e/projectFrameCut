@@ -1,9 +1,9 @@
 @{
     RootModule = 'projectFrameCut.PowerShell.dll'
-    ModuleVersion = '1.1.0'
+    ModuleVersion = '1.2.0'
     GUID = '9901ed15-a0dc-433c-b5b7-8cc62a5c8fa4'
     Author = 'projectFrameCut'
-    Description = 'Manage local projectFrameCut projects offline and edit authorized GUI projects through RPC.'
+    Description = 'Manage local and remote projectFrameCut projects, and edit GUI, HTTP, and managed project sessions through RPC.'
     PowerShellVersion = '7.6.0'
     CompatiblePSEditions = @('Core')
     RequiredAssemblies = @('protobuf-net.Core.dll', 'protobuf-net.dll', 'projectFrameCut.Render.Contracts.dll')
@@ -50,6 +50,7 @@
         'Get-ProjectVectorClip',
         'Add-ProjectVectorCanvasClip',
         'Add-ProjectVectorComponentClip',
+        'Import-ProjectVectorFile',
         'Set-ProjectVectorClip',
         'Get-ProjectVectorComponent',
         'Add-ProjectVectorComponent',

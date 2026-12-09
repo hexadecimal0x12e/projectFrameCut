@@ -4,7 +4,7 @@
 
 ## CLI
 
-等待授权并将解密后的 `RequestId`、`PipeName`、`Token` JSON 输出到标准输出：
+等待授权并将解密后的 `RequestId`、`ServiceId`、`Token` JSON 输出到标准错误流（成功 JSON 在 stderr）：
 
 ```powershell
 pjfc rpc_request --name="My App" --author="My Company" --purpose="生成预览" --wait
@@ -35,13 +35,16 @@ pjfc gui --rpcAuthorize --rpcAppName="My App" --rpcAuthor="My Company" --rpcPurp
 
 `--rpcExecutable`、`--rpcArguments` 和 `--rpcResponse` 均可省略。响应文件必须位于目标实例的 `RpcRequest` 目录且不能已存在，内容包含授权状态和主程序生成的 `ClientId`。设置的安全页面可以查看和撤销持久客户端；撤销后必须重新授权。
 
-持久客户端随后通过同一个 `rpc_request` 文件协议按需获取服务管道：
+持久客户端随后通过同一个 `rpc_request` 文件协议按需获取服务管道。自动请求可分别为 Editing 和 Rendering 请求额外管道：
 
 ```powershell
-pjfc rpc_request --clientId=<ClientId> --service=external-source --privateKey="C:\MyApp\private.pem" --wait
+pjfc rpc_request --clientId=<ClientId> --service=editing --privateKey="C:\MyApp\private.pem" --wait
+pjfc rpc_request --clientId=<ClientId> --service=rendering --privateKey="C:\MyApp\private.pem" --wait
 ```
 
-CLI 使用私钥对 `Version`、`Mode`、`RequestId`、`ClientId`、`ServiceId`、启动标记、公钥和过期时间生成 RSA-PSS-SHA256 签名。后端只会在客户端未撤销、公钥匹配且签名有效时自动批准。`--launch` 可在批准后启动授权记录中的可执行文件；没有可执行文件或不传 `--launch` 时只返回管道，不启动进程。固定启动参数可以为空。
+`--service=editing` 和 `--service=rendering` 分别请求 Editing 和 Rendering 服务器的额外管道。CLI 使用私钥对 `Version`、`Mode`、`RequestId`、`ClientId`、`ServiceId`、启动标记、公钥和过期时间生成 RSA-PSS-SHA256 签名。后端只会在客户端未撤销、公钥匹配且签名有效时自动批准。`--launch` 可在批准后启动授权记录中的可执行文件；没有可执行文件或不传 `--launch` 时只返回管道，不启动进程。固定启动参数可以为空。
+
+一次性请求的 `--addSID` 会同时作用于同一令牌创建的 Editing 和 Rendering 管道。
 
 ## 文件协议 v1
 
@@ -69,10 +72,16 @@ CLI 使用私钥对 `Version`、`Mode`、`RequestId`、`ClientId`、`ServiceId`�
 授权后，后端改写原文件：`Status` 变为 `approved`、`denied`、`expired` 或 `failed`。仅 `approved` 包含 `EncryptedConnection`，它是 RSA-OAEP-SHA256 加密后字节的 Base64。解密得到 UTF-8 JSON：
 
 ```json
-{"RequestId":"原请求ID","ClientId":"授权客户端ID","ServiceId":"external-source","PipeName":"projectFrameCut-rpc-...","Token":"..."}
+{"RequestId":"原请求ID","ClientId":"授权客户端ID","ServiceId":"","Token":"64位十六进制令牌"}
 ```
 
-使用对应私钥解密，校验 RequestId 和 ClientId，再以 PipeName、Token 和该 ClientId 完成 Render RPC 握手。管道在后端关闭时失效；请求过期时间不是已授权管道的失效时间。一次性授权管道不会接受外部视频源注册。
+连接内容只包含令牌，不包含完整管道名：3072 位 RSA-OAEP-SHA256 的明文上限较小，管道名由令牌和固定后缀推导。使用对应私钥解密，校验 RequestId、ClientId 和令牌，再完成 RPC 握手：
+
+- 一次性请求（`ServiceId` 为空）同时创建 Editing 和 Rendering 两条管道，共用同一令牌：`projectFrameCut-rpc-<Token>-editing_rpc` 与 `...-rendering_rpc`。客户端应连接两者。两条管道都由 Editing/Render 服务直接承载，不经过 `GuiProjectBroker`，也不绑定 GUI 会话或窗口生命周期；GUI 只负责弹出一次性授权确认。
+- 未提供 Editing 后端的宿主会把 `ServiceId` 设为 `rendering`，此时只有 `...-rendering_rpc` 管道。
+- 持久请求的 `ServiceId` 与请求一致（`editing`、`rendering`、`rpc` 或 `external-source`）；客户端分别按后缀连接 `...-editing_rpc` 或 `...-rendering_rpc`。同时使用两个服务需要分别提交 `--service=editing` 和 `--service=rendering` 两次请求。
+
+管道在后端关闭时失效；请求过期时间不是已授权管道的失效时间。一次性授权管道不会接受外部视频源注册。
 
 ## RPC 外部媒体源
 
@@ -107,4 +116,6 @@ await client.RegisterExternalMaskSourcesAsync(new() { Sources = maskProvider.Mas
 
 请求文件和日志不包含明文管道名、token 或私钥，泄漏文件不会直接泄漏 RPC 凭据。`ClientId` 只是授权记录索引，不是凭据；持久请求必须证明持有对应私钥。公钥指纹在弹框中展示；名称、作者和用途由请求方填写，不代表已验证身份。此协议不认证主应用的响应，也不防御能修改文件或读取进程内存的同用户恶意程序；调用方仍应保护私钥和程序输出。
 
-`GetExternalRpcRequest` 和 `ResolveExternalRpcRequest` 只在内部管理管道提供，额外管道不能领取或批准请求。原菜单手动创建管道功能保持可用。
+`GetExternalRpcRequest` 和 `ResolveExternalRpcRequest` 只在内部管理管道提供，额外管道不能领取或批准请求。
+
+GUI 手动创建管道时，界面显示随机生成的前缀。客户端连接 Editing 或 Rendering 服务器时，分别在此前缀后追加 `-editing_rpc` 或 `-rendering_rpc` 作为管道名；连接 token 使用界面显示的原始前缀。
