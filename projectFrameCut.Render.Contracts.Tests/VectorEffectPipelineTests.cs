@@ -223,6 +223,49 @@ public sealed class VectorEffectPipelineTests
     }
 
     [TestMethod]
+    public void VectorCanvasClipExposesOnlyConfiguredComponentArguments()
+    {
+        var component = new RectangleComponent { Name = "rectangle" };
+        using var clip = new VectorCanvasClip
+        {
+            Id = Guid.NewGuid(),
+            Name = "vector",
+            Duration = 1,
+            Components = [component],
+        };
+        string widthId = $"{VectorCanvasClip.ComponentArgumentPrefix}{component.Id:D}.Width";
+        string heightId = $"{VectorCanvasClip.ComponentArgumentPrefix}{component.Id:D}.Height";
+
+        var defaults = clip.ArgumentFields;
+        Assert.IsTrue(defaults.ContainsKey(nameof(IClip.TargetWidth)));
+        Assert.IsFalse(defaults.Keys.Any(id => id.StartsWith(VectorCanvasClip.ComponentArgumentPrefix, StringComparison.Ordinal)));
+
+        using var componentClip = new VectorComponentClip
+        {
+            Id = Guid.NewGuid(),
+            Name = "component",
+            Duration = 1,
+            Components = [new RectangleComponent()],
+        };
+        Assert.IsFalse(componentClip.ArgumentFields.Keys.Any(
+            id => id.StartsWith(VectorCanvasClip.ComponentArgumentPrefix, StringComparison.Ordinal)));
+
+        clip.ExtraData[VectorCanvasClip.BindableArgumentsKey] = new[] { widthId };
+        Assert.IsTrue(clip.ArgumentFields.ContainsKey(widthId));
+        Assert.IsFalse(clip.ArgumentFields.ContainsKey(heightId));
+
+        clip.ExtraData[VectorCanvasClip.BindableArgumentsKey] = new[] { widthId, heightId };
+        var configuredFields = clip.ArgumentFields;
+        Assert.IsTrue(configuredFields.ContainsKey(widthId));
+        Assert.IsTrue(configuredFields.ContainsKey(heightId));
+
+        configuredFields[widthId].WriteValue!(clip, 0.8f);
+        configuredFields[heightId].WriteValue!(clip, 0.6f);
+        Assert.AreEqual(0.8f, Convert.ToSingle(component.Parameters["Width"]));
+        Assert.AreEqual(0.6f, Convert.ToSingle(component.Parameters["Height"]));
+    }
+
+    [TestMethod]
     public void DualInputTransformEvaluatesBothNativePipelinesOnceForEitherOrder()
     {
         foreach (var order in new[] { TransformRenderOrder.BeforeEffects, TransformRenderOrder.AfterEffects })

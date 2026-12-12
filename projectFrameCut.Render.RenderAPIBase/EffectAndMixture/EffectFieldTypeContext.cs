@@ -423,7 +423,7 @@ public sealed class EffectFieldTypeResolution
         var contract = input ? GetInputContract(provider, fieldId) : GetOutputContract(provider, fieldId);
         if (value is null && field.FieldType.HasFlag(EffectArgumentFieldType.Mandatory) || !EffectFieldTypes.Accepts(type, value, contract))
         {
-            var ex = new InvalidOperationException($"Provider {provider.Id} {(input ? "input" : "output")} '{fieldId}' expects {contract?.Id ?? type.ToString()}, received {value?.GetType().FullName ?? "null"}, frame {frame}.");
+            var ex = new InvalidOperationException($"Provider {provider.Id} {(input ? "input" : "output")} '{fieldId}' expects {contract?.Id ?? type.ToString()}, received {value?.GetType().FullName ?? "null"} ({value?.ToString() ?? "null"}), frame {frame}.");
             EffectProviderFailure.Attach(ex, provider.Id, fieldId);
             throw ex;
         }

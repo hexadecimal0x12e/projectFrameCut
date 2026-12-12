@@ -81,6 +81,22 @@
                             <Button Grid.Column="1" x:Name="ClearDiagnosticsButton" Text="{l:Localized Key=UserDataManagePage_Clear}" Clicked="ClearDiagnosticsButton_Clicked" />
                         </Grid>
                         <BoxView HeightRequest="1" Color="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}" />
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <VerticalStackLayout>
+                                <Label Text="{l:Localized Key=UserDataManagePage_CategorySupportingFramework}" FontAttributes="Bold" />
+                                <Label x:Name="SupportingFrameworkStatusLabel" Style="{StaticResource MutedLabelStyle}" />
+                            </VerticalStackLayout>
+                            <Button Grid.Column="1" x:Name="ClearSupportingFrameworkButton" Text="{l:Localized Key=UserDataManagePage_Clear}" Clicked="ClearSupportingFrameworkButton_Clicked" />
+                        </Grid>
+                        <BoxView HeightRequest="1" Color="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}" />
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <VerticalStackLayout>
+                                <Label Text="{l:Localized Key=UserDataManagePage_CategoryRemoteLocalCache}" FontAttributes="Bold" />
+                                <Label x:Name="RemoteLocalCacheButtonStatusLabel" Style="{StaticResource MutedLabelStyle}" />
+                            </VerticalStackLayout>
+                            <Button Grid.Column="1" x:Name="ClearRemoteLocalCacheButton" Text="{l:Localized Key=UserDataManagePage_Clear}" Clicked="ClearRemoteLocalCacheButton_Clicked" />
+                        </Grid>
+                        <BoxView HeightRequest="1" Color="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}" />
                         <VerticalStackLayout>
                             <Label Text="{l:Localized Key=UserDataManagePage_CategoryConfigResources}" FontAttributes="Bold" />
                             <Label x:Name="ConfigStatusLabel" Style="{StaticResource MutedLabelStyle}" />

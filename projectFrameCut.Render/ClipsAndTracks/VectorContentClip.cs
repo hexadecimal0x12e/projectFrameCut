@@ -11,11 +11,18 @@ using projectFrameCut.Render.VectorContent.Components;
 using projectFrameCut.Render.VectorContent;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Diagnostics;
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 
 namespace projectFrameCut.Render.ClipsAndTracks
 {
     public class VectorCanvasClip : IVectorContentClip
     {
+        public const string ComponentArgumentPrefix = "Component.";
+        public const string BindableArgumentsKey = "VectorCanvas.BindableArguments";
+        private static readonly ConditionalWeakTable<IVectorComponent, ConcurrentDictionary<string, ClipArgumentFieldDescriptor>> ArgumentFieldCache = new();
+
         [JsonIgnore]
         public bool ProcessesVectorPictureEffects => true;
 
@@ -80,7 +87,6 @@ namespace projectFrameCut.Render.ClipsAndTracks
 
         public ISourceReplacementEffect? AlternativeSource { get; set; }
 
-        private const string ComponentPrefix = "Component.";
         private static readonly EffectPortTypeContract PointsContract = new("projectFrameCut.Vector.Points", "Points");
 
         private static object ReadComponentArgument(IVectorComponent component, EffectArgumentFieldDescriptor field)
@@ -110,27 +116,92 @@ namespace projectFrameCut.Render.ClipsAndTracks
             }
         }
 
-        private static IEnumerable<EffectArgumentFieldDescriptor> GetComponentFields(IVectorComponent component)
+        public sealed record BindableArgumentOption(Guid ComponentId, string ComponentName, string Id, string ParameterName);
+
+        public static IReadOnlyList<BindableArgumentOption> GetBindableArgumentOptions(IEnumerable<IVectorComponent> components) =>
+            EnumerateComponents(components)
+                .SelectMany(component => GetComponentFields(component).Select(field =>
+                    new BindableArgumentOption(component.Id, component.Name, $"{ComponentArgumentPrefix}{component.Id:D}.{field.Id}", field.Id)))
+                .ToArray();
+
+        public static HashSet<string> ReadBindableArgumentIds(Dictionary<string, object>? extraData)
         {
-            if (component is not (BaseShapeComponent or TextComponent or ComponentGroup)) return component.ParameterFields.Values;
-            return component.Parameters.Where(p => p.Key is not ("Children" or "IsSVG" or "IsImportedGroup" or "SourceFile")
-                && !p.Key.StartsWith("TextStyleProvider_", StringComparison.Ordinal))
-                .Select(p => new EffectArgumentFieldDescriptor
-                {
-                    Id = p.Key,
-                    FieldType = EffectParamConvert.Normalize(p.Value) switch
+            if (extraData?.TryGetValue(BindableArgumentsKey, out var raw) != true) return new(StringComparer.Ordinal);
+            string json = raw switch
+            {
+                JsonElement element => element.ValueKind == JsonValueKind.String ? element.GetString()! : element.GetRawText(),
+                string text => text,
+                _ => JsonSerializer.Serialize(raw),
+            };
+            return (JsonSerializer.Deserialize<string[]>(json) ?? [])
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .ToHashSet(StringComparer.Ordinal);
+        }
+
+        private static Dictionary<Guid, HashSet<string>> GroupBindableArgumentIds(IEnumerable<string> argumentIds)
+        {
+            var result = new Dictionary<Guid, HashSet<string>>();
+            foreach (string argumentId in argumentIds)
+            {
+                if (!argumentId.StartsWith(ComponentArgumentPrefix, StringComparison.Ordinal)) continue;
+                string remainder = argumentId[ComponentArgumentPrefix.Length..];
+                int separator = remainder.IndexOf('.');
+                if (separator <= 0 || !Guid.TryParseExact(remainder[..separator], "D", out var componentId)
+                    || separator == remainder.Length - 1) continue;
+                if (!result.TryGetValue(componentId, out var fields))
+                    result[componentId] = fields = new(StringComparer.Ordinal);
+                fields.Add(remainder[(separator + 1)..]);
+            }
+            return result;
+        }
+
+        private static bool IsSelectedComponentArgument(
+            string argumentId, IReadOnlyDictionary<Guid, HashSet<string>> selectedFields)
+        {
+            if (!argumentId.StartsWith(ComponentArgumentPrefix, StringComparison.Ordinal)) return false;
+            string remainder = argumentId[ComponentArgumentPrefix.Length..];
+            int separator = remainder.IndexOf('.');
+            return separator > 0
+                && Guid.TryParseExact(remainder[..separator], "D", out var componentId)
+                && separator < remainder.Length - 1
+                && selectedFields.TryGetValue(componentId, out var fields)
+                && fields.Contains(remainder[(separator + 1)..]);
+        }
+
+        private static IEnumerable<EffectArgumentFieldDescriptor> GetComponentFields(
+            IVectorComponent component, IReadOnlySet<string>? selectedFields = null)
+        {
+            if (selectedFields is { Count: 0 }) return [];
+            IEnumerable<EffectArgumentFieldDescriptor> fields;
+            if (component is not (BaseShapeComponent or TextComponent or ComponentGroup))
+            {
+                fields = component.ParameterFields.Values;
+            }
+            else
+            {
+                fields = component.Parameters
+                    .Where(p => (selectedFields is null || selectedFields.Contains(p.Key))
+                        && p.Key is not ("Children" or "IsSVG" or "IsImportedGroup" or "SourceFile")
+                        && !p.Key.StartsWith("TextStyleProvider_", StringComparison.Ordinal))
+                    .Select(p => new EffectArgumentFieldDescriptor
                     {
-                        bool => EffectArgumentFieldType.Boolean,
-                        string => EffectArgumentFieldType.String,
-                        int or long => p.Key is "LayerIndex" or "TextAlignment"
-                            ? EffectArgumentFieldType.Integer : EffectArgumentFieldType.Numeric,
-                        float or double or decimal or uint or ulong => EffectArgumentFieldType.Numeric,
-                        _ => EffectArgumentFieldType.Unknown,
-                    },
-                }).Where(f => f.FieldType != EffectArgumentFieldType.Unknown)
-                .Concat(component is BaseShapeComponent && component.Parameters.ContainsKey("Points")
-                    ? [new EffectArgumentFieldDescriptor { Id = "Points", FieldType = EffectArgumentFieldType.CustomType, TypeContract = PointsContract }]
-                    : Array.Empty<EffectArgumentFieldDescriptor>());
+                        Id = p.Key,
+                        FieldType = EffectParamConvert.Normalize(p.Value) switch
+                        {
+                            bool => EffectArgumentFieldType.Boolean,
+                            string => EffectArgumentFieldType.String,
+                            int or long => p.Key is "LayerIndex" or "TextAlignment"
+                                ? EffectArgumentFieldType.Integer : EffectArgumentFieldType.Numeric,
+                            float or double or decimal or uint or ulong => EffectArgumentFieldType.Numeric,
+                            _ => EffectArgumentFieldType.Unknown,
+                        },
+                    }).Where(f => f.FieldType != EffectArgumentFieldType.Unknown)
+                    .Concat(component is BaseShapeComponent && component.Parameters.ContainsKey("Points")
+                        && (selectedFields is null || selectedFields.Contains("Points"))
+                        ? [new EffectArgumentFieldDescriptor { Id = "Points", FieldType = EffectArgumentFieldType.CustomType, TypeContract = PointsContract }]
+                        : Array.Empty<EffectArgumentFieldDescriptor>());
+            }
+            return selectedFields is null ? fields : fields.Where(field => selectedFields.Contains(field.Id));
         }
 
         [JsonIgnore]
@@ -139,26 +210,43 @@ namespace projectFrameCut.Render.ClipsAndTracks
             get
             {
                 var fields = new Dictionary<string, ClipArgumentFieldDescriptor>(ClipArgumentHandler.DefaultFields);
+                var selectedFields = GroupBindableArgumentIds(ReadBindableArgumentIds(ExtraData));
+                if (selectedFields.Count == 0) return fields;
                 foreach (var component in EnumerateComponents(GetParameterComponents()))
-                    foreach (var descriptor in GetComponentFields(component))
+                {
+                    if (!selectedFields.TryGetValue(component.Id, out var componentFields)) continue;
+                    var componentCache = ArgumentFieldCache.GetValue(component,
+                        _ => new ConcurrentDictionary<string, ClipArgumentFieldDescriptor>(StringComparer.Ordinal));
+                    foreach (var descriptor in GetComponentFields(component, componentFields))
                     {
-                        string key = $"{ComponentPrefix}{component.Id:D}.{descriptor.Id}";
-                        fields.TryAdd(key, new ClipArgumentFieldDescriptor
+                        string key = $"{ComponentArgumentPrefix}{component.Id:D}.{descriptor.Id}";
+                        fields.TryAdd(key, componentCache.GetOrAdd(descriptor.Id, (_) =>
                         {
-                            Id = key, FieldType = descriptor.FieldType, TypeContract = descriptor.TypeContract,
-                            DefaultValue = descriptor.DefaultValue, MinValue = descriptor.MinValue, MaxValue = descriptor.MaxValue,
-                            PresetOptions = descriptor.PresetOptions, Remarks = descriptor.Remarks,
-                            ReadValue = _ => ReadComponentArgument(component, descriptor),
-                            WriteValue = (c, value) =>
+                            LogDiagnostic($"[VectorCanvasClip] Bindable Argument Cache miss with component {key}");
+                            return new ClipArgumentFieldDescriptor
                             {
-                                var clip = (VectorCanvasClip)c;
-                                if (clip.Components.Count == 0) clip.Components = clip.DeserializeComponents();
-                                var target = EnumerateComponents(clip.Components).First(x => x.Id == component.Id);
-                                target.Parameters[descriptor.Id] = WriteComponentArgument(descriptor, value);
-                                clip.SerializeComponents(clip.Components);
-                            },
-                        });
+                                Id = key,
+                                FieldType = descriptor.FieldType,
+                                TypeContract = descriptor.TypeContract,
+                                DefaultValue = descriptor.DefaultValue,
+                                MinValue = descriptor.MinValue,
+                                MaxValue = descriptor.MaxValue,
+                                PresetOptions = descriptor.PresetOptions,
+                                Remarks = descriptor.Remarks,
+                                ReadValue = _ => ReadComponentArgument(component, descriptor),
+                                WriteValue = (c, value) =>
+                                {
+                                    var clip = (VectorCanvasClip)c;
+                                    if (clip.Components.Count == 0) clip.Components = clip.DeserializeComponents();
+                                    var target = EnumerateComponents(clip.Components).First(x => x.Id == component.Id);
+                                    target.Parameters[descriptor.Id] = WriteComponentArgument(descriptor, value);
+                                    clip.SerializeComponents(clip.Components);
+                                },
+                            };
+                        }));
                     }
+                }
+
                 return fields;
             }
         }
@@ -168,14 +256,18 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public virtual IClip HandleArguments(IReadOnlyDictionary<string, object> arguments)
         {
             var copy = (VectorCanvasClip)ClipArgumentHandler.Handle(this,
-                arguments.Where(p => !p.Key.StartsWith(ComponentPrefix, StringComparison.Ordinal)).ToDictionary());
-            if (arguments.Keys.Any(key => key.StartsWith(ComponentPrefix, StringComparison.Ordinal)))
+                arguments.Where(p => !p.Key.StartsWith(ComponentArgumentPrefix, StringComparison.Ordinal)).ToDictionary());
+            var selectedFields = GroupBindableArgumentIds(ReadBindableArgumentIds(ExtraData));
+            if (arguments.Keys.Any(key => IsSelectedComponentArgument(key, selectedFields)))
             {
                 copy.Components = GetParameterComponents().Select(VectorComponentSerializer.Clone).ToList();
                 foreach (var component in EnumerateComponents(copy.Components))
-                    foreach (var field in GetComponentFields(component))
-                        if (arguments.TryGetValue($"{ComponentPrefix}{component.Id:D}.{field.Id}", out var value))
+                {
+                    if (!selectedFields.TryGetValue(component.Id, out var componentFields)) continue;
+                    foreach (var field in GetComponentFields(component, componentFields))
+                        if (arguments.TryGetValue($"{ComponentArgumentPrefix}{component.Id:D}.{field.Id}", out var value))
                             component.Parameters[field.Id] = WriteComponentArgument(field, value);
+                }
             }
             return copy;
         }

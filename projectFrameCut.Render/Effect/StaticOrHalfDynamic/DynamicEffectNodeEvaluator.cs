@@ -134,7 +134,8 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                         var resolved = key == selectedKey ? selectedInput!.Value : resolver.Resolve(binding).Value;
                         if (ReferenceEquals(resolved, EffectBranchState.Inactive)) return frame.CreateInactive(provider);
                         parameter = key == selectedKey || provider is EqualityComparisonNodeEffectProvider && (key is "A" or "B")
-                            ? resolved : resolved ?? frame.Fallback(field);
+                            ? resolved : resolved ?? (provider.TypeOfEffect == EffectType.MixtureProvider && key == MixtureProviderBase.ContentPositionKey
+                                ? null : frame.Fallback(field));
                     }
                     // Preserve operand types for numeric comparison and overload selection.
                     if (!(provider is NumericComparisonNodeEffectProvider && (key is "A" or "B")

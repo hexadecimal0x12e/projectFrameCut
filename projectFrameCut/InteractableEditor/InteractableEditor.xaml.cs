@@ -1601,7 +1601,6 @@ namespace projectFrameCut.InteractableEditor
         public InteractableEditor ConfigureFullScreenPreview(Func<Task>? callback)
         {
             _fullScreenPreviewCallback = callback;
-            FullScreenButton.IsVisible = callback is not null;
             if (callback is null)
             {
                 _isPointerOverFullScreenControls = false;
@@ -4717,6 +4716,277 @@ namespace projectFrameCut.InteractableEditor
 
         #endregion
 
+        #region volume
+        private float _previewVolume = 1f;
+        private Func<float, Task>? _previewVolumeChanged;
+        private bool _isVolumePanelOpen;
+        private bool _updatingPreviewVolumeSlider;
+
+        public float PreviewVolume => _previewVolume;
+
+        public void ConfigurePreviewVolume(float volume, Func<float, Task> changed)
+        {
+            _previewVolumeChanged = changed;
+            _previewVolume = Math.Clamp(volume, 0f, 1f);
+            _updatingPreviewVolumeSlider = true;
+            try { PreviewVolumeSlider.Value = _previewVolume; }
+            finally { _updatingPreviewVolumeSlider = false; }
+        }
+
+        private void VolumeControlButton_Clicked(object? sender, EventArgs e)
+        {
+            if (_isVolumePanelOpen)
+            {
+                CloseVolumePanel();
+                return;
+            }
+
+            CloseOutputMenu();
+            VolumePanel.Margin = new Thickness(0d, FullScreenControlsHost.Y + FullScreenControlsHost.Height + 4d,
+                FullScreenControlsHost.Margin.Right, 0d);
+            VolumePanel.IsVisible = true;
+            _isVolumePanelOpen = true;
+            PopupScrim.IsVisible = true;
+            FullScreenControlsHost.Opacity = 1d;
+        }
+
+        private void CloseVolumePanel()
+        {
+            if (!_isVolumePanelOpen) return;
+            _isVolumePanelOpen = false;
+            VolumePanel.IsVisible = false;
+            if (!_isOutputMenuOpen) PopupScrim.IsVisible = false;
+        }
+
+        private void PopupScrim_Clicked(object? sender, EventArgs e)
+        {
+            CloseOutputMenu();
+            CloseVolumePanel();
+        }
+
+        private async void PreviewVolumeSlider_ValueChanged(object? sender, ValueChangedEventArgs e)
+        {
+            if (_updatingPreviewVolumeSlider) return;
+            _previewVolume = (float)e.NewValue;
+            if (_previewVolumeChanged is null) return;
+            try
+            {
+                await _previewVolumeChanged(_previewVolume);
+            }
+            catch (Exception ex)
+            {
+                Log(ex, "Set preview volume", this);
+            }
+        }
+        #endregion
+
+        #region multi out
+        private List<(Guid? Id, string Name)> _renderOutputs = [];
+        private Func<Task>? _renderOutputChanged;
+        private bool _autoHideOutputPicker;
+        private bool _isPointerOverOutputPicker;
+        private bool _isOutputMenuOpen;
+        private Microsoft.Maui.Dispatching.IDispatcherTimer? _hideOutputPickerTimer;
+        public Guid? SelectedRenderOutputId { get; private set; }
+
+        private void InitializeOutputPickerAutoHide()
+        {
+            var pointer = new PointerGestureRecognizer();
+            pointer.PointerEntered += (_, _) =>
+            {
+                _isPointerOverOutputPicker = true;
+                _hideOutputPickerTimer?.Stop();
+                OutputControlsHost.Opacity = 1;
+            };
+            pointer.PointerExited += (_, _) =>
+            {
+                _isPointerOverOutputPicker = false;
+                ScheduleOutputPickerHide();
+            };
+            OutputControlsHost.GestureRecognizers.Add(pointer);
+            Unloaded += (_, _) =>
+            {
+                _hideOutputPickerTimer?.Stop();
+                _isPointerOverOutputPicker = false;
+            };
+            // Keep the selector the same height as the icon button groups; long names may still widen it.
+            FullScreenControlsHost.SizeChanged += (_, _) => SyncOutputSelectorSize();
+            SyncOutputSelectorSize();
+        }
+
+        private void SyncOutputSelectorSize()
+        {
+            if (FullScreenControlsHost.Width <= 0d || FullScreenControlsHost.Height <= 0d) return;
+            OutputSelectorButton.MinimumWidthRequest = FullScreenControlsHost.Width;
+            OutputSelectorButton.HeightRequest = FullScreenControlsHost.Height;
+        }
+
+        private void UpdateOutputPickerVisibility(Rect renderRect)
+        {
+            _autoHideOutputPicker = renderRect.Y < OutputControlsHost.Height + OutputControlsHost.Margin.Top
+                && renderRect.X < OutputControlsHost.Width + OutputControlsHost.Margin.Left;
+            if (!_autoHideOutputPicker || _isOutputMenuOpen)
+            {
+                _hideOutputPickerTimer?.Stop();
+                OutputControlsHost.Opacity = 1;
+            }
+            else if (!_isPointerOverOutputPicker)
+            {
+                OutputControlsHost.Opacity = 0;
+            }
+        }
+
+        private void ScheduleOutputPickerHide()
+        {
+            if (!_autoHideOutputPicker || _isOutputMenuOpen) return;
+            if (_hideOutputPickerTimer is null)
+            {
+                _hideOutputPickerTimer = Dispatcher.CreateTimer();
+                _hideOutputPickerTimer.Interval = TimeSpan.FromMilliseconds(250);
+                _hideOutputPickerTimer.IsRepeating = false;
+                _hideOutputPickerTimer.Tick += (_, _) =>
+                {
+                    if (OutputPlaceholder.IsVisible)
+                    {
+                        _hideOutputPickerTimer.IsRepeating = true;
+                        return;
+                    }
+                    _hideOutputPickerTimer.IsRepeating = false;
+                    if (_autoHideOutputPicker && !_isPointerOverOutputPicker && !_isOutputMenuOpen)
+                        OutputControlsHost.Opacity = 0;
+                };
+            }
+            _hideOutputPickerTimer.Stop();
+            _hideOutputPickerTimer.Start();
+        }
+
+        private void OutputSelectorButton_Clicked(object? sender, EventArgs e)
+        {
+            if (_isOutputMenuOpen)
+            {
+                CloseOutputMenu();
+                return;
+            }
+
+            _hideOutputPickerTimer?.Stop();
+            CloseVolumePanel();
+            OutputControlsHost.Opacity = 1;
+            BuildOutputMenuItems();
+            OutputMenu.MinimumWidthRequest = FullScreenControlsHost.Width;
+            _isOutputMenuOpen = true;
+            OutputMenu.IsVisible = true;
+            PopupScrim.IsVisible = true;
+        }
+
+        private void CloseOutputMenu()
+        {
+            if (!_isOutputMenuOpen) return;
+            _isOutputMenuOpen = false;
+            OutputMenu.IsVisible = false;
+            if (!_isVolumePanelOpen) PopupScrim.IsVisible = false;
+            ScheduleOutputPickerHide();
+        }
+
+        private void BuildOutputMenuItems()
+        {
+            OutputOptionsList.Children.Clear();
+            foreach (var (id, name) in _renderOutputs)
+            {
+                var option = new Button
+                {
+                    Text = id == SelectedRenderOutputId ? $"✓ {name}" : name,
+                    FontSize = 14,
+                    TextColor = Colors.White,
+                    BackgroundColor = Colors.Transparent,
+                    HorizontalOptions = LayoutOptions.Fill,
+                    Padding = new Thickness(12, 4),
+                };
+                option.Clicked += async (_, _) =>
+                {
+                    CloseOutputMenu();
+                    await SelectRenderOutputAsync(id);
+                };
+                OutputOptionsList.Children.Add(option);
+            }
+        }
+
+        private async Task SelectRenderOutputAsync(Guid? id)
+        {
+            if (id == SelectedRenderOutputId) return;
+            SelectedRenderOutputId = id;
+            SetOutputSelectorText();
+            SetOutputPlaceholder(true);
+            try
+            {
+                if (_renderOutputChanged is not null) await _renderOutputChanged();
+            }
+            catch (Exception ex)
+            {
+                projectFrameCut.Shared.Logger.Log(ex, "Change preview output");
+            }
+        }
+
+        private void SetOutputSelectorText()
+        {
+            var index = _renderOutputs.FindIndex(o => o.Id == SelectedRenderOutputId);
+            if (index < 0) index = _renderOutputs.Count > 0 ? 0 : -1;
+            var name = index >= 0 ? _renderOutputs[index].Name : null;
+            OutputSelectorButton.Text = string.IsNullOrEmpty(name) ? "▾" : $"{name} ▾";
+        }
+
+        public void ConfigureRenderOutputs(IEnumerable<(Guid? Id, string Name)> outputs, Func<Task> changed)
+        {
+            _renderOutputChanged = changed;
+            var items = outputs.ToList();
+            if (_renderOutputs.SequenceEqual(items)) return;
+            _renderOutputs = items;
+            if (!items.Any(o => o.Id == SelectedRenderOutputId)) SelectedRenderOutputId = null;
+            SetOutputSelectorText();
+            OutputControlsHost.IsVisible = items.Count > 1;
+            if (!OutputControlsHost.IsVisible) CloseOutputMenu();
+        }
+
+        public void SetOutputPlaceholder(bool visible)
+        {
+            if (visible) AbsoluteLayout.SetLayoutBounds(OutputPlaceholder, GetRenderRect());
+            OutputPlaceholder.IsVisible = visible;
+            ClipStatesHost.IsVisible = !visible && SelectedRenderOutputId is null;
+            LivePreviewerHost.IsVisible = !visible && SelectedRenderOutputId is null;
+            StaticPreviewHost.IsVisible = !visible;
+        }
+
+        public void SetRenderOutputFrame(PreviewFrameSource? frame)
+        {
+            SetOutputPlaceholder(frame is null);
+            StaticPreviewHost.IsVisible = false;
+            if (frame is null) return;
+
+            UpdateVideoResolution(frame.Width, frame.Height);
+            if (frame.TargetPixelFormat == PreviewPixelFormat.Rgba16FloatScRgb)
+            {
+                if (LivePreviewerHost.Content is HdrPreviewView hdr)
+                    hdr.Frame = frame;
+                else
+                    SetRealtimePreviewContent(new HdrPreviewView
+                    {
+                        Frame = frame,
+                        HorizontalOptions = LayoutOptions.Fill,
+                        VerticalOptions = LayoutOptions.Fill,
+                        InputTransparent = true,
+                    });
+            }
+            else
+            {
+                var source = PreviewFrameMaterializer.CreateImageSource(frame.VfdPath);
+                if (LivePreviewerHost.Content is Image image)
+                    image.Source = source;
+                else
+                    SetRealtimePreviewContent(new PreviewImage { Source = source, Aspect = Aspect.AspectFit, InputTransparent = true });
+            }
+            LivePreviewerHost.IsVisible = true;
+        }
+        #endregion
+
         #region helpers
 
         private float GetClipRotation(ClipElementUI clip)
@@ -5410,12 +5680,16 @@ namespace projectFrameCut.InteractableEditor
             var infoIndicatorHeight = InfoIndicatorHost.Height > 0d
                 ? InfoIndicatorHost.Height
                 : InfoIndicatorHost.HeightRequest;
+            var fullScreenControlsWidth = FullScreenControlsHost.Width > 0d
+                ? FullScreenControlsHost.Width
+                : FullScreenControlsHost.WidthRequest;
+            var fullScreenControlsHeight = FullScreenControlsHost.Height > 0d
+                ? FullScreenControlsHost.Height
+                : FullScreenControlsHost.HeightRequest;
             var hasInfoHorizontalRoom = infoIndicatorWidth > 0d
                 && leftGap >= Math.Max(infoIndicatorWidth, zoomControlsWidth) + LeftControlsHost.Margin.Left;
             var hasInfoVerticalRoom = infoIndicatorHeight > 0d
                 && bottomGap >= infoIndicatorHeight + zoomStackHeight + 16d;
-            var fullScreenControlsWidth = FullScreenButton.IsVisible ? FullScreenControlsHost.Width : 0d;
-            var fullScreenControlsHeight = FullScreenButton.IsVisible ? FullScreenControlsHost.Height : 0d;
             var hasFullScreenHorizontalRoom = fullScreenControlsWidth > 0d
                 && rightGap >= fullScreenControlsWidth + 8d;
             var hasFullScreenVerticalRoom = fullScreenControlsHeight > 0d
@@ -5458,7 +5732,7 @@ namespace projectFrameCut.InteractableEditor
                     CancelHideFullScreenControlsDebounce();
                     FullScreenControlsHost.Opacity = 1d;
                 }
-                else if (!_isPointerOverFullScreenControls)
+                else if (!_isPointerOverFullScreenControls && !_isVolumePanelOpen)
                 {
                     FullScreenControlsHost.Opacity = 0d;
                 }
@@ -5664,7 +5938,7 @@ namespace projectFrameCut.InteractableEditor
             try
             {
                 await Task.Delay(Math.Max(0, delayMs), cts.Token);
-                if (!_isPointerOverFullScreenControls && _autoHideFullScreenControls)
+                if (!_isPointerOverFullScreenControls && !_isVolumePanelOpen && _autoHideFullScreenControls)
                 {
                     FullScreenControlsHost.Opacity = 0d;
                 }

@@ -104,6 +104,9 @@
                     <Label Text="ppb test"/>
                     <ScrollView x:Name="PpbTestGrid" HeightRequest="200" />
                     <Button Text="Add ppb content" x:Name="AddPPBButton" Clicked="AddPPBButton_Clicked"/>
+                    <Button Text="Add cppb content" x:Name="AddPPBV2Button" Clicked="AddPPBV2Button_Clicked"/>
+                    <Button Text="control cppb content" x:Name="ControlPPBV2Button" Clicked="ControlPPBV2Button_Clicked"/>
+                    <Button Text="hide a cppb content" x:Name="ControlPPBV2Button2" Clicked="ControlPPBV2Button2_Clicked"/>
                     <Button Text="Enumrate this PPB" x:Name="ExportPPBDataButton" Clicked="ExportPPBDataButton_Clicked"/>
                     <HorizontalStackLayout>
                         <Label Margin="4,5,0,0">PPB's padding</Label>

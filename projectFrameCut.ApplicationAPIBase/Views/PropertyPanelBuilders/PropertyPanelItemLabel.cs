@@ -13,10 +13,12 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
         {
             var l = new Label { Text = text, FontSize = fontsize, FontAttributes = fontAttributes, VerticalOptions = LayoutOptions.Center };
             if (TextColor is not null) l.TextColor = TextColor;
+            _view = l;
             return l;
         }
 
         public static implicit operator SingleLineLabel(string text) => new SingleLineLabel(text);
+
     }
 
     [DebuggerNonUserCode()]
@@ -35,11 +37,17 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
     [DebuggerNonUserCode()]
     public class PropertyPanelItemLabel
     {
-        private View? _view;
+        internal View? _view;
 
         public PropertyPanelItemLabel() { }
         public PropertyPanelItemLabel(View v) => _view = v;
         public virtual View LabelConfigure() => _view ?? throw new NullReferenceException("Trying to set a null label.");
+        public virtual string GetText() => (_view as Label)?.Text ?? throw new InvalidOperationException("Trying to get text from a non-label view.");
+        public virtual void SetText(string text)
+        {
+            if (_view is Label l) l.Text = text;
+            else throw new InvalidOperationException("Trying to set text to a non-label view.");
+        }
 
         public static implicit operator PropertyPanelItemLabel(string text) => new SingleLineLabel(text);
 

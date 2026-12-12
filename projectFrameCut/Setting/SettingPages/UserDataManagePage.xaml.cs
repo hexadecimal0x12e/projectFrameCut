@@ -19,6 +19,8 @@ public partial class UserDataManagePage : ContentPage
         Cache,
         Diagnostics,
         ConfigResources,
+        SupportingFramework,
+        RemoteCache,
         Unspecified
     }
 
@@ -391,6 +393,8 @@ public partial class UserDataManagePage : ContentPage
         if (ProjectCachePaths.IsProjectCover(file)) return StorageCategory.Projects;
         if (GetDiagnosticRoots().Any(root => IsUnder(file, root)) || IsCrashCachePath(file)) return StorageCategory.Diagnostics;
         if (IsUnder(file, _pluginPath)) return StorageCategory.Plugins;
+        if (GetRemoteCacheRoots().Any(root => IsUnder(file, root))) return StorageCategory.RemoteCache;
+        if (GetSupportingFrameworkRoots().Any(root => IsUnder(file, root))) return StorageCategory.SupportingFramework;
         if (GetCacheRoots().Any(root => IsUnder(file, root))) return StorageCategory.Cache;
         if (IsUnder(file, _draftPath)) return StorageCategory.Projects;
         if (IsUnder(file, _assetPath)) return StorageCategory.Assets;
@@ -411,10 +415,24 @@ public partial class UserDataManagePage : ContentPage
     {
         yield return MauiProgram.CachePath;
         yield return Path.Combine(MauiProgram.DataPath, "RenderCache");
+        foreach (string root in _projectCacheDirectories) yield return root;
+    }
+
+    private IEnumerable<string> GetRemoteCacheRoots()
+    {
         yield return Path.Combine(MauiProgram.DataPath, "Remote Assets");
+    }
+    private IEnumerable<string> GetSupportingFrameworkRoots()
+    {
+        if (OperatingSystem.IsAndroid())
+        {
+            yield return Path.Combine(MauiProgram.DataPath, "files", "PluginWorkers");
+            yield return Path.Combine(FileSystem.CacheDirectory, "AppPackageFiles");
+            yield return Path.Combine(FileSystem.CacheDirectory, "file-payloads");
+        }
         yield return Path.Combine(MauiProgram.BasicDataPath, "EBWebView");
         yield return Path.Combine(FileSystem.AppDataDirectory, "EBWebView");
-        foreach (string root in _projectCacheDirectories) yield return root;
+        yield return Path.Combine(FileSystem.AppDataDirectory, "ffmpeg");
     }
 
     private IEnumerable<string> GetDiagnosticRoots()
@@ -433,7 +451,8 @@ public partial class UserDataManagePage : ContentPage
 
     private List<string> GetNonOverlappingScanRoots()
     {
-        var roots = new[] { MauiProgram.DataPath, MauiProgram.BasicDataPath, MauiProgram.CachePath, FileSystem.AppDataDirectory }.Concat(_projectCacheDirectories)
+        var roots = new[] { MauiProgram.DataPath, MauiProgram.BasicDataPath, MauiProgram.CachePath, FileSystem.AppDataDirectory, }
+            .Concat(_projectCacheDirectories)
             .Where(x => !string.IsNullOrWhiteSpace(x) && Directory.Exists(x))
             .Select(NormalizePath)
             .Distinct(PathComparer())
@@ -457,8 +476,12 @@ public partial class UserDataManagePage : ContentPage
         CacheStatusLabel.Text = FormatSize(snapshot.CategorySizes[StorageCategory.Cache]);
         DiagnosticsStatusLabel.Text = FormatSize(snapshot.CategorySizes[StorageCategory.Diagnostics]);
         ConfigStatusLabel.Text = FormatSize(snapshot.CategorySizes[StorageCategory.ConfigResources]);
+        SupportingFrameworkStatusLabel.Text = FormatSize(snapshot.CategorySizes[StorageCategory.SupportingFramework]);
+        RemoteLocalCacheButtonStatusLabel.Text = FormatSize(snapshot.CategorySizes[StorageCategory.RemoteCache]);
         ClearCacheButton.IsEnabled = snapshot.CategorySizes[StorageCategory.Cache] > 0;
         ClearDiagnosticsButton.IsEnabled = snapshot.CategorySizes[StorageCategory.Diagnostics] > 0;
+        ClearSupportingFrameworkButton.IsEnabled = snapshot.CategorySizes[StorageCategory.SupportingFramework] > 0;
+        ClearRemoteLocalCacheButton.IsEnabled = snapshot.CategorySizes[StorageCategory.RemoteCache] > 0;
     }
 
     private void ApplyDiskCharts(IEnumerable<DiskSnapshot> disks)
@@ -476,7 +499,10 @@ public partial class UserDataManagePage : ContentPage
                 (Localized.UserDataManagePage_CategoryCache, disk.Categories.GetValueOrDefault(StorageCategory.Cache), GetCategoryColor(StorageCategory.Cache)),
                 (Localized.UserDataManagePage_CategoryDiagnostics, disk.Categories.GetValueOrDefault(StorageCategory.Diagnostics), GetCategoryColor(StorageCategory.Diagnostics)),
                 (Localized.UserDataManagePage_CategoryConfigResources, disk.Categories.GetValueOrDefault(StorageCategory.ConfigResources), GetCategoryColor(StorageCategory.ConfigResources)),
-                (Localized.UserDataManagePage_CategoryUnspecified, disk.Categories.GetValueOrDefault(StorageCategory.Unspecified), GetCategoryColor(StorageCategory.Unspecified))
+                (Localized.UserDataManagePage_CategorySupportingFramework, disk.Categories.GetValueOrDefault(StorageCategory.SupportingFramework), GetCategoryColor(StorageCategory.SupportingFramework)),
+                (Localized.UserDataManagePage_CategoryRemoteLocalCache, disk.Categories.GetValueOrDefault(StorageCategory.RemoteCache), GetCategoryColor(StorageCategory.RemoteCache)),
+                (Localized.UserDataManagePage_CategoryUnspecified, disk.Categories.GetValueOrDefault(StorageCategory.Unspecified), GetCategoryColor(StorageCategory.Unspecified)),
+
             };
             if (disk.HasDiskInfo)
             {
@@ -595,9 +621,75 @@ public partial class UserDataManagePage : ContentPage
         var files = new List<(string Path, long Size)>();
         ScanFiles(path, file => files.Add((file, GetFileSize(file))), cancellationToken);
         var result = DeleteFiles(files, cancellationToken, progress, "Delete user data file");
-        if (removeRoot && result.FailedFiles == 0 && Directory.Exists(path)) Directory.Delete(path, true);
+        if (removeRoot && result.FailedFiles == 0 && Directory.Exists(path))
+        {
+            bool removed = RemoveEmptyDirectoryTree(path, cancellationToken);
+            if (!removed) result = new CleanupResult(result.DeletedBytes, result.FailedFiles + 1);
+        }
         return result;
     }
+
+    private bool RemoveEmptyDirectoryTree(string path, CancellationToken cancellationToken)
+    {
+        if (!Directory.Exists(path)) return true;
+
+        var directories = new List<string>();
+        var pending = new Stack<string>();
+        pending.Push(path);
+        while (pending.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string directory = pending.Pop();
+            try
+            {
+                foreach (string child in Directory.EnumerateDirectories(directory))
+                {
+                    if ((new DirectoryInfo(child).Attributes & FileAttributes.ReparsePoint) == 0)
+                    {
+                        directories.Add(child);
+                        pending.Push(child);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                Log(ex, $"Inspect empty storage directory {directory}", this);
+            }
+        }
+
+        foreach (string directory in directories.OrderByDescending(GetDirectoryDepth))
+        {
+            if (!TryDeleteEmptyDirectory(directory)) return false;
+        }
+        return TryDeleteEmptyDirectory(path);
+    }
+
+    private bool TryDeleteEmptyDirectory(string path)
+    {
+        if (!Directory.Exists(path)) return true;
+
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                Directory.Delete(path, false);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt == 4)
+                {
+                    Log(ex, $"Delete empty storage directory {path}", this);
+                    return false;
+                }
+                Thread.Sleep(100 * (attempt + 1));
+            }
+        }
+        return false;
+    }
+
+    private static int GetDirectoryDepth(string path)
+        => path.Count(character => character == Path.DirectorySeparatorChar || character == Path.AltDirectorySeparatorChar);
 
     private CleanupResult DeleteProjectCache(IEnumerable<string> directories, CancellationToken cancellationToken, IProgress<CleanupProgress> progress)
     {
@@ -656,6 +748,22 @@ public partial class UserDataManagePage : ContentPage
         await RunCleanupAsync(Localized.UserDataManagePage_CategoryDiagnostics,
             _lastSnapshot.CategorySizes.GetValueOrDefault(StorageCategory.Diagnostics),
             (ct, progress) => DeleteCategoryFiles(StorageCategory.Diagnostics, ct, progress));
+    }
+
+    private async void ClearSupportingFrameworkButton_Clicked(object sender, EventArgs e)
+    {
+        if (_lastSnapshot is null) return;
+        await RunCleanupAsync(Localized.UserDataManagePage_CategorySupportingFramework,
+            _lastSnapshot.CategorySizes.GetValueOrDefault(StorageCategory.SupportingFramework),
+            (ct, progress) => DeleteCategoryFiles(StorageCategory.SupportingFramework, ct, progress));
+    }
+
+    private async void ClearRemoteLocalCacheButton_Clicked(object sender, EventArgs e)
+    {
+        if (_lastSnapshot is null) return;
+        await RunCleanupAsync(Localized.UserDataManagePage_CategoryRemoteLocalCache,
+            _lastSnapshot.CategorySizes.GetValueOrDefault(StorageCategory.RemoteCache),
+            (ct, progress) => DeleteCategoryFiles(StorageCategory.RemoteCache, ct, progress));
     }
 
     private async void OnClearProjectCacheClicked(object sender, EventArgs e)

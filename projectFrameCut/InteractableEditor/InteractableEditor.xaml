@@ -105,10 +105,20 @@
 
             </AbsoluteLayout>
         </Grid>
-        <Picker x:Name="OutputPicker" IsVisible="False" MinimumWidthRequest="160" MaximumWidthRequest="320"
-                HorizontalOptions="Start" VerticalOptions="Start" Margin="8" ZIndex="9999"
-                SizeChanged="OnBottomControlsHostSizeChanged"
-                SelectedIndexChanged="OutputPicker_SelectedIndexChanged" />
+        <Grid x:Name="PopupScrim" IsVisible="False" InputTransparent="False" ZIndex="9998">
+            <Button BackgroundColor="#01000000" BorderWidth="0" CornerRadius="0" Clicked="PopupScrim_Clicked" />
+        </Grid>
+        <VerticalStackLayout x:Name="OutputControlsHost" IsVisible="False"
+                             HorizontalOptions="Start" VerticalOptions="Start" Margin="0" Spacing="4"
+                             InputTransparent="False" CascadeInputTransparent="False"
+                             SizeChanged="OnBottomControlsHostSizeChanged" ZIndex="9999">
+            <Button x:Name="OutputSelectorButton" HorizontalOptions="Start" Clicked="OutputSelectorButton_Clicked" />
+            <Border x:Name="OutputMenu" IsVisible="False" Padding="4" HorizontalOptions="Start"
+                    BackgroundColor="#F0202020" Stroke="#666666" StrokeThickness="1"
+                    StrokeShape="RoundRectangle 6">
+                <VerticalStackLayout x:Name="OutputOptionsList" Spacing="2" />
+            </Border>
+        </VerticalStackLayout>
         <ActivityIndicator IsVisible="{Binding IsPreviewBusy}"
                            IsRunning="{Binding IsPreviewBusy}"
                            WidthRequest="40"
@@ -121,7 +131,7 @@
         <VerticalStackLayout x:Name="LeftControlsHost"
                              HorizontalOptions="Start"
                              VerticalOptions="End"
-                             Margin="8"
+                             Margin="0"
                              Spacing="8"
                              InputTransparent="True"
                              CascadeInputTransparent="False"
@@ -196,7 +206,7 @@
 
         <VerticalStackLayout HorizontalOptions="End"
                              VerticalOptions="End"
-                             Margin="8"
+                             Margin="0"
                              Spacing="8"
                              InputTransparent="False"
                              ZIndex="9999">
@@ -213,16 +223,38 @@
         <HorizontalStackLayout x:Name="FullScreenControlsHost"
                                HorizontalOptions="End"
                                VerticalOptions="Start"
-                               Margin="8"
+                               Margin="0"
                                Spacing="8"
                                InputTransparent="False"
                                SizeChanged="OnFullScreenControlsHostSizeChanged"
                                ZIndex="9999">
+            <Button x:Name="VolumeControlButton"
+                    Text="&#xe050;"
+                    FontFamily="Icons"
+                    Clicked="VolumeControlButton_Clicked"/>
             <Button x:Name="FullScreenButton"
-                    Text="{l:Localized Key=DraftPage_Preview_FullScreen}"
-                    IsVisible="False"
+                    Text="&#xea10;"
+                    FontFamily="Icons"
                     Clicked="FullScreenButton_Clicked" />
         </HorizontalStackLayout>
+
+        <Border x:Name="VolumePanel"
+                IsVisible="False"
+                Padding="10,4"
+                HorizontalOptions="End"
+                VerticalOptions="Start"
+                BackgroundColor="#F0202020"
+                Stroke="#666666"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 6"
+                ZIndex="9999">
+            <HorizontalStackLayout Spacing="8" VerticalOptions="Center">
+                <Label Text="&#xe050;" FontFamily="Icons" FontSize="20" TextColor="White" VerticalOptions="Center" />
+                <Slider x:Name="PreviewVolumeSlider" Minimum="0" Maximum="1" Value="1"
+                        WidthRequest="140" VerticalOptions="Center"
+                        ValueChanged="PreviewVolumeSlider_ValueChanged" />
+            </HorizontalStackLayout>
+        </Border>
 
         <Border x:Name="InfoDetailsOverlay"
                 IsVisible="False"

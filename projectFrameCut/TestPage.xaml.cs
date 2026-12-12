@@ -1008,6 +1008,102 @@ public partial class TestPage : ContentPage
         }
 
     }
+    ControllablePropertyPanelBuilderControlToken<string> token1, token2;
+
+    private void AddPPBV2Button_Clicked(object sender, EventArgs e)
+    {
+        ControllablePropertyPanelBuilder cppb = new()
+        {
+            DefaultPadding = new Thickness(PPBPaddingSlider.Value),
+            WidthOfContent = SettingsManager.GetSettingAs<int>("ui_defaultWidthOfContent", 1)
+        };
+        AggregatedControllablePropertyPanelBuilderControlToken t = new();
+
+        cppb.AddText(new TitleAndDescriptionLineLabel("cppb (aka ppbv2) Test", "a example of ControllablePropertyPanelBuilder", 32));
+        cppb.AddText("This is a test", fontSize: 16, fontAttributes: FontAttributes.Bold);
+        cppb.AddEntry(out token1, "Test Entry:", "text", "Enter something...", entry =>
+        {
+            entry.WidthRequest = 200;
+        });
+        token1.SetId("testEntry");
+        cppb.AddSliderWithAdder(t.RegisterAs("1"), "Test Slider:", 0, 100, 50)
+            .AddSeparator()
+            .AddCheckboxWithAdder(t.RegisterAs("2"), "Test Checkbox:", false)
+            .AddCheckbox(out _, "Test Switch:", true)
+            .AddSeparator()
+            .AddButton(out _, "Click me!")
+            .AddText(new projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders.InfoSingleLineLabel("abcdef", "ghijklm"))
+            .AddText(new projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders.InfoSingleLineLabel("abcdef222", "ghijklm111"));
+
+        bool settingDateFromToken = false;
+        var datePickerDefault = DateTime.Now.ToString("G");
+        cppb.AddChildFromBuilder(out token2, "pick a date", token =>
+        {
+            var picker = new DatePicker
+            {
+                WidthRequest = 200,
+                Date = DateTime.Now,
+            };
+            picker.DateSelected += (_, e) =>
+            {
+                if (!settingDateFromToken)
+                    token.InvokeUpdated(e.NewDate.ToString(), e.OldDate.ToString());
+            };
+            return picker;
+        }, picker => picker.Date.ToString(), (picker, value) =>
+        {
+            if (DateTime.TryParse(value, out var date))
+            {
+                settingDateFromToken = true;
+                try
+                {
+                    picker.Date = date;
+                }
+                finally
+                {
+                    settingDateFromToken = false;
+                }
+            }
+        }, datePickerDefault);
+        cppb.AddSeparator()
+            .AddIconTitleDescriptionCard(
+                out _,
+                projectFrameCut.ApplicationAPIBase.Helpers.ImageHelper.LoadFromAsset("icon_add"),
+                "icon test",
+                "This is a longer description for the icon title description card to demonstrate how it looks like in the panel.",
+                IconSetter: icon =>
+                {
+                    icon.WidthRequest = 48;
+                    icon.HeightRequest = 48;
+                })
+            .AddCustomChild(new Rectangle
+            {
+                WidthRequest = 100,
+                HeightRequest = 500,
+                Fill = Colors.Green
+            });
+
+        token2.SetId("1111");
+        token2.ListenToChanges(async (t) => await DisplayAlertAsync("Property Changed", $"Property '{t.Token.Id}' changed from '{t.OldValue}' to '{t.NewValue}'", "OK"));
+        PpbTestGrid.Content = cppb.Build();
+        t.Updated += (s, e) =>
+        {
+            string value = e.Token is ControllablePropertyPanelBuilderControlToken<string> strToken ? strToken.Value : "<unknown>";
+            ControlPPBV2Button.Text = $"Property '{e.Token.Id}' changed at {DateTime.Now:HH:mm:ss} to {value}";
+        };
+
+    }
+
+    private void ControlPPBV2Button_Clicked(object sender, EventArgs e)
+    {
+        token1.Value = "hello";
+        token2.Header = "world";
+        token1.IsEnabled = !token1.IsEnabled;
+    }
+    private void ControlPPBV2Button2_Clicked(object sender, EventArgs e)
+    {
+        token1.IsVisible = !token1.IsVisible;
+    }
 
     #endregion
 

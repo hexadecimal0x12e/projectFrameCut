@@ -210,7 +210,7 @@ namespace projectFrameCut.DraftStuff
                     Tag = "timing"
                 });
             }
-            if (clip.ClipType is ClipMode.VideoClip or ClipMode.PhotoClip or ClipMode.VectorComponentClip or ClipMode.SubtitleClip or ClipMode.MaskClip)
+            if (clip.ClipType is ClipMode.VideoClip or ClipMode.PhotoClip or ClipMode.VectorComponentClip or ClipMode.VectorCanvasClip or ClipMode.SubtitleClip or ClipMode.MaskClip)
             {
                 tabs.Add(new TabbedViewItem
                 {

@@ -241,11 +241,17 @@ public partial class DraftPage
 
     private async void PreviewFormVolume_ValueChanged(object? sender, ValueChangedEventArgs e)
     {
-        if (!IsPreviewForm || (float)e.NewValue == previewer.PreviewVolume) return;
-        previewer.PreviewVolume = (float)e.NewValue;
+        if (!IsPreviewForm) return;
+        await ApplyPreviewVolumeAsync((float)e.NewValue);
+    }
+
+    private async Task ApplyPreviewVolumeAsync(float volume)
+    {
+        if (volume == previewer.PreviewVolume) return;
+        previewer.PreviewVolume = volume;
         try
         {
-            if (!UsesLocalRenderBackend) RemotePreviewAudioPlayer.Volume = e.NewValue;
+            if (!UsesLocalRenderBackend) RemotePreviewAudioPlayer.Volume = volume;
             else if (isPlaying && previewer.HasAudioSources()) await previewer.SyncPreviewAudioVolumeAsync();
         }
         catch (Exception ex)
@@ -325,8 +331,10 @@ public partial class DraftPage
 #else
         _previewFormFullScreen = false;
 #endif
-        PreviewFormFullScreenButton.Text = _previewFormFullScreen
-            ? Localized.DraftPage_Preview_ExitFullScreen : Localized.DraftPage_Preview_FullScreen;
+        PreviewFormFullScreenButton.Text = _previewFormFullScreen ? "\ue5d1" : "\ue5d0";
+        PreviewFormFullScreenButton.FontFamily = "Icons";
+        ToolTipProperties.SetText(PreviewFormFullScreenButton, _previewFormFullScreen ? Localized.DraftPage_Preview_ExitFullScreen : Localized.DraftPage_Preview_FullScreen);
+
 #if LINUX
         if (!_previewFormFullScreen && _previewFormFullScreenKeys is { } keys)
         {

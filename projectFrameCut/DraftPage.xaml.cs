@@ -916,6 +916,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         previewer.ProjectName = ProjectName;
         previewer.ProjectAssetsProvider = () => Assets;
         DynamicPreviewProvider.SetLivePreviewer(ref previewer!);
+        ClipEditor.ConfigurePreviewVolume(previewer.PreviewVolume, ApplyPreviewVolumeAsync);
         DynamicPreviewProvider.ProjectHdrEnabled = () => ProjectInfo.Properties.TryGetValue("EnableHDR", out var hdr) && bool.TryParse(hdr, out var enabled) && enabled;
         ClipEditor.ProjectHdrEnabled = DynamicPreviewProvider.ProjectHdrEnabled;
         DynamicPreviewProvider.PreviewWarmupSeconds = SettingsManager.GetSettingAs("Edit_PreviewWarmupSeconds", 5, 5);

@@ -524,6 +524,97 @@ public partial class ClipInfoBuilder
         layout.Children.Add(properties);
         if (clip.ClipType == ClipMode.VectorCanvasClip)
         {
+            var bindableOptions = VectorCanvasClip.GetBindableArgumentOptions(components);
+            if (bindableOptions.Count > 0)
+            {
+                clip.ExtraData ??= new();
+                var selectedIds = VectorCanvasClip.ReadBindableArgumentIds(clip.ExtraData);
+                if (!clip.ExtraData.ContainsKey(VectorCanvasClip.BindableArgumentsKey))
+                {
+                    clip.ExtraData[VectorCanvasClip.BindableArgumentsKey] = selectedIds
+                        .OrderBy(id => id, StringComparer.Ordinal).ToArray();
+                }
+
+                var componentOptions = bindableOptions.GroupBy(option => option.ComponentId).ToArray();
+                var bindComponentSelector = new Picker
+                {
+                    Title = Localized.VectorContentEditorView_Components,
+                    ItemsSource = componentOptions.Select(group =>
+                    {
+                        var option = group.First();
+                        return string.IsNullOrWhiteSpace(option.ComponentName)
+                            ? option.ComponentId.ToString("D")
+                            : option.ComponentName;
+                    }).ToList()
+                };
+                var bindableFields = new VerticalStackLayout { Spacing = 4 };
+
+                void ShowBindableFields()
+                {
+                    bindableFields.Children.Clear();
+                    if (bindComponentSelector.SelectedIndex < 0 || bindComponentSelector.SelectedIndex >= componentOptions.Length)
+                        return;
+
+                    int index = 0;
+                    foreach (var option in componentOptions[bindComponentSelector.SelectedIndex])
+                    {
+                        var checkBox = new CheckBox
+                        {
+                            IsChecked = selectedIds.Contains(option.Id),
+                            Margin = new Thickness(0),
+                            HorizontalOptions = LayoutOptions.End,
+                            VerticalOptions = LayoutOptions.Center,
+                        };
+                        var row = new Grid
+                        {
+                            ColumnDefinitions = new ColumnDefinitionCollection
+                            {
+                                new(GridLength.Star),
+                                new(GridLength.Auto),
+                            },
+                            Padding = new Thickness(10, 2),
+                            BackgroundColor = index++ % 2 == 0 ? Color.FromArgb("#20808080") : Colors.Transparent,
+                        };
+                        row.Add(new Label
+                        {
+                            Text = option.ParameterName,
+                            VerticalOptions = LayoutOptions.Center,
+                        });
+                        row.Add(checkBox, 1);
+                        checkBox.CheckedChanged += (_, e) => RunPanelAction(() =>
+                        {
+                            if (e.Value) selectedIds.Add(option.Id);
+                            else selectedIds.Remove(option.Id);
+
+                            clip.ExtraData[VectorCanvasClip.BindableArgumentsKey] = selectedIds
+                                .OrderBy(id => id, StringComparer.Ordinal).ToArray();
+                            if (clip.EffectProviders?.Values.OfType<ClipArgumentProvider>().SingleOrDefault() is { } arguments)
+                            {
+                                arguments.AnchorsBindingState = arguments.AnchorsBindingState
+                                    .Where(binding => !binding.Key.StartsWith(VectorCanvasClip.ComponentArgumentPrefix, StringComparison.Ordinal)
+                                        || selectedIds.Contains(binding.Key))
+                                    .ToDictionary();
+                                arguments.RestoreStaticValues(arguments.StaticValues
+                                    .Where(value => !value.Key.StartsWith(VectorCanvasClip.ComponentArgumentPrefix, StringComparison.Ordinal)
+                                        || selectedIds.Contains(value.Key))
+                                    .ToDictionary(value => value.Key, value => value.Value));
+                            }
+                            changed.Invoke(this, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", clip, null));
+                        });
+                        bindableFields.Children.Add(row);
+                    }
+                }
+
+                bindComponentSelector.SelectedIndexChanged += (_, _) => RunPanelAction(ShowBindableFields);
+                bindComponentSelector.SelectedIndex = 0;
+                ShowBindableFields();
+                layout.Children.Add(new PropertyPanelBuilder()
+                    .AddCollapsibleSection(Localized.VectorContentEditorView_BindableParameters,
+                        panel => panel.AddText(new Label { Text = Localized.VectorContentEditorView_BindableParameters_Info }).AddText(new Label { Text = Localized.VectorContentEditorView_BindableParameters_Warn, TextColor = Colors.Yellow }).AddCustomChild(bindComponentSelector).AddCustomChild(bindableFields),
+                        defaultExpanded: false)
+                    .Build());
+            }
+
             var remove = new Button { Text = Localized._Remove };
             remove.Clicked += (_, _) => RunPanelAction(() =>
             {

@@ -131,6 +131,22 @@ public sealed class DynamicEffectGraphTests
         graph.Evaluate(source, null, frame, 1, 1, 1, 1, new(0, 0, 1, 1, false), cancellationToken: token).Picture;
 
     [TestMethod]
+    public void MixtureWithoutContentPositionBindingUsesUpperPicturePosition()
+    {
+        var mixer = new projectFrameCut.Render.Compose.ClassicOverlayMixtureProvider();
+        var providers = Providers(mixer);
+        projectFrameCut.Render.Compose.MixtureBindings.EnsureSources(providers);
+        using var graph = Build(providers);
+        using var source = Picture(200);
+        using var under = Picture8bpp.GenerateSolidColor(2, 1, 100, 100, 100, Half.One);
+
+        var result = graph.EvaluateContent(source, null, 0, 2, 1, 2, 1, new(1, 0, 1, 1, false), underPicture: under);
+        using var output = (IPicture)result.Content;
+
+        CollectionAssert.AreEqual(new byte[] { 100, 200 }, ((IPicture<byte>)output).r);
+    }
+
+    [TestMethod]
     public void OrdinaryClipsKeepInlineParametersAndSeparateClipsSelectTheirOwnPipeline()
     {
         IEffectProvider value = new InlineSource();
