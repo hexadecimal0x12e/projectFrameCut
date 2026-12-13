@@ -569,7 +569,7 @@ public partial class RenderPage : ContentPage
             Localized._Confirm, Localized._Cancel);
     }
 
-    private async Task<List<RenderOutputRequest>?> PickRenderOutputRequestsAsync(RenderPageViewModel vm, string mainExtension)
+    private async Task<List<RenderOutputRequest>?> PickRenderOutputRequestsAsync(RenderPageViewModel vm, string mainExtension, bool remote = false)
     {
         if (_renderOutputConfigs.Count == 0) return [];
 
@@ -577,6 +577,27 @@ public partial class RenderPage : ContentPage
         foreach (var config in _renderOutputConfigs)
         {
             string extension = ResolveSubOutputExtension(config.EncodingDisplay == Localized._Default ? vm.Encoding : config.CustomEncoding, mainExtension);
+            if (remote)
+            {
+                // Sub outputs are rendered on the server; keep them inside the uploaded project.
+                var relative = $"cache/render/multiOutput/{RenderOutputSettings.SafeFileName(config.Name)}_{config.OutputId.ToString("N")[..8]}{extension}";
+                var output = new RenderOutputRequest
+                {
+                    OutputId = config.OutputId,
+                    Name = config.Name,
+                    OutputPath = relative,
+                    IncludeAudio = config.IncludeAudio,
+                    FollowMainOutput = config.FollowMainOutput,
+                    Width = ParseDimension(config.Width, 0),
+                    Height = ParseDimension(config.Height, 0),
+                    PixelFormat = PixelFormatForBitDepth(config.BitDepth),
+                    Encoder = ResolveSubOutputEncoder(config, vm),
+                    FrameRate = Math.Max(1, (int)Math.Round(double.Parse(vm.Framerate, CultureInfo.InvariantCulture))),
+                };
+                output.BitRate = ReadSubOutputBitRate(config, out long? remoteBitRate) ? remoteBitRate ?? 0 : throw new ArgumentException($"Invalid bit rate for output '{config.Name}'.");
+                requests.Add(output);
+                continue;
+            }
             string path = config.OutputPath;
             if (_launchOptions?.OutputPath is null || string.IsNullOrWhiteSpace(path))
             {
@@ -972,6 +993,7 @@ public partial class RenderPage : ContentPage
         try
         {
             await ProjectExternalSourceService.SelectAsync(this, _workingPath);
+            await InitializeRenderTargetsAsync();
             if (_launchOptions?.OutputPath is string outputPath && !_launchRenderStarted)
             {
                 _launchRenderStarted = true;
@@ -1090,6 +1112,16 @@ public partial class RenderPage : ContentPage
                 string vidOutputPath = Path.Combine(cacheDir, $"{_project.ProjectName}_{DateTime.Now:yyyyMMdd_HHmmss}{ext}");
                 string audOutputPath = Path.Combine(cacheDir, $"{_project.ProjectName}_{DateTime.Now:yyyyMMdd_HHmmss}.wav");
                 string compOutputPath = Path.Combine(cacheDir, $"{_project.ProjectName}_{DateTime.Now:yyyyMMdd_HHmmss}.composed{ext}");
+                await ApplyRemoteRenderModeAsync(_cts.Token);
+                if (_remoteRenderTarget is { } remoteTarget)
+                {
+                    var remoteOutputs = await PickRenderOutputRequestsAsync(vm, ext, remote: true);
+                    if (remoteOutputs is null) return;
+                    var artifact = await RenderProjectOnRemoteTargetAsync(remoteTarget, vm, enc, ext, fmt, remoteOutputs, _cts.Token,
+                        _isRemoteProject ? RemoteSession : null);
+                    completed = artifact is not null;
+                    return;
+                }
                 if (!await ConfirmMultiOutputAsync()) return;
 #if WINDOWS
                 var resultPath = _launchOptions?.OutputPath
@@ -1115,8 +1147,8 @@ public partial class RenderPage : ContentPage
 
                 if (RemoteSession is { } remote)
                 {
-                    await RenderProjectViaSessionAsync(remote, vm, resultPath, enc, fmt, includeAudio: true,
-                        renderOutputRequests, _cts.Token);
+                    await RenderProjectViaSessionAsync(remote, vm, Path.GetFileName(resultPath), resultPath, enc, fmt, includeAudio: true,
+                        renderOutputRequests, keepOnServer: false, _cts.Token);
                     if (finalBitRate is long remoteBitRate)
                     {
                         SetSubProg("FinalEncoding");
@@ -2760,8 +2792,9 @@ public partial class RenderPage : ContentPage
             if (RemoteSession is { } remote)
             {
                 var encoder = ResolveEncoderOptions(vm);
-                await RenderProjectViaSessionAsync(remote, vm, resultPath, encoder.Encoder,
-                    vm.BitDepth == "10bit" ? "AV_PIX_FMT_YUV420P10LE" : "AV_PIX_FMT_YUV420P", includeAudio: false, null, _cts.Token);
+                await RenderProjectViaSessionAsync(remote, vm, Path.GetFileName(resultPath), resultPath, encoder.Encoder,
+                    vm.BitDepth == "10bit" ? "AV_PIX_FMT_YUV420P10LE" : "AV_PIX_FMT_YUV420P", includeAudio: false, null,
+                    keepOnServer: false, _cts.Token);
             }
             else await DoCompute(vm, resultPath);
             if (finalBitRate is long bitRate)
@@ -2827,8 +2860,8 @@ public partial class RenderPage : ContentPage
                 PreserveHdrBrightness = ProjectUsesHDR
             };
             if (RemoteSession is { LocalRenderRoot: not null } remote)
-                await RenderProjectViaSessionAsync(remote, options, resultPath, ResolveEncoderOptions(options).Encoder,
-                    "AV_PIX_FMT_YUV420P10LE", includeAudio: false, null, _cts.Token);
+                await RenderProjectViaSessionAsync(remote, options, Path.GetFileName(resultPath), resultPath, ResolveEncoderOptions(options).Encoder,
+                    "AV_PIX_FMT_YUV420P10LE", includeAudio: false, null, keepOnServer: false, _cts.Token);
             else await DoCompute(options, resultPath);
             if (finalBitRate is long bitRate)
             {
@@ -2862,7 +2895,8 @@ public partial class RenderPage : ContentPage
             await PrepareUIForRender();
             var options = new RenderPageViewModel { Encoding = "ffv1", BitDepth = "16bit", Width = vm.Width, Height = vm.Height, Framerate = vm.Framerate };
             if (RemoteSession is { LocalRenderRoot: not null } remote)
-                await RenderProjectViaSessionAsync(remote, options, resultPath, "ffv1", "AV_PIX_FMT_GBRP16LE", includeAudio: false, null, _cts.Token);
+                await RenderProjectViaSessionAsync(remote, options, Path.GetFileName(resultPath), resultPath, "ffv1", "AV_PIX_FMT_GBRP16LE",
+                    includeAudio: false, null, keepOnServer: false, _cts.Token);
             else await DoCompute(options, resultPath);
         }
         catch (Exception ex)
@@ -2905,6 +2939,10 @@ public partial class RenderPage : ContentPage
         running = true;
         Shell.SetNavBarIsVisible(this, false);
         NavigationPage.SetHasNavigationBar(this, false);
+#if WINDOWS
+        AppShell.instance.CollapseNavView();
+        AppShell.instance.HideNavView();
+#endif
         SetRenderOptionsVisible(false);
         PreviewLayout.IsVisible = true;
         ProgressBox.IsVisible = true;
@@ -3479,5 +3517,3 @@ public class RenderPageViewModel : INotifyPropertyChanged
     }
 
 }
-
-

@@ -15,7 +15,7 @@ Do not treat the module as an in-process page API. It returns serialized snapsho
 ## Route the task
 
 - Before first use, follow [module discovery and import](references/offline-projects.md#find-and-import-the-module). An installed application already supplies the module; a source checkout or separate publish is not required.
-- For packaging, importing, offline project CRUD, templates, or starting an app, read [references/offline-projects.md](references/offline-projects.md).
+- For packaging, importing, offline project CRUD, templates, starting an app, or the local daemon/headless sessions, read [references/offline-projects.md](references/offline-projects.md).
 - For authorization, named-pipe connection, timeline/assets/text/effects/history operations, read [references/gui-projects.md](references/gui-projects.md).
 - For many related GUI edits saved as one history entry, read [references/batch-operations.md](references/batch-operations.md).
 - For single-frame or frame-sequence visual review, read [frame sequence previews](references/gui-projects.md#frame-sequence-previews); for opening the render page, read [video delivery](references/gui-projects.md#video-delivery).
@@ -36,6 +36,7 @@ Do not treat the module as an in-process page API. It returns serialized snapsho
 ## Non-obvious invariants
 
 - Connected mode uses two RPC channels: Editing owns project state/history/saving; Rendering owns catalogs, previews, frame sequences, and audio. The module no longer relays edit requests through the GUI window.
+- `Get-ProjectDaemon`/`Start-ProjectDaemon`/`Stop-ProjectDaemon` manage the local background daemon. `Start-Project -Daemon` (alias `-Headless`) and `Connect-ProjectFrameCut -Daemon` open a GUI-less editing+render session; the same daemon serves `Get/New/Rename/Remove-Project -Daemon`.
 - Connected sessions are scoped to the current PowerShell runspace. A new successful connection replaces the old one; a failed replacement leaves the old connection intact.
 - The authorization approval selects the target project. One-time approval creates both channels with a shared token; persistent authorization needs both `editing` and `rendering` service requests.
 - In a Windows sandbox, pass the actual sandbox SID list to `Connect-ProjectFrameCut -AddSID $sandboxSids` for a one-time authorization request. Each entry is forwarded as `pjfc rpc_request --addSID=<SID>`; follow [the sandbox connection workflow](references/gui-projects.md#windows-sandbox-connection).

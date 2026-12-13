@@ -30,7 +30,11 @@ public partial class MiscSettingPage : ContentPage
             .AddSeparator()
             .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.Misc_Remote, SettingLocalizedResources.Misc_Remote_Subtitle))
             .AddCheckbox(nameof(MauiProgram.ShowRemoteSources), SettingLocalizedResources.Misc_Remote_ShowRemoteSources, IsBoolSettingTrue(nameof(MauiProgram.ShowRemoteSources)))
-            .AddCheckbox("remote_EnableRemoteRPC", SettingLocalizedResources.Misc_Remote_EnableRemoteRPC, IsBoolSettingTrue("remote_EnableRemoteRPC"))
+            .AppendWhen(DeviceInfo.Idiom == DeviceIdiom.Desktop, 
+            p => p.AddCheckbox("daemon_UseLocalDaemon", SettingLocalizedResources.Misc_Remote_UseLocalDaemon, IsBoolSettingTrueOrDefault("daemon_UseLocalDaemon", true))
+                  .AddCustomChild(new TitleAndDescriptionLineLabel(SettingLocalizedResources.Misc_Remote_UseLocalDaemon_AutoStart, SettingLocalizedResources.Misc_Remote_UseLocalDaemon_AutoStart_Desc, 14, 12), new Button { Text = SettingLocalizedResources.Misc_Remote_UseLocalDaemon_AutoStart_OpenSetting, VerticalOptions = LayoutOptions.End, Command = new Command(LaunchAutoBootOptions) }
+            )
+            .AddCheckbox("remote_EnableRemoteRPC", SettingLocalizedResources.Misc_Remote_EnableRemoteRPC, IsBoolSettingTrue("remote_EnableRemoteRPC")))
             .AddCheckbox("remote_EnableAssetDropServices", SettingLocalizedResources.Misc_Remote_EnableAssetDropServices, IsBoolSettingTrue("remote_EnableAssetDropServices"))
             .AddSeparator()
             .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.Misc_DiagOptions, SettingLocalizedResources.Misc_DiagOptions_Desc()))
@@ -60,6 +64,36 @@ public partial class MiscSettingPage : ContentPage
             })
             .ListenToChanges(SettingInvoker);
         Content = rootPPB.BuildWithScrollView();
+    }
+
+    private async void LaunchAutoBootOptions(object _)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            AppInfo.Current.ShowSettingsUI();
+        }
+        else if (OperatingSystem.IsLinux())
+        {
+            var desktop = Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? "";
+            if (desktop.Contains("GNOME", StringComparison.OrdinalIgnoreCase))
+            {
+                Process.Start("gnome-session-properties");
+            }
+            else if (desktop.Contains("KDE", StringComparison.OrdinalIgnoreCase) || desktop.Contains("Plasma", StringComparison.OrdinalIgnoreCase))
+            {
+                Process.Start("systemsettings");
+            }
+            else if (desktop.Contains("XFCE", StringComparison.OrdinalIgnoreCase))
+            {
+                Process.Start("xfce4-session-settings");
+            }
+            else
+            {
+                var autostartDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "autostart");
+                Directory.CreateDirectory(autostartDir);
+                Process.Start("xdg-open", autostartDir);
+            }
+        }
     }
 
     private async void SettingInvoker(PropertyPanelPropertyChangedEventArgs args)

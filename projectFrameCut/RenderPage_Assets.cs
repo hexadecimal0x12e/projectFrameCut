@@ -10,7 +10,9 @@ namespace projectFrameCut;
 
 public partial class RenderPage
 {
-    internal RemoteProjectSession? RemoteSession { get; init; }
+    internal RemoteProjectSession? RemoteSession { get; set; }
+    /// <summary>True when this page owns its remote session and may reopen it in local-render mode.</summary>
+    internal bool CanSwitchRenderMode { get; init; }
 
     private async Task RefreshRenderAssetsAsync(CancellationToken ct)
     {
@@ -33,8 +35,13 @@ public partial class RenderPage
         }, ct);
     }
 
-    private async Task RenderProjectViaSessionAsync(RemoteProjectSession remote, RenderPageViewModel options, string resultPath,
-        string encoder, string pixelFormat, bool includeAudio, IReadOnlyList<RenderOutputRequest>? outputs, CancellationToken ct)
+    /// <summary>
+    /// Renders through an open project session. <paramref name="keepOnServer"/> keeps the produced
+    /// artifact on the server instead of downloading it into <paramref name="resultPath"/>.
+    /// </summary>
+    private async Task<RenderArtifact?> RenderProjectViaSessionAsync(RemoteProjectSession remote, RenderPageViewModel options,
+        string outputFileName, string? resultPath, string encoder, string pixelFormat, bool includeAudio,
+        IReadOnlyList<RenderOutputRequest>? outputs, bool keepOnServer, CancellationToken ct)
     {
         var id = Guid.NewGuid();
         RenderJob? job = null;
@@ -47,7 +54,7 @@ public partial class RenderPage
                 SessionId = id, Width = int.Parse(options.Width), Height = int.Parse(options.Height),
                 FrameRate = Math.Max(1, (int)Math.Round(double.Parse(options.Framerate, CultureInfo.InvariantCulture))),
                 Encoder = encoder, PixelFormat = pixelFormat, IncludeAudio = includeAudio,
-                OutputFileName = Path.GetFileName(resultPath),
+                OutputFileName = outputFileName,
                 PreserveAlpha = remote.LocalRenderRoot is not null && options.PreserveAlpha,
                 PreserveHdrBrightness = remote.LocalRenderRoot is not null && options.PreserveHdrBrightness,
                 ReuseDynamicPreviewCache = remote.LocalRenderRoot is not null && SettingsManager.IsBoolSettingTrue("render_reuseDynamicPreviewCache"),
@@ -67,7 +74,14 @@ public partial class RenderPage
                 job.Error?.ThrowAsException();
                 throw new InvalidOperationException($"Render job ended in state {job.State}.");
             }
+            if (keepOnServer)
+            {
+                Log($"Render completed on the remote server. Artifact: '{Path.Combine(remote.ProjectRoot, artifact.ProjectRelativePath)}'.");
+                return artifact;
+            }
+            if (resultPath is null) throw new InvalidOperationException("A local render result path is required.");
             await CopyRenderArtifactAsync(remote, artifact, resultPath, ct);
+            return artifact;
         }
         finally
         {

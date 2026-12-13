@@ -18,11 +18,18 @@ public static partial class MauiProgram
 
     internal static void SetRenderDataRoot(string dataRoot) => BasicDataPath = Path.GetFullPath(dataRoot);
 
+    internal static void SetCliRuntimePaths(string dataRoot, string appDataRoot, string cacheRoot)
+    {
+        DataPath = Path.GetFullPath(dataRoot);
+        BasicDataPath = Path.GetFullPath(appDataRoot);
+        if (!string.IsNullOrWhiteSpace(cacheRoot)) CachePath = Path.GetFullPath(cacheRoot);
+    }
+
     public static string CachePath { get; private set; }
 
     public static string FFmpegRoot { get; private set; }
 
-    public static string ProgramConfig = "?", ProgramCommit = "?", AssemblyName = "projectFrameCut";
+    public static string ProgramConfig = "?", ProgramCommit = "?", AssemblyName = "projectFrameCut", ProgramVersion = "0.0.0.0";
 
     public static string AppIdentifier =>
 #if MAUISDK
@@ -63,6 +70,7 @@ public static partial class MauiProgram
             ProgramCommit = (Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.1.2+unknown commit").Split('+').Last();
             AssemblyName = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? "projectFrameCut";
             CachePath = GetInitialCachePath();
+            ProgramVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString();
         }
         catch { }
     }

@@ -8,8 +8,8 @@ using projectFrameCut.Shared;
 
 namespace projectFrameCut.Services;
 
-internal sealed class RemoteRenderStateRelay(RemoteServerConnection server, string route, string token,
-    EditingClient editing, EditingProjectState initial, string projectRoot, string projectId) : IRpcDispatcher, IAsyncDisposable
+internal sealed class RemoteRenderStateRelay(RemoteServerConnection? server, string route, string token,
+    EditingClient editing, EditingProjectState initial, string projectRoot, string projectId, bool preferLocalMedia = false) : IRpcDispatcher, IAsyncDisposable
 {
     private readonly RemoteAssetCache _cache = new(MauiProgram.DataPath);
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -51,6 +51,7 @@ internal sealed class RemoteRenderStateRelay(RemoteServerConnection server, stri
                 throw new RenderRpcException(new() { Code = RenderErrorCode.SessionNotFound, Message = "The editing session has changed." });
             request.SessionId = initial.Version.SessionId;
             request.IncludeMedia = true;
+            request.PreferLocalMedia = preferLocalMedia;
             for (int attempt = 0; ; attempt++)
             {
                 request.KnownRevision = _state?.Revision ?? 0;
@@ -59,7 +60,9 @@ internal sealed class RemoteRenderStateRelay(RemoteServerConnection server, stri
                 var snapshot = _state ?? throw new InvalidDataException("Remote editing did not return a render snapshot.");
                 try
                 {
-                    var cached = await CacheMediaAsync(state.Media, ct).ConfigureAwait(false);
+                    var cached = preferLocalMedia
+                        ? state.CachedMedia ?? throw new InvalidDataException("The editing server did not return local render media.")
+                        : await CacheMediaAsync(state.Media, ct).ConfigureAwait(false);
                     if (_paths.Count != cached.Paths.Count || cached.Paths.Any(pair => _paths.GetValueOrDefault(pair.Key) != pair.Value))
                         Volatile.Write(ref _paths, cached.Paths);
                     return new()
@@ -88,7 +91,7 @@ internal sealed class RemoteRenderStateRelay(RemoteServerConnection server, stri
                     files[file.Id] = existing;
                     return;
                 }
-                var path = await server.SendAsync((address, download) => _cache.DownloadAsync(new Uri(address, route), token,
+                var path = await server!.SendAsync((address, download) => _cache.DownloadAsync(new Uri(address, route), token,
                     server.CacheServerId, file.Id, thumbnail: false, download, progress: null,
                     projectId: projectId, expectedETag: file.ETag), replayable: true, cancellation).ConfigureAwait(false);
                 files[file.Id] = (file.ETag, path);

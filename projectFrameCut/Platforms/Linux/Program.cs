@@ -2,6 +2,7 @@ using Microsoft.Maui.Hosting;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Platform;
 using projectFrameCut.ApplicationAPIBase.Plugins;
 using projectFrameCut.Render.RenderAPIBase.Plugins;
+using projectFrameCut.Services;
 using projectFrameCut.Shared;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;

@@ -37,7 +37,6 @@ using Application = Microsoft.Maui.Controls.Application;
 
 using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Render.Compose;
-using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RPCProtocol;
 using projectFrameCut.Drawing.Base;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
@@ -47,6 +46,7 @@ using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.Render.Effect;
 using Microsoft.Win32;
 using System.Runtime;
+using projectFrameCut.Controls;
 
 #if WINDOWS
 using projectFrameCut.Platforms.Windows;
@@ -60,6 +60,7 @@ namespace projectFrameCut;
 public partial class HomePage : ContentPage
 {
     private static int _openingLocalProject;
+    private static int _openingDaemonProject;
     private readonly ProjectsListViewModel _viewModel = new();
     private RemoteSource? _projectSource;
     private CancellationTokenSource? _projectListLoad;
@@ -396,6 +397,12 @@ public partial class HomePage : ContentPage
                 LogDiagnostic($"--continue requested, last opened project: {path}");
             }
             if (string.IsNullOrWhiteSpace(path)) return;
+            if (TryParseProjectIdentifier(path, out var server, out var projectId))
+            {
+                LogDiagnostic($"Launch target from project identifier: {path}");
+                await LaunchProjectIdentifierAsync(server, projectId, openRenderPage, renderOptions, args);
+                return;
+            }
             if (openRenderPage) path = Path.GetFullPath(path, MauiProgram.LaunchWorkingDirectory);
             switch (Path.GetExtension(path))
             {
@@ -443,6 +450,7 @@ public partial class HomePage : ContentPage
                                         {
                                             await using var projects = LocalProjectManagement.Connect();
                                             var draft = await projects.SendAsync<ProjectCatalogEntry>(ProjectManagementOperation.ReadProject, new() { LocalPath = p });
+                                            if (!openRenderPage && await TryOpenLocalViaDaemonAsync(draft.Name, null, p)) return;
                                             await GoDraft(p, draft.Name, skipAskForRecover: args.Any(c => c.StartsWith("--fromCrashHandler")));
                                         }
                                         return;
@@ -491,7 +499,8 @@ public partial class HomePage : ContentPage
                                 }
                                 else
                                 {
-                                    await GoDraft(path, (Path.GetDirectoryName(path) ?? "Project").Split('.')?.FirstOrDefault("Project")!, false, false);
+                                    if (!await TryOpenLocalViaDaemonAsync(Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)), null, path))
+                                        await GoDraft(path, (Path.GetDirectoryName(path) ?? "Project").Split('.')?.FirstOrDefault("Project")!, false, false);
                                 }
 
                             }
@@ -519,6 +528,69 @@ public partial class HomePage : ContentPage
                 Content = origCont;
             });
         }
+    }
+
+    private static bool TryParseProjectIdentifier(string value, out string server, out string projectId)
+    {
+        server = projectId = string.Empty;
+        var separator = value.IndexOf('@');
+        if (separator <= 0 || separator == value.Length - 1) return false;
+        var serverPart = value[..separator];
+        var projectPart = value[(separator + 1)..];
+        if (serverPart.Any(c => c is '/' or '\\' or ':') || projectPart.Any(c => c is '/' or '\\'))
+            return false;
+        if (!serverPart.Equals("local", StringComparison.OrdinalIgnoreCase) && !Guid.TryParse(serverPart, out _))
+            return false;
+        if (!Guid.TryParse(projectPart, out _) && !(projectPart.Length == 64 && projectPart.All(Uri.IsHexDigit)))
+            return false;
+        server = serverPart;
+        projectId = projectPart;
+        return true;
+    }
+
+    private async Task LaunchProjectIdentifierAsync(string server, string projectId, bool openRenderPage,
+        GuiRenderOptions? renderOptions, string[] args)
+    {
+        if (server.Equals("local", StringComparison.OrdinalIgnoreCase))
+        {
+            await using var projects = LocalProjectManagement.Connect();
+            var draft = await projects.SendAsync<ProjectCatalogEntry>(ProjectManagementOperation.ReadProject, new() { ProjectId = projectId });
+            var path = draft.LocalPath;
+            if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+                throw new DirectoryNotFoundException($"The local project '{projectId}' was not found.");
+            LogDiagnostic($"Launch local project '{draft.Name}' ({path}) from identifier 'local@{projectId}'.");
+            if (openRenderPage)
+            {
+                await GoRender(path, launchOptions: renderOptions);
+                return;
+            }
+            if (await TryOpenLocalViaDaemonAsync(draft.Name, null, path)) return;
+            await GoDraft(path, draft.Name, skipAskForRecover: args.Any(c => c.StartsWith("--fromCrashHandler")));
+            return;
+        }
+
+        if (openRenderPage)
+            throw new NotSupportedException("--render cannot be used with a remote project identifier.");
+        if (!Guid.TryParse(server, out var serverId))
+            throw new ArgumentException($"'{server}' is neither 'local' nor a valid project server ID.");
+        var source = RemoteSources.Read().Find(item => item.ServerId == serverId || item.Id == serverId)
+            ?? throw new InvalidOperationException($"The project server '{server}' was not found. Add it as a remote source first.");
+        var connection = await RemoteSources.ConnectAsync(source);
+        var title = projectId;
+        try
+        {
+            await using var manager = new ProjectManagementClient(connection.Connect("projects", "cli-launch"));
+            var catalog = await manager.SendAsync<ProjectCatalog>(ProjectManagementOperation.ListProjects);
+            if (catalog.Projects.Find(item => item.Id.Equals(projectId, StringComparison.OrdinalIgnoreCase)) is { } entry)
+                title = entry.Name;
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "Read remote project list", this);
+        }
+        LogDiagnostic($"Launch remote project '{projectId}' from server {source.ServerId:D}.");
+        await OpenRemoteProjectAsync(title, source.Name, ct => RemoteProjectSession.OpenManagedAsync(connection, projectId, ct),
+            managed: true, lastOpenedServer: source.ServerId.ToString("D"));
     }
 
     private async Task AuthorizeExternalRpcClientAsync(string[] args)
@@ -773,10 +845,14 @@ public partial class HomePage : ContentPage
         }
     }
 
+    CancellationTokenSource globalLaunchCTS = new();
+
     private async Task GoDraft(ProjectsViewModel pvm, bool isReadonly = false, bool throwOnException = false)
     {
         if (pvm.RemoteSource is not { } source)
         {
+            if (!isReadonly && !pvm.IsCreateButton && await TryOpenLocalViaDaemonAsync(pvm.Name, pvm.ProjectId, pvm._projectPath))
+                return;
             await GoDraft(pvm._projectPath, pvm.Name, isReadonly, throwOnException);
             return;
         }
@@ -784,7 +860,7 @@ public partial class HomePage : ContentPage
         try
         {
             await OpenManagedRemoteProjectAsync(pvm.Name, source.Name, async (split, ct) => await RemoteProjectSession.OpenManagedAsync(
-                await RemoteSources.ConnectAsync(source, ct), pvm.ProjectId, ct, split));
+                await RemoteSources.ConnectAsync(source, ct), pvm.ProjectId, ct, split), lastOpenedServer: source.ServerId.ToString("D"));
         }
         catch (Exception ex)
         {
@@ -795,6 +871,97 @@ public partial class HomePage : ContentPage
 
     internal Task OpenTemplateProjectAsync(string path, string title, Func<DraftPage, Task> configure) =>
         GoDraft(path, title, throwOnException: true, configure: configure);
+
+    /// <summary>Opens the render page of a project hosted on a remote server without opening its editor.</summary>
+    private async Task RenderRemoteProjectAsync(ProjectsViewModel pvm)
+    {
+        if (pvm.RemoteSource is not { } source) return;
+        var originalContent = Content;
+        RemoteProjectSession? session = null;
+        try
+        {
+            Content = new VerticalStackLayout
+            {
+                HorizontalOptions = LayoutOptions.Center,
+                VerticalOptions = LayoutOptions.Center,
+                Children =
+                {
+                    new ActivityIndicator { IsRunning = true },
+                    new Label { Text = Localized.LandingPage_TakingToDraft(pvm.Name) }
+                }
+            };
+            using var startup = new CancellationTokenSource(TimeSpan.FromSeconds(65));
+            var connection = await RemoteSources.ConnectAsync(source, startup.Token);
+            session = await RemoteProjectSession.OpenManagedAsync(connection, pvm.ProjectId, startup.Token);
+            var state = session.State;
+            var project = JsonSerializer.Deserialize<ProjectJSONStructure>(state.ProjectJson, DraftPage.DraftJSONOption)
+                ?? throw new InvalidDataException("The remote project metadata is invalid.");
+            var draft = JsonSerializer.Deserialize<DraftStructureJSON>(state.TimelineJson, DraftPage.DraftJSONOption)
+                ?? throw new InvalidDataException("The remote project timeline is invalid.");
+            var assets = JsonSerializer.Deserialize<List<AssetItem>>(state.AssetsJson, DraftPage.DraftJSONOption) ?? [];
+            var page = new RenderPage(session.ProjectRoot, Math.Max(draft.Duration, draft.AudioDuration), project, draft, null, assets, true)
+            {
+                RemoteSession = session,
+                CanSwitchRenderMode = true
+            };
+            Log($"Opening remote render page for '{pvm.Name}' on '{source.Name}'.");
+            await Dispatcher.DispatchAsync(async () =>
+            {
+                App.Current?.Windows?[0]?.Title = $"{Localized.AppBrand} - {project.ProjectName}";
+                Shell.SetTabBarIsVisible(page, false);
+                Shell.SetNavBarIsVisible(page, true);
+#if WINDOWS
+                AppShell.instance.CollapseNavView();
+                AppShell.instance.HideNavView();
+#endif
+                await Navigation.PushAsync(page);
+            });
+            session = null; // The render page closes the session when it is left.
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "Open remote render page", this);
+            await DisplayAlertAsync(Localized._Error, RemoteProjectError(ex), Localized._OK);
+        }
+        finally
+        {
+            Content = originalContent;
+            if (session is not null)
+            {
+                try { await session.CloseAsync(); }
+                catch (Exception ex) { Log(ex, "Close remote render session", this); }
+            }
+        }
+    }
+
+    private async Task<bool> TryOpenLocalViaDaemonAsync(string title, string? projectId, string path)
+    {
+        if (!LocalDaemon.IsEnabled) return false;
+        if (Interlocked.CompareExchange(ref _openingDaemonProject, 1, 0) != 0) return true;
+        LogDiagnostic($"Loading draft {projectId}, {title}, \r\n{Environment.StackTrace}");
+        try
+        {
+            await OpenRemoteProjectAsync(title, null, async ct =>
+            {
+                var server = await LocalDaemon.EnsureStartedAsync(ct);
+                return await RemoteProjectSession.OpenManagedAsync(server, projectId ?? "", ct,
+                    splitRendering: true, localPath: projectId is null ? path : null);
+            }, managed: true, lastOpenedServer: "local");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "Open local project through daemon", this);
+            return false;
+        }
+        finally { Volatile.Write(ref _openingDaemonProject, 0); }
+    }
+
+    private async Task WarmDaemonAsync()
+    {
+        try { await LocalDaemon.EnsureStartedAsync(); }
+        catch (Exception ex) { Log(ex, "Start local daemon", this); }
+    }
 
     private async Task GoDraft(string draftSourcePath, string title, bool isReadonly = false, bool throwOnException = false, bool? skipAskForRecover = null, bool? overrideLayoutOption = null, Func<DraftPage, Task>? configure = null)
     {
@@ -837,7 +1004,7 @@ public partial class HomePage : ContentPage
         }
         DraftPage? page = null;
         var origContent = Content;
-        using var loadCancellation = new CancellationTokenSource();
+        using var loadCancellation = CancellationTokenSource.CreateLinkedTokenSource(globalLaunchCTS.Token);
         var cancelButton = new Button
         {
             Text = Localized._Cancel
@@ -929,6 +1096,7 @@ public partial class HomePage : ContentPage
 #if ANDROID
             || ex is Platforms.Android.AndroidWorkerLaunchCanceledException
 #endif
+            || globalLaunchCTS.IsCancellationRequested
             )
         {
             await EditingRpcBootstrap.DisposeAsync(draftSourcePath);
@@ -1220,6 +1388,7 @@ public partial class HomePage : ContentPage
 
 #if WINDOWS //for recall/timeline
 
+                var projectIdentifier = await GetLocalProjectIdentifierAsync(project, draftSourcePath);
                 await Dispatcher.DispatchAsync(async () =>
                 {
 
@@ -1230,8 +1399,10 @@ public partial class HomePage : ContentPage
                             try
                             {
                                 _previousSession?.Dispose();
-                                var activity = await UserActivityChannel.GetDefault().GetOrCreateUserActivityAsync($"projectFrameCut_draft_{project?.ProjectName ?? "Project"}");
-                                activity.ActivationUri = new Uri($"pjfc:{Path.Combine(draftSourcePath, "project.pjfc")}");
+                                var activityKey = projectIdentifier.StartsWith("local@", StringComparison.OrdinalIgnoreCase)
+                                    ? projectIdentifier["local@".Length..] : project?.ProjectName ?? "Project";
+                                var activity = await UserActivityChannel.GetDefault().GetOrCreateUserActivityAsync($"projectFrameCut_draft_{activityKey}");
+                                activity.ActivationUri = new Uri($"pjfc:{projectIdentifier}");
                                 activity.VisualElements.DisplayText = project?.ProjectName ?? "Project";
                                 activity.VisualElements.Description = $"Continue work on {project?.ProjectName ?? "Project"}";
                                 await activity.SaveAsync();
@@ -1248,12 +1419,17 @@ public partial class HomePage : ContentPage
                         if (WinUI.App.IsPackaged())
                         {
                             var jumpList = await Windows.UI.StartScreen.JumpList.LoadCurrentAsync();
-                            var task = Windows.UI.StartScreen.JumpListItem.CreateWithArguments($"\"{Path.Combine(draftSourcePath, "project.pjfc")}\"", project?.ProjectName ?? "Project");
+                            foreach (var existing in jumpList.Items
+                                .Where(item => string.Equals(item.Arguments, projectIdentifier, StringComparison.OrdinalIgnoreCase))
+                                .ToArray())
+                                jumpList.Items.Remove(existing);
+                            var task = Windows.UI.StartScreen.JumpListItem.CreateWithArguments(projectIdentifier, project?.ProjectName ?? "Project");
                             task.GroupName = Localized.AppShell_ProjectsTab;
                             task.Logo = new Uri("ms-appx:///Images/Logo.png");
                             task.Description = $"Continue work on {project?.ProjectName ?? "Project"}";
 
-                            jumpList.Items.Add(task);
+                            jumpList.Items.Insert(0, task);
+                            while (jumpList.Items.Count > 10) jumpList.Items.RemoveAt(jumpList.Items.Count - 1);
                             await jumpList.SaveAsync();
                         }
                     }
@@ -1319,7 +1495,7 @@ public partial class HomePage : ContentPage
             //Remember the last opened project so it can be resumed with the --continue command line switch.
             try
             {
-                SettingsManager.WriteSetting("General_LastOpenedProject", draftSourcePath);
+                SettingsManager.WriteSetting("General_LastOpenedProject", await GetLocalProjectIdentifierAsync(project, draftSourcePath));
             }
             catch (Exception ex)
             {
@@ -1375,6 +1551,22 @@ public partial class HomePage : ContentPage
             ClearCurrentProjectLink();
 #endif
         }
+    }
+
+    private async Task<string> GetLocalProjectIdentifierAsync(ProjectJSONStructure? project, string path)
+    {
+        if (project?.ProjectUniqueId is { } uniqueId && uniqueId != Guid.Empty) return $"local@{uniqueId:D}";
+        try
+        {
+            await using var projects = LocalProjectManagement.Connect();
+            var entry = await projects.SendAsync<ProjectCatalogEntry>(ProjectManagementOperation.ReadProject, new() { LocalPath = path });
+            if (!string.IsNullOrWhiteSpace(entry.Id)) return $"local@{entry.Id}";
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "read project identifier", this);
+        }
+        return path;
     }
 
 #if WINDOWS
@@ -1438,7 +1630,13 @@ public partial class HomePage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        if (globalLaunchCTS.IsCancellationRequested)
+        {
+            globalLaunchCTS.Dispose();
+            globalLaunchCTS = new();
+        }
         App.Current?.Windows?[0]?.Title = Localized.AppBrand;
+        if (LocalDaemon.IsEnabled) _ = WarmDaemonAsync();
 
         try
         {
@@ -1492,6 +1690,7 @@ public partial class HomePage : ContentPage
     protected override void OnDisappearing()
     {
         _projectListLoad?.Cancel();
+        globalLaunchCTS?.Cancel();
         base.OnDisappearing();
     }
 
@@ -1948,21 +2147,22 @@ public partial class HomePage : ContentPage
         _ => ex.Message
     };
 
-    private async Task OpenManagedRemoteProjectAsync(string title, string serverName, Func<bool, CancellationToken, Task<RemoteProjectSession>> connect)
+    private async Task OpenManagedRemoteProjectAsync(string title, string serverName,
+        Func<bool, CancellationToken, Task<RemoteProjectSession>> connect, string? lastOpenedServer = null)
     {
         var remote = Localized.HomePage_RenderMode_Remote;
         var split = Localized.HomePage_RenderMode_Split;
         var mode = await DisplayActionSheetAsync(Localized.HomePage_RenderMode, Localized._Cancel, null, remote, split);
         if (mode != remote && mode != split) return;
-        await OpenRemoteProjectAsync(title, serverName, ct => connect(mode == split, ct), managed: true);
+        await OpenRemoteProjectAsync(title, serverName, ct => connect(mode == split, ct), managed: true, lastOpenedServer: lastOpenedServer);
     }
 
-    private async Task OpenRemoteProjectAsync(string title, string serverName,
-        Func<CancellationToken, Task<RemoteProjectSession>> connect, bool managed = false)
+    private async Task OpenRemoteProjectAsync(string title, string? serverName, Func<CancellationToken, Task<RemoteProjectSession>> connect,
+        bool managed = false, string? lastOpenedServer = null)
     {
         if (_openingRemoteProject) return;
         var originalContent = Content;
-        using var cancellation = new CancellationTokenSource();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(globalLaunchCTS.Token);
         var cancel = new Button { Text = Localized._Cancel };
         cancel.Clicked += (_, _) =>
         {
@@ -1983,6 +2183,8 @@ public partial class HomePage : ContentPage
 
         RemoteProjectSession? session = null;
         DraftPage? page = null;
+        var openedProjectId = Guid.Empty;
+        var openedProjectName = title;
         var ct = cancellation.Token;
         _openingRemoteProject = true;
         try
@@ -1996,6 +2198,8 @@ public partial class HomePage : ContentPage
                 session = await connect(startup.Token);
             }
             LogDiagnostic($"Remote editing state received for '{title}'.");
+            openedProjectId = session.Project.ProjectUniqueId;
+            openedProjectName = string.IsNullOrWhiteSpace(session.Project.ProjectName) ? title : session.Project.ProjectName;
             page = await DraftPage.CreateFromRemoteSessionAsync(session, ct);
             await page.PostInit(ct);
             await page.PrepareRenderBackendAsync(ct);
@@ -2006,13 +2210,50 @@ public partial class HomePage : ContentPage
             Shell.SetNavBarIsVisible(page, !page.HasMobileTitleBar);
             await Navigation.PushAsync(page);
             lastPage = page;
-            bool splitRendering = session.LocalRenderRoot is not null;
+            if (lastOpenedServer is not null && openedProjectId != Guid.Empty)
+            {
+                try
+                {
+                    SettingsManager.WriteSetting("General_LastOpenedProject", $"{lastOpenedServer}@{openedProjectId:D}");
+                }
+                catch (Exception ex) { Log(ex, "record last opened remote project", this); }
+            }
             session = null;
             if (Window is { } window)
-                window.Title = splitRendering ? $"{Localized.AppBrand} - {serverName} · {Localized.HomePage_RenderMode_Split}"
-                    : $"{Localized.AppBrand} - Remoting @ {serverName}";
+            {
+                if (string.IsNullOrWhiteSpace(serverName)) //daemon mode
+                {
+                    window.Title = $"{Localized.AppBrand} - {openedProjectName}";
+                }
+                else
+                {
+                    window.Title = $"{Localized.AppBrand} {Localized.DraftPage_RemoteHttpRpc_RemoteProject} - {openedProjectName} ({serverName})";
+                }
+            }
+
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception) when (globalLaunchCTS.IsCancellationRequested || ct.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex) when (ex is OperationCanceledException || ex is TaskCanceledException || ex is RemoteServerUnreachableException || ct.IsCancellationRequested)
+        {
+            var message = $"{(serverName is null ? Localized.HomePage_GoDraft_DraftBroken_EarlyFail : Localized.HomePage_GoDraft_DraftBroken_RemoteTimeout)}{Environment.NewLine}{ex.GetType().Name}: {ex.Message}";
+#if DEBUG
+            if (await MainThread.InvokeOnMainThreadAsync(async () => await DisplayAlertAsync(Localized._Error, serverName is null ? Localized.HomePage_GoDraft_DraftBroken_EarlyFail : Localized.HomePage_GoDraft_DraftBroken_RemoteEarlyFail, "Throw", Localized._OK))) throw;
+#else
+            await Dispatcher.DispatchAsync(async () => await DisplayAlertAsync(Localized._Error, serverName is null ? Localized.HomePage_GoDraft_DraftBroken_EarlyFail : Localized.HomePage_GoDraft_DraftBroken_RemoteEarlyFail, Localized._OK));
+#endif
+        }
+        catch (Exception ex)
+        {
+            var message = $"{(serverName is null ? Localized.HomePage_GoDraft_DraftBroken_EarlyFail : Localized.HomePage_GoDraft_DraftBroken_RemoteEarlyFail)}{Environment.NewLine}{ex.GetType().Name}: {ex.Message}";
+#if DEBUG
+            if (await MainThread.InvokeOnMainThreadAsync(async () => await DisplayAlertAsync(Localized._Error, message, "Throw", Localized._OK))) throw;
+#else
+            await Dispatcher.DispatchAsync(async () => await DisplayAlertAsync(Localized._Error, message, Localized._OK));
+#endif
+        }
         finally
         {
             _openingRemoteProject = false;
@@ -2156,9 +2397,10 @@ public partial class HomePage : ContentPage
 
         if (vmItem.RemoteSource is not null)
         {
-            if (await DisplayActionSheetAsync(vmItem.Name, Localized._Cancel, null, Localized.HomePage_ProjectContextMenu_Open)
-                == Localized.HomePage_ProjectContextMenu_Open)
-                await GoDraft(vmItem);
+            var remoteAction = await DisplayActionSheetAsync(vmItem.Name, Localized._Cancel, null,
+                Localized.HomePage_ProjectContextMenu_Open, Localized.DraftPage_GoRender);
+            if (remoteAction == Localized.HomePage_ProjectContextMenu_Open) await GoDraft(vmItem);
+            else if (remoteAction == Localized.DraftPage_GoRender) await RenderRemoteProjectAsync(vmItem);
             return;
         }
 
@@ -2420,6 +2662,8 @@ public partial class HomePage : ContentPage
 
 public class ProjectsListViewModel
 {
+    private readonly SemaphoreSlim _thumbnailRequests = new(4, 4);
+
     public ObservableCollection<ProjectsViewModel> Projects { get; } = new();
 
     public ProjectsListViewModel()
@@ -2430,20 +2674,63 @@ public class ProjectsListViewModel
 
     internal async Task LoadProjectsAsync(RemoteSource? source, CancellationToken ct)
     {
-        await using var client = source is null ? LocalProjectManagement.Connect() : new ProjectManagementClient(
-            (await RemoteSources.ConnectAsync(source, ct)).Connect("projects", "project-browser"));
+        var server = source is null ? null : await RemoteSources.ConnectAsync(source, ct);
+        await using var client = server is null
+            ? LocalProjectManagement.Connect()
+            : new ProjectManagementClient(server.Connect("projects", "project-browser"));
         var catalog = await client.SendAsync<ProjectCatalog>(ProjectManagementOperation.ListProjects, cancellationToken: ct);
         ct.ThrowIfCancellationRequested();
         if (source is { } selected)
             source = RemoteSources.Read().Find(current => current.Id == selected.Id && current.Server == selected.Server) ?? selected;
         Projects.Clear();
+        var cache = server is null ? null : new RemoteAssetCache(MauiProgram.DataPath);
+        List<Task> thumbnails = [];
         foreach (var project in catalog.Projects.OrderBy(p => p.IsBroken).ThenByDescending(p => p.LastChanged))
-            Projects.Add(new(project.Name, project.LastChanged, source is null ? project.Thumbnail : string.Empty)
+        {
+            string thumbnailPath = project.Thumbnail;
+            if (server is not null && thumbnailPath.Length == 0)
+                thumbnailPath = cache!.FindProjectThumbnail(server.CacheServerId, project.Id, project.LastChanged) ?? string.Empty;
+            var item = new ProjectsViewModel(project.Name, project.LastChanged, thumbnailPath)
             {
                 _projectPath = source is null ? project.LocalPath : string.Empty,
                 ProjectId = project.Id,
                 RemoteSource = source
-            });
+            };
+            Projects.Add(item);
+            if (server is not null && thumbnailPath.Length == 0)
+                thumbnails.Add(LoadRemoteThumbnailAsync(client, cache!, server.CacheServerId, project, item, ct));
+        }
+        await Task.WhenAll(thumbnails);
+    }
+
+    private async Task LoadRemoteThumbnailAsync(ProjectManagementClient client, RemoteAssetCache cache, Guid serverId,
+        ProjectCatalogEntry project, ProjectsViewModel item, CancellationToken ct)
+    {
+        await _thumbnailRequests.WaitAsync(ct);
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            var thumbnail = await client.SendAsync<ProjectThumbnail>(ProjectManagementOperation.ReadProjectThumbnail,
+                new() { ProjectId = project.Id }, timeout.Token);
+            if (thumbnail.Content.Length <= 16) return;
+            item.SetThumbnail(thumbnail.Content);
+            try
+            {
+                await cache.SaveProjectThumbnailAsync(serverId, project.Id, project.LastChanged, thumbnail.Content, ct);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Logger.Log(ex, $"Cache remote thumbnail for project {project.Id}");
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (RenderRpcException ex) when (ex.Error.Code == RenderErrorCode.Unsupported) { }
+        catch (Exception ex)
+        {
+            Logger.Log(ex, $"Load remote thumbnail for project {project.Id}");
+        }
+        finally { _thumbnailRequests.Release(); }
     }
 
     public void LoadSample()

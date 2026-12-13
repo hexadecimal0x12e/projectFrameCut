@@ -8,6 +8,11 @@
       <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)SetAppHostDescription.cs" />
     </Task>
   </UsingTask>
+  <UsingTask TaskName="SetAppHostSubsystem" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task>
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)SetAppHostSubsystem.cs" />
+    </Task>
+  </UsingTask>
 
   <PropertyGroup>
     <AppHostSourcePath Condition="'$(AppHostSourcePath)' == '' and '$(RuntimeIdentifier)' != ''">$(NetCoreTargetingPackRoot)/Microsoft.NETCore.App.Host.$(RuntimeIdentifier)/$(BundledNETCoreAppPackageVersion)/runtimes/$(RuntimeIdentifier)/native/apphost.exe</AppHostSourcePath>
@@ -18,6 +23,7 @@
     <WorkerAppHost Include="pjfc-editing-worker" Description="projectFrameCut Editing Worker" />
     <WorkerAppHost Include="pjfc-plugin-worker" Description="projectFrameCut Plugin Worker" />
     <WorkerAppHost Include="pjfc-external-source-worker" Description="projectFrameCut External Source Worker" />
+    <WorkerAppHost Include="pjfc-daemon-worker" Description="projectFrameCut Local Daemon" Subsystem="Windows" />
   </ItemGroup>
 
   <Target Name="CreateWorkerAppHosts">
@@ -43,5 +49,8 @@
                    IntermediateAssembly="$(_AppAssembly)" />
     <SetAppHostDescription AppHostPath="$(_WorkersDirectory)/%(WorkerAppHost.Identity).exe"
                            Description="%(WorkerAppHost.Description)" />
+    <SetAppHostSubsystem AppHostPath="$(_WorkersDirectory)/%(WorkerAppHost.Identity).exe"
+                         Subsystem="%(WorkerAppHost.Subsystem)"
+                         Condition="'%(WorkerAppHost.Subsystem)' != ''" />
   </Target>
 </Project>

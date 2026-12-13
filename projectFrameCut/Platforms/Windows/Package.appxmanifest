@@ -72,13 +72,32 @@
 
 		<Application Id="projectFrameCutCompatible" Executable="pjfc-cli.exe" EntryPoint="Windows.FullTrustApplication">
 			<uap:VisualElements DisplayName="projectFrameCut (DO NOT DISABLE THIS ALIAS, OR YOU WILL BREAK THE APPLICATION)" Description="the entrypoint for the projectFrameCut CLI (version-specific alias), this should be hidden" AppListEntry="none" 
-													Square150x150Logo="appiconMediumTile.png" Square44x44Logo="appiconLogo.png" BackgroundColor="transparent" />
+													Square150x150Logo="appiconMediumTile.png" Square44x44Logo="appiconLogo.png" BackgroundColor="transparent" >
+				<uap:DefaultTile/>
+			</uap:VisualElements >
 			<Extensions>
 				<uap3:Extension Category="windows.appExecutionAlias" Executable="pjfc-cli.exe" EntryPoint="Windows.FullTrustApplication">
 					<uap3:AppExecutionAlias>
 						<desktop:ExecutionAlias Alias="projectFrameCutCompatible_hexadecimal0x12e.projectFrameCut_1.8.0.0.exe" />
 					</uap3:AppExecutionAlias>
 				</uap3:Extension>
+			</Extensions>
+		</Application>
+
+		<Application Id="Daemon" Executable="workers\pjfc-daemon-worker.exe" EntryPoint="Windows.FullTrustApplication">
+			<uap:VisualElements DisplayName="projectFrameCut" Description="projectFrameCut background daemon" AppListEntry="none"
+													Square150x150Logo="appiconMediumTile.png" Square44x44Logo="appiconLogo.png" BackgroundColor="transparent" >
+				<uap:DefaultTile/>
+			</uap:VisualElements >
+			<Extensions>
+				<desktop:Extension Category="windows.startupTask" Executable="workers\pjfc-daemon-worker.exe" EntryPoint="Windows.FullTrustApplication">
+					<desktop:StartupTask TaskId="projectFrameCutDaemon" Enabled="true" DisplayName="projectFrameCut background daemon" />
+				</desktop:Extension>
+				<uap:Extension Category="windows.protocol">
+					<uap:Protocol Name="projectframecut-daemon-1.8.0.0">
+						<uap:DisplayName>projectFrameCut</uap:DisplayName>
+					</uap:Protocol>
+				</uap:Extension>
 			</Extensions>
 		</Application>
 	</Applications>

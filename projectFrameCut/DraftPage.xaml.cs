@@ -1171,7 +1171,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             await HidePopup();
         };
         CurrentPlayheadLabel.Text = $"{TimeSpan.FromSeconds(_currentFrame * SecondsPerFrame):mm\\:ss\\.ff} / {TimeSpan.FromSeconds(ProjectDuration * SecondsPerFrame):mm\\:ss\\.ff}";
-        if (!SettingsManager.IsBoolSettingTrue("remote_EnableRemoteRPC")) ProjectNameMenuBarItem.Remove(RemoteHttpRpcMenuItem);
+        if (!SupportsRemoteHttpRpc || !SettingsManager.IsBoolSettingTrue("remote_EnableRemoteRPC")) ProjectNameMenuBarItem.Remove(RemoteHttpRpcMenuItem);
         StartAdaptiveFormMonitoring();
         await SwitchFormAsync(IsPreviewForm ? DraftPageForm.Preview : GetAdaptiveForm());
         RestoreInteractableEditorState();
@@ -8556,7 +8556,8 @@ public partial class DraftPage : ContentPage, IDraftPage
                     continue;
                 }
 
-                if (_editingVersion is { } current && current.SessionId == latest.SessionId && current.Revision >= latest.Revision) continue;
+                if (_editingVersion is { } current && current.SessionId == latest.SessionId
+                    && (current.Revision >= latest.Revision || current.SnapshotId == latest.SnapshotId)) continue;
                 await Dispatcher.DispatchAsync(() => HandleRemoteProjectChangeAsync(session, latest));
             }
         }
@@ -8574,7 +8575,8 @@ public partial class DraftPage : ContentPage, IDraftPage
         EditingRevision latest)
     {
         if (AlreadyDisappeared || !ReferenceEquals(_remoteProjectSession, session)) return;
-        if (_editingVersion is { } current && current.SessionId == latest.SessionId && current.Revision >= latest.Revision) return;
+        if (_editingVersion is { } current && current.SessionId == latest.SessionId
+            && (current.Revision >= latest.Revision || current.SnapshotId == latest.SnapshotId)) return;
         if (saveLocker.CurrentCount == 0) return;
 
         if (_workspace.GetModule<ProjectModule>().IsDirty)

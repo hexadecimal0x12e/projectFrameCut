@@ -98,6 +98,31 @@ Connect-ProjectFrameCut -PipeId '<token>' -Token '<token>'
 
 `PipeId` 是 64 位十六进制令牌，两条管道共享该令牌。不要公开令牌。每个运行空间拥有一个当前连接；新连接验证失败会保留原连接。连接要求 Editing 和 Rendering 两个服务都可用；只创建单一管道的旧授权不再受支持。
 
+## 本地守护程序和无头项目会话
+
+本地后台守护程序独立于 GUI 运行，按需为项目启动 Editing 和 Rendering 服务。模块可以直接查询、启动和关闭它，并通过它管理或打开本地项目，整个过程不会显示 GUI。
+
+```powershell
+Get-ProjectDaemon                 # 只查询，不自动启动
+Start-ProjectDaemon               # 已在运行则直接返回
+Get-Project -Daemon               # 列出守护程序目录中的本地项目
+New-Project -Daemon -Name Demo -Width 1920 -Height 1080 -FrameRate 60
+Connect-ProjectFrameCut -Daemon -Project Demo
+Get-ProjectInfo
+Stop-ProjectDaemon
+```
+
+`Start-Project -Daemon`（别名 `-Headless`）会打开项目会话并立即连接会话的 Editing 和 Rendering 通道，适合批量处理或无界面的自动化。`-Project` 接受项目名称、项目 ID，或任意本地 `.pjfc` 路径；路径不在守护程序的 `My Drafts` 目录下时直接按本地路径打开。会话由当前连接持有，`Disconnect-ProjectFrameCut` 或关闭 Runspace 时会关闭会话。
+
+```powershell
+$session = Start-Project -Daemon -Project 'D:\Video Projects\demo.pjfc'
+Get-ProjectInfo
+Save-Project
+Disconnect-ProjectFrameCut
+```
+
+同时只能打开同一个项目的一个会话；第二个会话返回 `ProjectInUse`。`Get-Project -Daemon` 在守护程序未运行时会启动它，但不会创建会话；`Get-ProjectDaemon` 只读取状态。`Stop-ProjectDaemon -PassThru` 返回是否实际停止了守护程序。
+
 ## 远程 HTTP RPC 和多项目服务器
 
 模块内置 HTTP Transport，可以直接连接 `projectFrameCut.IntegratedAPIServer` 暴露的 `/editing/rpc` 和 `/render/rpc`。连接后使用与命名管道相同的编辑、预览和导出命令，RPC 客户端逻辑完全复用。

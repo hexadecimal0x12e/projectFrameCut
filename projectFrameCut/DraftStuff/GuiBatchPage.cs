@@ -14,8 +14,10 @@ internal sealed class GuiBatchPage : DimmedModalPage
         HorizontalOptions = LayoutOptions.Center,
     };
 
-    public GuiBatchPage(Func<Task> cancel)
+    public GuiBatchPage(Func<Task> cancel, string? statusOverride = null, string? cancelOverride = null)
     {
+        if(statusOverride is not null) _status.Text = statusOverride;
+        if (cancelOverride is not null) _cancel.Text = cancelOverride;
         Content = new Grid
         {
             Children =

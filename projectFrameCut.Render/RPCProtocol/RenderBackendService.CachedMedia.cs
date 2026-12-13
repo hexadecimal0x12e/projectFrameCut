@@ -43,7 +43,9 @@ public sealed partial class RenderBackendService
         {
             var relative = path.Replace('\\', '/');
             if (media.SnapshotVersion.Length == 0 || !relative.StartsWith("references/", StringComparison.Ordinal)) return Missing(path);
-            var snapshotRoot = ProjectCachePaths.ResolvePath(root, $"cache/references/{media.SnapshotVersion}/references");
+            var snapshotRoot = string.IsNullOrEmpty(media.SnapshotRoot)
+                ? ProjectCachePaths.ResolvePath(root, $"cache/references/{media.SnapshotVersion}/references")
+                : media.SnapshotRoot;
             var full = Path.GetFullPath(Path.Combine(snapshotRoot, relative["references/".Length..]));
             return ProjectCachePaths.IsUnder(full, snapshotRoot) ? full : Missing(path);
         }

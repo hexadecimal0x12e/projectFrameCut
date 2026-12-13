@@ -86,11 +86,8 @@ public enum RenderOperation
     [ProtoEnum] FilePayloadRead = 66,
     [ProtoEnum] FilePayloadRelease = 67,
     [ProtoEnum] CompleteRpcCallback = 68,
-    /// <summary>Serializes an effect group template JSON into the stored Mermaid representation.</summary>
     [ProtoEnum] SerializeEffectGroup = 130,
-    /// <summary>Builds the persisted path reference for a project or RPC external source.</summary>
     [ProtoEnum] CreateExternalSourcePath = 131,
-    /// <summary>Imports an SVG or vector component JSON file and returns serialized components.</summary>
     [ProtoEnum] ImportVectorFile = 132,
     [ProtoEnum] RegisterGuiProject = 30,
     [ProtoEnum] UnregisterGuiProject = 31,

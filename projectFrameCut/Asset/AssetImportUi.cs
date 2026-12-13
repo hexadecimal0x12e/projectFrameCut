@@ -263,7 +263,7 @@ internal static class AssetImportUi
         };
         async Task<AssetItem> ImportAsync(IProgress<AssetTransferProgress>? progress, CancellationToken ct)
         {
-            var imported = LocalAssetLibrary.Decode(remoteClient is not null
+            var imported = LocalAssetLibrary.Decode(remoteClient is not null && !(remote?.UsesLocalSources ?? false)
                 ? await remoteClient.UploadAssetAsync(path, request, ct, progress)
                 : await LocalAssetLibrary.ManageAsync(client, request, ct));
             if (makeProxy)
@@ -282,8 +282,9 @@ internal static class AssetImportUi
             return imported;
         }
 
-        var item = remoteClient is null ? await ImportAsync(null, CancellationToken.None)
-            : await AssetTransferPage.RunAsync(transferOwner ?? page, Localized.AssetPage_Uploading, name, ImportAsync);
+        bool upload = remoteClient is not null && !(remote?.UsesLocalSources ?? false);
+        var item = upload ? await AssetTransferPage.RunAsync(transferOwner ?? page, Localized.AssetPage_Uploading, name, ImportAsync)
+            : await ImportAsync(null, CancellationToken.None);
         if (remote is null)
         {
             await LocalAssetLibrary.RefreshAsync(client);

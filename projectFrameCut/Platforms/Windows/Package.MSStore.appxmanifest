@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
@@ -80,6 +80,16 @@
 						<desktop:ExecutionAlias Alias="projectFrameCutCompatible_0xeeeeeeeeeeee.projectFrameCut_1.8.0.0.exe" />
 					</uap3:AppExecutionAlias>
 				</uap3:Extension>
+			</Extensions>
+		</Application>
+
+		<Application Id="Daemon" Executable="workers\pjfc-daemon-worker.exe" EntryPoint="Windows.FullTrustApplication">
+			<uap:VisualElements DisplayName="projectFrameCut Daemon" Description="projectFrameCut background project daemon" AppListEntry="none"
+													Square150x150Logo="appiconMediumTile.png" Square44x44Logo="appiconLogo.png" BackgroundColor="transparent" />
+			<Extensions>
+				<desktop:Extension Category="windows.startupTask" Executable="workers\pjfc-daemon-worker.exe" EntryPoint="Windows.FullTrustApplication">
+					<desktop:StartupTask TaskId="projectFrameCutDaemon" Enabled="true" DisplayName="projectFrameCut local daemon" />
+				</desktop:Extension>
 			</Extensions>
 		</Application>
 	</Applications>

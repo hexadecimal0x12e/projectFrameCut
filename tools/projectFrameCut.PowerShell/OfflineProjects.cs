@@ -60,6 +60,8 @@ public abstract class OfflineProjectRootCmdlet : CancellableCmdlet
     [Parameter] public string PjfcExecutablePath { get; set; } = "pjfc";
     /// <summary>Base URL of a projectFrameCut project server. When supplied, the command operates on that server.</summary>
     [Parameter] public string? Server { get; set; }
+    /// <summary>Operate on the local background daemon instead of an HTTP server.</summary>
+    [Parameter] public SwitchParameter Daemon { get; set; }
     /// <summary>Bearer token used to authenticate with <see cref="Server"/>.</summary>
     [Parameter] public string Token { get; set; } = "";
     /// <summary>Remote project ID or name, passed explicitly.</summary>
@@ -67,7 +69,7 @@ public abstract class OfflineProjectRootCmdlet : CancellableCmdlet
     /// <summary>Receives <see cref="OfflineProjectInfo.RemoteProjectId"/> from the pipeline.</summary>
     [Parameter(ValueFromPipelineByPropertyName = true)] public string? RemoteProjectId { get; set; }
 
-    protected bool IsRemote => !string.IsNullOrWhiteSpace(Server);
+    protected bool IsRemote => !string.IsNullOrWhiteSpace(Server) || Daemon;
 
     protected string ResolveProjectsRoot() => string.IsNullOrWhiteSpace(ProjectRoot)
         ? Path.Combine(OfflineProjectService.GetUserDataRoot(PjfcExecutablePath, Cancellation.Token), "My Drafts")
@@ -75,6 +77,9 @@ public abstract class OfflineProjectRootCmdlet : CancellableCmdlet
 
     private protected RemoteProjectServer OpenServer()
     {
+        if (Daemon && !string.IsNullOrWhiteSpace(Server))
+            throw new InvalidOperationException("Specify either -Daemon or -Server, not both.");
+        if (Daemon) return RemoteProjectServer.DiscoverDaemon(PjfcExecutablePath, Cancellation.Token);
         if (string.IsNullOrWhiteSpace(Server)) throw new InvalidOperationException("A project server address is required.");
         if (string.IsNullOrWhiteSpace(Token)) throw new InvalidOperationException("The project server requires a bearer token. Pass -Token.");
         return RemoteProjectServer.Discover(RemoteServerAddress.Parse(Server), Token, Cancellation.Token);
@@ -103,7 +108,8 @@ public abstract class OfflineProjectRootCmdlet : CancellableCmdlet
     {
         Name = entry.Name,
         RemoteProjectId = entry.Id,
-        Server = server.Address.AbsoluteUri,
+        Server = server.IsDaemon ? "daemon" : server.Address.AbsoluteUri,
+        Path = entry.LocalPath,
         LastChanged = entry.LastChanged,
         IsValid = !entry.IsBroken,
         Error = entry.IsBroken ? "The project is broken or unreadable on the server." : null,
@@ -132,7 +138,8 @@ public sealed class GetProjectCommand : OfflineProjectRootCmdlet
                     string filter = Project.Trim();
                     entries = entries.Where(entry => entry.Id.Equals(filter, StringComparison.OrdinalIgnoreCase)
                         || entry.Name.Equals(filter, StringComparison.OrdinalIgnoreCase)
-                        || entry.Name.Contains(filter, StringComparison.CurrentCultureIgnoreCase));
+                        || entry.Name.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
+                        || RemoteProjectServer.IsSamePath(entry.LocalPath, filter));
                 }
                 foreach (ProjectCatalogEntry entry in entries) WriteObject(RemoteProject(entry, server));
                 return;
@@ -299,20 +306,32 @@ public sealed class StartProjectCommand : CancellableCmdlet
 {
     [Parameter(Mandatory = true, Position = 0, ParameterSetName = "Local", ValueFromPipelineByPropertyName = true)]
     [Parameter(Position = 0, ParameterSetName = "Server")]
+    [Parameter(Position = 0, ParameterSetName = "Daemon")]
     [Alias("Path")]
     public string Project { get; set; } = "";
     [Parameter(ParameterSetName = "Local")] public string? Instance { get; set; }
     /// <summary>Base URL of a projectFrameCut HTTP RPC server.</summary>
     [Parameter(Mandatory = true, ParameterSetName = "Server")] public string Server { get; set; } = "";
     [Parameter(ParameterSetName = "Server")] public string Token { get; set; } = "";
-    [Parameter(ParameterSetName = "Server")] public string? ProjectId { get; set; }
-    [Parameter(ParameterSetName = "Server", ValueFromPipelineByPropertyName = true)] public string? RemoteProjectId { get; set; }
-    [Parameter(ParameterSetName = "Server")][ValidateRange(5, 3600)] public int TimeoutSeconds { get; set; } = 120;
+    [Parameter(ParameterSetName = "Server")][Parameter(ParameterSetName = "Daemon")] public string? ProjectId { get; set; }
+    [Parameter(ParameterSetName = "Server", ValueFromPipelineByPropertyName = true)]
+    [Parameter(ParameterSetName = "Daemon", ValueFromPipelineByPropertyName = true)]
+    public string? RemoteProjectId { get; set; }
+    [Parameter(ParameterSetName = "Server")][Parameter(ParameterSetName = "Daemon")][ValidateRange(5, 3600)]
+    public int TimeoutSeconds { get; set; } = 120;
+    /// <summary>Open the project as a background daemon session instead of launching the GUI.</summary>
+    [Parameter(ParameterSetName = "Daemon")][Alias("Headless")] public SwitchParameter Daemon { get; set; }
+    [Parameter(ParameterSetName = "Daemon")] public string PjfcExecutablePath { get; set; } = "pjfc";
 
     protected override void ProcessRecord()
     {
         try
         {
+            if (ParameterSetName == "Daemon")
+            {
+                StartDaemon();
+                return;
+            }
             if (ParameterSetName == "Server")
             {
                 StartRemote();
@@ -322,6 +341,27 @@ public sealed class StartProjectCommand : CancellableCmdlet
             WriteObject(OfflineProjectService.StartProject(project, Instance, Cancellation.Token));
         }
         catch (Exception ex) { Fail(ex); }
+    }
+
+    private void StartDaemon()
+    {
+        Cancellation.CancelAfter(TimeSpan.FromSeconds(TimeoutSeconds + 30));
+        RemoteProjectServer server = RemoteProjectServer.DiscoverDaemon(PjfcExecutablePath, Cancellation.Token);
+        string value = !string.IsNullOrWhiteSpace(ProjectId) ? ProjectId!
+            : !string.IsNullOrWhiteSpace(RemoteProjectId) ? RemoteProjectId! : Project;
+        if (string.IsNullOrWhiteSpace(value))
+            throw new InvalidOperationException("Specify the project with -Project (path, ID, or name) or -ProjectId.");
+        Connection managed = RemoteProjectConnector.StartManaged(server, value, Cancellation.Token);
+        WriteVerbose($"Opened daemon project session {managed.RemoteSessionId:D} and connected to its editing and rendering channels.");
+        WriteObject(new PSObject(new
+        {
+            Server = "daemon",
+            ProjectRoot = managed.Current.ProjectRoot,
+            ProjectId = managed.RemoteProjectId ?? value,
+            RemoteSessionId = managed.RemoteSessionId,
+            SessionId = managed.SessionId,
+            Connected = true,
+        }));
     }
 
     private void StartRemote()

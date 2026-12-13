@@ -229,6 +229,7 @@ public sealed class CachedRenderMedia
 {
     [ProtoMember(1)] public Dictionary<string, string> Paths { get; set; } = new(StringComparer.Ordinal);
     [ProtoMember(2)] public string SnapshotVersion { get; set; } = "";
+    [ProtoMember(3)] public string SnapshotRoot { get; set; } = "";
 }
 
 [ProtoContract]
@@ -239,6 +240,7 @@ public sealed class RenderProjectStateRequest
     [ProtoMember(3)] public long KnownRevision { get; set; }
     [ProtoMember(4)] public string ProjectRoot { get; set; } = "";
     [ProtoMember(5)] public bool IncludeMedia { get; set; }
+    [ProtoMember(6)] public bool PreferLocalMedia { get; set; }
 }
 
 [ProtoContract]

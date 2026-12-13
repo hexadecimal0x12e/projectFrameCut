@@ -83,18 +83,24 @@ internal sealed class RemoteProjectTransport : IRenderTransport
 /// </summary>
 internal sealed class RemoteProjectServer
 {
-    private RemoteProjectServer(Uri address, string token, RemoteServerManifest? manifest)
+    internal RemoteProjectServer(Uri address, string token, RemoteServerManifest? manifest, DaemonDescriptor? daemon = null)
     {
         Address = address;
         Token = token;
         Manifest = manifest;
+        Daemon = daemon;
     }
 
     internal Uri Address { get; }
     internal string Token { get; }
     internal RemoteServerManifest? Manifest { get; }
-    internal bool IsProjectServer => Manifest is not null;
+    internal DaemonDescriptor? Daemon { get; }
+    internal bool IsDaemon => Daemon is not null;
+    internal bool IsProjectServer => IsDaemon || Manifest is not null;
     internal string Name => Manifest?.DisplayName ?? Address.Host;
+
+    internal static RemoteProjectServer DiscoverDaemon(string executable, CancellationToken cancellationToken)
+        => DaemonConnector.Discover(executable, cancellationToken);
 
     internal static RemoteProjectServer Discover(Uri address, string token, CancellationToken cancellationToken)
         => DiscoverAsync(address, token, cancellationToken).GetAwaiter().GetResult();
@@ -106,9 +112,11 @@ internal sealed class RemoteProjectServer
         return new RemoteProjectServer(address, token, manifest);
     }
 
-    internal RemoteProjectTransport CreateTransport(string route, string? token = null, string? clientId = null)
-        => new(RemoteServerAddress.Combine(Address, route), token ?? Token,
-            string.IsNullOrWhiteSpace(clientId) ? $"powershell-{Guid.NewGuid():N}" : clientId);
+    internal IRenderTransport CreateTransport(string route, string? token = null, string? clientId = null)
+        => IsDaemon
+            ? new DaemonRouteTransport(Daemon!, route, token)
+            : new RemoteProjectTransport(RemoteServerAddress.Combine(Address, route), token ?? Token,
+                string.IsNullOrWhiteSpace(clientId) ? $"powershell-{Guid.NewGuid():N}" : clientId);
 
     internal ProjectManagementClient CreateManagementClient(string route, string? token = null, string? clientId = null)
         => new(CreateTransport(route, token, clientId));
@@ -137,12 +145,15 @@ internal sealed class RemoteProjectServer
         if (string.IsNullOrWhiteSpace(projectIdOrName))
             throw new ArgumentException("Specify the remote project by its ID or name.", nameof(projectIdOrName));
 
-        string value = projectIdOrName.Trim();
+        string raw = projectIdOrName.Trim();
+        string value = raw;
         if (value.EndsWith(".pjfc", StringComparison.OrdinalIgnoreCase)) value = value[..^5];
         ProjectCatalog catalog = ListProjects(cancellationToken);
         ProjectCatalogEntry[] matches = catalog.Projects
             .Where(entry => entry.Id.Equals(value, StringComparison.OrdinalIgnoreCase)
-                || entry.Name.Equals(value, StringComparison.OrdinalIgnoreCase))
+                || entry.Name.Equals(value, StringComparison.OrdinalIgnoreCase)
+                || IsSamePath(entry.LocalPath, raw)
+                || IsSamePath(entry.LocalPath, value))
             .ToArray();
         if (matches.Length == 1) return matches[0];
         if (matches.Length > 1)
@@ -157,6 +168,19 @@ internal sealed class RemoteProjectServer
 
     internal string ResolveProjectId(string projectIdOrName, CancellationToken cancellationToken)
         => ResolveProjectEntry(projectIdOrName, cancellationToken).Id;
+
+    internal static bool IsSamePath(string? localPath, string value)
+    {
+        if (string.IsNullOrWhiteSpace(localPath) || string.IsNullOrWhiteSpace(value)) return false;
+        try
+        {
+            string candidate = Path.GetFullPath(value);
+            string path = Path.GetFullPath(localPath);
+            return string.Equals(path.TrimEnd(Path.DirectorySeparatorChar), candidate.TrimEnd(Path.DirectorySeparatorChar),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        }
+        catch (Exception) { return false; }
+    }
 
     private static async Task<RemoteServerManifest?> ReadManifestAsync(Uri address, string token, CancellationToken cancellationToken)
     {
@@ -220,12 +244,12 @@ internal sealed class RemoteProjectLease : IAsyncDisposable
     private readonly int _timeoutSeconds;
     private int _disposed;
 
-    private RemoteProjectLease(ProjectManagementClient lease, ManagedProjectSessionInfo info, string projectId)
+    private RemoteProjectLease(ProjectManagementClient lease, ManagedProjectSessionInfo info, string projectReference)
     {
         _lease = lease;
         SessionId = info.SessionId;
         Token = info.Token;
-        ProjectId = projectId;
+        ProjectId = projectReference;
         _timeoutSeconds = info.TimeoutSeconds;
         Route = $"sessions/{SessionId:D}/";
         _heartbeat = MaintainAsync();
@@ -237,20 +261,23 @@ internal sealed class RemoteProjectLease : IAsyncDisposable
     internal string Route { get; }
     internal int TimeoutSeconds => _timeoutSeconds;
 
-    internal static RemoteProjectLease Open(RemoteProjectServer server, string projectId, string clientId, CancellationToken cancellationToken)
-        => OpenAsync(server, projectId, clientId, cancellationToken).GetAwaiter().GetResult();
-
-    internal static async Task<RemoteProjectLease> OpenAsync(RemoteProjectServer server, string projectId, string clientId,
+    internal static RemoteProjectLease Open(RemoteProjectServer server, string projectId, string? localPath, string clientId,
         CancellationToken cancellationToken)
+        => OpenAsync(server, projectId, localPath, clientId, cancellationToken).GetAwaiter().GetResult();
+
+    internal static async Task<RemoteProjectLease> OpenAsync(RemoteProjectServer server, string projectId, string? localPath,
+        string clientId, CancellationToken cancellationToken)
     {
         await using var management = server.CreateManagementClient("projects", clientId: clientId);
         ManagedProjectSessionInfo info = await management.SendAsync<ManagedProjectSessionInfo>(
             ProjectManagementOperation.OpenProjectSession,
-            new ProjectManagementRequest { ProjectId = projectId }, cancellationToken).ConfigureAwait(false);
+            new ProjectManagementRequest { ProjectId = projectId, LocalPath = localPath ?? "" },
+            cancellationToken).ConfigureAwait(false);
         if (info.SessionId == Guid.Empty || string.IsNullOrWhiteSpace(info.Token))
             throw new InvalidDataException("The project server returned an invalid project session.");
         var lease = new ProjectManagementClient(server.CreateTransport($"sessions/{info.SessionId:D}", info.Token, clientId));
-        return new RemoteProjectLease(lease, info, projectId);
+        return new RemoteProjectLease(lease, info,
+            string.IsNullOrWhiteSpace(projectId) ? localPath ?? "" : projectId);
     }
 
     private async Task MaintainAsync()
@@ -320,9 +347,21 @@ internal static class RemoteProjectConnector
     {
         if (!server.IsProjectServer)
             throw new InvalidOperationException($"'{server.Address}' is a single-project RPC server, not a project server.");
-        string projectId = server.ResolveProjectId(projectIdOrName, cancellationToken);
+        string projectId;
+        string? localPath = null;
+        if (server.IsDaemon && LooksLikeLocalPath(projectIdOrName))
+        {
+            try { projectId = server.ResolveProjectId(projectIdOrName, cancellationToken); }
+            catch (InvalidOperationException)
+            {
+                // The local daemon also opens projects that are not under its catalog root.
+                projectId = "";
+                localPath = Path.GetFullPath(projectIdOrName);
+            }
+        }
+        else projectId = server.ResolveProjectId(projectIdOrName, cancellationToken);
         string clientId = $"powershell-{Guid.NewGuid():N}";
-        RemoteProjectLease lease = RemoteProjectLease.Open(server, projectId, clientId, cancellationToken);
+        RemoteProjectLease lease = RemoteProjectLease.Open(server, projectId, localPath, clientId, cancellationToken);
         try
         {
             return Connection.OpenRemote(server, lease.Route, lease.Token, lease, cancellationToken);
@@ -333,4 +372,7 @@ internal static class RemoteProjectConnector
             throw;
         }
     }
+
+    private static bool LooksLikeLocalPath(string value) =>
+        Path.IsPathFullyQualified(value) || File.Exists(value) || Directory.Exists(value);
 }

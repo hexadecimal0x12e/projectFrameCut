@@ -41,6 +41,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using static projectFrameCut.Shared.Logger;
+using System.Data;
 
 
 
@@ -91,6 +92,11 @@ namespace projectFrameCut
             FFmpeg.AutoGen.DynamicallyLoadedBindings.EnableAutoInitialization = false; //avoid ready check exploding FFmpeg.AutoGen library before we set the root path
 
             args ??= Array.Empty<string>();
+#if WINDOWS
+            var processName = Path.GetFileNameWithoutExtension(Environment.ProcessPath);
+            if (args.Length == 0 && processName.Equals("pjfc-daemon-worker", StringComparison.OrdinalIgnoreCase))
+                args = ["daemon"];
+#endif
 
             if (args.Contains("--logDiagnostic"))
             {
@@ -162,13 +168,14 @@ namespace projectFrameCut
             }
 
             InitializeCliLocalization(args);
+#if !HEADLESS
+            InitializeCliRuntimeEnvironment(args);
+#endif
 
             switch (args[0].ToLowerInvariant())
             {
                 case "headless":
-#if HEADLESS
                 case "server":
-#endif
                     StartLog(args[0].ToLowerInvariant());
                     return RunBackend(args.Skip(1).ToArray(), args[0].ToLowerInvariant() == "server");
                 case "editing_server":
@@ -181,9 +188,17 @@ namespace projectFrameCut
                 case "render":
                     StartLog(args[0].ToLowerInvariant());
                     return RunRender(args.Skip(1).ToArray());
-#if HEADLESS
                 case "managed_render_server":
-                    return HeadlessProjectWorkers.RunRendererAsync(args[1..]).GetAwaiter().GetResult();
+                    return projectFrameCutServer.RunRendererAsync(args[1..]).GetAwaiter().GetResult();
+                case "daemon":
+#if WINDOWS || LINUX
+                    StartLog("daemon", MauiProgram.BasicDataPath);
+                    return RunDaemon(args.Skip(1).ToArray());
+#else
+                    Console.Error.WriteLine("The local daemon is only available on Windows and Linux.");
+                    return InvalidCommandExitCode;
+#endif
+#if HEADLESS
                 case "external_plugin_backend":
                     return RunExternalPluginBackend(args[1..]);
 #endif
@@ -206,9 +221,34 @@ namespace projectFrameCut
                         output.Flush();
                         return SuccessExitCode;
                     }
+                case "app_data_root":
+                    {
+                        using Stream output = Console.OpenStandardError();
+                        output.Write(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(MauiProgram.BasicDataPath) + Environment.NewLine));
+                        output.Flush();
+                        return SuccessExitCode;
+                    }
+                case "daemon_path":
+                    {
+                        using Stream output = Console.OpenStandardError();
+                        var path = CliProcessLauncher.GetExecutableCandidates("daemon").FirstOrDefault(File.Exists) ?? Environment.ProcessPath ?? "";
+                        output.Write(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(path) + Environment.NewLine));
+                        output.Flush();
+                        return SuccessExitCode;
+                    }
+#if WINDOWS
+                case "daemon_aumid":
+                    {
+                        using Stream output = Console.OpenStandardError();
+                        var aumid = WinUI.App.IsPackaged() ? $"{WinUI.App.GetPackageFamilyName()}!Daemon" : "";
+                        output.Write(System.Text.Encoding.UTF8.GetBytes(aumid + Environment.NewLine));
+                        output.Flush();
+                        return SuccessExitCode;
+                    }
+#endif
                 case "mcp":
-                    StartLog(args[0].ToLowerInvariant());
-                    return RunMcp(args.Skip(1).ToArray());
+                    Console.Error.WriteLine("MCP was no longer supported. Use PowerShell integration instead.");
+                    return -1;
                 case "about":
                     WriteAbout();
                     return 0;
@@ -260,6 +300,24 @@ namespace projectFrameCut
                 return SuccessExitCode;
             }
 
+            if (command.Equals("app_data_root", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.WriteLine("Usage: pjfc app_data_root [--quiet]\nReturns the resolved projectFrameCut application data root.");
+                return SuccessExitCode;
+            }
+#if WINDOWS || LINUX
+            if (command.Equals("daemon", StringComparison.OrdinalIgnoreCase))
+            {
+                WriteDaemonHelp();
+                return SuccessExitCode;
+            }
+#endif
+            if (command.Equals("daemon_path", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.WriteLine("Usage: pjfc daemon_path [--quiet]\nReturns the path to the local daemon apphost.");
+                return SuccessExitCode;
+            }
+
             if (command.Equals("plugin_network_policy", StringComparison.OrdinalIgnoreCase))
             {
                 Console.WriteLine("Usage: pjfc plugin_network_policy --target=loopback --enabled=true|false --packageFamilyName=<PFN>\nConfigures the isolated-plugin loopback exemption. Windows administrator privileges are required.");
@@ -284,13 +342,12 @@ namespace projectFrameCut
                 return SuccessExitCode;
             }
 
-#if HEADLESS
             if (command.Equals("server", StringComparison.OrdinalIgnoreCase))
             {
                 WriteProjectServerHelp();
                 return SuccessExitCode;
             }
-
+#if HEADLESS
             if (command.Equals("external_plugin_backend", StringComparison.OrdinalIgnoreCase))
             {
                 WriteExternalPluginBackendHelp();
@@ -347,16 +404,26 @@ namespace projectFrameCut
             PluginManager.ExtenedLocalizationGetter = new(k =>
                 Localized.IsItemExist(k) ? Localized.DynamicLookup(k, k) : null);
         }
-        #endregion
 
-        #region mcp
-
-        private static int RunMcp(string[] args)
+#if !HEADLESS
+        /// <summary>
+        /// Program.Main routes CLI commands here before MAUI initializes its runtime paths.
+        /// Resolve the same application/user data directories the GUI uses, otherwise
+        /// servers started from the GUI executable pass an empty --dataRoot to workers.
+        /// </summary>
+        private static void InitializeCliRuntimeEnvironment(string[] args)
         {
-            Console.Error.WriteLine("MCP was no longer supported. Use PowerShell integration instead.");
-            return -1;
+            var dataRootOption = GetOption(args, "dataRoot", required: false);
+            var userDataRootOption = GetOption(args, "userDataRoot", required: false);
+            // Worker processes receive --dataRoot=<application data> plus --userDataRoot=<user data>,
+            // while top-level commands use --dataRoot as the user data directory.
+            string appDataRoot = Path.GetFullPath(userDataRootOption is null ? AppDataPath : dataRootOption ?? AppDataPath);
+            string userDataRoot = Path.GetFullPath(userDataRootOption ?? ResolveDataRoot(dataRootOption));
+            Directory.CreateDirectory(appDataRoot);
+            MauiProgram.SetCliRuntimePaths(userDataRoot, appDataRoot, AppCachePath);
+            Log($"CLI runtime environment initialized. Application data: {appDataRoot}, user data: {userDataRoot}, cache: {AppCachePath}.");
         }
-
+#endif
         #endregion
 
         #region backend
@@ -378,16 +445,12 @@ namespace projectFrameCut
             {
                 if (args.Any(IsHelpOption))
                 {
-#if HEADLESS
                     if (serverMode) WriteProjectServerHelp();
-                    else
-#endif
-                    WriteBackendHelp();
+                    else WriteBackendHelp();
                     return SuccessExitCode;
                 }
 
                 string? projectRoot = GetOption(args, "projectRoot", required: false);
-#if HEADLESS
                 if (serverMode && projectRoot is not null)
                     throw new ArgumentException("server lists projects under the user data directory. Use headless with --projectRoot to serve one project.");
                 if (!serverMode && string.IsNullOrWhiteSpace(projectRoot))
@@ -401,11 +464,14 @@ namespace projectFrameCut
                 int timeoutSeconds = 120;
                 if (timeout is not null && (!int.TryParse(timeout, out timeoutSeconds) || timeoutSeconds <= 0))
                     throw new ArgumentException("--sessionTimeoutSeconds must be a positive integer.");
-                string dataRoot = MauiProgram.DataPath;
+                string dataRoot = serverMode
+                    ? GetOption(args, "dataRoot", required: false) ??
+#if HEADLESS
+                    throw new ArgumentException("server mode requires --dataRoot")
 #else
-                ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
-                string dataRoot = ResolveDataRoot(GetOption(args, "dataRoot", required: true));
+                    MauiProgram.DataPath
 #endif
+                    : Path.GetFullPath(ResolveDataRoot(GetOption(args, "dataRoot", required: false)));
                 string listen = GetOption(args, "listen") ?? string.Empty;
                 string token = GetOption(args, "token") ?? string.Empty;
                 if (!Uri.TryCreate(listen, UriKind.Absolute, out var listenUri))
@@ -420,6 +486,9 @@ namespace projectFrameCut
                 };
 #endif
                 var allowed = GetOption(args, "allowExternalSources", required: false);
+                bool enableRemoteRender = args.Contains("--enableRemoteRender", StringComparer.OrdinalIgnoreCase);
+                if (!serverMode && enableRemoteRender)
+                    throw new ArgumentException("--enableRemoteRender requires the server command.");
                 var ffmpegRoot = GetOption(args, "ffmpegRoot", required: false);
                 if (!string.IsNullOrWhiteSpace(ffmpegRoot))
                 {
@@ -427,11 +496,9 @@ namespace projectFrameCut
                     if (!Directory.Exists(ffmpegRoot))
                         throw new DirectoryNotFoundException($"FFmpeg library directory does not exist: {ffmpegRoot}");
                 }
-#if HEADLESS
                 if (serverMode)
-                    return HeadlessProjectWorkers.RunManagerAsync(listenUri, token, dataRoot, MauiProgram.BasicDataPath,
-                        allowed, ffmpegRoot, timeoutSeconds, redirectWorkerLog, cancellation.Token).GetAwaiter().GetResult();
-#endif
+                    return RunHttpServerModeAsync(listenUri, token, dataRoot, MauiProgram.BasicDataPath,
+                        allowed, ffmpegRoot, timeoutSeconds, redirectWorkerLog, enableRemoteRender, cancellation.Token).GetAwaiter().GetResult();
                 return RunBackendAsync(listenUri, token, projectRoot!, dataRoot, cancellation.Token, allowed, ffmpegRoot).GetAwaiter().GetResult();
             }
             catch (OperationCanceledException)
@@ -443,6 +510,147 @@ namespace projectFrameCut
                 Log(ex, "Headless backend failed");
                 Console.Error.WriteLine($"Headless backend failed: {ex}");
                 return 1;
+            }
+        }
+
+#if WINDOWS || LINUX
+        private static int RunDaemon(string[] args)
+        {
+            using var cancellation = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, e) =>
+            {
+                e.Cancel = true;
+                cancellation.Cancel();
+            };
+            try
+            {
+                if (args.Any(IsHelpOption) || args.Length == 0)
+                {
+                    WriteDaemonHelp();
+                    return SuccessExitCode;
+                }
+                if (args.Contains("--shutdown", StringComparer.OrdinalIgnoreCase) || args.Contains("--stop", StringComparer.OrdinalIgnoreCase))
+                    return LocalDaemonHost.ShutdownAsync(cancellation.Token).GetAwaiter().GetResult();
+                if (args.Contains("--start", StringComparer.OrdinalIgnoreCase))
+                {
+                    var connection = LocalDaemon.EnsureStartedAsync(cancellation.Token).GetAwaiter().GetResult();
+                    Console.WriteLine($"Local daemon is running: {connection.Name}");
+                    return SuccessExitCode;
+                }
+
+                int timeoutSeconds = 120;
+                if (GetOption(args, "sessionTimeoutSeconds", required: false) is { } timeout
+                    && (!int.TryParse(timeout, out timeoutSeconds) || timeoutSeconds <= 0))
+                    throw new ArgumentException("--sessionTimeoutSeconds must be a positive integer.");
+                var allowed = GetOption(args, "allowExternalSources", required: false);
+                var ffmpegRoot = GetOption(args, "ffmpegRoot", required: false);
+                var userDataRoot = MauiProgram.DataPath;
+                return LocalDaemonHost.RunAsync(userDataRoot, Path.Combine(userDataRoot, "My Drafts"), MauiProgram.BasicDataPath,
+                    timeoutSeconds, allowed, ffmpegRoot, cancellation.Token).GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException) { return SuccessExitCode; }
+            catch (Exception ex)
+            {
+                Log(ex, "Local daemon failed");
+                Console.Error.WriteLine($"Local daemon failed: {ex}");
+                return 1;
+            }
+        }
+
+        private static void WriteDaemonHelp()
+        {
+            Console.WriteLine(
+"""
+Usage: pjfc daemon --start
+       pjfc daemon --stop|--shutdown
+
+Starts a desktop background daemon that opens project sessions over a named pipe (Windows) or Unix domain socket (Linux). 
+The daemon outlives the GUI and stops when it is shut down or when the user session ends. 
+--start launches it in the background and returns. 
+--stop and --shutdown stop the running daemon.
+
+Daemon will automatically start when device is booted if the GUI is installed as a packaged application (MSIX on Windows, AppImage on Linux). 
+Configure auto-run behavior through the OS's Setting.
+""");
+        }
+#endif
+
+        internal static async Task<int> RunHttpServerModeAsync(Uri listen, string token, string userDataRoot, string appDataRoot, string? allowed,
+            string? ffmpegRoot, int timeoutSeconds, bool redirectWorkerLog, bool enableRemoteRender, CancellationToken ct)
+        {
+            projectFrameCutServer.RedirectWorkerLog = redirectWorkerLog;
+            var manifestPath = Path.Combine(userDataRoot, ProjectServerManifest.FileName);
+            ProjectServerManifest manifest;
+            try
+            {
+                if (!File.Exists(manifestPath))
+                {
+#if !HEADLESS
+                    if (userDataRoot != MauiProgram.DataPath)
+#endif
+                    {
+                        Console.Error.WriteLine("ERROR: server requires pjfcServer.json.");
+                        Environment.Exit(InvalidCommandExitCode);
+                    }
+                    manifest = new ProjectServerManifest(
+                        IEffectProvider.NoConnectionGUID,
+                        $"{MauiProgram.AssemblyName} v{MauiProgram.ProgramVersion} Local daemon - {Environment.MachineName}@{Environment.UserName}",
+                        [new Uri("http://localhost:23456")]);
+                }
+                else
+                {
+                    await using var file = File.OpenRead(manifestPath);
+                    manifest = await ProjectServerManifest.ReadAsync(file, ct).ConfigureAwait(false);
+                }
+
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or FormatException)
+            {
+                throw new InvalidDataException($"Cannot load server configuration '{manifestPath}'. {ex.Message}", ex);
+            }
+
+            if (enableRemoteRender) manifest = manifest with { RemoteRender = true };
+            if (manifest.RemoteRender)
+                WriteServerStatus("[Headless] Remote rendering is enabled for uploaded project packages.");
+            var renderUploadsRoot = Path.Combine(userDataRoot, "RemoteRenderData");
+            if (manifest.RemoteRender) WriteServerStatus($"[Headless] Remote render data directory: {renderUploadsRoot}");
+
+            var projectsRoot = Path.Combine(userDataRoot, "My Drafts");
+            var endpoint = listen.AbsoluteUri.TrimEnd('/');
+            WriteServerStatus($"[Headless] Starting {manifest.DisplayName} ({manifest.ServerId:D}) at {endpoint}");
+            WriteServerStatus($"[Headless] User data directory: {userDataRoot}");
+            WriteServerStatus($"[Headless] Project directory: {projectsRoot}");
+            WriteServerStatus($"[Headless] Application data directory: {appDataRoot}");
+            WriteServerStatus($"[Headless] Shared cache directory: {MauiProgram.CachePath}");
+            await using var sessions = new ManagedProjectSessions(projectsRoot, timeoutSeconds,
+                (root, startRenderer, cancellation) => projectFrameCutServer.StartAsync(root, startRenderer, userDataRoot, appDataRoot, allowed, ffmpegRoot, cancellation),
+                WriteServerStatus,
+                renderUploadsRoot: renderUploadsRoot, allowRemoteRender: manifest.RemoteRender);
+            await using var server = new IntegratedApiServer();
+            await server.StartAsync(new()
+            {
+                ListenUri = listen,
+                RpcToken = token,
+                ProjectSessions = sessions,
+                ServerManifest = manifest,
+                UserDataRoot = userDataRoot,
+                DataRoot = appDataRoot,
+                EditingRuntime = new EditingEffectRuntime(() => InitializeRenderRuntime(appDataRoot, ffmpegRoot ?? "")),
+                WarningSink = warning => Console.Error.WriteLine($"Warning: {warning}")
+            }, ct).ConfigureAwait(false);
+            WriteServerStatus($"[Headless] Ready. Project management RPC: {endpoint}/projects/rpc");
+            WriteServerStatus($"[Headless] Server manifest: {endpoint}/server");
+            WriteServerStatus($"[Headless] Health check: {endpoint}/health. Idle session timeout: {timeoutSeconds}s. Press Ctrl+C to stop.");
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+                return 0;
+            }
+            finally
+            {
+                WriteServerStatus("[Headless] Stopping RPC server and closing project sessions...");
+                await server.StopAsync().ConfigureAwait(false);
+                WriteServerStatus("[Headless] RPC server stopped.");
             }
         }
 
@@ -501,6 +709,7 @@ namespace projectFrameCut
                 ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
                 ArgumentException.ThrowIfNullOrWhiteSpace(root);
                 bool readOnlyRenderPipe = args.Contains("--readOnlyRenderPipe", StringComparer.OrdinalIgnoreCase);
+                bool allowLocalFiles = args.Contains("--allowLocalFiles", StringComparer.OrdinalIgnoreCase);
                 StartLog(readOnlyRenderPipe ? $"editing_server_{Environment.ProcessId}" : "editing_server", dataRoot);
                 var address = GetOption(args, "http", required: false);
                 using var cancellation = new CancellationTokenSource();
@@ -511,7 +720,7 @@ namespace projectFrameCut
                     RunEditingServerAsync(root, userDataRoot, dataRoot, gui, render, GetOption(args, "parentPid", required: false),
                         address is null ? null : new Uri(address, UriKind.Absolute),
                         GetOption(args, "httpToken", required: false), cancellation.Token,
-                        readOnlyRenderPipe).GetAwaiter().GetResult();
+                        readOnlyRenderPipe, allowLocalFiles).GetAwaiter().GetResult();
                 }
                 finally { Console.CancelKeyPress -= stop; }
                 return SuccessExitCode;
@@ -526,13 +735,14 @@ namespace projectFrameCut
         }
 
         private static async Task RunEditingServerAsync(string root, string userDataRoot, string dataRoot, EditingPipeEndpoint gui,
-            EditingPipeEndpoint render, string? parentPid, Uri? http, string? httpToken, CancellationToken ct, bool readOnlyRenderPipe)
+            EditingPipeEndpoint render, string? parentPid, Uri? http, string? httpToken, CancellationToken ct, bool readOnlyRenderPipe,
+            bool allowLocalFiles)
         {
             // Effect parameter handling runs in this backend; initialize the plugin runtime
             // lazily on the first effect panel request instead of slowing down project open.
             await using var host = new EditingServerHost(root, userDataRoot,
                 new projectFrameCut.Render.RPCProtocol.EditingEffectRuntime(() => InitializeRenderRuntime(dataRoot)),
-                restrictedFiles: readOnlyRenderPipe,
+                restrictedFiles: readOnlyRenderPipe && !allowLocalFiles,
                 additionalPipeFactory: (name, sids) => ExternalRpcPipePermissions.CreatePipe(name, dataRoot, additionalSids: sids));
             await host.RunAsync(gui, render, parentPid, ct, http, httpToken, readOnlyRenderPipe).ConfigureAwait(false);
         }
@@ -2202,16 +2412,16 @@ Usage:
 
 Commands:
   gui         Launch the projectFrameCut graphical interface.
+  server      Serve projects, shared assets and multiple project sessions.
   headless    Start the headless backend for remote access and automation.
+  daemon      Start the desktop background project daemon.
   rpc_request Request a one-time or persistent-client external RPC pipe.
   help        Show general help or detailed help for a command.
   about       Show version and build information.
 
 Commands provided by instance manager (installed separately):   
-
-             No any parameters are required. 
-
   instance   Launch the instance manager CLI. 
+  shell      Execute PowerShell commands or create a PowerShell session within a projectFrameCut.PowerShell environment.
 
 Global options:
   --quiet             Suppress all console outputs, include logs, version/copyright banner, and diagnostic messages.
@@ -2246,19 +2456,15 @@ Help options:
 #else
             Console.WriteLine(
 @"projectFrameCut headless server
-Warning: Headless client was mainly desgined for providing client backward compatibility ability via RPC. 
-It is not designed as a full-featured CLI tool. Consider use GUI or CLI tool for normal usage.
 
 Usage:
   pjfc <command> [arguments] [options]
   pjfc help [command]
 
 Commands:
-  render_server  Start the headless backend as same as projectFrameCut client. Advanced usage, not recommended for normal usage.
-  edit_server    Start the headless editor backend as same as projectFrameCut client. Advanced usage, not recommended for normal usage.
-  external_plugin_backend  Serve a managed plugin over the external backend RPC protocol.
-  headless    Serve a single project for remote access and automation.
   server      Serve projects, shared assets and multiple project sessions.
+  headless    Serve a single project for remote access and automation.
+  external_plugin_backend  Serve a managed plugin over the external backend RPC protocol.
   help        Show general help or detailed help for a command.
   about       Show version and build information.
 
@@ -2280,10 +2486,6 @@ Global options:
   --ffmpegRoot=...    Sets the root path for FFmpeg binaries. 
                       If not specified, defaults to the internal FFmpeg path, or the user configured 
                       path/plugin in the GUI settings when in gui mode.
-
-  --dataRoot=...      Optional user-data directory used for assets and rendering.
-                      If not specified, defaults to the path defined in <App Data>\OverrideUserDataPath.txt 
-                      or %USERPROFILE%\Documents\projectFrameCut by default.
 
 Help options:
   -h, --help, /?    Show this help text.
@@ -2323,12 +2525,9 @@ Options:
                 Load the listed project external sources for this run. Default: none.
   --dataRoot    projectFrameCut's User Data directory. If not specified, default to the path defined in
                 <App Data>\OverrideUserDataPath.txt's path or %USERPROFILE%\Documents\projectFrameCut by default.
-
-The backend loads the project before accepting RPC requests and keeps running until Ctrl+C or process termination.
 ");
         }
 
-#if HEADLESS
         private static void WriteProjectServerHelp()
         {
             Console.WriteLine(
@@ -2343,11 +2542,24 @@ Options:
   --dataRoot               Data directory containing pjfcServer.json server identify file, and assets/drafts/templates.
   --allowExternalSources   Load all or a comma-separated list of external source import IDs.
   --sessionTimeoutSeconds  Idle session timeout in seconds. Defaults to 120.
+  --enableRemoteRender     Accept project packages uploaded for remote rendering. The server
+                           advertises the capability in its manifest and keeps rendered
+                           results under <dataRoot>/RemoteRenderData.
 
-pjfcServer.json requires serverId (UUID), displayName and addresses (HTTP or HTTPS base URLs).
+pjfcServer.json was required in dataRoot. see documentation for the full format. 
+example:
+{
+  ""serverId"": ""01234567-0123-4123-0123-0123456789ab"",
+  ""displayName"": ""test server 1"",
+  ""addresses"": [
+    ""https://pjfc.server.local:32123/production/group1"",
+    ""http://192.168.10.20:32123/"",
+    ""http://10.10.0.20:32123/"",
+  ]
+}
 ");
         }
-#endif
+
 
         private static void WriteRpcRequestHelp()
         {
@@ -2389,6 +2601,8 @@ Usage:
 Examples:
   pjfc gui <project path> [options]
 
+  pjfc gui <server>@<project id> [options]
+
   pjfc gui --continue [options]
 
   pjfc gui --render {{<target>|--continue}} [options]
@@ -2405,6 +2619,10 @@ Target:
                                    directory, or a .pjfcPlugin package. Quote paths
                                    containing spaces.
 
+  <server>@<project id>            Project to launch from local or a saved projectFrameCut server. 
+                                   for '<server>', use 'local' for local project, or serverId from pjfcServer.json for remote projects.
+                                   for '<project id>', use the guid defined in project manifest.
+
   --continue                       Open the last project when <target> is omitted.
                                    An explicit target takes precedence.
 
@@ -2412,6 +2630,8 @@ Target:
                                    This option requires <target> is specified 
                                    or --continue is used. When --continue is used, the last
                                    project will be opened and directly open the render page.
+                                   Remote project identifiers (<server>@<project id>)
+                                   cannot be used with --render.
 
                                    Render parameters below override preferences for this launch.
                                    Without --output, rendering is started manually in the UI.
@@ -2464,7 +2684,7 @@ Advandced option:
 Remote access:
   --remote=<address>?token=<RPC_TOKEN>
   --remote=<address> --remoteToken=<RPC_TOKEN>
-                                  Connect to the specified RPC Server.
+                                  Connect to the specified one-project RPC Server.
                                   You can either provide the token in the remote url,
                                   or provide it separately.
 

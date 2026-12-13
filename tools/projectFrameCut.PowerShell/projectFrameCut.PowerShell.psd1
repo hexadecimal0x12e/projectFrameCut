@@ -3,7 +3,7 @@
     ModuleVersion = '1.2.0'
     GUID = '9901ed15-a0dc-433c-b5b7-8cc62a5c8fa4'
     Author = 'projectFrameCut'
-    Description = 'Manage local and remote projectFrameCut projects, and edit GUI, HTTP, and managed project sessions through RPC.'
+    Description = 'Manage local and remote projectFrameCut projects and the local daemon, and edit GUI, HTTP, and managed project sessions through RPC.'
     PowerShellVersion = '7.6.0'
     CompatiblePSEditions = @('Core')
     RequiredAssemblies = @('protobuf-net.Core.dll', 'protobuf-net.dll', 'projectFrameCut.Render.Contracts.dll')
@@ -16,6 +16,9 @@
         'Rename-Project',
         'Remove-Project',
         'Start-Project',
+        'Get-ProjectDaemon',
+        'Start-ProjectDaemon',
+        'Stop-ProjectDaemon',
         'Get-ProjectInstance',
         'Get-ProjectTemplateVariable',
         'Get-ProjectInfo',

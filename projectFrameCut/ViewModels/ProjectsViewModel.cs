@@ -94,6 +94,13 @@ namespace projectFrameCut.ViewModels
             }
         }
 
+        public void SetThumbnail(byte[] data)
+        {
+            _thumbImage = ImageSource.FromStream(() => new MemoryStream(data, writable: false));
+            _thumbImageLoaded = true;
+            OnPropertyChanged(nameof(ThumbImage));
+        }
+
         public event PropertyChangedEventHandler? PropertyChanged;
 
         protected bool SetProperty<T>(ref T backingField, T value, [CallerMemberName] string? propertyName = null)

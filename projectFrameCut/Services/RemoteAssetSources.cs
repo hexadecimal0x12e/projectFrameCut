@@ -1,20 +1,21 @@
 #if !HEADLESS
-using System.Collections.Concurrent;
 using projectFrameCut.Editing;
 using projectFrameCut.Render.RenderAPIBase.Project;
 
 namespace projectFrameCut.Services;
 
-internal sealed class RemoteAssetEndpoint(RemoteServerConnection server, string route, string? token = null,
-    string? projectId = null, IEnumerable<string>? legacyCacheKeys = null)
+internal sealed class RemoteAssetEndpoint(IProjectServerConnection server, string route, string? token = null,
+    string? projectId = null, IEnumerable<string>? legacyCacheKeys = null, bool project = false)
 {
-    internal static RemoteAssetEndpoint Global(RemoteServerConnection server, Guid? sourceId = null)
+    internal static RemoteAssetEndpoint Global(IProjectServerConnection server, Guid? sourceId = null)
     {
         var keys = server.Addresses.Select(uri => uri.AbsoluteUri);
         if (sourceId is { } source) keys = keys.Prepend(source.ToString("N"));
         if (server.Manifest is { } manifest) keys = keys.Prepend(manifest.ServerId.ToString("N"));
         return new(server, "assets", legacyCacheKeys: keys);
     }
+
+    internal bool UsesLocalSources => server.IsLocalDaemon;
 
     internal EditingClient Connect()
     {
@@ -25,11 +26,28 @@ internal sealed class RemoteAssetEndpoint(RemoteServerConnection server, string 
     internal async Task<string> ResolveAsync(string id, bool thumbnail = false, CancellationToken ct = default,
         IProgress<AssetTransferProgress>? progress = null)
     {
+        if (UsesLocalSources)
+        {
+            await using var client = Connect();
+            var response = await client.ManageAssetsAsync(new()
+            {
+                Operation = AssetLibraryOperation.Get,
+                Project = project,
+                AssetId = id,
+            }, ct).ConfigureAwait(false);
+            var asset = LocalAssetLibrary.Decode(response);
+            var path = thumbnail && !string.IsNullOrWhiteSpace(asset.ThumbnailPath) ? asset.ThumbnailPath : asset.Path;
+            return string.IsNullOrWhiteSpace(path)
+                ? throw new FileNotFoundException($"Asset '{id}' has no local file.", id)
+                : path;
+        }
         var cache = new RemoteAssetCache(MauiProgram.DataPath);
         var serverId = server.CacheServerId;
+        if (server is not RemoteServerConnection http)
+            throw new NotSupportedException("The asset server does not support downloads.");
         try
         {
-            return await server.SendAsync((address, cancellation) => cache.DownloadAsync(new Uri(address, route),
+            return await http.SendAsync((address, cancellation) => cache.DownloadAsync(new Uri(address, route),
                 token ?? server.Token, serverId, id, thumbnail, cancellation, progress, projectId, legacyCacheKeys), replayable: true, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && RemoteServerConnection.IsTransient(ex))
@@ -76,7 +94,7 @@ internal static class RemoteAssetSources
     internal static async Task<IReadOnlyDictionary<RemoteAssetReference, string>> ResolveForAssetsAsync(IEnumerable<AssetItem> assets, CancellationToken ct)
     {
         var references = assets.Select(asset => asset.RemoteSource).OfType<RemoteAssetReference>().Distinct();
-        var files = new ConcurrentDictionary<RemoteAssetReference, string>();
+        var files = new System.Collections.Concurrent.ConcurrentDictionary<RemoteAssetReference, string>();
         await Parallel.ForEachAsync(references, new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = 4 },
             async (reference, token) => { files[reference] = await ResolveAsync(reference, token); });
         return files;

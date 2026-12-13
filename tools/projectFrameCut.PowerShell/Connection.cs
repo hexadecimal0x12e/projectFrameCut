@@ -120,6 +120,14 @@ public sealed class Connection : IDisposable
         RemoteProjectLease? lease, CancellationToken cancellationToken)
     {
         var clientId = $"powershell-{Guid.NewGuid():N}";
+        if (server.IsDaemon)
+        {
+            var daemonEditing = server.CreateTransport(route + "editing", token, clientId);
+            var daemonRender = server.CreateTransport(route + "render", token, clientId);
+            var daemonChannel = new EditingChannel(daemonEditing, clientId);
+            var daemonRenderClient = new RenderClient(daemonRender, clientId);
+            return OpenCore(daemonChannel, daemonRenderClient, clientId, "pjfc", server, null, lease, cancellationToken);
+        }
         Uri baseUri = RemoteServerAddress.Combine(server.Address, route);
         var editingTransport = new RemoteProjectTransport(new Uri(baseUri, "editing/"), token, clientId);
         var renderTransport = new RemoteProjectTransport(new Uri(baseUri, "render/"), token, clientId);
@@ -454,6 +462,11 @@ public sealed class ConnectProjectFrameCutCommand : CancellableCmdlet
     [Parameter(Mandatory = true, ParameterSetName = "Pipe")] public string PipeName { get; set; } = "";
     [Parameter(Mandatory = true, ParameterSetName = "Server")] public string Server { get; set; } = "";
     [Parameter(ParameterSetName = "Server")] public string? ProjectId { get; set; }
+    /// <summary>Open a background daemon session for a local project without launching the GUI.</summary>
+    [Parameter(ParameterSetName = "Daemon")] public SwitchParameter Daemon { get; set; }
+    [Parameter(Mandatory = true, Position = 0, ParameterSetName = "Daemon")]
+    [Alias("Path")] public string Project { get; set; } = "";
+    [Parameter(ParameterSetName = "Daemon")] public string PjfcExecutablePath { get; set; } = "pjfc";
     [Parameter] public string Token { get; set; } = "";
     [Parameter][ValidateRange(5, 3600)] public int TimeoutSeconds { get; set; } = 300;
 
@@ -462,6 +475,22 @@ public sealed class ConnectProjectFrameCutCommand : CancellableCmdlet
         try
         {
             Cancellation.CancelAfter(TimeSpan.FromSeconds(TimeoutSeconds + 30));
+            if (ParameterSetName == "Daemon")
+            {
+                RemoteProjectServer server = RemoteProjectServer.DiscoverDaemon(PjfcExecutablePath, Cancellation.Token);
+                Connection managed = RemoteProjectConnector.StartManaged(server, Project, Cancellation.Token);
+                WriteVerbose($"Connected to daemon project session {managed.RemoteSessionId:D} for '{managed.Current.ProjectRoot}'.");
+                WriteObject(new PSObject(new
+                {
+                    SessionId = managed.SessionId,
+                    RemoteSessionId = managed.RemoteSessionId,
+                    ProjectId = managed.RemoteProjectId ?? Project,
+                    ProjectRoot = managed.Current.ProjectRoot,
+                    Server = "daemon",
+                    Connected = true,
+                }));
+                return;
+            }
             if (ParameterSetName == "Server")
             {
                 RemoteProjectServer server = RemoteProjectServer.Discover(

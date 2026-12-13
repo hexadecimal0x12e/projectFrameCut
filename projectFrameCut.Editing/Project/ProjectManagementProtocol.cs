@@ -19,6 +19,11 @@ public enum ProjectManagementOperation
     ReadArtifactChunk,
     ExportProject,
     OpenEditingSession,
+    ReadProjectThumbnail,
+    BeginRenderUpload,
+    AppendRenderUpload,
+    CancelRenderUpload,
+    OpenRenderSession,
 }
 
 [ProtoContract]
@@ -39,6 +44,12 @@ public sealed class ProjectCatalog
 }
 
 [ProtoContract]
+public sealed class ProjectThumbnail
+{
+    [ProtoMember(1)] public byte[] Content { get; set; } = [];
+}
+
+[ProtoContract]
 public sealed class ProjectManagementRequest
 {
     [ProtoMember(1)] public string ProjectId { get; set; } = "";
@@ -52,6 +63,17 @@ public sealed class ProjectManagementRequest
     [ProtoMember(9)] public int Width { get; set; }
     [ProtoMember(10)] public int Height { get; set; }
     [ProtoMember(11)] public uint FrameRate { get; set; }
+    [ProtoMember(12)] public Guid UploadId { get; set; }
+    [ProtoMember(13)] public long Offset { get; set; }
+    [ProtoMember(14)] public byte[] Content { get; set; } = [];
+    [ProtoMember(15)] public long Length { get; set; }
+}
+
+[ProtoContract]
+public sealed class RenderUploadInfo
+{
+    [ProtoMember(1)] public Guid UploadId { get; set; }
+    [ProtoMember(2)] public int ChunkBytes { get; set; }
 }
 
 [ProtoContract]

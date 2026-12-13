@@ -225,6 +225,16 @@ public sealed class UnixSocketRenderServer(IRpcDispatcher service)
 
     public async Task RunAsync(string socketPath, string token, CancellationToken cancellationToken = default)
     {
+        await RunSocketAsync(socketPath, token, concurrent: false, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task RunConcurrentAsync(string socketPath, string token, CancellationToken cancellationToken = default)
+    {
+        await RunSocketAsync(socketPath, token, concurrent: true, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task RunSocketAsync(string socketPath, string token, bool concurrent, CancellationToken cancellationToken)
+    {
         if (string.IsNullOrWhiteSpace(socketPath)) throw new ArgumentException("Socket path is required.", nameof(socketPath));
         if (string.IsNullOrWhiteSpace(token)) throw new ArgumentException("Socket token is required.", nameof(token));
         socketPath = Path.GetFullPath(socketPath);
@@ -234,7 +244,11 @@ public sealed class UnixSocketRenderServer(IRpcDispatcher service)
         using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         listener.Bind(new UnixDomainSocketEndPoint(socketPath));
         listener.Listen(4);
-        try { await ListenAsync(listener, token, cancellationToken).ConfigureAwait(false); }
+        try
+        {
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(socketPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            await ListenAsync(listener, token, cancellationToken, concurrent).ConfigureAwait(false);
+        }
         finally { TryDeleteSocket(socketPath); }
     }
 
@@ -244,26 +258,40 @@ public sealed class UnixSocketRenderServer(IRpcDispatcher service)
         listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
         listener.Listen(4);
         ready(((IPEndPoint)listener.LocalEndPoint!).Port);
-        await ListenAsync(listener, token, cancellationToken).ConfigureAwait(false);
+        await ListenAsync(listener, token, cancellationToken, concurrent: false).ConfigureAwait(false);
     }
 
-    private async Task ListenAsync(Socket listener, string token, CancellationToken cancellationToken)
+    private async Task ListenAsync(Socket listener, string token, CancellationToken cancellationToken, bool concurrent)
     {
+        var connections = new List<Task>();
         while (!cancellationToken.IsCancellationRequested)
         {
             var socket = await listener.AcceptAsync(cancellationToken).ConfigureAwait(false);
-            await using var stream = new NetworkStream(socket, ownsSocket: true);
-            var loopback = listener.AddressFamily == AddressFamily.InterNetwork;
-            if (loopback) socket.NoDelay = true;
-            try { await RunConnectionAsync(stream, token, cancellationToken, loopback).ConfigureAwait(false); }
-            catch (EndOfStreamException) { }
-            catch (IOException) { }
-            catch (InvalidDataException) when (loopback) { }
-            catch (UnauthorizedAccessException) when (loopback) { }
-            catch (ProtoBuf.ProtoException) when (loopback) { }
-            catch (SocketException) when (!cancellationToken.IsCancellationRequested) { }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
+            if (concurrent)
+            {
+                connections.Add(Task.Run(() => HandleAsync(socket, listener.AddressFamily == AddressFamily.InterNetwork, token, cancellationToken)));
+                connections.RemoveAll(static task => task.IsCompleted);
+            }
+            else
+            {
+                await HandleAsync(socket, listener.AddressFamily == AddressFamily.InterNetwork, token, cancellationToken).ConfigureAwait(false);
+            }
         }
+        if (connections.Count > 0) await Task.WhenAll(connections).ConfigureAwait(false);
+    }
+
+    private async Task HandleAsync(Socket socket, bool loopback, string token, CancellationToken cancellationToken)
+    {
+        await using var stream = new NetworkStream(socket, ownsSocket: true);
+        if (loopback) socket.NoDelay = true;
+        try { await RunConnectionAsync(stream, token, cancellationToken, loopback).ConfigureAwait(false); }
+        catch (EndOfStreamException) { }
+        catch (IOException) { }
+        catch (InvalidDataException) when (loopback) { }
+        catch (UnauthorizedAccessException) when (loopback) { }
+        catch (ProtoBuf.ProtoException) when (loopback) { }
+        catch (SocketException) when (!cancellationToken.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
     }
 
     private async Task RunConnectionAsync(Stream stream, string token, CancellationToken cancellationToken, bool loopback)

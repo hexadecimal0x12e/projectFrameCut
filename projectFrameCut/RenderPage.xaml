@@ -51,6 +51,11 @@
         <ScrollView Grid.Row="0" Orientation="Vertical" x:Name="RenderOptionPanel">
             <VerticalStackLayout Padding="24">
                 <Picker
+                x:Name="RenderTargetPicker"
+                IsVisible="False"
+                Title="{l:Localized Key=RenderPage_RenderTarget}"
+                SelectedIndexChanged="RenderTargetPicker_SelectedIndexChanged" />
+                <Picker
                 x:Name="resoultionPicker"
                 Title="{l:Localized Key=RenderPage_SelectResolution}"
                 ItemsSource="{Binding ExportOptions_Resolution}"

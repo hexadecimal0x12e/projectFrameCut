@@ -45,7 +45,7 @@ public partial class DraftPage
                 DetailInfo = string.IsNullOrEmpty(request.Name) ? Assets.GetValueOrDefault(request.AssetId)?.Name : request.Name
             });
             AssetLibraryResponse response;
-            if (IsRemoteProject && request.Operation == AssetLibraryOperation.Import)
+            if (IsRemoteProject && !(_remoteProjectSession?.IsLocalAssets ?? false) && request.Operation == AssetLibraryOperation.Import)
             {
                 var path = request.SourcePath;
                 response = transferOwner is null

@@ -1825,6 +1825,14 @@
         "DontTranslate": false
       },
       {
+        "Id": "Misc_Remote_UseLocalDaemon",
+        "Value": "\u4F7F\u7528\u540E\u53F0\u5B88\u62A4\u7A0B\u5E8F\u6253\u5F00\u672C\u5730\u9879\u76EE",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Misc_Reset",
         "Value": "\u91CD\u7F6E\u914D\u7F6E\u548C\u8D44\u6E90",
         "Mode": "ConstString",
@@ -3868,6 +3876,30 @@
       {
         "Id": "Security_Script_EnableScript",
         "Value": "\u542F\u7528 PowerShell \u811A\u672C\u5F15\u64CE",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon_AutoStart",
+        "Value": "\u5F00\u673A\u81EA\u52A8\u542F\u52A8\u5B88\u62A4\u7A0B\u5E8F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon_AutoStart_Desc",
+        "Value": "\u4F60\u9700\u8981\u5728\u7CFB\u7EDF\u8BBE\u7F6E\u4E2D\u914D\u7F6E\u6B64\u9009\u9879\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon_AutoStart_OpenSetting",
+        "Value": "\u6253\u5F00\u7CFB\u7EDF\u8BBE\u7F6E",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -7919,6 +7951,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon",
+        "Value": "Use the background daemon to open local projects",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "zh-TW": [
@@ -11963,6 +12003,14 @@
       {
         "Id": "AndroidProjectWorker_RetryBuiltIn",
         "Value": "\u4F7F\u7528\u5167\u5EFA Worker \u91CD\u8A66",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon",
+        "Value": "Use the background daemon to open local projects",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -16019,6 +16067,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon",
+        "Value": "Use the background daemon to open local projects",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "ko-KR": [
@@ -20060,6 +20116,14 @@
       {
         "Id": "AndroidProjectWorker_RetryBuiltIn",
         "Value": "\uB0B4\uC7A5 \uC6CC\uCEE4\uB85C \uB2E4\uC2DC \uC2DC\uB3C4",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon",
+        "Value": "Use the background daemon to open local projects",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -24106,6 +24170,14 @@
       {
         "Id": "AndroidProjectWorker_RetryBuiltIn",
         "Value": "R\u00E9essayer avec le worker int\u00E9gr\u00E9",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon",
+        "Value": "Use the background daemon to open local projects",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -28159,6 +28231,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon",
+        "Value": "Use the background daemon to open local projects",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "de-DE": [
@@ -32200,6 +32280,14 @@
       {
         "Id": "AndroidProjectWorker_RetryBuiltIn",
         "Value": "Mit integriertem Worker erneut versuchen",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon",
+        "Value": "Use the background daemon to open local projects",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -36252,6 +36340,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon",
+        "Value": "Use the background daemon to open local projects",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "it-IT": [
@@ -40295,6 +40391,14 @@
       {
         "Id": "AndroidProjectWorker_RetryBuiltIn",
         "Value": "Riprova con il worker integrato",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon",
+        "Value": "Use the background daemon to open local projects",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -44346,6 +44450,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon",
+        "Value": "Use the background daemon to open local projects",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "pt-BR": [
@@ -48389,6 +48501,14 @@
       {
         "Id": "AndroidProjectWorker_RetryBuiltIn",
         "Value": "Tentar novamente com o worker integrado",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon",
+        "Value": "Use the background daemon to open local projects",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -52444,6 +52564,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon",
+        "Value": "Use the background daemon to open local projects",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "tr-TR": [
@@ -56489,6 +56617,14 @@
       {
         "Id": "AndroidProjectWorker_RetryBuiltIn",
         "Value": "Yerle\u015Fik \u00E7al\u0131\u015Fanla yeniden dene",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon",
+        "Value": "Use the background daemon to open local projects",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],

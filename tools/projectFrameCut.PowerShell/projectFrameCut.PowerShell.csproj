@@ -19,6 +19,8 @@
     <!-- Project management types are shared with the server so the module sends exactly the
          same wire contract for remote project listing and session leases. -->
     <Compile Include="../../projectFrameCut.Editing/Project/ProjectManagementProtocol.cs" Link="Project/ProjectManagementProtocol.cs" />
+    <!-- Local daemon descriptors, operations, and the shared pipe/socket router. -->
+    <Compile Include="../../projectFrameCut.Editing/Project/DaemonProtocol.cs" Link="Project/DaemonProtocol.cs" />
     <None Update="projectFrameCut.PowerShell.psd1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="README.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
 		<Using Remove="projectFrameCut.Drawing.Base.IPicture"/>

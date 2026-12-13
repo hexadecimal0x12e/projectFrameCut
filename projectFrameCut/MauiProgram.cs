@@ -47,6 +47,7 @@ using Java.Lang;
 using projectFrameCut.Platforms.Windows;
 using projectFrameCut.WinUI;
 using projectFrameCut.Render.WindowsRender;
+using System.Numerics.Colors;
 #endif
 
 #if LINUX
@@ -111,6 +112,11 @@ namespace projectFrameCut
                     catch { }
                     Environment.Exit(32767);
                 });
+            }
+            if (CmdlineArgs.Contains("--noDaemon"))
+            {
+                LocalDaemon.Disabled = true;
+                Log("Local daemon is disabled for this run.");
             }
 #endif
 

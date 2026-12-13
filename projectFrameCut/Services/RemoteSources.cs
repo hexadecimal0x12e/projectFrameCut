@@ -162,6 +162,35 @@ internal static class RemoteSources
         finally { Gate.Release(); }
     }
 
+    /// <summary>
+    /// Re-reads a server manifest so capability changes (for example remote rendering being
+    /// enabled on the server) become visible without restarting the client.
+    /// </summary>
+    internal static async Task<bool> RefreshAsync(RemoteSource source, CancellationToken ct = default)
+    {
+        await Gate.WaitAsync(ct);
+        try
+        {
+            var sources = Read();
+            var index = sources.FindIndex(current => current.Id == source.Id);
+            if (index < 0) return false;
+            var current = sources[index];
+            var token = await ReadTokenAsync(current.Id);
+            var connection = await RemoteServerConnection.DiscoverAsync(current.Server, token, ct);
+            if (connection.Manifest is not { } manifest) return false;
+            var updated = current with { Manifest = manifest, PreferredAddress = connection.ActiveAddress ?? current.PreferredAddress };
+            if (updated != current)
+            {
+                sources[index] = updated;
+                SettingsManager.WriteSetting(SettingKey, JsonSerializer.Serialize(sources));
+            }
+            CacheConnection(current.Id, connection);
+            await RememberServerAsync(current.Id, connection.CacheServerId, ct);
+            return true;
+        }
+        finally { Gate.Release(); }
+    }
+
     private static void CacheConnection(Guid id, RemoteServerConnection connection)
     {
         Connections[id] = connection;

@@ -14,73 +14,25 @@ using static projectFrameCut.Editing.ProjectManagementService;
 
 namespace projectFrameCut;
 
-internal sealed class HeadlessProjectWorkers : IManagedProjectWorkers
+#pragma warning disable IDE1006 // brand name 
+internal sealed class projectFrameCutServer : IManagedProjectWorkers
+#pragma warning restore IDE1006 
 {
     private WorkerProcess? _editingProcess;
     private WorkerProcess? _renderProcess;
     private EditingClient? _editingClient;
     private NamedPipeRenderClientTransport? _renderTransport;
     private string? _uploadDirectory;
-    private static bool _redirectWorkerLog;
 
     public IRpcDispatcher Editing { get; private set; } = null!;
     public IRpcDispatcher? Rendering { get; private set; }
     public Task Exited { get; private set; } = Task.CompletedTask;
+    public static bool RedirectWorkerLog { get; set; }
 
-    internal static async Task<int> RunManagerAsync(Uri listen, string token, string userDataRoot, string appDataRoot,
-        string? allowed, string? ffmpegRoot, int timeoutSeconds, bool redirectWorkerLog, CancellationToken ct)
+    public static async Task<IManagedProjectWorkers> StartAsync(string root, bool startRenderer, string userDataRoot, string appDataRoot,
+        string? allowed, string? ffmpegRoot, CancellationToken ct, bool allowLocalFiles = false)
     {
-        _redirectWorkerLog = redirectWorkerLog;
-        var manifestPath = Path.Combine(userDataRoot, ProjectServerManifest.FileName);
-        ProjectServerManifest manifest;
-        try
-        {
-            await using var file = File.OpenRead(manifestPath);
-            manifest = await ProjectServerManifest.ReadAsync(file, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or FormatException)
-        {
-            throw new InvalidDataException($"Cannot load server configuration '{manifestPath}'. {ex.Message}", ex);
-        }
-
-        var projectsRoot = Path.Combine(userDataRoot, "My Drafts");
-        var endpoint = listen.AbsoluteUri.TrimEnd('/');
-        CLIProgram.WriteServerStatus($"[Headless] Starting {manifest.DisplayName} ({manifest.ServerId:D}) at {endpoint}");
-        CLIProgram.WriteServerStatus($"[Headless] User data directory: {userDataRoot}");
-        CLIProgram.WriteServerStatus($"[Headless] Project directory: {projectsRoot}");
-        CLIProgram.WriteServerStatus($"[Headless] Application data directory: {appDataRoot}");
-        CLIProgram.WriteServerStatus($"[Headless] Shared cache directory: {MauiProgram.CachePath}");
-        await using var sessions = new ManagedProjectSessions(projectsRoot, timeoutSeconds,
-            (root, startRenderer, cancellation) => StartAsync(root, startRenderer, userDataRoot, appDataRoot, allowed, ffmpegRoot, cancellation),
-            CLIProgram.WriteServerStatus);
-        await using var server = new IntegratedApiServer();
-        await server.StartAsync(new()
-        {
-            ListenUri = listen, RpcToken = token, ProjectSessions = sessions, ServerManifest = manifest,
-            UserDataRoot = userDataRoot, DataRoot = appDataRoot,
-            EditingRuntime = new EditingEffectRuntime(() => CLIProgram.InitializeRenderRuntime(appDataRoot, ffmpegRoot ?? "")),
-            WarningSink = warning => Console.Error.WriteLine($"Warning: {warning}")
-        }, ct).ConfigureAwait(false);
-        CLIProgram.WriteServerStatus($"[Headless] Ready. Project management RPC: {endpoint}/projects/rpc");
-        CLIProgram.WriteServerStatus($"[Headless] Server manifest: {endpoint}/server");
-        CLIProgram.WriteServerStatus($"[Headless] Health check: {endpoint}/health. Idle session timeout: {timeoutSeconds}s. Press Ctrl+C to stop.");
-        try
-        {
-            await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
-            return 0;
-        }
-        finally
-        {
-            CLIProgram.WriteServerStatus("[Headless] Stopping RPC server and closing project sessions...");
-            await server.StopAsync().ConfigureAwait(false);
-            CLIProgram.WriteServerStatus("[Headless] RPC server stopped.");
-        }
-    }
-
-    private static async Task<IManagedProjectWorkers> StartAsync(string root, bool startRenderer, string userDataRoot, string appDataRoot,
-        string? allowed, string? ffmpegRoot, CancellationToken ct)
-    {
-        var workers = new HeadlessProjectWorkers();
+        var workers = new projectFrameCutServer();
         string id = Guid.NewGuid().ToString("N");
         var gui = Endpoint("edit");
         var reader = Endpoint("state");
@@ -88,8 +40,13 @@ internal sealed class HeadlessProjectWorkers : IManagedProjectWorkers
         try
         {
             string projectName = Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            var editingArgs = new List<string>
+            {
+                $"--projectRoot={root}", $"--dataRoot={appDataRoot}", $"--userDataRoot={userDataRoot}", "--readOnlyRenderPipe"
+            };
+            if (allowLocalFiles) editingArgs.Add("--allowLocalFiles");
             var editingProcess = workers._editingProcess = StartProcess("editing_server", "Editing", projectName, gui, reader, ffmpegRoot,
-                $"--projectRoot={root}", $"--dataRoot={appDataRoot}", $"--userDataRoot={userDataRoot}", "--readOnlyRenderPipe");
+                [.. editingArgs]);
             var transport = new NamedPipeRenderClientTransport(gui.PipeName, gui.Token, "managed-editing");
             workers._editingClient = new(transport, "managed-editing");
             var opened = await AwaitReadyAsync(() => workers._editingClient.OpenProjectAsync(new() { ProjectRoot = root }, ct),
@@ -149,7 +106,7 @@ internal sealed class HeadlessProjectWorkers : IManagedProjectWorkers
         info.ArgumentList.Add($"--guiPipe={primary.PipeName}");
         info.ArgumentList.Add($"--renderPipe={reader.PipeName}");
         info.ArgumentList.Add($"--parentPid={Environment.ProcessId}");
-        if (_redirectWorkerLog)
+        if (RedirectWorkerLog)
         {
             info.RedirectStandardOutput = true;
             info.RedirectStandardError = true;
@@ -191,7 +148,7 @@ internal sealed class HeadlessProjectWorkers : IManagedProjectWorkers
                 if (string.IsNullOrWhiteSpace(e.Data)) return;
                 Interlocked.CompareExchange(ref _firstError, e.Data[..Math.Min(e.Data.Length, 1024)], null);
                 Logger.Log(e.Data, "error");
-                if (_redirectWorkerLog) Console.Error.WriteLine($"[{_projectName} {_role}] {e.Data}");
+                if (RedirectWorkerLog) Console.Error.WriteLine($"[{_projectName} {_role}] {e.Data}");
             };
             process.OutputDataReceived += (_, e) =>
             {
@@ -222,7 +179,9 @@ internal sealed class HeadlessProjectWorkers : IManagedProjectWorkers
         var editingToken = GetPrivateToken("PJFC_MANAGED_RENDER_TOKEN");
         var reader = new EditingPipeEndpoint(Option("renderPipe"), editingToken);
         CLIProgram.InitializeRenderRuntime(dataRoot, CLIProgram.GetOption(args, "ffmpegRoot", required: false) ?? "", requireFFmpeg: true);
+#if WINDOWS || LINUX || HEADLESS
         AcceleratorsManager.IsRendering = false;
+#endif
         await using var state = new EditingStateClient(EditingClient.Connect(reader, "managed-render-state"));
         await using var backend = new RenderBackendService(editing: state);
         using var startup = new CancellationTokenSource(TimeSpan.FromSeconds(15));

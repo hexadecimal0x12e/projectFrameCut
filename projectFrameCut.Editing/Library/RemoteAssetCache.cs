@@ -85,6 +85,39 @@ public sealed class RemoteAssetCache(string userDataRoot)
         => FindFile(ServerRoot(serverId), AssetKey(assetId, thumbnail, projectId))?.Path
             ?? FindLegacyFile(legacySources, assetId, thumbnail)?.Path;
 
+    public string? FindProjectThumbnail(Guid serverId, string projectId, DateTime? lastChanged)
+    {
+        var path = ProjectThumbnailPath(serverId, projectId, lastChanged);
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists && info.Length > 16 ? path : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    public async Task<string> SaveProjectThumbnailAsync(Guid serverId, string projectId, DateTime? lastChanged,
+        byte[] content, CancellationToken ct = default)
+    {
+        var path = ProjectThumbnailPath(serverId, projectId, lastChanged);
+        if (File.Exists(path)) return path;
+        var folder = Path.GetDirectoryName(path)!;
+        Directory.CreateDirectory(folder);
+        var temp = path + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await File.WriteAllBytesAsync(temp, content, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            File.Move(temp, path, overwrite: true);
+        }
+        finally { if (File.Exists(temp)) DeleteTemporaryFile(temp); }
+        CleanProjectThumbnails(folder, projectId, path);
+        return path;
+    }
+
     public async Task RememberServerAsync(Guid sourceId, Guid serverId, CancellationToken ct = default)
     {
         if (sourceId == serverId) return;
@@ -252,6 +285,25 @@ public sealed class RemoteAssetCache(string userDataRoot)
     }
 
     private string ServerRoot(Guid serverId) => Path.Combine(CacheRoot, serverId.ToString("D"));
+
+    private string ProjectThumbnailPath(Guid serverId, string projectId, DateTime? lastChanged)
+        => Path.Combine(ServerRoot(serverId), "projectThumbs",
+            $"{PathSegment(projectId)}-{(lastChanged ?? DateTime.MinValue).Ticks}.png");
+
+    private static void CleanProjectThumbnails(string folder, string projectId, string keep)
+    {
+        var prefix = PathSegment(projectId) + "-";
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(folder, prefix + "*.png"))
+                if (!string.Equals(file, keep, comparison)) File.Delete(file);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.Log(ex, "Clean remote project thumbnail cache");
+        }
+    }
 
     private static string AssetKey(string assetId, bool thumbnail, string? projectId)
         => (projectId is null ? "globalAsset/" : $"projectAsset/{PathSegment(projectId)}/")

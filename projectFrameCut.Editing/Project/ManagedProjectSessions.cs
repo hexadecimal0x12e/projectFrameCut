@@ -20,9 +20,13 @@ public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
     private readonly Func<string, bool, CancellationToken, Task<IManagedProjectWorkers>> _start;
     private readonly Action<string> _writeStatus;
     private readonly int _timeoutSeconds;
+    private readonly bool _exposeLocalAccess;
+    private readonly RenderUploads? _renderUploads;
     private readonly object _gate = new();
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Dictionary<Guid, Session> _sessions = [];
+    private readonly HashSet<string> _openingRoots = new(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+        ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly HashSet<Task> _closing = [];
     private readonly TaskCompletionSource _opensDrained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Lazy<Task> _dispose;
@@ -31,15 +35,22 @@ public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
     private bool _stopping;
 
     public ManagedProjectSessions(string root, int timeoutSeconds, Func<string, bool, CancellationToken, Task<IManagedProjectWorkers>> start,
-        Action<string>? writeStatus = null)
+        Action<string>? writeStatus = null, bool exposeLocalAccess = false, string? renderUploadsRoot = null, bool allowRemoteRender = false)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(timeoutSeconds);
         _projects = new(root);
         _start = start;
         _writeStatus = writeStatus ?? Logger.Log;
         _timeoutSeconds = timeoutSeconds;
+        _exposeLocalAccess = exposeLocalAccess;
+        if (allowRemoteRender && !string.IsNullOrWhiteSpace(renderUploadsRoot)) _renderUploads = new(renderUploadsRoot);
         _sweep = SweepAsync();
         _dispose = new(DisposeCoreAsync);
+    }
+
+    public int SessionCount
+    {
+        get { lock (_gate) return _sessions.Count; }
     }
 
     public async ValueTask<RenderResponseEnvelope> DispatchAsync(RenderRequestEnvelope request, CancellationToken cancellationToken = default)
@@ -50,25 +61,75 @@ public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
             var args = operation == ProjectManagementOperation.ListProjects
                 ? new ProjectManagementRequest()
                 : RenderRpcSerializer.Deserialize<ProjectManagementRequest>(request.Payload);
+            if (operation is ProjectManagementOperation.BeginRenderUpload or ProjectManagementOperation.AppendRenderUpload
+                    or ProjectManagementOperation.CancelRenderUpload or ProjectManagementOperation.OpenRenderSession
+                && _renderUploads is null)
+                return Error(request, RenderErrorCode.Unsupported, "This server has not enabled remote rendering.");
             return operation switch
             {
-                ProjectManagementOperation.ListProjects => Reply(request, _projects.List(false)),
+                ProjectManagementOperation.ListProjects => Reply(request, _projects.List(_exposeLocalAccess)),
+                ProjectManagementOperation.ReadProjectThumbnail => Reply(request, _projects.ReadThumbnail(args.ProjectId)),
                 ProjectManagementOperation.CreateProject => Reply(request, _projects.CreateRemote(args, cancellationToken)),
                 ProjectManagementOperation.RenameProject => Reply(request, _projects.RenameRemote(args.ProjectId, args.Name)),
                 ProjectManagementOperation.DeleteProject => Reply(request, _projects.DeleteRemote(args.ProjectId)),
                 ProjectManagementOperation.OpenProjectSession or ProjectManagementOperation.OpenEditingSession => Reply(request, await OpenAsync(
-                    args.ProjectId, request.OperationCode == (int)ProjectManagementOperation.OpenProjectSession, cancellationToken).ConfigureAwait(false)),
+                    args, request.OperationCode == (int)ProjectManagementOperation.OpenProjectSession, cancellationToken).ConfigureAwait(false)),
+                ProjectManagementOperation.BeginRenderUpload => Reply(request,
+                    _renderUploads!.Begin(args.Name, args.Length)),
+                ProjectManagementOperation.AppendRenderUpload => await AppendRenderUploadAsync(request, args, cancellationToken).ConfigureAwait(false),
+                ProjectManagementOperation.CancelRenderUpload => Reply(request, CancelRenderUpload(args.UploadId)),
+                ProjectManagementOperation.OpenRenderSession => Reply(request,
+                    await OpenRenderSessionAsync(args.UploadId, cancellationToken).ConfigureAwait(false)),
                 _ => Error(request, RenderErrorCode.Unsupported, "Unsupported project management operation.")
             };
         }
         catch (Exception ex) { return Failure(request, ex); }
     }
 
-    private async Task<ManagedProjectSessionInfo> OpenAsync(string projectId, bool startRenderer, CancellationToken ct)
+    private async Task<ManagedProjectSessionInfo> OpenAsync(ProjectManagementRequest args, bool startRenderer, CancellationToken ct)
+    {
+        string root = _exposeLocalAccess && string.IsNullOrEmpty(args.ProjectId)
+            ? ProjectOpenLock.Canonicalize(args.LocalPath)
+            : _projects.Resolve(args.ProjectId, local: false);
+        return await OpenRootAsync(root, startRenderer, ct).ConfigureAwait(false);
+    }
+
+    private async Task<RenderResponseEnvelope> AppendRenderUploadAsync(RenderRequestEnvelope request, ProjectManagementRequest args, CancellationToken ct)
+    {
+        await _renderUploads!.AppendAsync(args.UploadId, args.Offset, args.Content, ct).ConfigureAwait(false);
+        return Reply(request, new EmptyResponse());
+    }
+
+    private EmptyResponse CancelRenderUpload(Guid uploadId)
+    {
+        _renderUploads!.Cancel(uploadId);
+        return new();
+    }
+
+    private async Task<ManagedProjectSessionInfo> OpenRenderSessionAsync(Guid uploadId, CancellationToken ct)
+    {
+        var uploads = _renderUploads ?? throw new InvalidOperationException("Remote rendering is disabled.");
+        string root = uploads.Extract(uploadId);
+        try
+        {
+            return await OpenRootAsync(root, startRenderer: true, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            uploads.Discard(uploadId);
+            throw;
+        }
+    }
+
+    private async Task<ManagedProjectSessionInfo> OpenRootAsync(string root, bool startRenderer, CancellationToken ct)
     {
         lock (_gate)
         {
             if (_stopping) throw new OperationCanceledException();
+            if (_openingRoots.Contains(root) ||
+                _sessions.Values.Any(session => string.Equals(session.Root, root, ProjectOpenLock.PathComparison)))
+                throw new ProjectInUseException();
+            _openingRoots.Add(root);
             _opening++;
         }
         var id = Guid.NewGuid();
@@ -77,7 +138,6 @@ public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
         {
             using var startup = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
             startup.CancelAfter(TimeSpan.FromSeconds(60));
-            string root = _projects.Resolve(projectId, local: false);
             _writeStatus($"Opening remote project session {id:D} for '{root}'.");
             workers = await _start(root, startRenderer, startup.Token).ConfigureAwait(false);
             string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -87,7 +147,7 @@ public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
                 startup.Token.ThrowIfCancellationRequested();
                 if (_stopping || workers.Exited.IsCompleted)
                     throw new IOException("The project workers stopped during startup.");
-                session = new(id, Hash(token), workers);
+                session = new(id, root, Hash(token), workers);
                 _sessions.Add(id, session);
                 workers = null;
             }
@@ -101,7 +161,10 @@ public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
             finally
             {
                 lock (_gate)
+                {
+                    _openingRoots.Remove(root);
                     if (--_opening == 0 && _stopping) _opensDrained.TrySetResult();
+                }
             }
         }
     }
@@ -237,9 +300,10 @@ public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
     private static byte[] Hash(string token) => SHA256.HashData(Encoding.UTF8.GetBytes(token));
     public ValueTask DisposeAsync() => new(_dispose.Value);
 
-    internal sealed class Session(Guid id, byte[] tokenHash, IManagedProjectWorkers workers)
+    internal sealed class Session(Guid id, string root, byte[] tokenHash, IManagedProjectWorkers workers)
     {
         internal Guid Id { get; } = id;
+        internal string Root { get; } = root;
         internal byte[] TokenHash { get; } = tokenHash;
         internal IManagedProjectWorkers Workers { get; } = workers;
         internal CancellationTokenSource Lifetime { get; } = new();

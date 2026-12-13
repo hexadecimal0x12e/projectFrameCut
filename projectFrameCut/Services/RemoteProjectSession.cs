@@ -1,4 +1,5 @@
 using projectFrameCut.Editing;
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Security.Cryptography;
 using projectFrameCut.Render.Contracts;
@@ -26,6 +27,9 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
     private RemoteRenderStateRelay? _renderStateRelay;
     private RenderServerProcessManager? _localRenderer;
     private readonly SemaphoreSlim _rendererGate = new(1, 1);
+    private RemoteServerConnection? _http;
+    private string _route = string.Empty;
+    private string _sessionToken = string.Empty;
 
     private RemoteProjectSession(
         EditingClient editing,
@@ -50,19 +54,102 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
     internal RemoteAssetEndpoint GlobalAssetEndpoint { get; private set; } = null!;
     internal RemoteAssetEndpoint? ProjectAssetEndpoint { get; private set; }
     internal Guid CacheServerId { get; private init; }
+    internal bool IsLocalDaemon { get; private set; }
+    internal bool IsLocalAssets => GlobalAssetEndpoint.UsesLocalSources;
     internal string? LocalRenderRoot { get; private init; }
     internal Task? LocalRendererExit => Volatile.Read(ref _localRenderer)?.WorkerExitTask;
     internal IReadOnlyDictionary<string, string>? CachedSources => _renderStateRelay?.CachedSources;
     internal string? FindCachedSource(string? source) => source is null ? null : CachedSources?.GetValueOrDefault(source);
+    internal Guid? ServerId => _serverId;
+    internal string? ServerName { get; private set; }
+    internal IProjectServerConnection? Connection { get; private set; }
+    internal string? ProjectId { get; private set; }
 
-    public static async Task<RemoteProjectSession> OpenManagedAsync(RemoteServerConnection server, string projectId, CancellationToken ct,
-        bool splitRendering = false)
+    public static async Task<RemoteProjectSession> OpenManagedAsync(IProjectServerConnection server, string projectId, CancellationToken ct,
+        bool splitRendering = false, string? localPath = null)
     {
-        var serverId = server.Manifest?.ServerId;
         var clientId = $"remote-editor-{Guid.NewGuid():N}";
         await using var manager = new ProjectManagementClient(server.Connect("projects", clientId));
         var info = await manager.SendAsync<ManagedProjectSessionInfo>(splitRendering ? ProjectManagementOperation.OpenEditingSession : ProjectManagementOperation.OpenProjectSession,
-            new() { ProjectId = projectId }, ct).ConfigureAwait(false);
+            new() { ProjectId = projectId, LocalPath = localPath ?? "" }, ct).ConfigureAwait(false);
+        return await AttachLeaseAsync(server, info, clientId, projectId, splitRendering, localPath, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Uploads a project package to a remote render server and opens a session that renders it there.
+    /// </summary>
+    public static async Task<RemoteProjectSession> OpenRenderUploadAsync(RemoteServerConnection server, string packagePath,
+        IProgress<(long Sent, long Total)>? progress, CancellationToken cancellationToken)
+    {
+        var clientId = $"remote-render-{Guid.NewGuid():N}";
+        await using var manager = new ProjectManagementClient(server.Connect("projects", clientId));
+        long length = new FileInfo(packagePath).Length;
+        var upload = await manager.SendAsync<RenderUploadInfo>(ProjectManagementOperation.BeginRenderUpload,
+            new() { Name = Path.GetFileName(packagePath), Length = length }, cancellationToken).ConfigureAwait(false);
+        bool opened = false;
+        try
+        {
+            await UploadPackageAsync(packagePath, length, upload, manager, progress, cancellationToken).ConfigureAwait(false);
+            var info = await manager.SendAsync<ManagedProjectSessionInfo>(ProjectManagementOperation.OpenRenderSession,
+                new() { UploadId = upload.UploadId }, cancellationToken).ConfigureAwait(false);
+            opened = true;
+            var session = await AttachLeaseAsync(server, info, clientId, null, false, null, cancellationToken).ConfigureAwait(false);
+            Logger.Log($"Remote render session {info.SessionId:D} opened on '{server.Name}'.");
+            return session;
+        }
+        finally
+        {
+            if (!opened)
+            {
+                try { await manager.SendAsync<EmptyResponse>(ProjectManagementOperation.CancelRenderUpload, new() { UploadId = upload.UploadId }, CancellationToken.None).ConfigureAwait(false); }
+                catch (Exception ex) { Logger.Log(ex, "Cancel remote render upload"); }
+            }
+        }
+    }
+
+    private static async Task UploadPackageAsync(string path, long length, RenderUploadInfo upload, ProjectManagementClient client,
+        IProgress<(long Sent, long Total)>? progress, CancellationToken ct)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true);
+        var buffer = new byte[Math.Max(1, upload.ChunkBytes)];
+        long offset = 0;
+        while (offset < length)
+        {
+            ct.ThrowIfCancellationRequested();
+            int count = (int)Math.Min(buffer.Length, length - offset);
+            int read = 0;
+            while (read < count)
+            {
+                int size = await stream.ReadAsync(buffer.AsMemory(read, count - read), ct).ConfigureAwait(false);
+                if (size <= 0) throw new EndOfStreamException("The project package changed while it was being uploaded.");
+                read += size;
+            }
+            var chunk = buffer[..count];
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    await client.SendAsync<EmptyResponse>(ProjectManagementOperation.AppendRenderUpload,
+                        new() { UploadId = upload.UploadId, Offset = offset, Content = chunk }, ct).ConfigureAwait(false);
+                    break;
+                }
+                catch (Exception ex) when (attempt < 3 && !ct.IsCancellationRequested
+                    && ex is HttpRequestException or IOException or RenderPipeException)
+                {
+                    Logger.Log(ex, $"Retry remote render upload at offset {offset}");
+                    await Task.Delay(300 * attempt, ct).ConfigureAwait(false);
+                }
+            }
+            offset += count;
+            progress?.Report((offset, length));
+        }
+        Logger.Log($"Remote render package uploaded to '{path}' ({length:N0} bytes).");
+    }
+
+    private static async Task<RemoteProjectSession> AttachLeaseAsync(IProjectServerConnection server, ManagedProjectSessionInfo info,
+        string clientId, string? projectId, bool splitRendering, string? localPath, CancellationToken ct)
+    {
+        var serverId = server.Manifest?.ServerId;
         var route = $"sessions/{info.SessionId:D}/";
         var lease = new ProjectManagementClient(server.Connect(route, clientId, info.Token));
         var leaseLifetime = new CancellationTokenSource();
@@ -70,15 +157,33 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
         RemoteProjectSession? session = null;
         try
         {
-            session = await OpenCoreAsync(server, route, info.Token, clientId, ct, splitRendering ? projectId : null).ConfigureAwait(false);
+            session = await OpenCoreAsync(server, route, info.Token, clientId, ct, splitRendering ? projectId : null, localPath).ConfigureAwait(false);
             session._lease = lease;
             session._leaseLifetime = leaseLifetime;
             session._heartbeat = heartbeat;
             session._serverId = serverId;
-            session.GlobalAssetEndpoint = RemoteAssetEndpoint.Global(server);
-            var keys = server.Addresses.Select(uri => $"{uri.AbsoluteUri}projects/{projectId}/assets");
-            if (serverId is { } id) keys = keys.Prepend($"{id:N}/projects/{projectId}/assets");
-            session.ProjectAssetEndpoint = new(server, route + "assets", info.Token, projectId, keys);
+            session.ServerName = server.Name;
+            session._http = server as RemoteServerConnection;
+            session._route = route;
+            session._sessionToken = info.Token;
+            session.Connection = server;
+            session.ProjectId = projectId;
+            session.IsLocalDaemon = server.IsLocalDaemon;
+            session.GlobalAssetEndpoint = server.IsLocalDaemon
+                ? new(server, route + "editing", info.Token)
+                : RemoteAssetEndpoint.Global(server);
+            if (server.IsLocalDaemon)
+            {
+                session.ProjectAssetEndpoint = new(server, route + "editing", info.Token, project: true);
+            }
+            else
+            {
+                var effectiveProjectId = splitRendering && session.Project.ProjectUniqueId != Guid.Empty
+                    ? session.Project.ProjectUniqueId.ToString("D") : projectId;
+                var keys = server.Addresses.Select(uri => $"{uri.AbsoluteUri}projects/{effectiveProjectId}/assets");
+                if (serverId is { } id) keys = keys.Prepend($"{id:N}/projects/{effectiveProjectId}/assets");
+                session.ProjectAssetEndpoint = new(server, route + "assets", info.Token, effectiveProjectId, keys);
+            }
             return session;
         }
         catch
@@ -100,7 +205,7 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
                 ping?.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds / 3.0, 0.25, 10)));
                 try { await lease.SendAsync<EmptyResponse>(ProjectManagementOperation.RenewProjectSession, cancellationToken: ping?.Token ?? ct).ConfigureAwait(false); }
                 catch (RenderRpcException ex) when (ex.Error.Code is RenderErrorCode.SessionNotFound or RenderErrorCode.Unauthorized) { return; }
-                catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+                catch (Exception ex) when (ex is HttpRequestException or RenderPipeException or OperationCanceledException)
                 { if (ct.IsCancellationRequested) return; }
             }
         }
@@ -158,8 +263,8 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
         }
     }
 
-    private static async Task<RemoteProjectSession> OpenCoreAsync(RemoteServerConnection server, string route, string token,
-        string clientId, CancellationToken cancellationToken, string? splitProjectId = null)
+    private static async Task<RemoteProjectSession> OpenCoreAsync(IProjectServerConnection server, string route, string token,
+        string clientId, CancellationToken cancellationToken, string? splitProjectId = null, string? localPath = null)
     {
         var editing = new EditingClient(server.Connect(route + "editing", clientId, token), clientId);
         try
@@ -179,10 +284,14 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
             }
             if (splitProjectId is not null)
                 return await StartSplitSessionAsync(server, route, token, clientId, editing, state, splitProjectId, cancellationToken).ConfigureAwait(false);
-            return new RemoteProjectSession(editing, new RenderClient(server.Connect(route + "render", clientId, token), clientId), state, (artifact, localProjectRoot, ct) =>
-                DownloadArtifactAsync(server, route + "render", clientId, token, artifact, localProjectRoot, ct))
+            var artifactRoot = state.ProjectRoot;
+            return new RemoteProjectSession(editing, new RenderClient(server.Connect(route + "render", clientId, token), clientId), state,
+                server.IsLocalDaemon
+                    ? (artifact, _, _) => Task.FromResult(RenderRpcBootstrap.ResolveArtifactPath(artifactRoot, artifact))
+                    : (artifact, localProjectRoot, ct) => DownloadArtifactAsync((RemoteServerConnection)server, route + "render", clientId, token, artifact, localProjectRoot, ct))
             {
-                CacheServerId = server.CacheServerId
+                CacheServerId = server.CacheServerId,
+                IsLocalDaemon = server.IsLocalDaemon,
             };
         }
         catch
@@ -192,19 +301,21 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
         }
     }
 
-    private static async Task<RemoteProjectSession> StartSplitSessionAsync(RemoteServerConnection server, string route, string token,
+    private static async Task<RemoteProjectSession> StartSplitSessionAsync(IProjectServerConnection server, string route, string token,
         string clientId, EditingClient editing, EditingProjectState state, string projectId, CancellationToken ct)
     {
         var project = Deserialize<ProjectJSONStructure>(state.ProjectJson);
         if (project.ProjectUniqueId != Guid.Empty) projectId = project.ProjectUniqueId.ToString("D");
         if (!Guid.TryParseExact(projectId, "D", out _) && (projectId.Length != 64 || !projectId.All(Uri.IsHexDigit)))
             throw new InvalidDataException("Invalid remote project identifier.");
-        var root = Path.Combine(MauiProgram.DataPath, "RenderCache", "Remoteing", server.CacheServerId.ToString("D"), projectId);
+        var root = server.IsLocalDaemon
+            ? ProjectOpenLock.Canonicalize(state.ProjectRoot)
+            : Path.Combine(MauiProgram.DataPath, "RenderCache", "Remoteing", server.CacheServerId.ToString("D"), projectId);
         Directory.CreateDirectory(root);
         ProjectCachePaths.Bind(root, root, pin: true);
         string readerId = clientId + "-render";
-        var relay = new RemoteRenderStateRelay(server, route + "media", token,
-            new EditingClient(server.Connect(route + "editing", readerId, token), readerId), state, root, projectId);
+        var relay = new RemoteRenderStateRelay(server.IsLocalDaemon ? null : (RemoteServerConnection)server, route + "media", token,
+            new EditingClient(server.Connect(route + "editing", readerId, token), readerId), state, root, projectId, server.IsLocalDaemon);
         try
         {
             var renderer = await StartLocalRendererAsync(relay, root, project.ProjectName, ct).ConfigureAwait(false);
@@ -212,7 +323,11 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
             return new RemoteProjectSession(editing, renderer.Client, state,
                 (artifact, _, _) => Task.FromResult(RenderRpcBootstrap.ResolveArtifactPath(root, artifact)))
             {
-                CacheServerId = server.CacheServerId, LocalRenderRoot = root, _localRenderer = renderer, _renderStateRelay = relay
+                CacheServerId = server.CacheServerId, LocalRenderRoot = root, _localRenderer = renderer, _renderStateRelay = relay,
+                IsLocalDaemon = server.IsLocalDaemon,
+                Connection = server, ProjectId = string.IsNullOrEmpty(projectId) ? null : projectId,
+                ServerName = server.Name, _http = server as RemoteServerConnection, _route = route, _sessionToken = token,
+                _serverId = server.Manifest?.ServerId,
             };
         }
         catch
@@ -281,6 +396,105 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
         var root = Path.Combine(MauiProgram.CachePath, "remoteConnection");
         if (_serverId is { } serverId) root = Path.Combine(root, serverId.ToString("N"));
         return Path.Combine(root, projectId.ToString("N"));
+    }
+
+    /// <summary>
+    /// Downloads the project state and every render media file into a self-contained local project
+    /// directory, so the project can be packaged and uploaded to another server for rendering.
+    /// </summary>
+    internal async Task<string> MaterializeProjectAsync(string mirrorRoot, Action<long, long>? progress, CancellationToken ct)
+    {
+        ThrowIfClosed();
+        if (IsLocalDaemon) return ProjectRoot;
+        var http = _http ?? throw new NotSupportedException("This remote session cannot download project media.");
+        if (_route.Length == 0) throw new NotSupportedException("This server does not support packaging remote projects.");
+        var project = Project;
+        var draft = Draft;
+        var assets = Assets;
+        var state = await _editing.GetRenderProjectStateAsync(new()
+        {
+            ProjectRoot = ProjectRoot,
+            SessionId = State.Version.SessionId,
+            IncludeMedia = true,
+        }, ct).ConfigureAwait(false);
+        var mediaFiles = state.Media ?? [];
+        var media = mediaFiles.Where(file => file.Id.Length > 0).DistinctBy(file => file.Id).ToArray();
+        var cache = new RemoteAssetCache(MauiProgram.DataPath);
+        var projectKey = project.ProjectUniqueId != Guid.Empty ? project.ProjectUniqueId.ToString("D")
+            : Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(ProjectRoot)))[..16];
+        var files = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+        long completed = 0;
+        progress?.Invoke(0, media.Length);
+        await Parallel.ForEachAsync(media, new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = 4 },
+            async (file, token) =>
+            {
+                files[file.Id] = await http.SendAsync((address, download) => cache.DownloadAsync(
+                    new Uri(address, _route + "media"), _sessionToken, http.CacheServerId, file.Id, thumbnail: false, download,
+                    progress: null, projectId: projectKey, expectedETag: file.ETag), replayable: true, token).ConfigureAwait(false);
+                progress?.Invoke(Interlocked.Increment(ref completed), media.Length);
+            }).ConfigureAwait(false);
+
+        Directory.CreateDirectory(mirrorRoot);
+        var replacements = new Dictionary<string, string>(StringComparer.Ordinal);
+        var usedAssets = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var group in mediaFiles.GroupBy(file => file.Id))
+        {
+            if (!files.TryGetValue(group.Key, out var local) || !File.Exists(local)) continue;
+            var first = group.First();
+            if (first.ProjectRelativePath.Length > 0) CopyMirrorFile(local, mirrorRoot, first.ProjectRelativePath);
+            foreach (var entry in group)
+            {
+                int index = entry.Source.Length > 1 && entry.Source[0] == '$'
+                    ? assets.FindIndex(asset => string.Equals(asset.AssetId, entry.Source[1..], StringComparison.Ordinal))
+                    : -1;
+                if (index >= 0)
+                {
+                    var asset = assets[index];
+                    var relative = $"asset/{asset.AssetId}{SafeExtension(local)}";
+                    CopyMirrorFile(local, mirrorRoot, relative);
+                    assets[index] = asset with
+                    {
+                        Path = relative, IsReference = false, ThumbnailPath = null, SourceHash = null,
+                        RemoteSource = null, FilePayloadId = null,
+                    };
+                    usedAssets.Add(asset.AssetId!);
+                }
+                else if (entry.Source.Length > 1 && entry.Source[0] is not ('$' or '#'))
+                {
+                    var relative = $"remote-links/{Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(entry.Source)))[..16].ToLowerInvariant()}{SafeExtension(local)}";
+                    CopyMirrorFile(local, mirrorRoot, relative);
+                    replacements[entry.Source] = relative;
+                }
+            }
+        }
+
+        var missing = ProjectAssetFile.ReferencedAssetIds(draft).Where(id => !usedAssets.Contains(id)).ToArray();
+        if (missing.Length > 0) throw new RemoteProjectMediaException(missing);
+        project.NormallyExited = true;
+        File.WriteAllText(Path.Combine(mirrorRoot, "project.pjfc"), JsonSerializer.Serialize(project, DraftPage.DraftJSONOption));
+        File.WriteAllText(Path.Combine(mirrorRoot, "timeline.json"),
+            RemoteRenderPackage.RewriteJsonPaths(State.TimelineJson, replacements, clearUnresolvedSources: true));
+        File.WriteAllText(Path.Combine(mirrorRoot, "assets.json"),
+            JsonSerializer.Serialize(assets.Where(asset => asset.AssetId is { } id && usedAssets.Contains(id)).ToList(), DraftPage.DraftJSONOption));
+        Logger.Log($"Remote project materialized into '{mirrorRoot}' ({media.Length} media file(s), {replacements.Count} linked path(s)).");
+        return mirrorRoot;
+    }
+
+    private static void CopyMirrorFile(string source, string root, string relative)
+    {
+        var normalized = relative.Replace('\\', '/').TrimStart('/');
+        if (normalized.Length == 0 || normalized.Split('/').Any(segment => segment is "" or "." or ".."))
+            throw new InvalidDataException("The remote project returned an invalid media path.");
+        var destination = Path.Combine(root, normalized.Replace('/', Path.DirectorySeparatorChar));
+        if (!ProjectCachePaths.IsUnder(destination, root)) throw new InvalidDataException("The remote project returned a media path outside the project.");
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        File.Copy(source, destination, true);
+    }
+
+    private static string SafeExtension(string path)
+    {
+        var extension = Path.GetExtension(path);
+        return extension.Length is > 1 and <= 16 && extension.Skip(1).All(char.IsAsciiLetterOrDigit) ? extension : string.Empty;
     }
 
     private static async Task<string> DownloadArtifactAsync(
@@ -369,4 +583,11 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
     private static T Deserialize<T>(string json)
         => JsonSerializer.Deserialize<T>(json, DraftPage.DraftJSONOption)
             ?? throw new InvalidDataException($"Remote project returned invalid {typeof(T).Name} JSON.");
+}
+
+/// <summary>Raised when some project assets cannot be downloaded from the source server.</summary>
+internal sealed class RemoteProjectMediaException(IReadOnlyList<string> missing)
+    : Exception($"{missing.Count} project asset(s) could not be downloaded from the server.")
+{
+    internal IReadOnlyList<string> MissingAssets { get; } = missing;
 }

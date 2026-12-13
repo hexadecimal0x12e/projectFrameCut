@@ -85,13 +85,36 @@ Start-Project -Project '/data/demo.pjfc' -Instance '/opt/projectFrameCut/pjfc'
 
 Starting the project does not itself authorize a GUI RPC connection. After the window opens, use the connected workflow.
 
+## Local daemon and headless project sessions
+
+The local background daemon starts projectFrameCut's Editing and Rendering services without a GUI. Use it for unattended automation, batch runs, or when no window should be opened.
+
+```powershell
+Get-ProjectDaemon             # status only; does not start the daemon
+Start-ProjectDaemon           # starts it when needed
+Get-Project -Daemon           # catalog of local projects known to the daemon
+Connect-ProjectFrameCut -Daemon -Project Demo
+Start-Project -Daemon -Project 'D:\Video Projects\demo.pjfc'
+Stop-ProjectDaemon
+```
+
+`Start-Project -Daemon` (alias `-Headless`) and `Connect-ProjectFrameCut -Daemon` open both the editing and render channels for one project session. `-Project` accepts a project name, catalog ID, or local `.pjfc` path; a path outside the daemon's `My Drafts` directory is opened directly. The session belongs to the current runspace and closes on `Disconnect-ProjectFrameCut` or runspace shutdown. A second session for the same project fails with `ProjectInUse`. `Get-ProjectDaemon` never starts the daemon; catalog commands such as `Get-Project -Daemon` start it when necessary but never open a session.
+
+`New-Project`, `Rename-Project`, `Remove-Project`, and `Start-Project` accept `-Daemon` in place of `-Server`/`-Token` for the local daemon.
+
 ## Offline command catalog
 
 - `Get-Project [-Project] [-ProjectRoot] [-PjfcExecutablePath]`
+- `Get-Project -Daemon [-Project]`
 - `New-Project -Name <name> [-Width] [-Height] [-FrameRate] [-Template] [-Variables <hashtable>] [-PassThru]`
+- `New-Project -Daemon -Name <name> [-Width] [-Height] [-FrameRate]`
 - `Rename-Project -Project <path> -NewName <name> [-PassThru]`
 - `Remove-Project -Project <path> [-PassThru] [-WhatIf] [-Confirm]`
 - `Get-ProjectTemplateVariable -Template <path>`
 - `Get-ProjectInstance`
 - `Start-Project -Project <path> [-Instance <AppUserModelId-or-executable>]`
-
+- `Start-Project -Daemon -Project <name-or-path> [-ProjectId] [-TimeoutSeconds]`
+- `Connect-ProjectFrameCut -Daemon -Project <name-or-path> [-PjfcExecutablePath]`
+- `Get-ProjectDaemon [-PjfcExecutablePath]`
+- `Start-ProjectDaemon [-PjfcExecutablePath]`
+- `Stop-ProjectDaemon [-PjfcExecutablePath] [-PassThru]`

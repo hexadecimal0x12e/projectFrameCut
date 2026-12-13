@@ -30,14 +30,34 @@ public sealed class ProjectManagementService(string projectsRoot,
 
     public string Resolve(string projectId, bool local = true)
     {
-        if (projectId.Length != 64 || !projectId.All(Uri.IsHexDigit))
+        var catalogId = projectId.Length == 64 && projectId.All(Uri.IsHexDigit) ? projectId : null;
+        var uniqueId = Guid.TryParse(projectId, out var parsed) ? parsed : Guid.Empty;
+        if (catalogId is null && uniqueId == Guid.Empty)
             throw new ArgumentException("Invalid project identifier.");
         if (Directory.Exists(_root))
             foreach (var path in Directory.EnumerateDirectories(_root))
-                if (!IsInternal(path) && !IsLink(path) && Id(path) == projectId &&
-                    (local || !Describe(path, false).IsBroken))
-                    return path;
+            {
+                if (IsInternal(path) || IsLink(path)) continue;
+                if ((catalogId is not null && string.Equals(Id(path), catalogId, StringComparison.OrdinalIgnoreCase))
+                    || (uniqueId != Guid.Empty && ReadUniqueId(path) == uniqueId))
+                {
+                    if (local || !Describe(path, false).IsBroken) return path;
+                }
+            }
         throw new DirectoryNotFoundException("The project was not found.");
+    }
+
+    private static Guid ReadUniqueId(string path)
+    {
+        try
+        {
+            var file = MetadataPath(path);
+            return File.Exists(file) ? ProjectPersistenceService.Read<ProjectJSONStructure>(file).ProjectUniqueId : Guid.Empty;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return Guid.Empty;
+        }
     }
 
     public async ValueTask<RenderResponseEnvelope> DispatchAsync(RenderRequestEnvelope request, CancellationToken cancellationToken = default)
@@ -51,6 +71,7 @@ public sealed class ProjectManagementService(string projectsRoot,
             {
                 ProjectManagementOperation.ListProjects => Reply(request, List(true)),
                 ProjectManagementOperation.ReadProject => Reply(request, Describe(LocalPath(args), true)),
+                ProjectManagementOperation.ReadProjectThumbnail => Reply(request, ReadThumbnail(args.ProjectId)),
                 ProjectManagementOperation.OpenProjectSession when startLocal is not null =>
                     Reply(request, await startLocal(LocalPath(args), args.ReadOnly, cancellationToken).ConfigureAwait(false)),
                 ProjectManagementOperation.ReadRenderSnapshot => Reply(request, ReadRenderSnapshot(LocalPath(args))),
@@ -157,6 +178,28 @@ public sealed class ProjectManagementService(string projectsRoot,
             TimelineJson = ProjectPersistenceService.Encode(draft),
             AssetsJson = ProjectPersistenceService.Encode(assets)
         };
+    }
+
+    internal ProjectThumbnail ReadThumbnail(string projectId)
+    {
+        var root = Resolve(projectId, local: false);
+        try
+        {
+            var project = ProjectPersistenceService.Read<ProjectJSONStructure>(MetadataPath(root));
+            if (!string.IsNullOrWhiteSpace(project.ThumbPath)
+                && ReadThumbnailFile(Path.Combine(root, project.ThumbPath), root) is { } cover) return cover;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException) { }
+        return ReadThumbnailFile(Path.Combine(root, "thumbs", "_project.png"), root) ?? new();
+    }
+
+    private static ProjectThumbnail? ReadThumbnailFile(string path, string root)
+    {
+        path = Path.GetFullPath(path);
+        if (!ProjectMaintenanceService.IsProjectFile(root, path)) return null;
+        var info = new FileInfo(path);
+        if (!info.Exists || info.Length > 32 * 1024 * 1024) return null;
+        return new() { Content = File.ReadAllBytes(path) };
     }
 
     private string Destination(string name)

@@ -9,7 +9,7 @@ using projectFrameCut.Rpc;
 
 namespace projectFrameCut.Services;
 
-internal sealed class RemoteServerConnection
+internal sealed class RemoteServerConnection : IProjectServerConnection
 {
     private static readonly HttpClient Http = new(new SocketsHttpHandler
     {
@@ -18,6 +18,16 @@ internal sealed class RemoteServerConnection
         UseCookies = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(5)
     });
+
+    /// <summary>Used by operations that legitimately block the server for minutes, such as unpacking an uploaded project.</summary>
+    private static readonly HttpClient LongHttp = new(new SocketsHttpHandler
+    {
+        ConnectTimeout = TimeSpan.FromSeconds(3),
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+    })
+    { Timeout = TimeSpan.FromMinutes(30) };
     private RouteState? _state;
     private readonly Uri _preferredAddress;
 
@@ -34,12 +44,13 @@ internal sealed class RemoteServerConnection
     }
 
     internal Uri Address { get; }
-    internal string Token { get; }
-    internal ProjectServerManifest? Manifest => Volatile.Read(ref _state)?.Manifest;
-    internal Guid CacheServerId => Manifest?.ServerId ?? RemoteAssetCache.GetAddressId(Address);
+    public string Token { get; }
+    public ProjectServerManifest? Manifest => Volatile.Read(ref _state)?.Manifest;
+    public Guid CacheServerId => Manifest?.ServerId ?? RemoteAssetCache.GetAddressId(Address);
     internal Uri? ActiveAddress => Volatile.Read(ref _state)?.ActiveAddress;
-    internal string Name => Manifest?.DisplayName ?? Address.Host;
-    internal IEnumerable<Uri> Addresses => (Manifest?.Addresses ?? []).Prepend(Address).Distinct();
+    public string Name => Manifest?.DisplayName ?? Address.Host;
+    public bool IsLocalDaemon => false;
+    public IEnumerable<Uri> Addresses => (Manifest?.Addresses ?? []).Prepend(Address).Distinct();
     internal Action<Uri, ProjectServerManifest>? AddressChanged { private get; set; }
 
     internal static async Task<RemoteServerConnection> DiscoverAsync(Uri address, string token, CancellationToken ct = default)
@@ -49,12 +60,13 @@ internal sealed class RemoteServerConnection
         return new(address, token) { _state = manifest is null ? null : new(manifest, address) };
     }
 
-    internal IRenderTransport Connect(string route, string clientId, string? token = null) => Manifest is null
+    public IRenderTransport Connect(string route, string clientId, string? token = null) => Manifest is null
         ? CreateHttpTransport(Address, route, clientId, token)
         : new ServerRpcTransport(this, route, clientId, token);
 
-    internal HttpRenderClientTransport CreateHttpTransport(Uri address, string route, string clientId, string? token = null)
-        => new(new Uri(address, route), token ?? Token, clientId, Manifest is null ? null : Http);
+    internal HttpRenderClientTransport CreateHttpTransport(Uri address, string route, string clientId, string? token = null,
+        bool longRunning = false)
+        => new(new Uri(address, route), token ?? Token, clientId, longRunning ? LongHttp : Manifest is null ? null : Http);
 
     internal async Task<T> SendAsync<T>(Func<Uri, CancellationToken, Task<T>> send, bool replayable, CancellationToken ct)
     {
@@ -150,7 +162,7 @@ internal sealed class RemoteServerConnection
         }
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            throw new HttpRequestException($"Timed out reading the server manifest at '{address}'.", ex);
+            throw new RemoteServerUnreachableException($"Timed out reading the server manifest at '{address}'.", ex);
         }
     }
 
@@ -159,8 +171,9 @@ internal sealed class RemoteServerConnection
         public async ValueTask<RenderResponseEnvelope> SendAsync(RenderRequestEnvelope request, CancellationToken ct = default)
             => await server.SendAsync(async (address, cancellation) =>
             {
-                await using var transport = server.CreateHttpTransport(address, route, clientId, token);
                 var operation = (ProjectManagementOperation)request.OperationCode;
+                await using var transport = server.CreateHttpTransport(address, route, clientId, token,
+                    operation is ProjectManagementOperation.OpenRenderSession);
                 using var timeout = operation is ProjectManagementOperation.RenewProjectSession or ProjectManagementOperation.OpenProjectSession or ProjectManagementOperation.OpenEditingSession
                     ? CancellationTokenSource.CreateLinkedTokenSource(cancellation) : null;
                 timeout?.CancelAfter(TimeSpan.FromSeconds(operation == ProjectManagementOperation.RenewProjectSession ? 3 : 65));
@@ -174,8 +187,8 @@ internal sealed class RemoteServerConnection
 
         private static bool IsReplayable(RenderRequestEnvelope request) => request.OperationCode switch
         {
-            (int)ProjectManagementOperation.ListProjects or (int)ProjectManagementOperation.RenewProjectSession
-                or (int)ProjectManagementOperation.CloseProjectSession => true,
+            (int)ProjectManagementOperation.ListProjects or (int)ProjectManagementOperation.ReadProjectThumbnail
+                or (int)ProjectManagementOperation.RenewProjectSession or (int)ProjectManagementOperation.CloseProjectSession => true,
             (int)EditingOperation.GetCapabilities or (int)EditingOperation.GetProjectState or (int)EditingOperation.GetRevision
                 or (int)EditingOperation.GetRenderProjectState or (int)EditingOperation.GetProjectHistory
                 or (int)EditingOperation.GetHistoryGraph or (int)EditingOperation.GetClipEffectPanel
@@ -190,5 +203,10 @@ internal sealed class RemoteServerConnection
             _ => false
         };
     }
+}
+
+public class RemoteServerUnreachableException : HttpRequestException
+{
+    public RemoteServerUnreachableException(string message, Exception? inner = null) : base(message, inner) { }
 }
 #endif

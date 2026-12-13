@@ -737,6 +737,9 @@ public partial class DraftPage
         }
     }
     #endregion
+
+    private bool SupportsRemoteHttpRpc => !IsRemoteProject || _remoteProjectSession?.IsLocalDaemon == true;
+
     private async Task ShowRemoteHttpRpcPopupAsync()
     {
         var address = new Entry { Text = "127.0.0.1", Placeholder = Localized.DraftPage_RemoteHttpRpc_Address };
@@ -774,18 +777,20 @@ public partial class DraftPage
                     _remoteHttpRpcEditingState = null;
                     _remoteHttpRpcToken = null;
                     token.Text = "";
-                    token.IsEnabled = copy.IsVisible = false;
+                    token.IsVisible = token.IsEnabled = copy.IsVisible = false;
                     start.Text = Localized.DraftPage_RemoteHttpRpc_Start;
                     status.Text = Localized.DraftPage_RemoteHttpRpc_NotStarted;
                     return;
                 }
 
-                if (IsRemoteProject || string.IsNullOrWhiteSpace(WorkingPath)) throw new InvalidOperationException(Localized.DraftPage_RemoteHttpRpc_RemoteProject);
+                if (!SupportsRemoteHttpRpc || string.IsNullOrWhiteSpace(WorkingPath))
+                    throw new InvalidOperationException(Localized.DraftPage_RemoteHttpRpc_RemoteProject);
                 if (!Uri.TryCreate($"http://{address.Text}:{port.Text}", UriKind.Absolute, out var listenUri) || !int.TryParse(port.Text, out var portValue) || portValue is < 1 or > 65535)
                     throw new ArgumentException(Localized.DraftPage_RemoteHttpRpc_InvalidAddress);
                 _remoteHttpRpcToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+                var editingClient = _remoteProjectSession?.Editing ?? EditingRpcBootstrap.Client;
                 var server = new IntegratedApiServer();
-                var editingState = new EditingStateClient(EditingRpcBootstrap.Client, ownsClient: false);
+                var editingState = new EditingStateClient(editingClient, ownsClient: false);
                 try
                 {
                     await server.StartAsync(new IntegratedApiServerOptions
@@ -794,7 +799,7 @@ public partial class DraftPage
                         RpcToken = _remoteHttpRpcToken,
                         DataRoot = MauiProgram.BasicDataPath,
                         UserDataRoot = MauiProgram.BasicDataPath,
-                        EditingDispatcher = EditingRpcBootstrap.Client,
+                        EditingDispatcher = editingClient,
                         EditingState = editingState,
                     });
                     _remoteHttpRpcServer = server;
@@ -807,7 +812,7 @@ public partial class DraftPage
                     throw;
                 }
                 token.Text = _remoteHttpRpcToken;
-                token.IsEnabled = copy.IsVisible = true;
+                token.IsVisible = token.IsEnabled = copy.IsVisible = true;
                 start.Text = Localized.DraftPage_RemoteHttpRpc_Stop;
                 status.Text = Localized.DraftPage_RemoteHttpRpc_Running(server.ListenUri?.ToString() ?? "");
             }

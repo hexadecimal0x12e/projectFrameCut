@@ -204,6 +204,9 @@ internal sealed partial class ProjectStateService
         var stamp = file.Exists ? (file.LastWriteTimeUtc.Ticks, file.Length) : default;
         if (stamp == _globalAssetStamp) return;
         _globalAssetStamp = stamp;
-        Advance();
+        // Global asset changes invalidate the cached render state, but they are not
+        // project edits. Advancing the project revision here makes the GUI monitor
+        // mistake an asset refresh for an external project modification.
+        _renderState = null;
     }
 }

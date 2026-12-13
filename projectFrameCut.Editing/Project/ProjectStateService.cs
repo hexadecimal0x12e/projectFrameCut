@@ -215,12 +215,28 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         var (project, draft, assets) = _preview ?? (_project, _draft, _assets);
         var state = _renderState ??= BuildRenderState(project, draft, assets);
         if (!request.IncludeMedia) return state;
+        var media = BuildRenderMedia(draft, state.Assets, ct);
         return new()
         {
             SessionId = _sessionId, Revision = _revision,
             ProjectJson = unchanged ? "" : state.ProjectJson, TimelineJson = unchanged ? "" : state.TimelineJson,
-            Media = BuildRenderMedia(draft, state.Assets, ct)
+            Media = media,
+            CachedMedia = request.PreferLocalMedia ? BuildLocalCachedMedia(media) : null,
         };
+    }
+
+    private CachedRenderMedia BuildLocalCachedMedia(List<RenderMediaFile> media)
+    {
+        var cached = new CachedRenderMedia { SnapshotRoot = Path.Combine(_storage!.Root, "references") };
+        foreach (var file in media.Where(file => file.Source.Length > 0))
+            if (_renderMedia.TryGetValue(file.Id, out var source)) cached.Paths[file.Source] = source.Path;
+        var snapshots = media.Where(file => file.ProjectRelativePath.Length > 0)
+            .DistinctBy(file => file.ProjectRelativePath)
+            .OrderBy(file => file.ProjectRelativePath, StringComparer.Ordinal).ToArray();
+        if (snapshots.Length == 0) return cached;
+        cached.SnapshotVersion = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(string.Join('\n', snapshots.Select(file => $"{file.ProjectRelativePath}\t{file.ETag}")))));
+        return cached;
     }
 
     private RenderProjectStateResponse BuildRenderState(ProjectJSONStructure project, DraftStructureJSON draft, List<AssetItem> assets)

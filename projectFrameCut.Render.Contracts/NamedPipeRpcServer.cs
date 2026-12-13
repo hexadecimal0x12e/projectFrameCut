@@ -26,6 +26,49 @@ public class NamedPipeRpcServer(IRpcDispatcher dispatcher, Action<Exception, str
         }
     }
 
+    public async Task ListenConcurrentAsync(string pipeName, string token, string? expectedParentPid = null,
+        int acceptors = 4, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pipeName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(token);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var parent = StartParentMonitor(expectedParentPid, lifetime);
+        try
+        {
+            await Task.WhenAll(Enumerable.Range(0, Math.Max(1, acceptors)).Select(i => Task.Run(async () =>
+            {
+                while (!lifetime.IsCancellationRequested)
+                {
+                    var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 254,
+                        PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                    try
+                    {
+                        await pipe.WaitForConnectionAsync(lifetime.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+                    {
+                        await pipe.DisposeAsync().ConfigureAwait(false);
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        await pipe.DisposeAsync().ConfigureAwait(false);
+                        if (!lifetime.IsCancellationRequested) log?.Invoke(ex, "Daemon pipe acceptor failed");
+                        continue;
+                    }
+                    // Hand the accepted pipe to a connection task and immediately post the next
+                    // waiter; long-running requests must not starve new clients.
+                    _ = Task.Run(() => HandleConnectionAsync(pipe, token, dispatcher, lifetime.Token));
+                }
+            }))).ConfigureAwait(false);
+        }
+        finally
+        {
+            lifetime.Cancel();
+            await parent.ConfigureAwait(false);
+        }
+    }
+
     protected async Task RunListenerAsync(string pipeName, string token, IRpcDispatcher service, CancellationToken cancellationToken, TaskCompletionSource? ready = null, Guid expectedExternalClientId = default, Func<string, bool, NamedPipeServerStream>? pipeFactory = null, bool isolated = false, bool singleConnection = true, Func<bool>? externalRpcAllowed = null)
     {
         try
