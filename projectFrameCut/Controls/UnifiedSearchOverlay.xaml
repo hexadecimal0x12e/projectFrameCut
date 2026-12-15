@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:projectFrameCut.ViewModels"
+             xmlns:models="clr-namespace:projectFrameCut.Controls"
+             xmlns:l="clr-namespace:LocalizedResources"
+             x:Class="projectFrameCut.Controls.UnifiedSearchOverlay"
+             x:DataType="models:SearchOverlayViewModel"
+             x:Name="OverlayRoot">
+
+    <!-- 背景（tap 关闭）和内容容器平级，避免点击内容误触关闭 -->
+    <Grid>
+        <!-- 半透明背景层：点击背景关闭覆盖层 -->
+        <Grid BackgroundColor="#80000000"
+              x:Name="BackdropLayer">
+            <Grid.GestureRecognizers>
+                <TapGestureRecognizer Command="{Binding DismissCommand}" />
+            </Grid.GestureRecognizers>
+        </Grid>
+
+        <!-- 内容容器：设置圆角、阴影、背景色，居中显示 -->
+        <Border x:Name="ContentBorder"
+                StrokeThickness="0"
+                BackgroundColor="#1F1F1F"
+                MinimumHeightRequest="300"
+                HorizontalOptions="Center"
+                VerticalOptions="Center">
+            <Border.Shadow>
+                <Shadow Brush="Black"
+                        Offset="0,8"
+                        Radius="24"
+                        Opacity="0.3" />
+            </Border.Shadow>
+
+            <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Padding="0" RowSpacing="0">
+                <!-- Search bar -->
+                <SearchBar Grid.Row="0"
+                           Text="{Binding SearchQuery, Mode=TwoWay}"
+                           Placeholder="{l:Localized Key=RemoteContent_SearchEverything}"
+                           x:Name="OverlaySearchBox"
+                           Margin="8,8,8,0"
+                           FontSize="14" />
+
+                <!-- Header: count + loading -->
+                <Grid Grid.Row="1" Padding="16,8" ColumnDefinitions="*,Auto">
+                    <Label Text="{Binding ResultsCountText}"
+                           FontSize="13"
+                           VerticalOptions="Center" />
+                    <ActivityIndicator Grid.Column="1"
+                                       IsRunning="{Binding IsLoading}"
+                                       IsVisible="{Binding IsLoading}"
+                                       HeightRequest="16"
+                                       WidthRequest="16"
+                                       Color="{StaticResource Primary}" />
+                </Grid>
+
+                <!-- Divider -->
+                <BoxView Grid.Row="2"
+                         HeightRequest="1"
+                         Color="{AppThemeBinding Light={StaticResource Gray100}, Dark={StaticResource Gray600}}"
+                         VerticalOptions="Start" />
+
+                <!-- Results list -->
+                <CollectionView Grid.Row="3"
+                                ItemsSource="{Binding Results}"
+                                SelectedItem="{Binding SelectedResult, Mode=TwoWay}"
+                                SelectionChangedCommand="{Binding SelectResultCommand}"
+                                SelectionChangedCommandParameter="{Binding SelectedResult}"
+                                SelectionMode="Single"
+                                Margin="4,4,4,0">
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate x:DataType="models:SearchResultItem">
+                            <Border Padding="12,8" StrokeThickness="0" Margin="4,1"
+                                    BackgroundColor="Transparent">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup Name="CommonStates">
+                                        <VisualState Name="Normal" />
+                                        <VisualState Name="Selected">
+                                            <VisualState.Setters>
+                                                <Setter Property="BackgroundColor"
+                                                        Value="{AppThemeBinding Light={StaticResource Gray100}, Dark=#3A3A3A}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                    <!-- Type icon -->
+                                    <Label Grid.Column="0"
+                                           Text="{Binding TypeIndicator}"
+                                           FontSize="22"
+                                           VerticalOptions="Center" />
+
+                                    <!-- Title + Subtitle -->
+                                    <VerticalStackLayout Grid.Column="1"
+                                                         VerticalOptions="Center"
+                                                         Spacing="2">
+                                        <Label Text="{Binding Title}"
+                                               FontSize="14"
+                                               LineBreakMode="TailTruncation"
+                                               TextColor="{AppThemeBinding Light={StaticResource Black}, Dark={StaticResource White}}" />
+                                        <Label Text="{Binding Subtitle}"
+                                               FontSize="12"
+                                               Opacity="0.8"
+                                               LineBreakMode="TailTruncation" />
+                                    </VerticalStackLayout>
+
+                                    <!-- Type badge -->
+                                    <Border Grid.Column="2"
+                                            StrokeThickness="0"
+                                            BackgroundColor="{AppThemeBinding Light=#E8E8E8, Dark=#3A3A3A}"
+                                            Padding="8,4"
+                                            VerticalOptions="Center"
+                                            StrokeShape="RoundRectangle 6">
+                                        <Label Text="{Binding BadgeText}"
+                                               FontSize="11"
+                                               TextColor="{AppThemeBinding Light={StaticResource Gray600}, Dark={StaticResource Gray300}}" />
+                                    </Border>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+
+                    <CollectionView.EmptyView>
+                        <VerticalStackLayout HorizontalOptions="Center"
+                                             VerticalOptions="Center"
+                                             Padding="40">
+                            <Label Text="{l:Localized Key=RemoteContent_Search_NoResults}"
+                                   FontSize="16"
+                                   HorizontalTextAlignment="Center" />
+                        </VerticalStackLayout>
+                    </CollectionView.EmptyView>
+                </CollectionView>
+
+                <!-- Footer hint -->
+                <Border IsVisible="{x:OnIdiom Phone=False, Default=True}"
+                        Grid.Row="4"
+                        StrokeThickness="0"
+                        BackgroundColor="{AppThemeBinding Light=#F8F8F8, Dark=#181818}"
+                        Padding="16,8"
+                        StrokeShape="RoundRectangle 0,0,12,12">
+                    <Label Text="{l:Localized Key=RemoteContent_Search_KeyboardHint}"
+                           FontSize="11"
+                           HorizontalTextAlignment="Center" />
+                </Border>
+            </Grid>
+        </Border>
+    </Grid>
+</ContentView>

@@ -665,8 +665,7 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
             }
             else
             {
-                var package = Path.Combine(MauiProgram.DataPath, "My Templates", $"{template.TemplateID:N}.pjfcTemplate");
-                if (File.Exists(package))
+                if (TemplatePackageIO.HasStoredTemplate(template.TemplateID))
                     (template, temp) = await TemplatePackageIO.ExtractStoredTemplateAsync(template.TemplateID, DraftPage.DraftJSONOption);
             }
             if (template is ScriptBasedTemplateStructure && (_draftPage.IsReadonly || _draftPage.IsRemoteProject || _draftPage.IsClosed))

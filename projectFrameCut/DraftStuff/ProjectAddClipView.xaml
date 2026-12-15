@@ -250,7 +250,7 @@
                 </CollectionView.Header>
             </CollectionView>
         </tv:TabbedViewItem>
-        <tv:TabbedViewItem Header="{l:Localized Key=DraftPage_AssetPanel_RpcSources}" Tag="RpcSources" x:Name="RpcSourcesTab" x:FieldModifier="public">
+        <tv:TabbedViewItem Header="{l:Localized Key=DraftPage_AssetPanel_NonFileSources}" Tag="RpcSources" x:Name="RpcSourcesTab" x:FieldModifier="public">
             <Grid RowDefinitions="Auto,*" Margin="8">
                 <Button Grid.Row="0"
                         Text="↻"
@@ -259,19 +259,86 @@
                         HeightRequest="34"
                         HorizontalOptions="End"
                         Command="{Binding RefreshRpcVideoSourcesCommand}"/>
-                <CollectionView Grid.Row="1"
+                <VerticalStackLayout>
+                    <Label Text="{l:Localized Key=DraftPage_AssetPanel_RpcSources}"/>
+                    <CollectionView Grid.Row="1"
                                 ItemsSource="{Binding FilteredRpcVideoSources}"
                                 ItemTemplate="{StaticResource SourceCardTemplateSelector}"
                                 SelectionMode="None"
                                 SizeChanged="OnCollectionViewSizeChanged">
+                        <CollectionView.ItemsLayout>
+                            <GridItemsLayout Orientation="Vertical" Span="4" VerticalItemSpacing="8" HorizontalItemSpacing="8"/>
+                        </CollectionView.ItemsLayout>
+                        <CollectionView.Header>
+                            <Label Text="{l:Localized Key=DraftPage_AssetPanel_RpcSources_None}"
+                               IsVisible="{Binding HasNoExternalSources}"
+                               HorizontalOptions="Center" VerticalOptions="Center" Margin="20"/>
+                        </CollectionView.Header>
+                    </CollectionView>
+                </VerticalStackLayout>
+
+            </Grid>
+        </tv:TabbedViewItem>
+        <tv:TabbedViewItem Header="资源" Tag="Resources" x:Name="ResourcesTab" x:FieldModifier="public">
+            <Grid RowDefinitions="Auto,Auto,*" RowSpacing="6" Padding="8">
+                <Grid ColumnDefinitions="*,130,130" ColumnSpacing="6">
+                    <SearchBar x:Name="CatalogSearchInput" Placeholder="搜索项目资源和全局资源"
+                               TextChanged="OnCatalogSearchTextChanged" SearchButtonPressed="OnCatalogSearchPressed"/>
+                    <Picker Grid.Column="1" x:Name="CatalogKindPicker" SelectedIndex="0" SelectedIndexChanged="OnCatalogFilterChanged">
+                        <Picker.Items>
+                            <x:String>全部类型</x:String>
+                            <x:String>模板</x:String>
+                            <x:String>矢量组合</x:String>
+                            <x:String>Effect 组</x:String>
+                            <x:String>文本样式</x:String>
+                            <x:String>Assembly 源</x:String>
+                        </Picker.Items>
+                    </Picker>
+                    <Picker Grid.Column="2" x:Name="CatalogScopePicker" SelectedIndex="0" SelectedIndexChanged="OnCatalogFilterChanged">
+                        <Picker.Items>
+                            <x:String>全部位置</x:String>
+                            <x:String>当前项目</x:String>
+                            <x:String>全局库</x:String>
+                        </Picker.Items>
+                    </Picker>
+                </Grid>
+                <Label Grid.Row="1" Text="资源库是添加来源；添加到项目后不依赖库中的原记录。" FontSize="11" Opacity="0.65"/>
+                <CollectionView Grid.Row="2" x:Name="CatalogResourceCollectionView"
+                                ItemsSource="{Binding FilteredCatalogResources}"
+                                SelectionMode="None">
                     <CollectionView.ItemsLayout>
                         <GridItemsLayout Orientation="Vertical" Span="4" VerticalItemSpacing="8" HorizontalItemSpacing="8"/>
                     </CollectionView.ItemsLayout>
-                    <CollectionView.Header>
-                        <Label Text="{l:Localized Key=DraftPage_AssetPanel_RpcSources_None}"
-                               IsVisible="{Binding HasNoExternalSources}"
-                               HorizontalOptions="Center" VerticalOptions="Center" Margin="20"/>
-                    </CollectionView.Header>
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate x:DataType="viewmodels:CatalogResourceItemViewModel">
+                            <Border StrokeThickness="1" Stroke="{AppThemeBinding Light=#C7D2FE, Dark=#374151}"
+                                    BackgroundColor="{AppThemeBinding Light=#EEF2FF, Dark=#111827}"
+                                    HeightRequest="176" WidthRequest="180" StrokeShape="RoundRectangle 8">
+                                <Grid RowDefinitions="*,Auto">
+                                    <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="3" Padding="10">
+                                        <Label Text="{Binding Icon}" FontSize="28"/>
+                                        <Label Grid.Row="1" Text="{Binding Name}" FontAttributes="Bold" FontSize="14"
+                                               LineBreakMode="TailTruncation" MaxLines="1"/>
+                                        <Label Grid.Row="2" Text="{Binding ScopeBadge}" FontSize="11" Opacity="0.7"
+                                               LineBreakMode="TailTruncation"/>
+                                        <Label Grid.Row="3" Text="{Binding Description}" FontSize="11" Opacity="0.75"
+                                               LineBreakMode="TailTruncation" MaxLines="2"/>
+                                    </Grid>
+                                    <Grid Grid.Row="1" ColumnDefinitions="*,42" ColumnSpacing="4" Padding="4"
+                                          BackgroundColor="{AppThemeBinding Light=#E0E7FF, Dark=#1F2937}">
+                                        <Label Text="{Binding UnavailableReason}" FontSize="10" TextColor="OrangeRed"
+                                               LineBreakMode="TailTruncation" MaxLines="2" VerticalOptions="Center"/>
+                                        <Button Grid.Column="1" Text="➕" FontSize="16" CornerRadius="4" Padding="0"
+                                                IsEnabled="{Binding CanAdd}" Command="{Binding AddCommand}"/>
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+                    <CollectionView.EmptyView>
+                        <Label Text="没有可显示的项目资源。可在 ProjectResource 页面导入或整理资源。"
+                               HorizontalOptions="Center" VerticalOptions="Center" Margin="24"/>
+                    </CollectionView.EmptyView>
                 </CollectionView>
             </Grid>
         </tv:TabbedViewItem>

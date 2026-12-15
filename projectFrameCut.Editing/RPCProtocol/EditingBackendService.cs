@@ -9,6 +9,7 @@ internal sealed class EditingBackendService(
     AssetLibraryService assets,
     TemplateLibraryService templates,
     TextStyleLibraryService textStyles,
+    ProjectResourceService resources,
     bool readOnlyEndpoint,
     IEffectEditingRuntime? effectRuntime = null,
     FilePayloadProviderRegistry? filePayloads = null) : IRpcDispatcher, IRpcCallbackConnectionHost
@@ -74,6 +75,8 @@ internal sealed class EditingBackendService(
                 case EditingOperation.ReleaseFilePayload:
                     await _filePayloads.ReleaseAsync(Read<FilePayloadReleaseRequest>().Id, request.ClientId, cancellationToken).ConfigureAwait(false);
                     return Reply(new EmptyResponse());
+                case EditingOperation.ProjectResources:
+                    return Reply(await resources.HandleAsync(Read<ProjectResourceRequest>(), cancellationToken).ConfigureAwait(false));
             }
             await state.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -157,10 +160,12 @@ internal sealed class EditingBackendService(
                     case EditingOperation.ManageAssets:
                         return Reply(await state.ManageAssetsAsync(assetRequest!, request.ClientId, cancellationToken).ConfigureAwait(false));
                     case EditingOperation.ListTemplates:
+                        await resources.EnsureGlobalLibraryAsync(cancellationToken).ConfigureAwait(false);
                         return Reply(new TemplateCatalogResponse { ListingJson = await templates.ListAsync().ConfigureAwait(false) });
                     case EditingOperation.GetTemplate:
                         return Reply(await templates.GetPackageAsync(Read<GetTemplateRequest>(), cancellationToken).ConfigureAwait(false));
                     case EditingOperation.ListTextStyles:
+                        await resources.EnsureGlobalLibraryAsync(cancellationToken).ConfigureAwait(false);
                         return Reply(new TextStyleCatalogResponse { PresetJson = await textStyles.ListAsync().ConfigureAwait(false) });
                     case EditingOperation.SaveTextStyle:
                         await textStyles.SaveAsync(Read<SaveTextStyleRequest>().PresetJson).ConfigureAwait(false);

@@ -14,7 +14,7 @@ public enum EditingOperation
     StartProjectEditBatch, ReadProjectEditBatch, StageProjectEditBatch, CompleteProjectEditBatch, CancelProjectEditBatch,
     ExecuteProjectEdit, ValidateEffectGraph, ProjectMaintenance, ManageAssets,
     GetFilePayloadCapability, RegisterFilePayloadProvider, PickFilePayloads, ImportFilePayloads,
-    StatFilePayload, ReadFilePayload, ReleaseFilePayload, CreateAdditionalPipe
+    StatFilePayload, ReadFilePayload, ReleaseFilePayload, CreateAdditionalPipe, ProjectResources
 }
 
 [ProtoContract]

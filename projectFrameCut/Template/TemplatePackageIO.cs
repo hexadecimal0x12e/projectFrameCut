@@ -36,6 +36,8 @@ internal static class TemplatePackageIO
     public static Task<ITemplateStructure> ImportPjfcTemplateAsync(string filePath, JsonSerializerOptions jsonOptions,
         CancellationToken ct = default) => Service.ImportPjfcTemplateAsync(filePath, jsonOptions, ct);
 
+    public static bool HasStoredTemplate(Guid templateId) => Service.HasStoredTemplate(templateId);
+
     public static Task<(ITemplateStructure Template, string TempDir)> ExtractStoredTemplateAsync(Guid templateId,
         JsonSerializerOptions jsonOptions, CancellationToken ct = default) => Service.ExtractStoredTemplateAsync(templateId, jsonOptions, ct);
 

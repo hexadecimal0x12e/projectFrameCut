@@ -312,7 +312,7 @@ namespace projectFrameCut.WinUI
                 });
                 RenderRpcBootstrap.DetachActiveCliRender();
                 try { RenderRpcBootstrap.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
-                finally { EditingRpcBootstrap.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+                finally { try { EditingRpcBootstrap.DisposeAsync().AsTask().GetAwaiter().GetResult(); } finally { } }
                 Helper.CrashHandler.Handler?.Kill(true);
                 _ = SettingsManager.FlushAndStopAsync();
                 Helper.HelperProgram.Cleanup();
@@ -331,6 +331,12 @@ namespace projectFrameCut.WinUI
                 Log("Application exited.");
                 MauiProgram.LogWriter.Flush();
                 if (!WinUI.App.IsPackaged()) Bootstrap.Shutdown();
+#if DEBUG
+#pragma warning disable CS4014 // intended as Main() must be STA or IME or WebView will not work;
+                               // and this is debug mode, so we can ignore this warning.
+                if (Debugger.IsAttached) LocalDaemonHost.ShutdownAsync(default); //ensure VS debug stop
+#pragma warning restore CS4014 
+#endif
                 Environment.Exit(0);
                 return 0;
             }

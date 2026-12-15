@@ -571,15 +571,27 @@ public sealed class TemplatePackageService(string userDataRoot, string cacheRoot
             else if (template is ScriptBasedTemplateStructure st)
                 st.Readme = readme;
 
-            var templateDir = Path.Combine(userDataRoot, "My Templates");
+            var templateDir = Path.Combine(userDataRoot, "My Templates", template.TemplateID.ToString("N"));
             Directory.CreateDirectory(templateDir);
 
-            // 保存原始 .pjfcTemplate
-            var pjfcPath = Path.Combine(templateDir, $"{template.TemplateID:N}.pjfcTemplate");
-            File.Copy(filePath, pjfcPath, overwrite: true);
+            // 内容直接解压到资源目录，不再保存 .pjfcTemplate 压缩包；
+            // 若已有解压数据，先移动到 existing_extracted_payload 备份，不直接覆盖。
+            var staging = Path.Combine(templateDir, ".extract-" + Guid.NewGuid().ToString("N"));
+            ProjectResourceTemplateLayout.CopyDirectory(extractDir, staging);
+            ProjectResourceTemplateLayout.ReplaceExtractedData(templateDir, staging);
 
-            // 保存轻量元数据 .json（含 Readme）
-            SaveTemplateListingJson(template, templateDir, jsonOptions, readme);
+            // 保存轻量元数据（含 Readme）为资源目录下的 template.json
+            SaveTemplateListingJson(template, Path.Combine(templateDir, ProjectResourceKinds.TemplateListing), jsonOptions, readme);
+
+            var manifest = new ProjectResourceManifest
+            {
+                Id = template.TemplateID, Kind = ProjectResourceKinds.Template, PayloadSchema = 1,
+                Name = string.IsNullOrWhiteSpace(template.TemplateName) ? template.TemplateID.ToString() : template.TemplateName,
+                Description = "本地模板", Origin = "local",
+                CreatedAtUtc = DateTimeOffset.Now, ModifiedAtUtc = DateTimeOffset.Now
+            };
+            ProjectResourceTemplateLayout.Normalize(templateDir, manifest);
+            await ProjectResourceTemplateLayout.WriteManifestAsync(templateDir, manifest, ct).ConfigureAwait(false);
 
             return template;
         }
@@ -590,7 +602,20 @@ public sealed class TemplatePackageService(string userDataRoot, string cacheRoot
     }
 
     /// <summary>
-    /// 按需解压 My Templates 中已存储的 .pjfcTemplate，返回完整模板结构与临时目录路径。
+    /// Returns true when the template exists as an extracted resource folder or as a legacy flat package.
+    /// </summary>
+    public bool HasStoredTemplate(Guid templateId)
+    {
+        if (templateId == Guid.Empty) return false;
+        var resourceDir = Path.Combine(userDataRoot, "My Templates", templateId.ToString("N"));
+        if (Directory.Exists(Path.Combine(resourceDir, ProjectResourceKinds.TemplateArchiveDirectory))) return true;
+        if (File.Exists(Path.Combine(resourceDir, ProjectResourceKinds.TemplatePayload))) return true;
+        return File.Exists(Path.Combine(userDataRoot, "My Templates", $"{templateId:N}.pjfcTemplate"));
+    }
+
+    /// <summary>
+    /// 按需加载 My Templates 中已存储的模板，返回完整模板结构与临时目录路径。
+    /// 新布局优先直读 <c>&lt;id&gt;/template.pjfct/</c> 解压目录；旧扁平 .pjfcTemplate 仍兼容。
     /// 调用方必须在用完后调用 <see cref="TryCleanupExtractDir"/> 清理临时目录。
     /// </summary>
     /// <returns>(模板结构, 临时目录路径)</returns>
@@ -599,13 +624,31 @@ public sealed class TemplatePackageService(string userDataRoot, string cacheRoot
         JsonSerializerOptions jsonOptions,
         CancellationToken ct = default)
     {
-        var templateDir = Path.Combine(userDataRoot, "My Templates");
-        var pjfcPath = Path.Combine(templateDir, $"{templateId:N}.pjfcTemplate");
-
+        var templateRoot = Path.Combine(userDataRoot, "My Templates");
+        var resourceDir = Path.Combine(templateRoot, templateId.ToString("N"));
+        var extractedDir = Path.Combine(resourceDir, ProjectResourceKinds.TemplateArchiveDirectory);
+        if (Directory.Exists(extractedDir))
+        {
+            var extractDir = Path.Combine(cacheRoot, $"template_use_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(extractDir);
+            try
+            {
+                ProjectResourceTemplateLayout.CopyDirectory(extractedDir, extractDir);
+                return await ProcessExtractedTemplateDirectoryAsync(extractDir, jsonOptions, true, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                TryDeleteDirectory(extractDir);
+                throw;
+            }
+        }
+        var storedPackage = Path.Combine(resourceDir, ProjectResourceKinds.TemplatePayload);
+        if (File.Exists(storedPackage))
+            return await ExtractTemplatePackageAsync(storedPackage, jsonOptions, ct, persistPackagedAssets: true).ConfigureAwait(false);
+        var pjfcPath = Path.Combine(templateRoot, $"{templateId:N}.pjfcTemplate");
         if (!File.Exists(pjfcPath))
             throw new FileNotFoundException(missingTemplateMessage, pjfcPath);
-
-        return await ExtractTemplatePackageAsync(pjfcPath, jsonOptions, ct, persistPackagedAssets: true);
+        return await ExtractTemplatePackageAsync(pjfcPath, jsonOptions, ct, persistPackagedAssets: true).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -644,64 +687,73 @@ public sealed class TemplatePackageService(string userDataRoot, string cacheRoot
         try
         {
             ZipFile.ExtractToDirectory(pjfcPath, extractDir, overwriteFiles: true);
-
-            // 读取完整模板（含 Project/Draft）
-            var template = await LoadTemplateFromExtractedDirectoryAsync(extractDir, jsonOptions, ct);
-
-            // 解析 asset 清单，将 AssetHashTable 指向解压后的文件路径
-            var manifestPath = Path.Combine(extractDir, AssetManifestFileName);
-            if (File.Exists(manifestPath))
-            {
-                var manifest = JsonSerializer.Deserialize<List<AssetItem>>(
-                    await File.ReadAllTextAsync(manifestPath, ct), jsonOptions);
-                if (manifest?.Count > 0 || !persistPackagedAssets)
-                {
-                    var hashTable = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var asset in manifest ?? [])
-                    {
-                        if (string.IsNullOrWhiteSpace(asset.AssetId))
-                            continue;
-
-                        var resolvedPath = ResolvePackagedAssetPath(extractDir, asset.AssetId,
-                            asset.Path, template.AssetHashTable, packageOnly: !persistPackagedAssets);
-                        if (!string.IsNullOrWhiteSpace(resolvedPath))
-                            hashTable[asset.AssetId] = resolvedPath;
-                    }
-                    template.AssetHashTable = hashTable.Count > 0 ? hashTable : null;
-                    template.HaveAsset = hashTable.Count > 0;
-                }
-            }
-            else
-            {
-                // 没有 manifest，从 assets/ 目录直接构建
-                var assetsDir = Path.Combine(extractDir, AssetsFolderName);
-                if (Directory.Exists(assetsDir))
-                {
-                    var hashTable = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var assetFile in Directory.GetFiles(assetsDir))
-                    {
-                        var id = Path.GetFileNameWithoutExtension(assetFile);
-                        if (!string.IsNullOrWhiteSpace(id))
-                            hashTable[id] = assetFile;
-                    }
-                    template.AssetHashTable = hashTable.Count > 0 ? hashTable : null;
-                    template.HaveAsset = hashTable.Count > 0;
-                }
-                else
-                {
-                    template.AssetHashTable = null;
-                    template.HaveAsset = false;
-                }
-            }
-
-            if (persistPackagedAssets) PersistPackagedAssetsForTemplate(extractDir, template, jsonOptions);
-            return (template, extractDir);
+            return await ProcessExtractedTemplateDirectoryAsync(extractDir, jsonOptions, persistPackagedAssets, ct).ConfigureAwait(false);
         }
         catch
         {
             TryDeleteDirectory(extractDir);
             throw;
         }
+    }
+
+    /// <summary>Loads a template from an already extracted directory and resolves its packaged assets.</summary>
+    private async Task<(ITemplateStructure Template, string TempDir)> ProcessExtractedTemplateDirectoryAsync(
+        string extractDir,
+        JsonSerializerOptions jsonOptions,
+        bool persistPackagedAssets,
+        CancellationToken ct)
+    {
+        // 读取完整模板（含 Project/Draft）
+        var template = await LoadTemplateFromExtractedDirectoryAsync(extractDir, jsonOptions, ct);
+
+        // 解析 asset 清单，将 AssetHashTable 指向解压后的文件路径
+        var manifestPath = Path.Combine(extractDir, AssetManifestFileName);
+        if (File.Exists(manifestPath))
+        {
+            var manifest = JsonSerializer.Deserialize<List<AssetItem>>(
+                await File.ReadAllTextAsync(manifestPath, ct), jsonOptions);
+            if (manifest?.Count > 0 || !persistPackagedAssets)
+            {
+                var hashTable = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var asset in manifest ?? [])
+                {
+                    if (string.IsNullOrWhiteSpace(asset.AssetId))
+                        continue;
+
+                    var resolvedPath = ResolvePackagedAssetPath(extractDir, asset.AssetId,
+                        asset.Path, template.AssetHashTable, packageOnly: !persistPackagedAssets);
+                    if (!string.IsNullOrWhiteSpace(resolvedPath))
+                        hashTable[asset.AssetId] = resolvedPath;
+                }
+                template.AssetHashTable = hashTable.Count > 0 ? hashTable : null;
+                template.HaveAsset = hashTable.Count > 0;
+            }
+        }
+        else
+        {
+            // 没有 manifest，从 assets/ 目录直接构建
+            var assetsDir = Path.Combine(extractDir, AssetsFolderName);
+            if (Directory.Exists(assetsDir))
+            {
+                var hashTable = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var assetFile in Directory.GetFiles(assetsDir))
+                {
+                    var id = Path.GetFileNameWithoutExtension(assetFile);
+                    if (!string.IsNullOrWhiteSpace(id))
+                        hashTable[id] = assetFile;
+                }
+                template.AssetHashTable = hashTable.Count > 0 ? hashTable : null;
+                template.HaveAsset = hashTable.Count > 0;
+            }
+            else
+            {
+                template.AssetHashTable = null;
+                template.HaveAsset = false;
+            }
+        }
+
+        if (persistPackagedAssets) PersistPackagedAssetsForTemplate(extractDir, template, jsonOptions);
+        return (template, extractDir);
     }
 
     /// <summary>
@@ -719,7 +771,7 @@ public sealed class TemplatePackageService(string userDataRoot, string cacheRoot
     /// </summary>
     private static void SaveTemplateListingJson(
         ITemplateStructure template,
-        string templateDir,
+        string metadataPath,
         JsonSerializerOptions jsonOptions,
         string? readme = null)
     {
@@ -781,7 +833,6 @@ public sealed class TemplatePackageService(string userDataRoot, string cacheRoot
             WriteIndented = true,
         };
 
-        var metadataPath = Path.Combine(templateDir, $"{template.TemplateID:N}.json");
         File.WriteAllText(
             metadataPath,
             JsonSerializer.Serialize(listing, writeOptions));

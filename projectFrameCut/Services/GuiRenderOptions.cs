@@ -3,7 +3,7 @@ using System.Globalization;
 
 namespace projectFrameCut.Services;
 
-internal sealed class GuiRenderOptions
+internal sealed record GuiRenderOptions
 {
     public string? OutputPath { get; init; }
     public int? Width { get; init; }

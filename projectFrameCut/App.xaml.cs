@@ -130,7 +130,7 @@ namespace projectFrameCut
 #if WINDOWS
         public static NavigationView MainNavView;
         public static Microsoft.UI.Xaml.Window NativeWindow;
-        public static NavigationViewItem homeItem, assetItem, templateItem, debugItem, settingItem, createItem;
+        public static NavigationViewItem homeItem, assetItem, templateItem, debugItem, settingItem, createItem, resourceItem;
         internal static Microsoft.UI.Xaml.FrameworkElement? _shellContent;
 
         // Modal-tracking: save nav state before a modal appears, restore on dismiss.
@@ -377,6 +377,7 @@ namespace projectFrameCut
                         var assetItemN = new NavigationViewItem { Content = Localized.AppShell_AssetsTab, Tag = "Assets", Height = 36, Icon = new SymbolIcon { Symbol = Symbol.SlideShow } };
                         var createItemN = new NavigationViewItem { Content = Localized.AppShell_CreateTab, Tag = "Create", Height = 36, Icon = new SymbolIcon { Symbol = Symbol.Add } };
                         var settingItemN = new NavigationViewItem { Content = Localized._Settings, Tag = "Setting", Height = 36, Icon = new SymbolIcon { Symbol = Symbol.Setting } };
+                        var resourceItemN = new NavigationViewItem { Content = Localized.AppShell_ResourcesTab, Tag = "Resources", Height = 36, Icon = new SymbolIcon { Symbol = Symbol.Library } };
 
                         var nativeNav = new NavigationView
                         {
@@ -392,7 +393,8 @@ namespace projectFrameCut
 
                         nativeNav.MenuItems.Add(homeItemN);
                         nativeNav.MenuItems.Add(assetItemN);
-                        nativeNav.MenuItems.Add(templateItemN);
+                        //nativeNav.MenuItems.Add(templateItemN);
+                        nativeNav.MenuItems.Add(resourceItemN);
                         nativeNav.FooterMenuItems.Add(createItemN);
                         nativeNav.FooterMenuItems.Add(settingItemN);
 
@@ -412,6 +414,7 @@ namespace projectFrameCut
                                         "Assets" => new AssetsLibraryPage(),
                                         "Create" => new CreatePage(),
                                         "Setting" => new MainSettingsPage(),
+                                        "Resources" => new ResourcesPage(),
                                         _ => null,
                                     };
                                     if (page is not null)
@@ -450,6 +453,7 @@ namespace projectFrameCut
                         assetItem = assetItemN;
                         createItem = createItemN;
                         settingItem = settingItemN;
+                        resourceItem = resourceItemN;
 
                         // Auto-hide nav bar when a modal page is pushed,
                         // restore it when the modal is dismissed.

@@ -16,6 +16,7 @@ public partial class ProjectAddClipView : ContentView
         ("SharedAssets", Localized.DraftPage_AssetPanel_SharedAssets),
         ("RpcSources", Localized.DraftPage_AssetPanel_RpcSources),
         ("Scratch", Localized.DraftPage_AddClipView_CreateFromScratch),
+        ("Resources", "资源"),
         ("Templates", Localized.DraftPage_AssetPanel_Templates),
         ("Graphics", Localized.DraftPage_AddClipView_Graphics),
         ("Masks", Localized.Mask_Title),
@@ -127,6 +128,29 @@ public partial class ProjectAddClipView : ContentView
         if (e.Tag == "Graphics") _ = _viewModel.LoadVectorComponentsAsync();
         if (e.Tag == "Masks") _ = _viewModel.LoadMaskSources();
         if (e.Tag == "Text") RefreshTextStyles();
+        if (e.Tag == "Resources") _ = _viewModel.InitializeCatalogResourcesAsync();
+    }
+
+    private void OnCatalogSearchTextChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (_viewModel is null) return;
+        _viewModel.CatalogSearchText = e.NewTextValue ?? "";
+        _viewModel.FilterCatalogResources();
+    }
+
+    private void OnCatalogSearchPressed(object? sender, EventArgs e)
+    {
+        if (_viewModel is null) return;
+        _viewModel.CatalogSearchText = CatalogSearchInput.Text ?? "";
+        _viewModel.FilterCatalogResources();
+    }
+
+    private void OnCatalogFilterChanged(object? sender, EventArgs e)
+    {
+        if (_viewModel is null) return;
+        _viewModel.CatalogKindFilter = CatalogKindPicker.SelectedIndex;
+        _viewModel.CatalogScopeFilter = CatalogScopePicker.SelectedIndex;
+        _viewModel.FilterCatalogResources();
     }
 
     private void UpdateAssetSources()

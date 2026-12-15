@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="projectFrameCut.TextStylePreviewPage">
+    <ScrollView>
+        <VerticalStackLayout Padding="16" Spacing="12">
+
+            <!-- 资源信息 -->
+            <VerticalStackLayout Spacing="2">
+                <Label x:Name="ResourceNameLabel" FontAttributes="Bold" FontSize="20" LineBreakMode="WordWrap"/>
+                <Label x:Name="ResourceDescriptionLabel" FontSize="12" Opacity="0.7"
+                       LineBreakMode="WordWrap" IsVisible="False"/>
+                <Label x:Name="ResourceMetaLabel" FontSize="11" Opacity="0.6" LineBreakMode="WordWrap"/>
+            </VerticalStackLayout>
+
+            <!-- 预览画面：使用固定深色背景，保证浅色文字的样式可见 -->
+            <Border StrokeThickness="1" StrokeShape="RoundRectangle 8" Padding="12"
+                    BackgroundColor="#101216" MinimumHeightRequest="220">
+                <Grid>
+                    <Image x:Name="PreviewImage" Aspect="AspectFit" IsVisible="False" MaximumHeightRequest="420"/>
+                    <ActivityIndicator x:Name="PreviewBusy" IsRunning="False" IsVisible="False"
+                                       HorizontalOptions="Center" VerticalOptions="Center"/>
+                    <Label x:Name="PreviewHint" FontSize="12" Opacity="0.7"
+                           HorizontalOptions="Center" VerticalOptions="Center"
+                           HorizontalTextAlignment="Center" LineBreakMode="WordWrap"/>
+                </Grid>
+            </Border>
+
+            <!-- 预览文本输入 -->
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                <Label Text="预览文本" FontAttributes="Bold" VerticalOptions="Center"/>
+                <Button x:Name="SampleButton" Grid.Column="1" Text="使用示例文本" Clicked="OnUseSampleClicked"/>
+                <Button Grid.Column="2" Text="清空" Clicked="OnClearClicked"/>
+            </Grid>
+            <Editor x:Name="PreviewTextEditor" Placeholder="输入要预览的文本，支持多行"
+                    AutoSize="TextChanges" MinimumHeightRequest="90" MaxLength="2000"
+                    TextChanged="OnPreviewTextChanged"/>
+            <Label Text="文本变化后会自动刷新预览，换行与空格会按样式原样渲染。" FontSize="11" Opacity="0.6"/>
+
+            <Label x:Name="ErrorLabel" TextColor="OrangeRed" FontSize="12" IsVisible="False" LineBreakMode="WordWrap"/>
+        </VerticalStackLayout>
+    </ScrollView>
+</ContentPage>

@@ -86,12 +86,6 @@ public partial class DraftSettingPage
             });
             tabView.TabItems.Add(new TabbedViewItem
             {
-                Header = "多输出",
-                Tag = "multiOutput",
-                LazyContentFactory = BuildMultiOutputTab
-            });
-            tabView.TabItems.Add(new TabbedViewItem
-            {
                 Header = Localized.DraftSettingPage_AssetFiles_Title,
                 Tag = "assetFiles",
                 LazyAsyncContentFactory = () => Task.FromResult(BuildAssetFilesTab())
@@ -101,6 +95,12 @@ public partial class DraftSettingPage
                 Header = Localized.DraftSettingPage_Tab_ExternalSources,
                 Tag = "externalSources",
                 LazyAsyncContentFactory = BuildExternalSourcesTabAsync
+            });
+            tabView.TabItems.Add(new TabbedViewItem
+            {
+                Header = Localized.DraftSettingPage_Tab_MultiOutput,
+                Tag = "multiOutput",
+                LazyContentFactory = BuildMultiOutputTab
             });
             tabView.TabItems.Add(new TabbedViewItem
             {

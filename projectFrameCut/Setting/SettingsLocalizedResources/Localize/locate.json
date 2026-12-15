@@ -53,6 +53,14 @@
         "DontTranslate": false
       },
       {
+        "Id": "Advanced_ClearJumpList",
+        "Value": "\u6E05\u7A7A\u8DF3\u8F6C\u5217\u8868",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_DedicatedLogWindow",
         "Value": "\u542F\u7528\u72EC\u7ACB\u65E5\u5FD7\u7A97\u53E3",
         "Mode": "ConstString",
@@ -5406,6 +5414,14 @@
         "DontTranslate": false
       },
       {
+        "Id": "Advanced_ClearJumpList",
+        "Value": "Clear jump list",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_DedicatedLogWindow",
         "Value": "Enable Dedicated Log Window",
         "Mode": "ConstString",
@@ -9450,6 +9466,14 @@
         "Args": [],
         "ArgsComment": [],
         "Comment": "",
+        "DontTranslate": false
+      },
+      {
+        "Id": "Advanced_ClearJumpList",
+        "Value": "\u6E05\u9664\u8DF3\u8F49\u6E05\u55AE",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
         "DontTranslate": false
       },
       {
@@ -13506,6 +13530,14 @@
         "Args": [],
         "ArgsComment": [],
         "Comment": "",
+        "DontTranslate": false
+      },
+      {
+        "Id": "Advanced_ClearJumpList",
+        "Value": "\u30B8\u30E3\u30F3\u30D7 \u30EA\u30B9\u30C8\u3092\u30AF\u30EA\u30A2",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
         "DontTranslate": false
       },
       {
@@ -17568,6 +17600,14 @@
         "DontTranslate": false
       },
       {
+        "Id": "Advanced_ClearJumpList",
+        "Value": "\uC810\uD504 \uBAA9\uB85D \uC9C0\uC6B0\uAE30",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_DedicatedLogWindow",
         "Value": "\uB3C5\uB9BD \uB85C\uADF8 \uCC3D \uD65C\uC131\uD654",
         "Mode": "ConstString",
@@ -21621,6 +21661,14 @@
         "DontTranslate": false
       },
       {
+        "Id": "Advanced_ClearJumpList",
+        "Value": "Effacer la liste de raccourcis",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_DedicatedLogWindow",
         "Value": "Activer la fen\u00EAtre de journal d\u00E9di\u00E9e",
         "Mode": "ConstString",
@@ -24419,6 +24467,14 @@
         "Args": [],
         "ArgsComment": [],
         "Comment": "",
+        "DontTranslate": false
+      },
+      {
+        "Id": "Advanced_ClearJumpList",
+        "Value": "\u0645\u0633\u062D \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u0627\u0646\u062A\u0642\u0627\u0644 \u0627\u0644\u0633\u0631\u064A\u0639",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
         "DontTranslate": false
       },
       {
@@ -28479,6 +28535,14 @@
         "DontTranslate": false
       },
       {
+        "Id": "Advanced_ClearJumpList",
+        "Value": "Sprungliste leeren",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_DedicatedLogWindow",
         "Value": "Dediziertes Log-Fenster aktivieren",
         "Mode": "ConstString",
@@ -32529,6 +32593,14 @@
         "Args": [],
         "ArgsComment": [],
         "Comment": "",
+        "DontTranslate": false
+      },
+      {
+        "Id": "Advanced_ClearJumpList",
+        "Value": "Borrar lista de accesos directos",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
         "DontTranslate": false
       },
       {
@@ -36588,6 +36660,14 @@
         "DontTranslate": false
       },
       {
+        "Id": "Advanced_ClearJumpList",
+        "Value": "Cancella elenco di collegamenti rapidi",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_DedicatedLogWindow",
         "Value": "Abilita finestra di log dedicata",
         "Mode": "ConstString",
@@ -40640,6 +40720,14 @@
         "Args": [],
         "ArgsComment": [],
         "Comment": "",
+        "DontTranslate": false
+      },
+      {
+        "Id": "Advanced_ClearJumpList",
+        "Value": "Wyczy\u015B\u0107 list\u0119 szybkiego dost\u0119pu",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
         "DontTranslate": false
       },
       {
@@ -44698,6 +44786,14 @@
         "DontTranslate": false
       },
       {
+        "Id": "Advanced_ClearJumpList",
+        "Value": "Limpar lista de atalhos",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_DedicatedLogWindow",
         "Value": "Ativar janela de log dedicada",
         "Mode": "ConstString",
@@ -48750,6 +48846,14 @@
         "Args": [],
         "ArgsComment": [],
         "Comment": "",
+        "DontTranslate": false
+      },
+      {
+        "Id": "Advanced_ClearJumpList",
+        "Value": "\u041E\u0447\u0438\u0441\u0442\u0438\u0442\u044C \u0441\u043F\u0438\u0441\u043E\u043A \u043F\u0435\u0440\u0435\u0445\u043E\u0434\u043E\u0432",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
         "DontTranslate": false
       },
       {
@@ -52809,6 +52913,14 @@
         "Args": [],
         "ArgsComment": [],
         "Comment": "",
+        "DontTranslate": false
+      },
+      {
+        "Id": "Advanced_ClearJumpList",
+        "Value": "H\u0131zl\u0131 eri\u015Fim listesini temizle",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
         "DontTranslate": false
       },
       {

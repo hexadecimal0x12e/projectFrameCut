@@ -55,6 +55,9 @@ namespace projectFrameCut
                 case Type t when t == typeof(CreatePage):
                     App.MainNavView?.SelectedItem = App.createItem;
                     break;
+                case Type t when t == typeof(ResourcesPage):
+                    App.MainNavView?.SelectedItem = App.resourceItem;
+                    break;
                 case Type t when t.Name.Contains("Template", StringComparison.InvariantCultureIgnoreCase):
                     App.MainNavView?.SelectedItem = App.templateItem;
                     break;

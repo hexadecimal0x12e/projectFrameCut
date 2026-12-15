@@ -868,14 +868,14 @@ internal sealed partial class ProjectSession
         }
     }
 
-    private string EffectGroupDirectory => Path.Combine(_connection.UserDataRoot, "EffectGroups");
+    private string EffectGroupDirectory => Path.Combine(_connection.UserDataRoot, "My EffectGroups");
 
     private object GetEffectGroupTemplate()
     {
         var hash = S("Hash");
         var items = new List<object>();
         if (!Directory.Exists(EffectGroupDirectory)) return items.ToArray();
-        foreach (var path in Directory.EnumerateFiles(EffectGroupDirectory, "*.pjfcEBG"))
+        foreach (var path in Directory.EnumerateFiles(EffectGroupDirectory, "*.pjfcEBG", SearchOption.AllDirectories))
         {
             var itemHash = Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
             if (!string.IsNullOrEmpty(hash) && !itemHash.Equals(hash, StringComparison.OrdinalIgnoreCase)) continue;

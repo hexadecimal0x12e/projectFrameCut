@@ -218,6 +218,9 @@ public sealed class EditingClient : IAsyncDisposable, IRpcDispatcher
     public ValueTask<AssetLibraryResponse> ManageAssetsAsync(AssetLibraryRequest request, CancellationToken ct = default)
         => SendAsync<AssetLibraryRequest, AssetLibraryResponse>(EditingOperation.ManageAssets, request, ct);
 
+    public ValueTask<ProjectResourceResponse> SendResourceAsync(ProjectResourceRequest request, CancellationToken ct = default)
+        => SendAsync<ProjectResourceRequest, ProjectResourceResponse>(EditingOperation.ProjectResources, request, ct);
+
     public Task<AssetLibraryResponse> UploadAssetAsync(string path, AssetLibraryRequest request, CancellationToken ct = default)
         => UploadAssetAsync(path, request, ct, null);
 

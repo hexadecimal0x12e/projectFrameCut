@@ -1,4 +1,4 @@
-﻿using Microsoft.Maui.Controls.Shapes;
+using Microsoft.Maui.Controls.Shapes;
 using projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders;
 using projectFrameCut.ApplicationPluginBase.Effect;
 using projectFrameCut.Render.Effect;
@@ -307,9 +307,28 @@ public partial class DraftEffectBindingView
         try
         {
             SaveGroupPositions();
-            var content = EffectGroupStore.Serialize(EffectGroupHelper.Export(group, _groups, providers));
-            var hash = _page is null ? await EffectGroupStore.SaveAsync(content) : await EffectGroupStore.SaveWithChoiceAsync(content, _page);
-            if (hash is not null) SetStatusText($"{Localized._Done} · {hash[..8]}");
+            var template = EffectGroupHelper.Export(group, _groups, providers);
+            var content = EffectGroupStore.Serialize(template);
+            if (_page?.EditingClient is not { } editing)
+            {
+                var hash = await EffectGroupStore.SaveAsync(content);
+                SetStatusText($"{Localized._Done} · {hash[..8]}");
+                return;
+            }
+            var client = new projectFrameCut.Editing.ProjectResourceClient(editing);
+            var library = (await client.ListLibrariesAsync()).FirstOrDefault(item => item.Scope == "global")
+                ?? throw new InvalidOperationException("没有可写的全局资源库。");
+            var name = template.Groups.Single(item => item.Id == template.RootGroupId).Name;
+            await client.UploadAsync(new()
+            {
+                Scope = "global", Kind = projectFrameCut.Editing.ProjectResourceKinds.EffectGroup,
+                Name = string.IsNullOrWhiteSpace(name) ? "Effect 组" : name, Description = "从效果绑定图保存",
+                ExpectedRevision = library.Revision, Origin = "effectBinding:save"
+            }, projectFrameCut.Editing.ProjectResourceClient.BuildPackage(
+                projectFrameCut.Editing.ProjectResourceKinds.EffectGroup, 1, name, "从效果绑定图保存",
+                new Dictionary<string, byte[]> { [projectFrameCut.Editing.ProjectResourceKinds.EffectGroupPayload] = content }));
+            RefreshGroupLibrary();
+            SetStatusText(Localized._Done);
         }
         catch (Exception ex) { GroupError(ex); }
     }
@@ -546,13 +565,52 @@ public partial class DraftEffectBindingView
         int version = ++_groupLibraryVersion;
         try
         {
-            var items = await EffectGroupStore.LoadAsync();
+            var items = new List<(string Label, EffectGroupLibraryItem Item)>();
+            if (_page?.EditingClient is { } editing)
+            {
+                await ProjectResourceMigration.EnsureAsync(_page);
+                var client = new projectFrameCut.Editing.ProjectResourceClient(editing);
+                foreach (var library in await client.ListLibrariesAsync())
+                {
+                    for (int offset = 0; ;)
+                    {
+                        var page = await client.QueryAsync(new()
+                        {
+                            Scope = library.Scope, Kind = projectFrameCut.Editing.ProjectResourceKinds.EffectGroup,
+                            Offset = offset, Limit = 200
+                        });
+                        foreach (var resource in page.Items)
+                        {
+                            var package = projectFrameCut.Editing.ProjectResourceClient.ReadPackage(
+                                await client.DownloadPackageAsync(library.Scope, resource.Id, resource.ContentHash));
+                            if (!package.Files.TryGetValue(projectFrameCut.Editing.ProjectResourceKinds.EffectGroupPayload, out var content)) continue;
+                            var hash = EffectGroupStore.Hash(content);
+                            EffectGroupTemplate? template = null;
+                            string? error = null;
+                            try
+                            {
+                                template = EffectGroupStore.Parse(content);
+                                try { EffectGroupStore.Restore(template); }
+                                catch (Exception ex) { error = ex.Message; }
+                            }
+                            catch (Exception ex) { error = ex.Message; }
+                            items.Add(($"{resource.Name} · {library.Name}", new(hash, content, template, error)));
+                        }
+                        if (!page.HasMore) break;
+                        offset += page.Items.Count;
+                    }
+                }
+            }
+            else
+            {
+                items.AddRange((await EffectGroupStore.LoadAsync()).Select(item => (item.Name, item)));
+            }
             if (version != _groupLibraryVersion || panel != _groupLibraryPanel) return;
             panel.Children.Clear();
             panel.Children.Add(new Label { Text = Localized.EffectGroup_Library, FontAttributes = FontAttributes.Bold });
-            foreach (var item in items)
+            foreach (var (label, item) in items)
             {
-                var add = new Button { Text = $"{item.Name} · {item.Hash[..Math.Min(8, item.Hash.Length)]}", IsEnabled = item.Template is not null && item.Error is null };
+                var add = new Button { Text = label, IsEnabled = item.Template is not null && item.Error is null };
                 add.Clicked += (_, _) => AddGroupTemplate(item);
                 panel.Children.Add(add);
                 if (item.Error is not null) panel.Children.Add(new Label { Text = item.Error, FontSize = 11, TextColor = Colors.OrangeRed });

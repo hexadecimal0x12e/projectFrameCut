@@ -1,0 +1,181 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:viewmodels="clr-namespace:projectFrameCut.ViewModels"
+             x:Class="projectFrameCut.ResourcesPage"
+             x:DataType="viewmodels:ProjectResourceBrowserViewModel"
+             xmlns:l="clr-namespace:LocalizedResources"
+             Title="{l:Localized Key=ResourcesPage_Title}">
+    <Grid RowDefinitions="Auto,Auto,*" Padding="12" RowSpacing="8">
+
+        <!-- 工具栏：资源库与维护操作 -->
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,220,Auto,Auto,Auto,Auto,*" ColumnSpacing="8">
+            <Label Text="资源设备" VerticalOptions="Center"/>
+            <Picker x:Name="LibraryPicker" Grid.Column="1"
+                    ItemsSource="{Binding Libraries}"
+                    ItemDisplayBinding="{Binding DisplayName}"
+                    Title="选择资源库"
+                    SelectedIndexChanged="OnLibraryChanged"/>
+            <Button Grid.Column="2" Text="刷新" Clicked="OnRefreshClicked"/>
+            <Button Grid.Column="3" Text="扫描资源库" Clicked="OnScanClicked" IsEnabled="{Binding CanWrite}"/>
+            <Button Grid.Column="4" Text="添加目录…" Clicked="OnAddDirectoryClicked" IsEnabled="{Binding CanWrite}"/>
+            <Button Grid.Column="5" Text="导入资源…" Clicked="OnImportClicked" IsEnabled="{Binding CanWrite}"/>
+            <Label Grid.Column="6" Text="{Binding WriteHint}" VerticalOptions="Center" TextColor="OrangeRed"/>
+        </Grid>
+
+        <!-- 导航栏：位置、搜索、排序与列表样式 -->
+        <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto,150,Auto" ColumnSpacing="8">
+            <Button Grid.Column="0" Text="← 返回" Clicked="OnBackClicked" IsVisible="{Binding IsFolderLevel}"/>
+            <HorizontalStackLayout Grid.Column="1" Spacing="6" VerticalOptions="Center">
+                <Button Text="资源库" Padding="4,0" BackgroundColor="Transparent"
+                        TextColor="{AppThemeBinding Light=#2F6FED, Dark=#7AA7FF}"
+                        Clicked="OnRootClicked" IsEnabled="{Binding IsFolderLevel}"/>
+                <Label Text="/" VerticalOptions="Center" Opacity="0.4" IsVisible="{Binding IsFolderLevel}"/>
+                <Label Text="{Binding CurrentFolder.DisplayName}" FontAttributes="Bold"
+                       VerticalOptions="Center" IsVisible="{Binding IsFolderLevel}"/>
+            </HorizontalStackLayout>
+            <SearchBar Grid.Column="3" WidthRequest="220" Placeholder="搜索名称和说明"
+                       Text="{Binding SearchText, Mode=TwoWay}"
+                       SearchButtonPressed="OnSearchPressed"
+                       IsVisible="{Binding IsFolderLevel}"/>
+            <Picker Grid.Column="4" x:Name="SortPicker" SelectedIndex="0"
+                    SelectedIndexChanged="OnFilterChanged" IsVisible="{Binding IsFolderLevel}">
+                <Picker.Items>
+                    <x:String>按名称</x:String>
+                    <x:String>按修改时间</x:String>
+                    <x:String>按大小</x:String>
+                </Picker.Items>
+            </Picker>
+            <HorizontalStackLayout Grid.Column="5" Spacing="4" IsVisible="{Binding IsFolderLevel}">
+                <Button Text="图标" Clicked="OnTileViewClicked" IsEnabled="{Binding IsDetailView}"/>
+                <Button Text="详情" Clicked="OnDetailViewClicked" IsEnabled="{Binding IsTileView}"/>
+            </HorizontalStackLayout>
+        </Grid>
+
+        <!-- 第一层：大类文件夹 -->
+        <Grid Grid.Row="2" RowDefinitions="Auto,*" RowSpacing="6" IsVisible="{Binding IsRootLevel}">
+            <Label Text="选择一个大类文件夹，再双击其中的资源执行对应操作。" FontSize="12" Opacity="0.75"/>
+            <CollectionView Grid.Row="1" x:Name="FolderList"
+                            ItemsSource="{Binding Folders}"
+                            SelectionMode="Single"
+                            SelectionChanged="OnFolderSelectionChanged">
+                <CollectionView.ItemsLayout>
+                    <GridItemsLayout Orientation="Vertical" Span="3" HorizontalItemSpacing="10" VerticalItemSpacing="10"/>
+                </CollectionView.ItemsLayout>
+                <CollectionView.ItemTemplate>
+                    <DataTemplate x:DataType="viewmodels:ProjectResourceFolderViewModel">
+                        <Border StrokeThickness="1" StrokeShape="RoundRectangle 8" Padding="12"
+                                BackgroundColor="{AppThemeBinding Light=#F7F8FA, Dark=#202226}">
+                            <Grid ColumnDefinitions="52,*" ColumnSpacing="10">
+                                <Label Text="{Binding Icon}" FontSize="34" HorizontalOptions="Center" VerticalOptions="Center"/>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="{Binding DisplayName}" FontAttributes="Bold" FontSize="15" LineBreakMode="TailTruncation"/>
+                                    <Label Text="{Binding Description}" FontSize="11" Opacity="0.7" LineBreakMode="TailTruncation"/>
+                                    <Label Text="{Binding CountDisplay}" FontSize="11" Opacity="0.6"/>
+                                </VerticalStackLayout>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
+        </Grid>
+
+        <!-- 第二层：大类下的资源 -->
+        <Grid Grid.Row="2" IsVisible="{Binding IsFolderLevel}" ColumnDefinitions="*,300" ColumnSpacing="12">
+            <Grid RowDefinitions="Auto,*" RowSpacing="6">
+                <Label Text="{Binding Status}" FontSize="12" Opacity="0.75" LineBreakMode="TailTruncation"/>
+
+                <!-- 图标列表 -->
+                <CollectionView Grid.Row="1" x:Name="ResourceTileList"
+                                ItemsSource="{Binding Items}"
+                                SelectionMode="Single"
+                                SelectionChanged="OnResourceSelectionChanged"
+                                IsVisible="{Binding IsTileView}">
+                    <CollectionView.ItemsLayout>
+                        <GridItemsLayout Orientation="Vertical" Span="4" HorizontalItemSpacing="8" VerticalItemSpacing="8"/>
+                    </CollectionView.ItemsLayout>
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate x:DataType="viewmodels:ProjectResourceItemViewModel">
+                            <Border StrokeThickness="1" StrokeShape="RoundRectangle 8" Padding="8"
+                                    BackgroundColor="{AppThemeBinding Light=#F7F8FA, Dark=#202226}">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer NumberOfTapsRequired="2" Tapped="OnResourceDoubleTapped"/>
+                                </Border.GestureRecognizers>
+                                <VerticalStackLayout Spacing="4">
+                                    <Label Text="{Binding Icon}" FontSize="38" HorizontalOptions="Center"/>
+                                    <Label Text="{Binding Name}" FontAttributes="Bold" FontSize="13"
+                                           HorizontalTextAlignment="Center" MaxLines="2" LineBreakMode="TailTruncation"/>
+                                    <Label Text="{Binding KindName}" FontSize="11" Opacity="0.7" HorizontalTextAlignment="Center"/>
+                                    <Label Text="{Binding SizeDisplay}" FontSize="11" Opacity="0.55" HorizontalTextAlignment="Center"/>
+                                    <Label Text="{Binding ActionHint}" FontSize="10" Opacity="0.5" HorizontalTextAlignment="Center"/>
+                                </VerticalStackLayout>
+                            </Border>
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+                    <CollectionView.EmptyView>
+                        <Label Text="{Binding Status}" HorizontalOptions="Center" VerticalOptions="Center" Margin="24"/>
+                    </CollectionView.EmptyView>
+                </CollectionView>
+
+                <!-- 详细信息行式列表 -->
+                <CollectionView Grid.Row="1" x:Name="ResourceDetailList"
+                                ItemsSource="{Binding Items}"
+                                SelectionMode="Single"
+                                SelectionChanged="OnResourceSelectionChanged"
+                                IsVisible="{Binding IsDetailView}">
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate x:DataType="viewmodels:ProjectResourceItemViewModel">
+                            <Grid ColumnDefinitions="38,*,120,150" ColumnSpacing="8" Padding="6,8">
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer NumberOfTapsRequired="2" Tapped="OnResourceDoubleTapped"/>
+                                </Grid.GestureRecognizers>
+                                <Label Text="{Binding Icon}" FontSize="22" HorizontalOptions="Center" VerticalOptions="Center"/>
+                                <VerticalStackLayout Grid.Column="1" Spacing="1">
+                                    <Label Text="{Binding Name}" FontAttributes="Bold" LineBreakMode="TailTruncation"/>
+                                    <Label Text="{Binding Description}" FontSize="11" Opacity="0.7" LineBreakMode="TailTruncation"/>
+                                    <Label Text="{Binding ActionHint}" FontSize="10" Opacity="0.5" LineBreakMode="TailTruncation"/>
+                                </VerticalStackLayout>
+                                <VerticalStackLayout Grid.Column="2" VerticalOptions="Center">
+                                    <Label Text="{Binding KindName}" FontSize="12"/>
+                                    <Label Text="{Binding SizeDisplay}" FontSize="11" Opacity="0.7"/>
+                                </VerticalStackLayout>
+                                <Label Grid.Column="3" Text="{Binding ModifiedDisplay}" FontSize="11"
+                                       VerticalOptions="Center" HorizontalOptions="End"/>
+                            </Grid>
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+                    <CollectionView.EmptyView>
+                        <Label Text="{Binding Status}" HorizontalOptions="Center" VerticalOptions="Center" Margin="24"/>
+                    </CollectionView.EmptyView>
+                </CollectionView>
+            </Grid>
+
+            <Border Grid.Column="1" StrokeThickness="1" StrokeShape="RoundRectangle 8" Padding="12"
+                    BackgroundColor="{AppThemeBinding Light=#F7F8FA, Dark=#202226}">
+                <ScrollView>
+                    <VerticalStackLayout Spacing="8" BindingContext="{Binding SelectedResource}">
+                        <Label Text="资源详情" FontAttributes="Bold" FontSize="16" BindingContext="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext}"/>
+                        <Image Source="{Binding Preview}" HeightRequest="150" Aspect="AspectFit"/>
+                        <Label Text="{Binding Icon}" FontSize="44" HorizontalOptions="Center"/>
+                        <Label Text="{Binding Name}" FontAttributes="Bold" FontSize="17" LineBreakMode="WordWrap"/>
+                        <Label Text="{Binding KindName}"/>
+                        <Label Text="{Binding Description}" LineBreakMode="WordWrap" FontSize="12"/>
+                        <Label Text="{Binding SizeDisplay}"/>
+                        <Label Text="{Binding ModifiedDisplay}" FontSize="12"/>
+                        <Label Text="{Binding ContentHash}" FontSize="11" Opacity="0.6"/>
+                        <Button Text="打开所选资源" Clicked="OnOpenResourceClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="6" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="6">
+                            <Button Text="重命名" Clicked="OnRenameResourceClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
+                            <Button Grid.Column="1" Text="复制一份" Clicked="OnDuplicateClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
+                            <Button Grid.Row="1" Grid.Column="1" Text="更新内容…" Clicked="OnUpdateContentClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
+                            <Button Grid.Row="1" Text="复制/移动到其他库…" Clicked="OnTransferClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
+                            <Button Grid.Row="2" Grid.Column="1" Text="导出…" Clicked="OnExportClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
+                            <Button Grid.Row="3" Text="删除资源" Clicked="OnDeleteResourceClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
+                        </Grid>
+                    </VerticalStackLayout>
+                </ScrollView>
+            </Border>
+        </Grid>
+
+    </Grid>
+</ContentPage>

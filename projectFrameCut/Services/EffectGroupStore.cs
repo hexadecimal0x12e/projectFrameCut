@@ -36,7 +36,7 @@ public static class EffectGroupStore
 {
     private static readonly SemaphoreSlim gate = new(1, 1);
     public static event Action? Changed;
-    public static string DirectoryPath => Path.Combine(MauiProgram.DataPath, "EffectGroups");
+    public static string DirectoryPath => Path.Combine(MauiProgram.DataPath, "My EffectGroups");
     public static string Hash(byte[] content) => EffectGroupHelper.ContentHash(content);
 
     public static EffectGroupTemplate Parse(byte[] content)
@@ -90,10 +90,12 @@ public static class EffectGroupStore
     {
         var items = new List<EffectGroupLibraryItem>();
         if (!Directory.Exists(DirectoryPath)) return items;
-        foreach (var path in Directory.EnumerateFiles(DirectoryPath, "*.pjfcEBG"))
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in Directory.EnumerateFiles(DirectoryPath, "*.pjfcEBG", SearchOption.AllDirectories))
         {
             byte[] content = [];
             string hash = Path.GetFileNameWithoutExtension(path);
+            if (!seen.Add(hash)) continue;
             try
             {
                 content = File.ReadAllBytes(path);
@@ -152,10 +154,18 @@ public static class EffectGroupStore
 
     public static async Task DeleteAsync(string hash)
     {
+        if (hash.Length != 64 || hash.Any(c => !char.IsAsciiHexDigit(c))) throw new InvalidOperationException("Invalid effect group hash.");
         await gate.WaitAsync();
         try
         {
-            await Task.Run(() => File.Delete(ItemPath(hash)));
+            await Task.Run(() =>
+            {
+                if (!Directory.Exists(DirectoryPath)) return;
+                foreach (var path in Directory.EnumerateFiles(DirectoryPath, hash + ".pjfcEBG", SearchOption.AllDirectories).ToList())
+                    File.Delete(path);
+                var resourceDirectory = Path.Combine(DirectoryPath, hash);
+                if (Directory.Exists(resourceDirectory)) Directory.Delete(resourceDirectory, recursive: true);
+            });
             Logger.Log($"Deleted effect group {hash}.", "info");
             Changed?.Invoke();
         }

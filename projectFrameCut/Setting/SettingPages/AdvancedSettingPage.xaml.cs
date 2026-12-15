@@ -449,6 +449,34 @@ public partial class AdvancedSettingPage : ContentPage
 
         });
 
+#if WINDOWS
+        if (projectFrameCut.WinUI.App.IsPackaged())
+        {
+            ppb.AddButton(SettingLocalizedResources.Advanced_ClearJumpList, async (s, e) =>
+            {
+                if (!await DisplayAlertAsync(Title, SettingLocalizedResources.Advanced_AreYouSure, Localized._OK, Localized._Cancel)) return;
+                try
+                {
+                    var jumpList = await Windows.UI.StartScreen.JumpList.LoadCurrentAsync();
+                    jumpList.Items.Clear();
+                    await jumpList.SaveAsync();
+                    try
+                    {
+                        var iconDir = Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "JumpListIcons");
+                        if (Directory.Exists(iconDir)) Directory.Delete(iconDir, true);
+                    }
+                    catch (Exception ex) { Log(ex, "Delete jump list icons", this); }
+                    await DisplayAlertAsync(Localized._Info, SettingLocalizedResources.Advanced_Success, Localized._OK);
+                }
+                catch (Exception ex)
+                {
+                    Log(ex, "Clear jump list", this);
+                    await DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
+                }
+            });
+        }
+#endif
+
         Content = ppb.BuildWithScrollView();
     }
 }

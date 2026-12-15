@@ -5,27 +5,47 @@ namespace projectFrameCut.Editing;
 
 /// <summary>
 /// Holds user-defined text style presets stored as <see cref="TextClipPreset"/> JSON files
-/// under <c>{userDataRoot}/TextStyles</c>.
+/// under <c>{userDataRoot}/My TextStyles</c>.
 /// </summary>
 internal sealed class TextStyleLibraryService(string? userDataRoot)
 {
+    private const string DirectoryName = "My TextStyles";
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     internal string? UserDataRoot { get; } = string.IsNullOrWhiteSpace(userDataRoot)
         ? null : Path.TrimEndingDirectorySeparator(Path.GetFullPath(userDataRoot));
 
-    internal string? DirectoryPath => UserDataRoot is null ? null : Path.Combine(UserDataRoot, "TextStyles");
+    internal string? DirectoryPath => UserDataRoot is null ? null : Path.Combine(UserDataRoot, DirectoryName);
 
     internal Task<List<string>> ListAsync()
     {
         var items = new List<string>();
         if (DirectoryPath is not { } directory || !Directory.Exists(directory)) return Task.FromResult(items);
-        foreach (var path in Directory.EnumerateFiles(directory, "*.json", SearchOption.TopDirectoryOnly))
+        foreach (var path in EnumerateStyleFiles(directory))
         {
             try { items.Add(File.ReadAllText(path)); }
             catch (Exception ex) { Logger.Log(ex, $"Load text style {path}"); }
         }
         return Task.FromResult(items);
+    }
+
+    /// <summary>Style files may live in the flat legacy layout or inside a resource folder; keep the newest copy per id.</summary>
+    private static List<string> EnumerateStyleFiles(string directory)
+    {
+        var files = new List<string>();
+        var seen = new HashSet<Guid>();
+        foreach (var path in Directory.EnumerateFiles(directory, "*.json", SearchOption.AllDirectories)
+                     .OrderByDescending(File.GetLastWriteTimeUtc))
+        {
+            Guid id = Guid.Empty;
+            try { id = Parse(File.ReadAllText(path)).Id; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                Logger.Log(ex, $"Read text style {path}");
+            }
+            if (id == Guid.Empty || seen.Add(id)) files.Add(path);
+        }
+        return files;
     }
 
     internal async Task SaveAsync(string presetJson)
@@ -45,6 +65,8 @@ internal sealed class TextStyleLibraryService(string? userDataRoot)
             if (DirectoryPath is not { } directory) return;
             var path = Path.Combine(directory, $"{id}.json");
             if (File.Exists(path)) File.Delete(path);
+            var resourceDirectory = Path.Combine(directory, id.ToString());
+            if (Directory.Exists(resourceDirectory)) Directory.Delete(resourceDirectory, recursive: true);
         }
         finally { _gate.Release(); }
     }
@@ -80,7 +102,7 @@ internal sealed class TextStyleLibraryService(string? userDataRoot)
     {
         var names = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
         if (DirectoryPath is not { } directory || !Directory.Exists(directory)) return names;
-        foreach (var path in Directory.EnumerateFiles(directory, "*.json", SearchOption.TopDirectoryOnly))
+        foreach (var path in Directory.EnumerateFiles(directory, "*.json", SearchOption.AllDirectories))
         {
             try { names.Add(Parse(File.ReadAllText(path)).Name); }
             catch (Exception ex) { Logger.Log(ex, $"Read text style name {path}"); }

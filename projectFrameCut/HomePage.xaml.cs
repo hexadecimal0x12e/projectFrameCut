@@ -50,7 +50,10 @@ using projectFrameCut.Controls;
 
 #if WINDOWS
 using projectFrameCut.Platforms.Windows;
+using System.Security.Cryptography;
+using System.Text;
 using Windows.ApplicationModel.UserActivities;
+using Windows.Graphics.Imaging;
 using Microsoft.UI.Xaml.Media;
 using winui = Microsoft.UI.Xaml.Controls;
 #endif
@@ -400,7 +403,7 @@ public partial class HomePage : ContentPage
             if (TryParseProjectIdentifier(path, out var server, out var projectId))
             {
                 LogDiagnostic($"Launch target from project identifier: {path}");
-                await LaunchProjectIdentifierAsync(server, projectId, openRenderPage, renderOptions, args);
+                await LaunchProjectIdentifierAsync(server, projectId, openRenderPage, renderOptions, args, loadingText: continueRequested ? Localized.HomePage_Continue_Opening : null);
                 return;
             }
             if (openRenderPage) path = Path.GetFullPath(path, MauiProgram.LaunchWorkingDirectory);
@@ -549,7 +552,7 @@ public partial class HomePage : ContentPage
     }
 
     private async Task LaunchProjectIdentifierAsync(string server, string projectId, bool openRenderPage,
-        GuiRenderOptions? renderOptions, string[] args)
+        GuiRenderOptions? renderOptions, string[] args, string? loadingText = null)
     {
         if (server.Equals("local", StringComparison.OrdinalIgnoreCase))
         {
@@ -564,8 +567,8 @@ public partial class HomePage : ContentPage
                 await GoRender(path, launchOptions: renderOptions);
                 return;
             }
-            if (await TryOpenLocalViaDaemonAsync(draft.Name, null, path)) return;
-            await GoDraft(path, draft.Name, skipAskForRecover: args.Any(c => c.StartsWith("--fromCrashHandler")));
+            if (await TryOpenLocalViaDaemonAsync(draft.Name, null, path, loadingText)) return;
+            await GoDraft(path, draft.Name, skipAskForRecover: args.Any(c => c.StartsWith("--fromCrashHandler")), loadingText: loadingText);
             return;
         }
 
@@ -590,7 +593,7 @@ public partial class HomePage : ContentPage
         }
         LogDiagnostic($"Launch remote project '{projectId}' from server {source.ServerId:D}.");
         await OpenRemoteProjectAsync(title, source.Name, ct => RemoteProjectSession.OpenManagedAsync(connection, projectId, ct),
-            managed: true, lastOpenedServer: source.ServerId.ToString("D"));
+            managed: true, lastOpenedServer: source.ServerId.ToString("D"), loadingText);
     }
 
     private async Task AuthorizeExternalRpcClientAsync(string[] args)
@@ -725,59 +728,8 @@ public partial class HomePage : ContentPage
 
     private async Task CreateDraft()
     {
-        if (!SettingsManager.IsBoolSettingTrue("UseLegacyCreateExperience"))
-        {
-            await Navigation.PushAsync(new CreatePage());
-            return;
-        }
-
-        string draftSourcePath = Path.Combine(MauiProgram.DataPath, "My Drafts");
-
-        var projName = await DisplayPromptAsync(Localized._Info, Localized.HomePage_CreateAProject_InputName, Localized._OK, Localized._Cancel, "Untitled Project", 1024, null, $"Untitled Project {DateTime.Now:yyyy\\-M\\-dd}");
-        if (projName is null || string.IsNullOrWhiteSpace(projName))
-        {
-            return;
-        }
-        if (Path.GetInvalidPathChars().Any(projName.Contains) || Path.GetInvalidFileNameChars().Any(projName.Contains))
-        {
-            await DisplayAlertAsync(Localized._Error, GetInvalidFileNameWarn(), Localized._OK);
-            return;
-        }
-
-        draftSourcePath = Path.Combine(draftSourcePath, projName + ".pjfc");
-        if (Path.GetInvalidPathChars().Any(draftSourcePath.Contains) || draftSourcePath.Length > GetMaxPathLength())
-        {
-            await DisplayAlertAsync(Localized._Error, GetInvalidFileNameWarn(), Localized._OK);
-            return;
-        }
-
-        if (Directory.Exists(draftSourcePath))
-        {
-            await DisplayAlertAsync(Localized._Info, Localized.HomePage_CreateAProject_Exists, Localized._OK);
-            return;
-        }
-
-        var ProjectInfo = new ProjectJSONStructure
-        {
-            ProjectName = projName,
-            NormallyExited = true,
-            LastChanged = DateTime.Now,
-            LastOpenAPIBaseVersion = IPluginBase.CurrentPluginAPIVersion,
-            LastOpenAppVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "Unknown",
-            LastOpenAppName = MauiProgram.AssemblyName,
-            LastOpenAppIdentifier = MauiProgram.AppIdentifier,
-            PluginUsed = []
-        };
-
-        try { await LocalProjectManagement.CreateAsync(ProjectInfo, new DraftStructureJSON { Clips = [] }, []); }
-        catch (Exception ex)
-        {
-            Log(ex, "create project", this);
-            await DisplayAlertAsync(Localized._Error, ex.Message, Localized._OK);
-            return;
-        }
-        await RefreshLocalProjectsAsync();
-
+        await Navigation.PushAsync(new CreatePage());
+        return;
 
     }
 
@@ -934,7 +886,7 @@ public partial class HomePage : ContentPage
         }
     }
 
-    private async Task<bool> TryOpenLocalViaDaemonAsync(string title, string? projectId, string path)
+    private async Task<bool> TryOpenLocalViaDaemonAsync(string title, string? projectId, string path, string? loadingText = null)
     {
         if (!LocalDaemon.IsEnabled) return false;
         if (Interlocked.CompareExchange(ref _openingDaemonProject, 1, 0) != 0) return true;
@@ -946,7 +898,7 @@ public partial class HomePage : ContentPage
                 var server = await LocalDaemon.EnsureStartedAsync(ct);
                 return await RemoteProjectSession.OpenManagedAsync(server, projectId ?? "", ct,
                     splitRendering: true, localPath: projectId is null ? path : null);
-            }, managed: true, lastOpenedServer: "local");
+            }, managed: true, lastOpenedServer: "local", loadingText: loadingText);
             return true;
         }
         catch (Exception ex)
@@ -963,7 +915,7 @@ public partial class HomePage : ContentPage
         catch (Exception ex) { Log(ex, "Start local daemon", this); }
     }
 
-    private async Task GoDraft(string draftSourcePath, string title, bool isReadonly = false, bool throwOnException = false, bool? skipAskForRecover = null, bool? overrideLayoutOption = null, Func<DraftPage, Task>? configure = null)
+    private async Task GoDraft(string draftSourcePath, string title, bool isReadonly = false, bool throwOnException = false, bool? skipAskForRecover = null, bool? overrideLayoutOption = null, Func<DraftPage, Task>? configure = null, string? loadingText = null)
     {
         if (Interlocked.CompareExchange(ref _openingLocalProject, 1, 0) != 0)
         {
@@ -977,7 +929,7 @@ public partial class HomePage : ContentPage
             {
                 foreach (var b in ToolbarItems) b.IsEnabled = false;
             });
-            await LoadDraftAsync(draftSourcePath, title, isReadonly, throwOnException, skipAskForRecover, overrideLayoutOption, configure);
+            await LoadDraftAsync(draftSourcePath, title, isReadonly, throwOnException, skipAskForRecover, overrideLayoutOption, configure, loadingText);
         }
         finally
         {
@@ -992,7 +944,7 @@ public partial class HomePage : ContentPage
         }
     }
 
-    private async Task LoadDraftAsync(string draftSourcePath, string title, bool isReadonly, bool throwOnException, bool? skipAskForRecover, bool? overrideLayoutOption, Func<DraftPage, Task>? configure = null)
+    private async Task LoadDraftAsync(string draftSourcePath, string title, bool isReadonly, bool throwOnException, bool? skipAskForRecover, bool? overrideLayoutOption, Func<DraftPage, Task>? configure = null, string? loadingText = null)
     {
         LogDiagnostic($"Loading draft {draftSourcePath}, {title}, \r\n{Environment.StackTrace}");
         Stopwatch initTimer = Stopwatch.StartNew();
@@ -1044,6 +996,7 @@ public partial class HomePage : ContentPage
             {
                 HorizontalOptions = LayoutOptions.Center,
                 VerticalOptions = LayoutOptions.Center,
+                Spacing = 8,
                 Children =
                 {
                     new ActivityIndicator
@@ -1052,7 +1005,7 @@ public partial class HomePage : ContentPage
                     },
                     new Label
                     {
-                        Text = Localized.LandingPage_TakingToDraft(title),
+                        Text = loadingText ?? Localized.LandingPage_TakingToDraft(title),
                         HorizontalTextAlignment = Microsoft.Maui.TextAlignment.Center,
                         Margin = new Microsoft.Maui.Thickness(0.0, 8.0, 0.0, 8.0)
                     },
@@ -1399,12 +1352,10 @@ public partial class HomePage : ContentPage
                             try
                             {
                                 _previousSession?.Dispose();
-                                var activityKey = projectIdentifier.StartsWith("local@", StringComparison.OrdinalIgnoreCase)
-                                    ? projectIdentifier["local@".Length..] : project?.ProjectName ?? "Project";
-                                var activity = await UserActivityChannel.GetDefault().GetOrCreateUserActivityAsync($"projectFrameCut_draft_{activityKey}");
+                                var activity = await UserActivityChannel.GetDefault().GetOrCreateUserActivityAsync($"projectFrameCut_draft_{HashServices.ComputeStringHash(projectIdentifier)}");
                                 activity.ActivationUri = new Uri($"pjfc:{projectIdentifier}");
                                 activity.VisualElements.DisplayText = project?.ProjectName ?? "Project";
-                                activity.VisualElements.Description = $"Continue work on {project?.ProjectName ?? "Project"}";
+                                activity.VisualElements.Description = Localized.HomePage_Continue(title);
                                 await activity.SaveAsync();
                                 _previousSession = activity.CreateSession();
                             }
@@ -1414,26 +1365,7 @@ public partial class HomePage : ContentPage
                     }
                     catch { }
 
-                    try
-                    {
-                        if (WinUI.App.IsPackaged())
-                        {
-                            var jumpList = await Windows.UI.StartScreen.JumpList.LoadCurrentAsync();
-                            foreach (var existing in jumpList.Items
-                                .Where(item => string.Equals(item.Arguments, projectIdentifier, StringComparison.OrdinalIgnoreCase))
-                                .ToArray())
-                                jumpList.Items.Remove(existing);
-                            var task = Windows.UI.StartScreen.JumpListItem.CreateWithArguments(projectIdentifier, project?.ProjectName ?? "Project");
-                            task.GroupName = Localized.AppShell_ProjectsTab;
-                            task.Logo = new Uri("ms-appx:///Images/Logo.png");
-                            task.Description = $"Continue work on {project?.ProjectName ?? "Project"}";
-
-                            jumpList.Items.Insert(0, task);
-                            while (jumpList.Items.Count > 10) jumpList.Items.RemoveAt(jumpList.Items.Count - 1);
-                            await jumpList.SaveAsync();
-                        }
-                    }
-                    catch { }
+                    await UpdateJumpListAsync(projectIdentifier, project?.ProjectName ?? "Project", project, draftSourcePath);
 
                 });
 #endif
@@ -1570,6 +1502,136 @@ public partial class HomePage : ContentPage
     }
 
 #if WINDOWS
+    private static async Task<Uri?> CreateJumpListLogoAsync(string identifier, ProjectJSONStructure? project, string projectRoot)
+    {
+        try
+        {
+            string? cover = null;
+            if (!string.IsNullOrWhiteSpace(project?.ThumbPath))
+            {
+                var path = Path.GetFullPath(Path.Combine(projectRoot, project.ThumbPath));
+                if (File.Exists(path)) cover = path;
+            }
+            if (cover is null)
+            {
+                var thumbnail = Path.Combine(projectRoot, "thumbs", "_project.png");
+                if (File.Exists(thumbnail)) cover = thumbnail;
+            }
+            if (cover is null) return null;
+
+            var directory = Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "JumpListIcons");
+            Directory.CreateDirectory(directory);
+            var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identifier)))[..12].ToLowerInvariant();
+            var logo = Path.Combine(directory,
+                $"{key}-{File.GetLastWriteTimeUtc(cover).Ticks:x}-{new FileInfo(cover).Length:x}.png");
+            if (!File.Exists(logo))
+            {
+                var temp = logo + ".tmp";
+                await WriteSquarePngAsync(cover, temp);
+                File.Move(temp, logo, true);
+                foreach (var stale in Directory.EnumerateFiles(directory, key + "-*.png").ToArray())
+                    if (!string.Equals(stale, logo, StringComparison.OrdinalIgnoreCase)) File.Delete(stale);
+            }
+            return new Uri($"ms-appdata:///local/JumpListIcons/{Path.GetFileName(logo)}");
+        }
+        catch (Exception ex)
+        {
+            Logger.Log(ex, "Create jump list logo");
+            return null;
+        }
+    }
+
+    private static async Task UpdateJumpListAsync(string identifier, string title, ProjectJSONStructure? project, string projectRoot)
+    {
+        try
+        {
+            if (!WinUI.App.IsPackaged()) return;
+            var jumpList = await Windows.UI.StartScreen.JumpList.LoadCurrentAsync();
+            var group = Localized.AppShell_ProjectsTab;
+            foreach (var existing in jumpList.Items
+                .Where(item => string.Equals(item.Arguments, identifier, StringComparison.OrdinalIgnoreCase)
+                    || (string.Equals(item.GroupName, group, StringComparison.Ordinal)
+                        && string.Equals(item.DisplayName, title, StringComparison.OrdinalIgnoreCase)))
+                .ToArray())
+                jumpList.Items.Remove(existing);
+
+            CollapseDuplicateJumpListItems(jumpList);
+
+            var task = Windows.UI.StartScreen.JumpListItem.CreateWithArguments(identifier, title);
+            task.GroupName = group;
+            task.Logo = await CreateJumpListLogoAsync(identifier, project, projectRoot)
+                ?? new Uri("ms-appx:///appiconLogo.png");
+            task.Description = Localized.HomePage_Continue(title);
+
+            jumpList.Items.Insert(0, task);
+            while (jumpList.Items.Count > 10) jumpList.Items.RemoveAt(jumpList.Items.Count - 1);
+            await jumpList.SaveAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.Log(ex, "Update jump list");
+        }
+    }
+
+    private static bool CollapseDuplicateJumpListItems(Windows.UI.StartScreen.JumpList jumpList)
+    {
+        var group = Localized.AppShell_ProjectsTab;
+        HashSet<string> arguments = new(StringComparer.OrdinalIgnoreCase), names = new(StringComparer.OrdinalIgnoreCase);
+        var changed = false;
+        foreach (var item in jumpList.Items.ToArray())
+        {
+            if (!string.Equals(item.GroupName, group, StringComparison.Ordinal)) continue;
+            if ((!string.IsNullOrEmpty(item.Arguments) && !arguments.Add(item.Arguments))
+                || (!string.IsNullOrEmpty(item.DisplayName) && !names.Add(item.DisplayName)))
+            {
+                jumpList.Items.Remove(item);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private static async Task CollapseDuplicateJumpListItemsAsync()
+    {
+        try
+        {
+            var jumpList = await Windows.UI.StartScreen.JumpList.LoadCurrentAsync();
+            if (CollapseDuplicateJumpListItems(jumpList)) await jumpList.SaveAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.Log(ex, "Dedupe jump list");
+        }
+    }
+
+    private static async Task WriteSquarePngAsync(string source, string destination)
+    {
+        const int size = 64;
+        using var input = File.OpenRead(source);
+        using var inputStream = input.AsRandomAccessStream();
+        var decoder = await BitmapDecoder.CreateAsync(inputStream);
+
+        // Scale to cover a square, then center-crop it so the icon keeps the source aspect ratio.
+        double scale = size / (double)Math.Min(decoder.OrientedPixelWidth, decoder.OrientedPixelHeight);
+        uint width = Math.Max(size, (uint)Math.Ceiling(decoder.OrientedPixelWidth * scale));
+        uint height = Math.Max(size, (uint)Math.Ceiling(decoder.OrientedPixelHeight * scale));
+        var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+            new BitmapTransform
+            {
+                ScaledWidth = width,
+                ScaledHeight = height,
+                Bounds = new BitmapBounds { X = (width - size) / 2, Y = (height - size) / 2, Width = size, Height = size },
+                InterpolationMode = BitmapInterpolationMode.Fant
+            }, ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
+
+        using var output = File.Create(destination);
+        using var outputStream = output.AsRandomAccessStream();
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, outputStream);
+        encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, size, size, 96, 96,
+            pixels.DetachPixelData());
+        await encoder.FlushAsync();
+    }
+
     private void TryEnableCrashAutoRestart(string draftSourcePath)
     {
         try
@@ -1624,6 +1686,7 @@ public partial class HomePage : ContentPage
 
 #if WINDOWS
     UserActivitySession? _previousSession;
+    private static bool _jumpListResetDone;
 #endif
     DraftPage? lastPage = null;
 
@@ -1672,6 +1735,28 @@ public partial class HomePage : ContentPage
 
 #if WINDOWS
         await projectFrameCut.WinUI.App.BringToForeground();
+        if (WinUI.App.IsPackaged())
+        {
+            // The first launch after an update drops the jump list, but OnAppearing runs again when returning home.
+            if (!_jumpListResetDone && VersionTracking.Default.IsFirstLaunchForCurrentVersion)
+            {
+                _jumpListResetDone = true;
+                try
+                {
+                    var jumpList = await Windows.UI.StartScreen.JumpList.LoadCurrentAsync();
+                    jumpList.Items.Clear();
+                    await jumpList.SaveAsync();
+                }
+                catch (Exception ex)
+                {
+                    Log(ex, "Reset jump list", this);
+                }
+            }
+            else
+            {
+                _ = CollapseDuplicateJumpListItemsAsync();
+            }
+        }
         AppShell.instance.ShowNavView();
         try
         {
@@ -2158,7 +2243,7 @@ public partial class HomePage : ContentPage
     }
 
     private async Task OpenRemoteProjectAsync(string title, string? serverName, Func<CancellationToken, Task<RemoteProjectSession>> connect,
-        bool managed = false, string? lastOpenedServer = null)
+        bool managed = false, string? lastOpenedServer = null, string? loadingText = null)
     {
         if (_openingRemoteProject) return;
         var originalContent = Content;
@@ -2176,9 +2261,10 @@ public partial class HomePage : ContentPage
             Children =
             {
                 new ActivityIndicator { IsRunning = true },
-                new Label { Text = Localized.LandingPage_TakingToDraft(title) },
+                new Label { Text = loadingText ?? Localized.LandingPage_TakingToDraft(title) },
                 cancel
-            }
+            },
+            Spacing = 8
         };
 
         RemoteProjectSession? session = null;
@@ -2210,6 +2296,15 @@ public partial class HomePage : ContentPage
             Shell.SetNavBarIsVisible(page, !page.HasMobileTitleBar);
             await Navigation.PushAsync(page);
             lastPage = page;
+#if WINDOWS
+            if (serverName is null)
+            {
+                var identifier = openedProjectId != Guid.Empty
+                    ? $"local@{openedProjectId:D}"
+                    : await GetLocalProjectIdentifierAsync(session.Project, session.ProjectRoot);
+                await UpdateJumpListAsync(identifier, openedProjectName, session.Project, session.ProjectRoot);
+            }
+#endif
             if (lastOpenedServer is not null && openedProjectId != Guid.Empty)
             {
                 try

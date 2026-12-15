@@ -602,6 +602,13 @@ public partial class TemplateViewPage : ContentPage
 
         var idStr = templateId.ToString("N");
 
+        // 删除新版资源目录（resource.pjfc + template.json + 解压后的 template.pjfct）
+        var resourceDirectory = Path.Combine(templateRootPath, idStr);
+        if (Directory.Exists(resourceDirectory))
+        {
+            Directory.Delete(resourceDirectory, true);
+        }
+
         // 删除轻量元数据 .json
         foreach (var filePath in Directory.EnumerateFiles(templateRootPath, "*.json", SearchOption.AllDirectories))
         {
