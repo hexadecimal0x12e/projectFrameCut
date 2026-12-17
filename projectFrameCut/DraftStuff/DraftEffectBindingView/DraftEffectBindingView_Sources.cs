@@ -1,6 +1,7 @@
 using projectFrameCut.ApplicationPluginBase.Effect;
 using projectFrameCut.Render.Compose;
 using projectFrameCut.Render.Effect;
+using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Shared;
@@ -24,7 +25,8 @@ public partial class DraftEffectBindingView
 
     private bool IsAvailableBuiltIn(BuiltInSource source) =>
         _stage != EffectStage.SpeedVariance
-        && (source.Source != ValueProviderFrameContext.BuiltInAudioSampleProviderId || ValueProviderFrameContext.SupportsAudioSample(_stage));
+        && (source.Source != ValueProviderFrameContext.BuiltInAudioSampleProviderId
+            || _stage != EffectStage.Composition && ValueProviderFrameContext.SupportsAudioSample(_stage));
 
     private bool IsFixedSpeedEndpoint(string key) => _stage == EffectStage.SpeedVariance && key == "content";
 
@@ -107,6 +109,7 @@ public partial class DraftEffectBindingView
     private string? GetSourceOutputKey(NodeViewModel node)
     {
         if (node.TerminalField is { } field) return TerminalSourceOutputKey(field);
+        if (node.Provider is AudioMixtureSourceProvider) return null;
         if (node.Kind is NodeKind.Input or NodeKind.Output && node.Group is null) return "content";
         if (node.Id == AudioSampleNodeId) return "audio";
         if (node.Id == PositionNodeId) return "position";

@@ -45,6 +45,7 @@ internal static class ExternalVideoSourceRegistry
             if (source.PreferredExtensions.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 32)
                 || source.Metadata.Any(x => x.Key.Length > 256 || x.Value.Length > 2048))
                 throw new ArgumentException("External video source metadata is too large.");
+            ExternalSourceFieldValidation.Validate(source.Fields);
             var copy = RenderRpcSerializer.Clone(source);
             copy.ClientId = clientId;
             copy.ClientName = connection.ClientName;
@@ -94,11 +95,12 @@ internal static class ExternalVideoSourceRegistry
         return connection.Sources.FirstOrDefault(x => string.Equals(x.SourceId, source.SourceId, StringComparison.Ordinal));
     }
 
-    public static async ValueTask<ExternalVideoSourceInstance> CreateAsync(ExternalVideoSourceReference source, CancellationToken ct)
+    public static async ValueTask<ExternalVideoSourceInstance> CreateAsync(ExternalVideoSourceReference source,
+        IReadOnlyDictionary<string, IsolationValue> arguments, CancellationToken ct)
     {
         var connection = GetAuthorized(source.ClientId);
         if (!connection.Contains(source.SourceId)) throw new KeyNotFoundException($"External video source '{source.SourceId}' is not connected.");
-        return await connection.CreateAsync(source, ct).ConfigureAwait(false);
+        return await connection.CreateAsync(source, arguments, ct).ConfigureAwait(false);
     }
 
     public static ValueTask<ExternalVideoSourceInstance> InitializeAsync(Guid clientId, ExternalVideoSourceStateRequest request, CancellationToken ct) =>
@@ -199,7 +201,8 @@ internal static class ExternalVideoSourceRegistry
             if (!Loaded) throw new IOException($"External RPC video source client '{ClientId}' is unloaded.");
         }
 
-        public async ValueTask<ExternalVideoSourceInstance> CreateAsync(ExternalVideoSourceReference source, CancellationToken ct)
+        public async ValueTask<ExternalVideoSourceInstance> CreateAsync(ExternalVideoSourceReference source,
+            IReadOnlyDictionary<string, IsolationValue> arguments, CancellationToken ct)
         {
             await _instanceGate.WaitAsync(ct).ConfigureAwait(false);
             try
@@ -207,7 +210,8 @@ internal static class ExternalVideoSourceRegistry
                 CheckLoaded();
                 if (!Contains(source.SourceId)) throw new KeyNotFoundException($"External video source '{source.SourceId}' is not registered.");
                 var created = await InvokeAsync<ExternalVideoSourceCreateRequest, ExternalVideoSourceInstance>(
-                    RenderOperation.ExternalVideoSourceCreate, new() { Source = source }, ct).ConfigureAwait(false);
+                    RenderOperation.ExternalVideoSourceCreate,
+                    new() { Source = source, Arguments = new(arguments) }, ct).ConfigureAwait(false);
                 if (created.InstanceId == Guid.Empty || !_instances.TryAdd(created.InstanceId, source.SourceId))
                     throw new InvalidDataException("External video source returned an invalid or duplicate instance ID.");
                 var allowCaching = created.Descriptor.AllowCachingResult;

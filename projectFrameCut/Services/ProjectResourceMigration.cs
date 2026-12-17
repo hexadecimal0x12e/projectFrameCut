@@ -1,7 +1,7 @@
 using projectFrameCut.Editing;
 
 namespace projectFrameCut.Services;
-
+#if !HEADLESS
 /// <summary>
 /// Legacy template, text style and effect group libraries are migrated by the editing server scan.
 /// The client only triggers one library listing so the migration runs before resource queries.
@@ -27,3 +27,5 @@ internal static class ProjectResourceMigration
         finally { Gate.Release(); }
     }
 }
+
+#endif

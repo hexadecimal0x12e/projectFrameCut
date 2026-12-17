@@ -2,12 +2,19 @@ using projectFrameCut.Drawing.Base;
 using projectFrameCut.Render.Compose;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
+using projectFrameCut.Shared;
 
 namespace projectFrameCut.Render.Effect;
 
-internal sealed class FullDynamicMixturePipeline(FullDynamicEffectPipeline graph) : IMixture, ICompositionOutputPipeline, IDisposable
+internal sealed class FullDynamicMixturePipeline(FullDynamicEffectPipeline graph) : IMixture, ICompositionOutputPipeline, IAudioCompositionPipeline, IDisposable
 {
     public bool ShouldRender(IClip clip, uint frame) => graph.ShouldRender(clip, frame);
+    public bool HasAudioComposition => graph.HasAudioComposition;
+
+    public IAudioSamples<float> EvaluateAudio(IClip clip, uint frame, IAudioSamples<float> upper, IAudioSamples<float> lower, CancellationToken token)
+        => (IAudioSamples<float>)graph.EvaluateContent(upper, clip, frame, 1, 1, 1, 1, clip.PositionTuple,
+            cancellationToken: token, afterNode: ValueProviderFrameContext.NodeObserver, requestedOutput: RenderOutputProvider.AudioKey,
+            underAudio: lower).Content;
 
     public object? EvaluateOutputValue(IClip clip, uint frame, string field, CancellationToken token)
         => graph.EvaluateRenderValue(clip, frame, field, token: token);
@@ -38,6 +45,9 @@ internal sealed class FullDynamicMixturePipeline(FullDynamicEffectPipeline graph
     public IPicture Mix(IPicture basePicture, IPicture topPicture, IPicture.PicturePixelMode targetPPB,
         int topStartX, int topStartY, int targetWidth, int targetHeight)
     {
+        if (!graph.HasPictureComposition)
+            return EffectPictureProcessing.Mix(ClassicOverlayMixture.Default, basePicture, topPicture, targetPPB,
+                topStartX, topStartY, targetWidth, targetHeight);
         var result = graph.EvaluateContent(topPicture, ValueProviderFrameContext.CurrentClip,
             (uint)Convert.ToSingle(ValueProviderFrameContext.Get(ValueProviderFrameContext.BuiltInFrameProviderId) ?? 0f),
             targetWidth, targetHeight, targetWidth, targetHeight,

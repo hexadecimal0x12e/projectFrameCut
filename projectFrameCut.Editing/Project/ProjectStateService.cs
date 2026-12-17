@@ -114,6 +114,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
             }
         }
         var (draft, assets) = selected ?? throw new InvalidDataException("No readable project timeline was found.");
+        bool migratedEmptySources = EmptySourceMigration.MigrateDraft(draft, project) > 0;
         var retainedLock = acquired ?? (_projectLock?.Protects(root) == true ? _projectLock : null);
         if (ReferenceEquals(_projectLock, retainedLock)) _projectLock = null;
         Close();
@@ -124,7 +125,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         _draft = draft;
         _assets = assets;
         _readOnly = request.ReadOnly;
-        _dirty = needsRecovery || request.ConfirmRecovery;
+        _dirty = needsRecovery || request.ConfirmRecovery || migratedEmptySources;
         _sessionId = Guid.NewGuid();
         _revision = 1;
         var currentPath = recoveredPath ?? history.Find(draft.SnapshotID);

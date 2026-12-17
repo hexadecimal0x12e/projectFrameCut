@@ -116,10 +116,18 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
         await WaitForWorkerExitOrKillAsync(_process, RemainingShutdownTime(deadline, TimeSpan.Zero)).ConfigureAwait(false);
     }
 
+    private static bool? _useCliRenderProcessOverride;
+    private static bool? _showBackendConsoleOverride;
+
+    /// <summary>Per-launch overrides from the home page advanced launch options; null follows the persisted settings.</summary>
+    public static bool? UseCliRenderProcessOverride { get => _useCliRenderProcessOverride; set => _useCliRenderProcessOverride = value; }
+    public static bool? ShowBackendConsoleOverride { get => _showBackendConsoleOverride; set => _showBackendConsoleOverride = value; }
+
     public static bool SupportsCliRenderProcess
     {
         get
         {
+            if (UseCliRenderProcessOverride is { } useCliRenderProcess) return useCliRenderProcess;
 #if ANDROID
             return AndroidProjectWorker.Mode == AndroidProjectWorkerMode.MultiProcess;
 #elif WINDOWS || LINUX || MACOS || HEADLESS
@@ -212,7 +220,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
         void StartProcess(string execPath, bool withHttp)
         {
             if (OperatingSystem.IsIOS() || OperatingSystem.IsAndroid()) throw new InvalidOperationException("RPC Worker process was not available on mobile.");
-            var noConsole = !SettingsManager.IsBoolSettingTrue("render_RpcServerShowConsole");
+            var noConsole = !(ShowBackendConsoleOverride ?? SettingsManager.IsBoolSettingTrue("render_RpcServerShowConsole"));
             var startInfo = CliProcessLauncher.CreateStartInfo(execPath, noConsole);
             startInfo.ArgumentList.Add("rpc_server");
             startInfo.ArgumentList.Add($"--pipe={_pipeName}");

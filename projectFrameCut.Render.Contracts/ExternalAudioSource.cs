@@ -37,6 +37,8 @@ public sealed class ExternalAudioSourceDescriptor
     [ProtoMember(8)] public int SamplePerSecond { get; set; }
     [ProtoMember(9)] public string ClientName { get; set; } = string.Empty;
     [ProtoMember(10)] public Dictionary<string, string> Metadata { get; set; } = [];
+    /// <summary>Bindable parameters exposed to the clip as <c>Source.&lt;Id&gt;</c> argument fields.</summary>
+    [ProtoMember(12)] public List<IsolationFieldDescriptor> Fields { get; set; } = [];
 }
 
 [ProtoContract]
@@ -64,6 +66,8 @@ public sealed class ExternalAudioSourceReference
 public sealed class ExternalAudioSourceCreateRequest
 {
     [ProtoMember(1)] public ExternalAudioSourceReference Source { get; set; } = new();
+    /// <summary>Initialization-time source parameters.</summary>
+    [ProtoMember(2)] public Dictionary<string, IsolationValue> Arguments { get; set; } = [];
 }
 
 [ProtoContract]
@@ -77,6 +81,8 @@ public sealed class ExternalAudioSourceInstance
 public sealed class ExternalAudioSourceStateRequest
 {
     [ProtoMember(1)] public Guid InstanceId { get; set; }
+    /// <summary>Current source parameters; providers may use them during initialization.</summary>
+    [ProtoMember(2)] public Dictionary<string, IsolationValue> Arguments { get; set; } = [];
 }
 
 [ProtoContract]
@@ -85,6 +91,8 @@ public sealed class ExternalAudioSourceReadRequest
     [ProtoMember(1)] public ExternalAudioSourceStateRequest State { get; set; } = new();
     [ProtoMember(2)] public uint StartIndex { get; set; }
     [ProtoMember(3)] public long Count { get; set; }
+    /// <summary>Per-frame source parameters evaluated from the clip's <c>Source.*</c> argument fields.</summary>
+    [ProtoMember(4)] public Dictionary<string, IsolationValue> Arguments { get; set; } = [];
 
     public void Validate()
     {

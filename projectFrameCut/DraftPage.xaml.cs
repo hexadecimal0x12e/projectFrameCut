@@ -399,11 +399,23 @@ public partial class DraftPage : ContentPage, IDraftPage
     public Guid CurrentSnapshotID { get; set; } = Guid.Empty;
     public bool IsReadonly { get; set; } = false;
     public bool IsRemoteProject => _remoteProjectSession is not null;
+    /// <summary>The local daemon shares this machine's filesystem, so local assets can be referenced as well as copied.</summary>
+    internal bool CanReferenceLocalAssets => !IsRemoteProject || _remoteProjectSession?.IsLocalDaemon == true;
     internal bool IsSplitRendering => _remoteProjectSession?.LocalRenderRoot is not null;
     private bool UsesLocalRenderBackend => !IsRemoteProject || IsSplitRendering;
     public TimeSpan SyncCooldown { get; set; } = TimeSpan.FromMilliseconds(500);
     public bool AlwaysShowToolbarBtns { get; set; }
     public bool ShowBackendConsole { get; set; } = false;
+    public bool LoadProjectPlugins
+    {
+        get => field;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            previewer.DisableProjectPlugins = !value;
+        }
+    } = true;
     public int LiveVideoPreviewBufferLength { get; set; } = 50;
     public int LivePreviewResolutionFactor { get; set; } = 15;
     public int DefaultPreviewWidth { get; set; } = 1280;
@@ -681,12 +693,14 @@ public partial class DraftPage : ContentPage, IDraftPage
         {
             if (AlreadyDisappeared) return;
             ExternalRpcPipeSettings.EnsureAllowed(MauiProgram.BasicDataPath);
-            if (IsRemoteProject) throw new NotSupportedException("External pipes must be created on the local render backend.");
+            if (IsRemoteProject && !(IsSplitRendering && _remoteProjectSession?.IsLocalDaemon == true))
+                throw new NotSupportedException("External pipes must be created on the local render backend.");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var client = RenderRpcBootstrap.Client;
+            var client = GetRenderWorkerClient() ?? throw new InvalidOperationException("The render RPC backend is unavailable.");
+            var editing = ProjectEditing ?? throw new InvalidOperationException("No editing project is open.");
             var sessionId = await EnsureGuiRpcSessionAsync(client, timeout.Token);
             var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-            await EditingRpcBootstrap.Client.CreateAdditionalPipeAsync(token, timeout.Token);
+            await editing.CreateAdditionalPipeAsync(token, timeout.Token);
             CreateAdditionalPipeResponse result;
             try
             {
@@ -694,7 +708,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             }
             catch
             {
-                try { await EditingRpcBootstrap.Client.RevokeAdditionalPipeAsync(token, CancellationToken.None); }
+                try { await editing.RevokeAdditionalPipeAsync(token, CancellationToken.None); }
                 catch (Exception ex) { Log(ex, "Revoke incomplete external RPC pipe", this); }
                 throw;
             }
@@ -880,8 +894,9 @@ public partial class DraftPage : ContentPage, IDraftPage
                 $"{SettingsManager.SettingLocalizedResources.General_ProjectCache_Fallback}\n{cacheError.Message}", Localized._OK).WaitAsync(cancellationToken);
         }
 #if WINDOWS || LINUX
-        if (IsRemoteProject)
-            projectFrameCut.Render.HwAccelEngine.AcceleratorsManager.UseExternalBackend = !IsSplitRendering || RenderServerProcessManager.SupportsCliRenderProcess;
+        projectFrameCut.Render.HwAccelEngine.AcceleratorsManager.UseExternalBackend = IsRemoteProject
+            ? !IsSplitRendering || RenderServerProcessManager.SupportsCliRenderProcess
+            : RenderServerProcessManager.SupportsCliRenderProcess;
 #endif
         await _workspace.StartAsync(cancellationToken);
         if (_editingVersion?.IsDirty == true)
@@ -985,6 +1000,14 @@ public partial class DraftPage : ContentPage, IDraftPage
         });
     }
 
+    internal void ApplyLaunchEnvironment(DraftLaunchEnvironment? environment)
+    {
+        if (environment is null) return;
+        LoadProjectPlugins = environment.LoadProjectPlugins;
+        UseDynamicPreview = environment.UseDynamicPreview;
+        UseLightweightDynamicPreviewHost = environment.UseLightweightDynamicPreviewHost;
+    }
+
     internal async Task PrepareRenderBackendAsync(CancellationToken cancellationToken)
     {
         bool restart = false;
@@ -1054,6 +1077,9 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private async void DraftPage_Loaded(object? sender, EventArgs e)
     {
+#if ANDROID
+        ApplyAndroidNavigationBarInset();
+#endif
         StartRemoteProjectMonitor();
 #if WINDOWS
         EnableExternalRpcCloseConfirmation();
@@ -1252,8 +1278,12 @@ public partial class DraftPage : ContentPage, IDraftPage
             var data = clip.ExtraData ??= new();
             var dto = new ClipDraftDTO
             {
-                ClipType = clip.ClipType, MetaData = data, SourceDuration = clip.maxFrameCount,
-                Duration = clip.lengthInFrame, RelativeStartFrame = clip.relativeStartFrame, FrameTime = (float)clip.sourceSecondPerFrame
+                ClipType = clip.ClipType,
+                MetaData = data,
+                SourceDuration = clip.maxFrameCount,
+                Duration = clip.lengthInFrame,
+                RelativeStartFrame = clip.relativeStartFrame,
+                FrameTime = (float)clip.sourceSecondPerFrame
             };
             TimelineEditing.NormalizeFrameSemantics(dto, ProjectInfo.TargetFrameRate, SecondsPerFrame);
             if (dto.Duration == clip.lengthInFrame && dto.RelativeStartFrame == clip.relativeStartFrame
@@ -2325,7 +2355,9 @@ public partial class DraftPage : ContentPage, IDraftPage
             uint frame = ClipTiming.RoundFrame(Math.Max(0, _currentFrame));
             var change = new ClipUpdateEventArgs
             {
-                SourceId = clip.Id, SourceName = clip.DisplayName, Reason = ClipUpdateReason.ClipResized,
+                SourceId = clip.Id,
+                SourceName = clip.DisplayName,
+                Reason = ClipUpdateReason.ClipResized,
                 DetailInfo = $"Split at frame {frame}"
             };
             if (IsReadonly || IsGuiBatchOverlayVisible) return;
@@ -2790,7 +2822,8 @@ public partial class DraftPage : ContentPage, IDraftPage
             if (IsReadonly || IsGuiBatchOverlayVisible || GetTrackIdFromHeaderBorder(head) is not int id) return;
             var change = new ClipUpdateEventArgs
             {
-                Reason = ClipUpdateReason.PropertyChanged, DetailInfo = $"Removed track {id}",
+                Reason = ClipUpdateReason.PropertyChanged,
+                DetailInfo = $"Removed track {id}",
                 SourceName = BuildTrackHeaderText(id)
             };
             try
@@ -5125,7 +5158,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         SetStateBusy(Localized.DraftPage_PrepareAsset);
         try
         {
-            copyToProject = IsRemoteProject ? true : copyToProject ?? (interactive ? await AssetImportUi.PickImportModeAsync(this) : false);
+            copyToProject = !CanReferenceLocalAssets ? true : copyToProject ?? (interactive ? await AssetImportUi.PickImportModeAsync(this) : false);
             if (copyToProject is null) return null;
             if (filePayload is null && copyToProject == false && AssetImportUi.CanUseFilePayloads(EditingClient) && path is not null)
             {
@@ -6705,7 +6738,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             deferral = null;
 #endif
             if (paths.Count == 0) return;
-            var copyToProject = IsRemoteProject ? true : await AssetImportUi.PickImportModeAsync(this);
+            var copyToProject = !CanReferenceLocalAssets ? true : await AssetImportUi.PickImportModeAsync(this);
             if (copyToProject is null) return;
             foreach (var path in paths) await AddAsset(path, copyToProject: copyToProject.Value);
         }
@@ -7279,7 +7312,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private async Task PlaceAssetAtQuickAddPoint(AssetItem asset, bool project)
     {
-        ArgumentNullException.ThrowIfNull(asset,nameof(asset));
+        ArgumentNullException.ThrowIfNull(asset, nameof(asset));
         if (_quickAddMenu is null) return;
         if (IsReadonly)
         {
@@ -7962,14 +7995,15 @@ public partial class DraftPage : ContentPage, IDraftPage
         // NOTE: call site passes (height, width). Keep signature but treat:
         // x => desired height, y => desired width.
 
-        const double margin = 20;
-        double popupWidth = Math.Min(desiredWidth, Math.Max(200, size.Width - margin * 2));
-        double popupHeight = Math.Min(desiredHeight, Math.Max(120, size.Height - margin * 2));
+        const double Ymargin = 20;
+        double Xmargin = DeviceInfo.Idiom switch { var t when t == DeviceIdiom.Phone => 8, _ => 20 };
+        double popupWidth = Math.Min(desiredWidth, Math.Max(200, size.Width - Xmargin * 2));
+        double popupHeight = Math.Min(desiredHeight, Math.Max(120, size.Height - Ymargin * 2));
 
         double targetX = (size.Width - popupWidth) / 2.0;
         double targetY = (size.Height - popupHeight) / 2.0;
-        if (targetX < margin) targetX = margin;
-        if (targetY < margin) targetY = margin;
+        if (targetX < Xmargin) targetX = Xmargin;
+        if (targetY < Ymargin) targetY = Ymargin;
 
         try
         {
@@ -9904,6 +9938,9 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     public async void Window_SizeChanged(object? sender, EventArgs e)
     {
+#if ANDROID
+        ApplyAndroidNavigationBarInset();
+#endif
         if (IsPreviewForm) UpdatePreviewFormFullScreenButton();
         double w = this.Window?.Width ?? 0;
         double h = this.Window?.Height ?? 0;
@@ -9923,6 +9960,39 @@ public partial class DraftPage : ContentPage, IDraftPage
         UpdateDraftContextMenuLayout();
         ReAdjustPopupForWindowSize();
     }
+
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+#if ANDROID
+        // 项目页面沉浸：隐藏底部导航栏，内容占满整屏（上滑可临时呼出）
+        Platforms.Android.MainActivity.SetNavigationBarHidden(true);
+        ApplyAndroidNavigationBarInset();
+#endif
+    }
+
+    protected override void OnDisappearing()
+    {
+#if ANDROID
+        // 离开项目页面（回到带底部 TabBar 的页面）时恢复系统导航栏
+        Platforms.Android.MainActivity.SetNavigationBarHidden(false);
+#endif
+        base.OnDisappearing();
+    }
+
+#if ANDROID
+    // 安卓上内容会画到屏幕底部，底部状态栏需要自己让开系统手势条，避免文字被小白条压住
+    private void ApplyAndroidNavigationBarInset()
+    {
+        var inset = Platforms.Android.MainActivity.GetNavigationBarInset();
+        var rowHeight = 25 + inset;
+        if (Math.Abs(BottomStatusBarRow.Height.Value - rowHeight) > 0.1)
+            BottomStatusBarRow.Height = new GridLength(rowHeight);
+        var padding = BottomStatusBarHost.Padding;
+        if (Math.Abs(padding.Bottom - inset) < 0.1) return;
+        BottomStatusBarHost.Padding = new Thickness(padding.Left, padding.Top, padding.Right, inset);
+    }
+#endif
 
     private void MainMultiWindowView_SizeChanged(object? sender, EventArgs e)
     {

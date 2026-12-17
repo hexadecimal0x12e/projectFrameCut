@@ -204,6 +204,7 @@ public partial class DraftPage
             ResolveEditingMedia = IsSplitRendering,
             EditingSessionId = _editingVersion?.SessionId ?? Guid.Empty,
             EditingRevision = _editingVersion?.Revision ?? 0,
+            DisableProjectPlugins = !LoadProjectPlugins,
             ProjectJson = JsonSerializer.Serialize(ProjectInfo, DraftJSONOption),
             TimelineJson = JsonSerializer.Serialize(draft, DraftJSONOption),
             ProxyRoot = string.Empty,

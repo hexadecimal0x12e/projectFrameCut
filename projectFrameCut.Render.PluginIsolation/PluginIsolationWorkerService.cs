@@ -995,7 +995,10 @@ internal sealed partial class PluginIsolationWorkerService(
         var request = Read<IsolationClipFrameRequest>(envelope);
         var clip = Require<IClip>(request.Clip.ObjectId);
         ApplyClipState(clip, request.Clip.State);
-        using var picture = clip.GetFrameRelativeToStartPointOfSource(request.FrameIndex, request.Width, request.Height,
+        var frameClip = request.Arguments.Count > 0
+            ? clip.HandleArguments(request.Arguments.ToDictionary(x => x.Key, x => IsolationValueConverter.ToObject(x.Value)!))
+            : clip;
+        using var picture = frameClip.GetFrameRelativeToStartPointOfSource(request.FrameIndex, request.Width, request.Height,
             (IPicture.PicturePixelMode)request.PixelMode);
         var lease = await PicturePayloadCodec.WriteAsync(EffectPictureProcessing.RequireFP16(picture, "Isolated plugin picture"), _payloads, _payloadKind, cancellationToken).ConfigureAwait(false);
         return Success(envelope, new IsolationPictureResponse { Picture = lease.Reference });
@@ -1006,6 +1009,9 @@ internal sealed partial class PluginIsolationWorkerService(
         var request = Read<IsolationClipFrameRequest>(envelope);
         var clip = Require<IClip>(request.Clip.ObjectId);
         ApplyClipState(clip, request.Clip.State);
+        foreach (var (key, value) in request.Arguments)
+            if (clip.ArgumentFields.TryGetValue(key, out var field) && field.WriteValue is not null)
+                clip.WriteArgumentValue(key, IsolationValueConverter.ToObject(value)!);
         clip.ReInit((IPicture.PicturePixelMode)request.PixelMode);
         return Success(envelope, DescribeClip(request.Clip.ObjectId, clip));
     }
@@ -1060,7 +1066,30 @@ internal sealed partial class PluginIsolationWorkerService(
         EffectsJson = System.Text.Json.JsonSerializer.Serialize(clip.Effects),
         EffectProvidersJson = System.Text.Json.JsonSerializer.Serialize(clip.EffectProviders),
         ExtraDataJson = System.Text.Json.JsonSerializer.Serialize(clip.ExtraData),
+        ArgumentFieldsJson = SerializeArgumentFields(clip),
+        ArgumentValues = ReadArgumentValues(clip),
     };
+
+    private static string SerializeArgumentFields(IClip clip)
+    {
+        try { return System.Text.Json.JsonSerializer.Serialize(clip.ArgumentFields.Values); }
+        catch (Exception ex) { Logger.Log(ex, "Serialize isolated clip argument fields", typeof(PluginIsolationWorkerService)); return string.Empty; }
+    }
+
+    private static Dictionary<string, IsolationValue> ReadArgumentValues(IClip clip)
+    {
+        var result = new Dictionary<string, IsolationValue>(StringComparer.Ordinal);
+        IEnumerable<KeyValuePair<string, ClipArgumentFieldDescriptor>> fields;
+        try { fields = clip.ArgumentFields.ToArray(); }
+        catch (Exception ex) { Logger.Log(ex, "Read isolated clip argument fields", typeof(PluginIsolationWorkerService)); return result; }
+        foreach (var (id, field) in fields)
+        {
+            if (field.ReadValue is null) continue;
+            try { result[id] = IsolationValueConverter.FromObject(field.ReadValue(clip)); }
+            catch (Exception ex) { Logger.Log(ex, $"Read isolated clip argument '{id}'", typeof(PluginIsolationWorkerService)); }
+        }
+        return result;
+    }
 
     private static void ApplyClipState(IClip clip, IsolationClipSnapshot state)
     {

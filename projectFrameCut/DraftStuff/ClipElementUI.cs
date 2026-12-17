@@ -387,7 +387,9 @@ namespace projectFrameCut.DraftStuff
             EffectStage.VectorContent => EffectTarget.VectorComponent | EffectTarget.VectorPicture | EffectTarget.ValueProvider,
             EffectStage.SpeedVariance => EffectTarget.SpeedVariance | EffectTarget.ValueProvider,
             EffectStage.Composition => EffectTarget.Transform | EffectTarget.ValueProvider
-                | (ClipType == ClipMode.AudioClip ? 0 : EffectTarget.Mixture | EffectTarget.Video | EffectTarget.ColorAdjustment),
+                | (ClipType == ClipMode.AudioClip ? EffectTarget.Audio | EffectTarget.AudioMixture
+                    : EffectTarget.Mixture | EffectTarget.Video | EffectTarget.ColorAdjustment
+                        | (ClipType == ClipMode.VideoClip || !string.IsNullOrWhiteSpace(BindedSoundTrack) ? EffectTarget.Audio | EffectTarget.AudioMixture : 0)),
             EffectStage.SourceReplacement => EffectTarget.SourceReplacement | EffectTarget.ValueProvider,
             EffectStage.Render => EffectTarget.ValueProvider | (ClipType == ClipMode.AudioClip ? EffectTarget.Audio
                 : EffectTarget.Video | EffectTarget.ColorAdjustment | EffectTarget.ClipPosition | (!string.IsNullOrWhiteSpace(BindedSoundTrack) ? EffectTarget.Audio : 0)),

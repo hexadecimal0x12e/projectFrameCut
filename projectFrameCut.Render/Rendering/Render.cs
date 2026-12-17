@@ -868,6 +868,7 @@ namespace projectFrameCut.Render.Rendering
                                     throw new InvalidOperationException($"Effect {item.Name} ({item.Id}) of clip {clip.Id} is a NonIPictureOutputValueProvider/FullDynamicValueProviderEffect and should have been handled in the EffectBindingHelper.RebuildAllEffects or FullDynamicEffectPipeline. This indicates a logic error.");
 
                                 case EffectType.MixtureProvider:
+                                case EffectType.AudioMixtureProvider:
                                 case EffectType.Transform:
                                 case EffectType.SpeedVarianceProvider:
                                 case EffectType.VectorPictureEffect:
@@ -929,7 +930,7 @@ namespace projectFrameCut.Render.Rendering
                         {
                             throw new InvalidOperationException($"Effect {item.Name} ({item.Id}) of clip {clip.Id} is a IValueProviderEffect and should have been handled in the EffectBindingHelper.RebuildAllEffects. This indicates a logic error.");
                         }
-                        else if (item is IMixture or ISpeedVarianceProvider or ITextEffect or IContinuousTextEffect or IVectorComponentEffect or IVectorPictureEffect or ISourceReplacementEffect)
+                        else if (item is IMixture or IAudioMixture or ISpeedVarianceProvider or ITextEffect or IContinuousTextEffect or IVectorComponentEffect or IVectorPictureEffect or ISourceReplacementEffect)
                         {
                             //skip here, they've processed somewhere else
                             continue;
@@ -2132,4 +2133,3 @@ namespace projectFrameCut.Render.Rendering
 
     #endregion
 }
-

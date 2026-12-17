@@ -398,7 +398,7 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
                 || provider.TypeOfEffect is EffectType.Transform
                 || provider.TypeOfEffect is EffectType.SpeedVarianceProvider && provider.Stage != EffectStage.SpeedVariance
                 || !provider.TryGetOutputField(outputId, out var field)
-                || !EffectFieldTypes.AreCompatible(types?.GetOutputType(provider, outputId) ?? field.FieldType, provider.Stage.GetContentType())
+                || !IsFinalOutputTypeCompatible(provider, types?.GetOutputType(provider, outputId) ?? field.FieldType)
                     && (types is not null || !field.FieldType.HasFlag(EffectArgumentFieldType.Any))))
                 throw new InvalidOperationException("This provider cannot be the final picture output.");
             var state = new Dictionary<string, string>(provider.AnchorsBindingState ?? []);
@@ -407,6 +407,10 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
             if (isFinalOutput && outputId is not null) state[OutputFieldKey] = outputId;
             provider.AnchorsBindingState = state;
         }
+
+        private static bool IsFinalOutputTypeCompatible(IEffectProvider provider, EffectArgumentFieldType outputType)
+            => EffectFieldTypes.AreCompatible(outputType, provider.Stage.GetContentType())
+                || provider.Stage == EffectStage.Composition && outputType.BaseType() == EffectArgumentFieldType.AudioSample;
 
         /// <summary>
         /// Reads a stored value-field binding without consulting the materialized Fields collection.

@@ -84,6 +84,7 @@ public sealed partial class EditingEffectRuntime : IEffectEditingRuntime, IEffec
         => EffectBindingHelper.RemoveReferencesTo(providers, sourceId);
 
     public IEffectProvider? CreateMixturePlaceholder() => new ClassicOverlayMixtureProvider();
+    public IEffectProvider? CreateAudioMixturePlaceholder() => new AudioMixtureProvider();
 
     public EffectGroupTemplate ParseMermaid(string text) => EffectGroupMermaid.Parse(text, validateTemplate: false);
 

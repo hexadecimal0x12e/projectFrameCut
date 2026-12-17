@@ -101,7 +101,7 @@ public partial class ProjectAssetView : ContentView
             await workingDraft.AddAsset(assetSource, transferOwner: Window?.Page);
             return;
         }
-        var copyToProject = workingDraft.IsRemoteProject ? true : await AssetImportUi.PickImportModeAsync(workingDraft);
+        var copyToProject = !workingDraft.CanReferenceLocalAssets ? true : await AssetImportUi.PickImportModeAsync(workingDraft);
         if (copyToProject is null) return;
         var client = workingDraft.EditingClient;
         if (copyToProject == false && AssetImportUi.CanUseFilePayloads(client))

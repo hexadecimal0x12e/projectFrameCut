@@ -9,16 +9,17 @@ public static class DynamicEffectBindings
     public static bool IsGraphEffect(IEffect effect) => effect is IRenderEffectPipeline or NativeDynamicEffectGraph
         or DynamicMixtureGraph or FullDynamicVectorPipeline or FullDynamicMixturePipeline or SpeedVarianceStage;
 
-    public static bool IsGraphProvider(IEffectProvider p) => p is RenderOutputProvider
+    public static bool IsGraphProvider(IEffectProvider p) => p is RenderOutputProvider or AudioOutputProvider
         || p.Stage == EffectStage.Parameters && p.Target.HasFlag(EffectTarget.ValueProvider)
         || p.Stage == EffectStage.SpeedVariance && (p.TypeOfEffect == EffectType.SpeedVarianceProvider || p.Target.HasFlag(EffectTarget.ValueProvider))
-        || p.Stage == EffectStage.Composition && (p.TypeOfEffect == EffectType.MixtureProvider || p.IsRenderingPictureEffect() || p.Target.HasFlag(EffectTarget.ValueProvider))
+        || p.Stage == EffectStage.Composition && (p.TypeOfEffect is EffectType.MixtureProvider or EffectType.AudioMixtureProvider or EffectType.AudioNormalEffect or EffectType.AudioContinuousEffect
+            || p.IsRenderingPictureEffect() || p.Target.HasFlag(EffectTarget.ValueProvider))
         || p.Stage is EffectStage.Render or EffectStage.VectorContent && p is not ClipArgumentProvider && p.TypeOfEffect is
         EffectType.NormalEffect or EffectType.ContinuousEffect or EffectType.ClipPositionProvider
         or EffectType.ContinuousClipPositionProvider or EffectType.NonIPictureOutputValueProvider or EffectType.VectorPictureEffect
         or EffectType.AudioNormalEffect or EffectType.AudioContinuousEffect;
 
-    public static bool CanBindOutput(IEffectProvider p) => p is not (ClipArgumentProvider or RenderOutputProvider or EffectVariableWriteProvider or IClipValueEndpointProvider { IsExport: true })
+    public static bool CanBindOutput(IEffectProvider p) => p is not (ClipArgumentProvider or RenderOutputProvider or AudioOutputProvider or EffectVariableWriteProvider or IClipValueEndpointProvider { IsExport: true })
         && (p.Target.HasFlag(EffectTarget.ValueProvider)
             || p.Stage is EffectStage.Render or EffectStage.VectorContent or EffectStage.Text or EffectStage.Composition or EffectStage.SpeedVariance);
 
@@ -114,6 +115,8 @@ public static class DynamicEffectBindings
     {
         if (providers.Values.Any(p => p.TypeOfEffect == EffectType.MixtureProvider))
             Compose.MixtureBindings.EnsureSources(providers);
+        if (providers.Values.Any(p => p.TypeOfEffect == EffectType.AudioMixtureProvider))
+            Compose.AudioMixtureBindings.EnsureSources(providers);
         var diagnostics = new List<EffectBindingHelper.BindingDiagnostic>();
         foreach (var p in providers.Values)
         {
@@ -198,7 +201,8 @@ public static class DynamicEffectBindings
                 errors.AddRange(group.Select(p => new EffectBindingHelper.BindingDiagnostic(p.Id, "MultipleFinalOutputs", $"Multiple providers feed {group.Key} output.")));
             foreach (var p in group)
                 if (!p.TryGetOutputField(p.GetFinalOutputFieldId(), out var output)
-                    || !EffectFieldTypes.AreCompatible(types.GetOutputType(p, output.Id), p.Stage.GetContentType())
+                    || !(EffectFieldTypes.AreCompatible(types.GetOutputType(p, output.Id), p.Stage.GetContentType())
+                        || p.Stage == EffectStage.Composition && types.GetOutputType(p, output.Id).BaseType() == EffectArgumentFieldType.AudioSample)
                     || !CanBindOutput(p))
                     errors.Add(new(p.Id, "InvalidFinalOutput", $"Provider {p.Id} cannot produce the {p.Stage} output."));
         }
@@ -255,6 +259,11 @@ public static class DynamicEffectBindings
                     || !fields.TryGetValue(MixtureProviderBase.LowerInputKey, out var lower) || !lower.FieldType.HasFlag(EffectArgumentFieldType.IPicture)
                     || !p.OutField.FieldType.HasFlag(EffectArgumentFieldType.IPicture)))
                 errors.Add(new(p.Id, "InvalidMixturePorts", $"Mixture {p.Id} must declare upper and lower picture inputs and a picture output."));
+            if (p.TypeOfEffect == EffectType.AudioMixtureProvider
+                && (!fields.TryGetValue(AudioMixtureProviderBase.UpperInputKey, out var upperAudio) || !upperAudio.FieldType.HasFlag(EffectArgumentFieldType.AudioSample)
+                    || !fields.TryGetValue(AudioMixtureProviderBase.LowerInputKey, out var lowerAudio) || !lowerAudio.FieldType.HasFlag(EffectArgumentFieldType.AudioSample)
+                    || !p.OutField.FieldType.HasFlag(EffectArgumentFieldType.AudioSample)))
+                errors.Add(new(p.Id, "InvalidAudioMixturePorts", $"Audio mixture {p.Id} must declare upper and lower audio inputs and an audio output."));
             if (p is IMultipleOutputEffectProvider multiple)
             {
                 if (!IsGraphProvider(p) && !CanInlineValue(p, providers, types: types))

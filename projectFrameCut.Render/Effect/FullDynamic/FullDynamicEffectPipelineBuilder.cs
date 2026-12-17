@@ -30,7 +30,7 @@ internal static class FullDynamicEffectPipelineBuilder
             int index = 0;
             foreach (var provider in providers.Values.OrderBy(p => p.Id))
             {
-                if (provider is RenderOutputProvider or ClipArgumentProvider) continue;
+                if (provider is RenderOutputProvider or AudioOutputProvider or ClipArgumentProvider) continue;
                 var state = EffectProviderTypeState.Capture(provider);
                 bool scheduled = provider.Stage == EffectStage.SpeedVariance || (provider.TypeOfEffect != EffectType.SpeedVarianceProvider
                     && (provider.Target.HasFlag(EffectTarget.ValueProvider)
@@ -44,7 +44,7 @@ internal static class FullDynamicEffectPipelineBuilder
                         ? (Func<object>)(() => ValueProviderFrameContext.Get($"full://{state.Id}/{field.Key}")!)
                         : (Func<object>)(() => FullDynamicEffectStagePlan.Read(pipelines, provider.Stage, field.Value)!);
                 IEffect[] effects;
-                if (provider is IClipValueEndpointProvider || provider is Compose.MixtureSourceProvider) effects = [];
+                if (provider is IClipValueEndpointProvider || provider is Compose.MixtureSourceProvider or Compose.AudioMixtureSourceProvider) effects = [];
                 else if (scheduled && provider.SupportsImplementTypes.Contains(EffectImplementType.FullDynamicValueProvider))
                     effects = provider.Build(EffectImplementType.FullDynamicValueProvider, parameters);
                 else
@@ -69,7 +69,7 @@ internal static class FullDynamicEffectPipelineBuilder
             }
             ValidateConnections(providers, nodes);
             foreach (var stage in nodes.Values.Select(n => n.Provider.Stage)
-                .Concat(providers.Values.Where(p => p is RenderOutputProvider or ClipArgumentProvider).Select(p => p.Stage)).Distinct())
+                .Concat(providers.Values.Where(p => p is RenderOutputProvider or AudioOutputProvider or ClipArgumentProvider).Select(p => p.Stage)).Distinct())
             {
                 if (providers.Values.Count(p => p.Stage == stage && p.IsFinalOutputSource()) > 1)
                     throw new InvalidOperationException($"Multiple final outputs in {stage}.");

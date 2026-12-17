@@ -25,6 +25,8 @@ public static class MaskSources
 {
     public static IMaskSource Create(string typeName)
     {
+        if (RemoteRpcMaskSource.IsPath(typeName)) return RemoteRpcMaskSource.Open(typeName);
+        if (ProjectExternalMaskSource.IsPath(typeName)) return ProjectExternalMaskSource.Open(typeName);
         return PluginManager.LoadedPlugins.Values.Select(c => c.MaskSourceProvider.GetValueOrDefault(typeName, new Func<IMaskSource>((() => null!)))?.Invoke()).FirstOrDefault(c => c is not null) ?? throw new ArgumentException($"Unknown mask source type {typeName}.");
     }
     public static IMaskSource Create(string typeName, string fromPlugin) 

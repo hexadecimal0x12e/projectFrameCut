@@ -89,6 +89,7 @@ public class InternalPluginBase : IPluginBase
         { "Crossfade", () => new CrossfadeTransformProvider() },
         { "AudioFade", () => new AudioFadeTransformProvider() },
         { "AudioCrossfade", () => new AudioCrossfadeTransformProvider() },
+        { "AudioVolume", () => new AudioVolumeEffectProvider() },
         { "ExternalSourceTransform", () => new ExternalSourceTransformProvider() },
         { "ZoomIn", () => new ZoomInEffectProvider() },
         { "RemoveColor", () => new RemoveColorEffectProvider() },
@@ -111,9 +112,13 @@ public class InternalPluginBase : IPluginBase
         { "ClassicSpeedVarianceProvider", () => new ClassicSpeedVarianceProviderEffectProvider() },
         { "ReverseSpeedVarianceProvider", () => new ReverseSpeedVarianceProviderEffectProvider() },
         { "ClassicOverlayMixture", () => new ClassicOverlayMixtureProvider() },
+        { "AudioMixture", () => new AudioMixtureProvider() },
         { RenderOutputProvider.ProviderTypeName, () => new RenderOutputProvider() },
+        { AudioOutputProvider.ProviderTypeName, () => new AudioOutputProvider() },
         { MixtureSourceProvider.SelfTypeName, () => new MixtureSourceProvider(false) },
         { MixtureSourceProvider.UnderTypeName, () => new MixtureSourceProvider(true) },
+        { AudioMixtureSourceProvider.SelfTypeName, () => new AudioMixtureSourceProvider(false) },
+        { AudioMixtureSourceProvider.UnderTypeName, () => new AudioMixtureSourceProvider(true) },
         { "ProgressPlacer", () => new ProgressPlacerProvider() },
         { "ProgressCrop", () => new ProgressCropProvider() },
         { "TextFadeIn", () => new TextFadeInEffectProvider() },
@@ -163,11 +168,13 @@ public class InternalPluginBase : IPluginBase
             [new("Crossfade", EffectImplementType.IPicture)] = () => new CrossfadeTransform(),
             [new("AudioFade", EffectImplementType.NotSpecified)] = () => new AudioFadeTransform(),
             [new("AudioCrossfade", EffectImplementType.NotSpecified)] = () => new AudioCrossfadeTransform(),
+            [new("AudioVolume", EffectImplementType.NotSpecified)] = () => new AudioVolumeEffect(),
             [new("ExternalSourceTransform", EffectImplementType.IPicture)] = () => new ExternalSourceTransform(),
             [new("ClipPosition", EffectImplementType.NotSpecified)] = () => new ClipPositionEffect(),
             [new("SplitClipPosition", EffectImplementType.NotSpecified)] = () => new SplitClipPositionEffect(),
             [new("RemoveColor", EffectImplementType.IPicture)] = () => new RemoveColorEffect_IPicture(),
             [new("ClassicOverlayMixture", EffectImplementType.IPicture)] = () => new ClassicOverlayMixture(),
+            [new("AudioMixture", EffectImplementType.NotSpecified)] = () => new AudioMixture(),
             [new("AddMixture", EffectImplementType.IPicture)] = () => new AddMixture(),
             [new("SubtractMixture", EffectImplementType.IPicture)] = () => new SubtractMixture(),
             [new("MultiplyMixture", EffectImplementType.IPicture)] = () => new MultiplyMixture(),
@@ -284,6 +291,21 @@ public class InternalPluginBase : IPluginBase
         {"AudioDecoder", (s) => new Float32bitAudioDecoder(s) }
     };
 
+    public Dictionary<string, Func<IVirtualVideoSource>> VirtualVideoSourceProvider => new()
+    {
+        ["EmptyVirtualVideoSource"] = () => new EmptyVirtualVideoSource(),
+    };
+
+    public Dictionary<string, Func<IVirtualAudioSource>> VirtualAudioSourceProvider => new()
+    {
+        ["EmptyVirtualAudioSource"] = () => new EmptyVirtualAudioSource(),
+        ["SineWave"] = () => new SineWaveAudioSource(),
+        ["SquareWave"] = () => new SquareWaveAudioSource(),
+        ["TriangleWave"] = () => new TriangleWaveAudioSource(),
+        ["SawtoothWave"] = () => new SawtoothWaveAudioSource(),
+        ["PulseWave"] = () => new PulseWaveAudioSource(),
+    };
+
     public virtual IReadOnlyDictionary<string, Func<ITtsSource>> TtsSourceProvider { get; } =
         new Dictionary<string, Func<ITtsSource>>();
 
@@ -315,6 +337,9 @@ public class InternalPluginBase : IPluginBase
             ClipMode.SolidColorClip => element.Deserialize<SolidColorClip>() ?? throw new NullReferenceException(),
             ClipMode.TextClip => element.Deserialize<TextClip>() ?? throw new NullReferenceException(),
             ClipMode.SubtitleClip => element.Deserialize<SubtitleClip>() ?? throw new NullReferenceException(),
+            ClipMode.AudioClip when element.TryGetProperty("TypeName", out var virtualAudioType)
+                && virtualAudioType.GetString() == nameof(VirtualSourceAudioClip)
+                => element.Deserialize<VirtualSourceAudioClip>() ?? throw new NullReferenceException(),
             ClipMode.AudioClip when element.TryGetProperty(TtsClip.SourceKey, out _)
                 || element.TryGetProperty("TypeName", out var typeName) && typeName.GetString() == nameof(TtsClip)
                 => element.Deserialize<TtsClip>() ?? throw new NullReferenceException(),

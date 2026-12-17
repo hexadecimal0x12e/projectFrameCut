@@ -77,6 +77,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
                 : new Dictionary<string, object>(clip.ExtraData);
             data[SourceClipIdKey] = clip.Id.ToString("D");
             if (clip is TtsClip tts) data[TtsClip.SourceKey] = tts.SourceId;
+            if (clip is VirtualSourceAudioClip virtualAudio) VirtualSourceAudioClip.WriteMetadata(data, virtualAudio);
             data[GeneratedFromVideoKey] = clip.ClipType == ClipMode.VideoClip;
             data[EnabledKey] = ReadBool(data, EnabledKey, true);
             data[VolumeKey] = ReadVolume(data);
@@ -103,10 +104,11 @@ namespace projectFrameCut.Render.ClipsAndTracks
             ReleaseEffects(track);
             ClipInitializationFailure.Clear(track.ExtraData);
             try { track.ReInit(); }
-            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 track.ExtraData ??= new();
-                ClipInitializationFailure.Mark(track.ExtraData, "SourceNotFound", ex);
+                ClipInitializationFailure.Mark(track.ExtraData,
+                    ex is FileNotFoundException or DirectoryNotFoundException ? "SourceNotFound" : "Initialization", ex);
                 Log(ex, $"Initialize soundtrack {track.Id}; using silence", nameof(SoundTrackMetadata));
             }
             if (IsSourceUnavailable(track.ExtraData)) return;
@@ -121,9 +123,23 @@ namespace projectFrameCut.Render.ClipsAndTracks
                 Effects = track.Effects,
                 EffectProviders = track.EffectProviders
             };
-            track.EffectsInstances = EffectHelper.GetClipEffectsInstances(clip, syncClipState: false);
-            clip.EffectsInstances = track.EffectsInstances;
-            track.EffectStagePlan = clip.EffectStagePlan;
+            try
+            {
+                track.EffectsInstances = EffectHelper.GetClipEffectsInstances(clip, syncClipState: false);
+                clip.EffectsInstances = track.EffectsInstances;
+                track.EffectStagePlan = clip.EffectStagePlan;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // 一个音轨的 Effect 配置不合规不应阻止整个项目初始化，降级为无 Effect 音轨。
+                track.ExtraData ??= new();
+                ClipInitializationFailure.Mark(track.ExtraData, "ResolveEffect", ex);
+                EffectHelper.ReleaseClipEffects(clip);
+                track.EffectsInstances = [];
+                track.EffectStagePlan = null;
+                Log(ex, $"Initialize effects for soundtrack {track.Id}; ignoring effects", nameof(SoundTrackMetadata));
+            }
+            if (track is NormalSoundTrack normal) normal.OwnerClip = clip;
         }
 
         internal static bool IsSourceUnavailable(Dictionary<string, object>? data)
@@ -135,6 +151,12 @@ namespace projectFrameCut.Render.ClipsAndTracks
 
         public static void ReleaseEffects(ISoundTrack track)
         {
+            if (track is NormalSoundTrack { OwnerClip: { } owner })
+            {
+                (owner.MixtureInstance as IDisposable)?.Dispose();
+                owner.MixtureInstance = null;
+            }
+            if (track is NormalSoundTrack ownerTrack) ownerTrack.OwnerClip = null;
             (track.EffectStagePlan?.Owner.SpeedVarianceProviderInstance as IDisposable)?.Dispose();
             track.EffectStagePlan?.Dispose();
             track.EffectStagePlan = null;
@@ -231,26 +253,59 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public EffectProviderJSONStructure[]? EffectProviders { get; init; }
         [JsonIgnore]
         public IEffect[]? EffectsInstances { get; set; }
+        [JsonIgnore]
+        public IClip? OwnerClip { get; set; }
         public Dictionary<string, object> ExtraData { get; set; }
 
         private bool IsTts => ExtraData?.ContainsKey(TtsClip.SourceKey) == true;
-        public bool NeedFilePath => !IsTts;
+        private bool IsVirtual => VirtualSource is not null || ExtraData?.ContainsKey(VirtualSourceAudioClip.TypeKey) == true;
+        public bool NeedFilePath => !IsTts && !IsVirtual;
         public string? FilePath { get; set; }
 
         [JsonIgnore]
         public IAudioSource? AudioSource { get; set; }
+        [JsonIgnore]
+        public IVirtualAudioSource? VirtualSource { get; set; }
+        [JsonIgnore]
+        public IReadOnlyDictionary<string, object> SourceArguments { get; set; } = new Dictionary<string, object>();
+        [JsonIgnore]
+        public IReadOnlyDictionary<string, object>? VirtualInitializationArguments { get; set; }
 
         private bool IsEmpty => EmptyAudioSource.IsPath(FilePath);
-        public int SamplePerSecond => IsTts || IsEmpty ? 48000 : AudioSource?.SamplePerSecond ?? 0;
+        private int virtualSamplePerSecond;
+        public int SamplePerSecond => IsVirtual ? (VirtualSource is null ? 0 : virtualSamplePerSecond)
+            : IsTts || IsEmpty ? 48000 : AudioSource?.SamplePerSecond ?? 0;
 
 
-        public IAudioSamples GetAudioSamplesRelatedToStartPointOfSource(uint startIndex, int length) => IsTts || IsEmpty
-            ? new FloatAudioSamples { Channels = [new float[length]], SampleCount = length, SamplePerSecond = SamplePerSecond }
-            : AudioSource?.GetSample(startIndex, length) ?? throw new InvalidOperationException("AudioSource is not set.");
+        public IAudioSamples GetAudioSamplesRelatedToStartPointOfSource(uint startIndex, int length)
+        {
+            if (IsVirtual)
+                return VirtualSource?.Generate(startIndex, length, SourceArguments)
+                    ?? throw new InvalidOperationException("Virtual audio source is not initialized.");
+            return IsTts || IsEmpty
+                ? new FloatAudioSamples { Channels = [new float[length]], SampleCount = length, SamplePerSecond = SamplePerSecond }
+                : AudioSource?.GetSample(startIndex, length) ?? throw new InvalidOperationException("AudioSource is not set.");
+        }
+
+        /// <summary>Pushes the current <c>Source.*</c> values into the external audio decoder.</summary>
+        internal void ApplySourceArguments(IReadOnlyDictionary<string, object> arguments)
+        {
+            if (AudioSource is RemoteRpcAudioSource source) source.SourceArguments = arguments;
+            if (VirtualSource is not null) SourceArguments = arguments;
+        }
 
         public void ReInit()
         {
             ClipInitializationFailure.Clear(ExtraData);
+            if (IsVirtual)
+            {
+                AudioSource?.Dispose();
+                AudioSource = null;
+                ReInitVirtualSource();
+                return;
+            }
+            VirtualSource?.Dispose();
+            VirtualSource = null;
             AudioSource?.Dispose();
             AudioSource = null;
             if (IsTts || IsEmpty) return;
@@ -269,6 +324,84 @@ namespace projectFrameCut.Render.ClipsAndTracks
             }
         }
 
+        private void ReInitVirtualSource()
+        {
+            ExtraData ??= new();
+            try
+            {
+                if (VirtualSource is null)
+                {
+                    var type = ExtraData.GetValueOrDefault(VirtualSourceAudioClip.TypeKey)?.ToString();
+                    if (string.IsNullOrWhiteSpace(type))
+                        throw new InvalidOperationException($"Virtual audio source type is not set for track '{Name}' ({Id}).");
+                    VirtualSource = PluginManager.CreateVirtualAudioSource(type,
+                        ExtraData.GetValueOrDefault(VirtualSourceAudioClip.PluginKey)?.ToString());
+                }
+
+                virtualSamplePerSecond = ReadInt(ExtraData, VirtualSourceAudioClip.SamplePerSecondKey, 48000);
+                if (virtualSamplePerSecond <= 0) throw new InvalidOperationException($"Invalid virtual audio sample rate {virtualSamplePerSecond}.");
+                int channels = Math.Max(1, ReadInt(ExtraData, VirtualSourceAudioClip.ChannelCountKey, 2));
+                var extraArguments = ReadExtraSourceArguments(ExtraData);
+                var initialization = VirtualInitializationArguments;
+                if (initialization is null)
+                {
+                    var runtime = new Dictionary<string, object>(extraArguments, StringComparer.Ordinal);
+                    var init = new Dictionary<string, object>(extraArguments, StringComparer.Ordinal);
+                    if (VirtualSource.ArgumentFields.Count > 0)
+                    {
+                        var host = new VirtualSourceAudioClip
+                        {
+                            Id = Guid.TryParse(Id, out var trackId) ? trackId : Guid.Empty,
+                            Name = Name,
+                            Duration = Duration,
+                            ExtraData = ExtraData,
+                            VirtualSource = VirtualSource,
+                            VirtualSamplePerSecond = virtualSamplePerSecond,
+                            VirtualChannelCount = channels,
+                        };
+                        foreach (var (key, value) in VirtualSourceAudioClip.ReadSourceArguments(host, initialization: true)) init[key] = value;
+                        foreach (var (key, value) in VirtualSourceAudioClip.ReadSourceArguments(host, initialization: false)) runtime[key] = value;
+                    }
+                    initialization = init;
+                    SourceArguments = runtime;
+                }
+                VirtualSource.Init(virtualSamplePerSecond, channels, GetVirtualDurationSamples(virtualSamplePerSecond), initialization);
+                Logger.Log($"Initialized virtual audio source '{VirtualSource.TypeName}' for track '{Name}' ({Id}).");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                VirtualSource?.Dispose();
+                VirtualSource = null;
+                virtualSamplePerSecond = 0;
+                ClipInitializationFailure.Mark(ExtraData, "SourceReading", ex);
+                Log(ex, $"Initialize virtual audio track {Id}; using silence", this);
+            }
+        }
+
+        private uint GetVirtualDurationSamples(int samplePerSecond)
+        {
+            double fps = 30;
+            if (ExtraData?.GetValueOrDefault(ClipDraftDTO.ProjectFrameRateMetaKey) is { } raw
+                && double.TryParse(raw.ToString(), System.Globalization.NumberStyles.Any,
+                    System.Globalization.CultureInfo.InvariantCulture, out double parsed) && parsed > 0)
+                fps = parsed;
+            double samples = (double)Duration / fps * samplePerSecond;
+            if (samples <= 0) return 1;
+            return samples >= uint.MaxValue ? uint.MaxValue : (uint)Math.Max(1, Math.Ceiling(samples));
+        }
+
+        private static int ReadInt(IReadOnlyDictionary<string, object> data, string key, int fallback)
+            => data.TryGetValue(key, out var raw) && EffectParamConvert.TryConvertToInt(raw, out int value) ? value : fallback;
+
+        private static Dictionary<string, object> ReadExtraSourceArguments(IReadOnlyDictionary<string, object> data)
+        {
+            var result = new Dictionary<string, object>(StringComparer.Ordinal);
+            foreach (var (key, value) in data)
+                if (key.StartsWith(VirtualSourceAudioClip.SourcePrefix, StringComparison.Ordinal))
+                    result[key[VirtualSourceAudioClip.SourcePrefix.Length..]] = EffectParamConvert.Normalize(value) ?? value;
+            return result;
+        }
+
         protected virtual void Dispose(bool disposing)
         {
             if (!disposedValue)
@@ -277,6 +410,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
                 {
                     SoundTrackMetadata.ReleaseEffects(this);
                     AudioSource?.Dispose();
+                    VirtualSource?.Dispose();
                 }
 
                 disposedValue = true;
@@ -299,11 +433,40 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public virtual string TypeName => ClipType.ToString();
 
         [JsonIgnore]
-        public virtual IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields { get; } =
-            new Dictionary<string, ClipArgumentFieldDescriptor>(ClipArgumentHandler.DefaultFields)
+        public virtual IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields
+        {
+            get
+            {
+                string? path = FilePath;
+                if (argumentFields is not null && string.Equals(argumentFieldsSourcePath, path, StringComparison.Ordinal))
+                    return argumentFields;
+                argumentFieldsSourcePath = path;
+                return argumentFields = BuildArgumentFields(path);
+            }
+        }
+
+        private IReadOnlyDictionary<string, ClipArgumentFieldDescriptor>? argumentFields;
+        private string? argumentFieldsSourcePath;
+
+        private static IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> BuildArgumentFields(string? path)
+        {
+            var fields = new Dictionary<string, ClipArgumentFieldDescriptor>(ClipArgumentHandler.DefaultFields)
             {
                 [SoundTrackMetadata.VolumeKey] = SoundTrackMetadata.VolumeArgument,
             };
+            if (ExternalSourceClipArguments.GetAudioSourceFields(path) is { Count: > 0 } source)
+                foreach (var (id, descriptor) in ExternalSourceClipArguments.CreateFields(source))
+                    fields[id] = descriptor;
+            return fields;
+        }
+
+        /// <summary>Pushes the current <c>Source.*</c> values into the external audio source.</summary>
+        internal void ApplySourceArguments(IReadOnlyDictionary<string, object> arguments)
+        {
+            if (SoundTrack is NormalSoundTrack normal
+                && (this is VirtualSourceAudioClip || normal.VirtualSource is null))
+                normal.ApplySourceArguments(arguments);
+        }
 
         public IClip CopyForFrame()
         {
@@ -347,7 +510,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
 
 
         [JsonIgnore]
-        public uint? SourceFrameCount => SoundTrack is NormalSoundTrack { AudioSource.DurationSeconds: { } seconds }
+        public virtual uint? SourceFrameCount => SoundTrack is NormalSoundTrack { AudioSource.DurationSeconds: { } seconds }
             && ExtraData?.GetValueOrDefault(ClipDraftDTO.ProjectFrameRateMetaKey) is { } raw
             && double.TryParse(raw.ToString(), out var fps) && fps > 0
                 ? (uint)Math.Clamp(Math.Ceiling(seconds * fps - 1e-9d), 0, uint.MaxValue) : null;
@@ -358,7 +521,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public IMixture? MixtureInstance { get; set; }
         public ISourceReplacementEffect? AlternativeSource { get; set; }
 
-        public void Dispose()
+        public virtual void Dispose()
         {
             EffectHelper.ReleaseClipEffects(this);
             SoundTrack?.Dispose();

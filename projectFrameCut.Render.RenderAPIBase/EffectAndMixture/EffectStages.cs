@@ -38,7 +38,7 @@ public static class EffectStages
         EffectType.TextEffect or EffectType.ContinuousTextEffect => EffectStage.Text,
         EffectType.VectorComponentEffect or EffectType.VectorPictureEffect => EffectStage.VectorContent,
         EffectType.SpeedVarianceProvider => EffectStage.SpeedVariance,
-        EffectType.Transform or EffectType.MixtureProvider => EffectStage.Composition,
+        EffectType.Transform or EffectType.MixtureProvider or EffectType.AudioMixtureProvider => EffectStage.Composition,
         EffectType.SourceReplacement => EffectStage.SourceReplacement,
         _ => EffectStage.Render,
     };
@@ -60,7 +60,7 @@ public static class EffectStages
             && !type.IsContent() && type.BaseType() is not (EffectArgumentFieldType.AudioSample or EffectArgumentFieldType.FrameAsParameterFlow);
 
     public static IReadOnlyList<StageTerminal> GetTerminals(EffectStage stage, IEnumerable<IEffectProvider> providers)
-        => providers.Where(p => p.Stage == stage && p is ClipArgumentProvider or RenderOutputProvider)
+        => providers.Where(p => p.Stage == stage && p is ClipArgumentProvider or RenderOutputProvider or AudioOutputProvider)
             .SelectMany(p => p.InFields.Values.Select(f => new StageTerminal(f.Id, f.Id, [f], p.Id))).ToArray();
 
     public static bool IsRenderingPictureEffect(this IEffectProvider provider) =>
@@ -68,9 +68,15 @@ public static class EffectStages
         && provider.TypeOfEffect is EffectType.NormalEffect or EffectType.ContinuousEffect
         && (provider.Target & (EffectTarget.Video | EffectTarget.ColorAdjustment)) != 0;
 
+    public static bool IsRenderingAudioEffect(this IEffectProvider provider) =>
+        provider.SupportedStages.Contains(EffectStage.Render)
+        && provider.TypeOfEffect is EffectType.AudioNormalEffect or EffectType.AudioContinuousEffect
+        && (provider.Target & EffectTarget.Audio) != 0
+        && provider.InFields.ContainsKey(EffectProviderAnchorExtensions.InputKey);
+
     public static bool SupportsStage(this IEffectProvider provider, EffectStage stage) =>
         provider.SupportedStages.Contains(stage)
-        || stage == EffectStage.Composition && provider.IsRenderingPictureEffect();
+        || stage == EffectStage.Composition && (provider.IsRenderingPictureEffect() || provider.IsRenderingAudioEffect());
 
     public static void Validate(IEffectProvider provider)
     {

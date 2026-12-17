@@ -358,6 +358,7 @@ public sealed class OpenProjectRequest
     [ProtoMember(14)] public long EditingRevision { get; set; }
     [ProtoMember(15)] public bool UseSuppliedState { get; set; }
     [ProtoMember(16)] public bool ResolveEditingMedia { get; set; }
+    [ProtoMember(17)] public bool DisableProjectPlugins { get; set; }
 }
 
 [ProtoContract]

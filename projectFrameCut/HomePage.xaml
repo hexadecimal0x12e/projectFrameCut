@@ -55,5 +55,38 @@
                 </CollectionView>
             </VerticalStackLayout>
         </ScrollView>
+        <Grid x:Name="AdvancedLaunchOverlay" IsVisible="False" ZIndex="10000">
+            <BoxView Color="#80000000">
+                <BoxView.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="AdvancedLaunchOverlay_Tapped" />
+                </BoxView.GestureRecognizers>
+            </BoxView>
+            <Border x:Name="AdvancedLaunchCard"
+                    BackgroundColor="{AppThemeBinding Light=#FFFFFF, Dark=#2B2B2B}"
+                    StrokeThickness="0"
+                    HorizontalOptions="Center"
+                    VerticalOptions="Center"
+                    MaximumWidthRequest="500"
+                    Margin="24">
+                <Border.StrokeShape>
+                    <RoundRectangle CornerRadius="12" />
+                </Border.StrokeShape>
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="AdvancedLaunchCard_Tapped" />
+                </Border.GestureRecognizers>
+                <VerticalStackLayout Spacing="14" Padding="20">
+                    <Label x:Name="AdvancedLaunchTitle" FontSize="20" FontAttributes="Bold" />
+                    <Label x:Name="AdvancedLaunchDescription" FontSize="13" TextColor="Gray" />
+                    <ScrollView MaximumHeightRequest="420">
+                        <VerticalStackLayout x:Name="AdvancedLaunchOptionsHost" Spacing="12" />
+                    </ScrollView>
+                    <Grid ColumnDefinitions="Auto, *, Auto, Auto" ColumnSpacing="8">
+                        <Button x:Name="AdvancedLaunchResetButton" Grid.Column="0" Clicked="AdvancedLaunchReset_Clicked" />
+                        <Button x:Name="AdvancedLaunchCancelButton" Grid.Column="2" Clicked="AdvancedLaunchCancel_Clicked" />
+                        <Button x:Name="AdvancedLaunchStartButton" Grid.Column="3" Clicked="AdvancedLaunchStart_Clicked" />
+                    </Grid>
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
     </Grid>
 </ContentPage>

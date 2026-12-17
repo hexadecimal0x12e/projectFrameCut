@@ -136,7 +136,7 @@ public partial class DraftPage
     {
         ExternalRpcPipeSettings.EnsureAllowed(MauiProgram.BasicDataPath);
         if (AlreadyDisappeared) throw new InvalidOperationException("Project is closed.");
-        var client = RenderRpcBootstrap.Client;
+        var client = GetRenderWorkerClient() ?? throw new InvalidOperationException("The render RPC backend is unavailable.");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var sessionId = await EnsureGuiRpcSessionAsync(client, timeout.Token);
         var response = await client.CreateGuiProjectPipeAsync(new CreateGuiProjectPipeRequest
@@ -164,7 +164,8 @@ public partial class DraftPage
             {
                 try
                 {
-                    if (!RenderRpcBootstrap.TryGetClient(out var client) || client is null)
+                    var client = GetRenderWorkerClient();
+                    if (client is null)
                     { await Task.Delay(1000, ct); continue; }
                     if (!ReferenceEquals(checkedClient, client))
                     {
@@ -677,8 +678,9 @@ public partial class DraftPage
                     await MainThread.InvokeOnMainThreadAsync(() => UpdateExternalRpcUi(allowed));
                 }
                 if (!allowed) continue;
-                if (AlreadyDisappeared || !RenderRpcBootstrap.SupportsCliRenderProcess ||
-                    !RenderRpcBootstrap.TryGetClient(out var client) || client is null) continue;
+                if (AlreadyDisappeared || !RenderRpcBootstrap.SupportsCliRenderProcess) continue;
+                var client = GetRenderWorkerClient();
+                if (client is null) continue;
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(5));
                 if (!ReferenceEquals(checkedClient, client))

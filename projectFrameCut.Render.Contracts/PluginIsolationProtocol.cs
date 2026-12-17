@@ -253,6 +253,10 @@ public sealed class IsolationClipObjectDescriptor
     [ProtoMember(3)] public string EffectsJson { get; set; } = string.Empty;
     [ProtoMember(4)] public string EffectProvidersJson { get; set; } = string.Empty;
     [ProtoMember(5)] public string ExtraDataJson { get; set; } = string.Empty;
+    /// <summary>Serialized <c>ClipArgumentFieldDescriptor</c> values of the remote clip.</summary>
+    [ProtoMember(6)] public string ArgumentFieldsJson { get; set; } = string.Empty;
+    /// <summary>Current argument values keyed by field id.</summary>
+    [ProtoMember(7)] public Dictionary<string, IsolationValue> ArgumentValues { get; set; } = [];
 }
 
 [ProtoContract]
@@ -263,6 +267,8 @@ public sealed class IsolationClipFrameRequest
     [ProtoMember(3)] public int Width { get; set; }
     [ProtoMember(4)] public int Height { get; set; }
     [ProtoMember(5)] public int PixelMode { get; set; }
+    /// <summary>Evaluated clip arguments applied to the remote clip before reading.</summary>
+    [ProtoMember(6)] public Dictionary<string, IsolationValue> Arguments { get; set; } = [];
 }
 
 [ProtoContract]

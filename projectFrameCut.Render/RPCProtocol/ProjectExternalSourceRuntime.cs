@@ -123,11 +123,13 @@ public sealed class ProjectExternalSourceHost : IAsyncDisposable
                         || asset.Sources.Select(x => x.SourceId).Distinct(StringComparer.Ordinal).Count() != asset.Sources.Count)
                         throw new InvalidDataException("External source provider returned an invalid catalog.");
                     foreach (var source in asset.Sources) { source.ClientId = asset.ImportId; source.ClientName = asset.Manifest.Name; }
+                    foreach (var source in asset.Sources) ExternalSourceFieldValidation.Validate(source.Fields);
                     if (asset.AudioSources.Any(x => string.IsNullOrWhiteSpace(x.SourceId) || string.IsNullOrWhiteSpace(x.DecoderName)
                         || x.ChannelCount < 0 || x.ChannelCount > 256 || x.SamplePerSecond < 0)
                         || asset.AudioSources.Select(x => x.SourceId).Distinct(StringComparer.Ordinal).Count() != asset.AudioSources.Count)
                         throw new InvalidDataException("External audio source provider returned an invalid catalog.");
                     foreach (var source in asset.AudioSources) { source.ClientId = asset.ImportId; source.ClientName = asset.Manifest.Name; }
+                    foreach (var source in asset.AudioSources) ExternalSourceFieldValidation.Validate(source.Fields);
                     if (asset.MaskSources.Count > 256 || asset.MaskSources.Select(x => x.SourceId).Distinct(StringComparer.Ordinal).Count() != asset.MaskSources.Count)
                         throw new InvalidDataException("External mask source provider returned an invalid catalog.");
                     foreach (var source in asset.MaskSources)

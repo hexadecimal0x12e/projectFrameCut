@@ -1,6 +1,7 @@
 using projectFrameCut.Drawing.Base;
 using projectFrameCut.Drawing.Base.Picture;
 using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.PluginIsolation;
 using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Render.RPCProtocol;
 
@@ -14,6 +15,9 @@ public class RemoteRpcVideoSource : IVideoSource
     private readonly ExternalVideoSourceReference? _source;
     private ExternalVideoSourceDescriptor? _descriptor;
     private Guid _instanceId;
+
+    /// <summary>Per-frame source parameters forwarded to the external provider.</summary>
+    public IReadOnlyDictionary<string, object>? SourceArguments { get; set; }
 
     public RemoteRpcVideoSource() { }
 
@@ -79,7 +83,7 @@ public class RemoteRpcVideoSource : IVideoSource
         if (_instanceId != Guid.Empty) return;
         try
         {
-            var created = CreateInstanceAsync(_source).AsTask().GetAwaiter().GetResult();
+            var created = CreateInstanceAsync(_source, EncodeSourceArguments()).AsTask().GetAwaiter().GetResult();
             if (created.InstanceId == Guid.Empty) throw new InvalidDataException("External RPC video source returned an empty instance ID.");
             _instanceId = created.InstanceId;
             var initialized = InitializeInstanceAsync(_source.ClientId, State()).AsTask().GetAwaiter().GetResult();
@@ -143,6 +147,7 @@ public class RemoteRpcVideoSource : IVideoSource
         ObjectDisposedException.ThrowIf(Disposed, this);
         EnsureInitialized();
         request.State = State();
+        request.Arguments = EncodeSourceArguments();
         try
         {
             var frame = ReadInstanceAsync(_source!.ClientId, request).AsTask().GetAwaiter().GetResult();
@@ -155,6 +160,7 @@ public class RemoteRpcVideoSource : IVideoSource
             _instanceId = Guid.Empty;
             Initialize();
             request.State = State();
+            request.Arguments = EncodeSourceArguments();
             var frame = ReadInstanceAsync(_source!.ClientId, request).AsTask().GetAwaiter().GetResult();
             frame.Validate();
             Index = request.TargetFrame == uint.MaxValue ? request.TargetFrame : request.TargetFrame + 1;
@@ -167,10 +173,20 @@ public class RemoteRpcVideoSource : IVideoSource
         if (_instanceId == Guid.Empty) Initialize();
     }
 
-    protected virtual ValueTask<ExternalVideoSourceInstance> CreateInstanceAsync(ExternalVideoSourceReference source) => ExternalVideoSourceRegistry.CreateAsync(source, CancellationToken.None);
+    protected virtual ValueTask<ExternalVideoSourceInstance> CreateInstanceAsync(ExternalVideoSourceReference source, IReadOnlyDictionary<string, IsolationValue> arguments) => ExternalVideoSourceRegistry.CreateAsync(source, arguments, CancellationToken.None);
     protected virtual ValueTask<ExternalVideoSourceInstance> InitializeInstanceAsync(Guid clientId, ExternalVideoSourceStateRequest state) => ExternalVideoSourceRegistry.InitializeAsync(clientId, state, CancellationToken.None);
     protected virtual ValueTask<ExternalVideoFrame> ReadInstanceAsync(Guid clientId, ExternalVideoSourceReadRequest request) => ExternalVideoSourceRegistry.ReadAsync(clientId, request, CancellationToken.None);
     protected virtual ValueTask ReleaseInstanceAsync(Guid clientId, ExternalVideoSourceStateRequest state) => ExternalVideoSourceRegistry.ReleaseAsync(clientId, state);
+
+    protected Dictionary<string, IsolationValue> EncodeSourceArguments()
+    {
+        var result = new Dictionary<string, IsolationValue>(StringComparer.Ordinal);
+        if (SourceArguments is null) return result;
+        foreach (var (key, value) in SourceArguments)
+            try { result[key] = IsolationValueConverter.FromObject(value); }
+            catch (NotSupportedException) { }
+        return result;
+    }
 
     protected ExternalVideoSourceStateRequest State() => new()
     {
@@ -178,6 +194,7 @@ public class RemoteRpcVideoSource : IVideoSource
         Index = Index,
         EnableLock = EnableLock,
         StrictMode = StrictMode,
+        Arguments = EncodeSourceArguments(),
     };
 
     private static ExternalVideoSourceReference ParsePath(string path)

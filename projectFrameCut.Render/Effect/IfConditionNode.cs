@@ -27,8 +27,8 @@ public sealed class IfConditionNodeEffectProvider : EffectProviderBase
     protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() =>
         new Dictionary<string, EffectArgumentFieldDescriptor>
         {
-            ["TrueValue"] = Field("TrueValue", EffectArgumentFieldType.Any | EffectArgumentFieldType.CanNotBeStatic, ""),
-            ["FalseValue"] = Field("FalseValue", EffectArgumentFieldType.Any | EffectArgumentFieldType.CanNotBeStatic, ""),
+            ["TrueValue"] = Field("TrueValue", EffectArgumentFieldType.Any, ""),
+            ["FalseValue"] = Field("FalseValue", EffectArgumentFieldType.Any, ""),
         };
 
     protected override EffectArgumentFieldDescriptor DefineOutField() => Field(OutputAnchorKey, EffectArgumentFieldType.Any, "");
@@ -44,9 +44,16 @@ public sealed class IfConditionNodeEffectProvider : EffectProviderBase
     public override EffectArgumentFieldType ResolveFieldType(string fieldId, bool isInput, EffectFieldTypeContext context)
     {
         if (isInput && context.State.Fields.TryGetValue(fieldId, out var field) && !field.FieldType.HasFlag(EffectArgumentFieldType.Any)) return field.FieldType;
-        var type = context.InputTypes.GetValueOrDefault("TrueValue", EffectArgumentFieldType.Any);
+        var type = BranchType("TrueValue");
         return type.HasFlag(EffectArgumentFieldType.Any) || type.BaseType() == EffectArgumentFieldType.Unknown
-            ? context.InputTypes.GetValueOrDefault("FalseValue", EffectArgumentFieldType.Any) : type;
+            ? BranchType("FalseValue") : type;
+
+        EffectArgumentFieldType BranchType(string key)
+        {
+            var branch = context.InputTypes.GetValueOrDefault(key, EffectArgumentFieldType.Any);
+            return branch.HasFlag(EffectArgumentFieldType.Any) || branch.BaseType() == EffectArgumentFieldType.Unknown
+                ? EffectFieldTypes.InferValueType(context.Parameters.GetValueOrDefault(key)) : branch;
+        }
     }
 }
 

@@ -50,6 +50,13 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                         new(0, 0, width, height, false), false)
                     : new(frame.Source, initialPosition, preserveAspect);
             }
+            if (provider is AudioMixtureSourceProvider audioSource)
+            {
+                if (!node.Enabled) throw new InvalidOperationException($"Audio mixture source {id} is disabled.");
+                return audioSource.IsUnder
+                    ? new(frame.UnderAudio ?? throw new InvalidOperationException("The underlying audio is unavailable."), initialPosition, preserveAspect)
+                    : new(frame.Source, initialPosition, preserveAspect);
+            }
             if (provider is IClipValueEndpointProvider { IsExport: false } endpointInput)
             {
                 if (!node.Enabled || frame.Clip is null || ClipValueFrameContext.Current is null)
@@ -69,7 +76,7 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
             var activeEffects = node.Enabled ? node.Effects.Select(e => (Effect: e, Progress: frame.EffectProgress(e)))
                 .Where(e => e.Progress.HasValue).ToArray() : [];
             var input = MainInput(useDefault && activeEffects.Length > 0);
-            if (provider.TypeOfEffect == EffectType.MixtureProvider && activeEffects.Length == 0)
+            if (provider.TypeOfEffect is EffectType.MixtureProvider or EffectType.AudioMixtureProvider && activeEffects.Length == 0)
                 return resolver.Resolve(node.Bindings.GetValueOrDefault(MixtureProviderBase.UpperInputKey));
             if (useDefault && activeEffects.Length > 0 && (input.Value is null || input.IsInactive))
                 input = resolver.Resolve(node.Bindings.GetValueOrDefault("DefaultValue"));
@@ -105,6 +112,9 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                 string? selectedKey = provider is IfConditionNodeEffectProvider
                     ? (ReadCondition(IfConditionNodeEffectProvider.ConditionKey) ? "TrueValue" : "FalseValue") : null;
                 var selectedInput = selectedKey is null ? null : resolver.Resolve(node.Bindings.GetValueOrDefault(selectedKey));
+                if (selectedKey is not null && string.IsNullOrEmpty(node.Bindings.GetValueOrDefault(selectedKey))
+                    && node.Fields.TryGetValue(selectedKey, out var selectedField) && StaticValue(selectedField) is { } staticSelected)
+                    selectedInput = new(staticSelected, initialPosition, preserveAspect);
                 if (selectedInput?.IsInactive is true) return frame.CreateInactive(provider);
                 if (provider is IfConditionNodeEffectProvider && selectedInput is { Value: null })
                 {
@@ -133,6 +143,8 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                     {
                         var resolved = key == selectedKey ? selectedInput!.Value : resolver.Resolve(binding).Value;
                         if (ReferenceEquals(resolved, EffectBranchState.Inactive)) return frame.CreateInactive(provider);
+                        if (provider is EqualityComparisonNodeEffectProvider && (key is "A" or "B")
+                            && string.IsNullOrEmpty(binding) && StaticValue(field) is { } staticOperand) resolved = staticOperand;
                         parameter = key == selectedKey || provider is EqualityComparisonNodeEffectProvider && (key is "A" or "B")
                             ? resolved : resolved ?? (provider.TypeOfEffect == EffectType.MixtureProvider && key == MixtureProviderBase.ContentPositionKey
                                 ? null : frame.Fallback(field));
@@ -179,7 +191,14 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                     object? computed;
                     object? Compute()
                     {
-                        if (effect is not IMixture mixer) return EffectPictureProcessing.Compute(effect, context, values);
+                    if (effect is IAudioMixture audioMixer)
+                    {
+                        if (parameters.GetValueOrDefault(AudioMixtureProviderBase.UpperInputKey) is not IAudioSamples<float> upperAudio
+                            || parameters.GetValueOrDefault(AudioMixtureProviderBase.LowerInputKey) is not IAudioSamples<float> lowerAudio)
+                            throw new InvalidOperationException($"Audio mixture {id} requires upper and lower audio.");
+                        return audioMixer.Mix(upperAudio, lowerAudio);
+                    }
+                    if (effect is not IMixture mixer) return EffectPictureProcessing.Compute(effect, context, values);
                         if (parameters.GetValueOrDefault(MixtureProviderBase.UpperInputKey) is not IPicture upper
                             || parameters.GetValueOrDefault(MixtureProviderBase.LowerInputKey) is not IPicture lower)
                             throw new InvalidOperationException($"Mixture {id} requires upper and lower pictures.");
@@ -197,7 +216,7 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                         return EffectPictureProcessing.Mix(mixer, lower, upper, pixelMode,
                             upperPosition.TargetX, upperPosition.TargetY, width, height);
                     }
-                    computed = frame.Stage != EffectStage.SpeedVariance && effect is not IMixture && FrameHashContext.Current is { } hashes
+                    computed = frame.Stage != EffectStage.SpeedVariance && effect is not (IMixture or IAudioMixture) && FrameHashContext.Current is { } hashes
                         ? hashes.ComputeEffect(effect, context, Compute, provider.IsDeterministic, provider, Array.IndexOf(node.Effects, effect))
                         : Compute();
                     if (effect is IMultipleOutputEffect)
@@ -256,6 +275,9 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
             throw;
         }
     }
+
+    private static object? StaticValue(IEffectArgumentField field) =>
+        field is StaticEffectArgumentField { Value: { } value } && value is not string { Length: 0 } ? value : null;
 
     private DynamicEffectValue MainInput(bool useDefault)
     {

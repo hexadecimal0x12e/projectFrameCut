@@ -1,4 +1,4 @@
-﻿using CommunityToolkit.Maui;
+using CommunityToolkit.Maui;
 using CommunityToolkit.Maui.Extensions;
 using CommunityToolkit.Maui.Views;
 using Microsoft.Maui.Controls.Shapes;
@@ -124,22 +124,25 @@ namespace projectFrameCut.DraftStuff
             var sw = Stopwatch.StartNew();
             PropertyPanelBuilder ppb = new();
             var snapshot = await RequestEffectPanelAsync(clip, stage, null);
-            if (snapshot is null)
+            if (snapshot is null || !snapshot.Available)
             {
                 ppb.AddText(new Label
                 {
-                    Text = PPLocalizedResources.EffectBind_NoConnection + " (editing RPC unavailable)",
+                    Text = snapshot is null
+                        ? PPLocalizedResources.ClipFallback_IncorrectConfiguredEffect_General
+                        : snapshot.UnavailableReason ?? "Effect editing is unavailable.",
                     TextColor = Colors.OrangeRed, LineBreakMode = LineBreakMode.WordWrap
                 });
-                return ppb;
-            }
-            if (!snapshot.Available)
-            {
-                ppb.AddText(new Label
+                if (snapshot?.Diagnostics.Count > 0)
                 {
-                    Text = snapshot.UnavailableReason ?? "Effect editing is unavailable.",
-                    TextColor = Colors.OrangeRed, LineBreakMode = LineBreakMode.WordWrap
-                });
+                    ppb.AddText(new Label
+                    {
+                        Text = string.Join(Environment.NewLine, snapshot.Diagnostics.Select(d => $"⚠ [{d.Code}] {d.Message}")),
+                        TextColor = Colors.OrangeRed, FontAttributes = FontAttributes.Bold,
+                        LineBreakMode = LineBreakMode.WordWrap
+                    });
+                }
+                AppendLocalEffectRecovery(ppb, clip, handler);
                 return ppb;
             }
 
@@ -450,30 +453,159 @@ namespace projectFrameCut.DraftStuff
             return ppb;
         }
 
+        /// <summary>
+        /// 编辑 RPC 构建面板失败时，直接用本地 provider 列出可删除的 Effect 并标出能定位到的问题。
+        /// 这样即使绑定图损坏导致整张效果面板无法生成，用户仍能移除有问题的 Effect 来修复。
+        /// </summary>
+        private void AppendLocalEffectRecovery(PropertyPanelBuilder ppb, ClipElementUI clip,
+            EventHandler<PropertyPanelPropertyChangedEventArgs> handler)
+        {
+            var providers = clip.EffectProviders;
+            if (providers is not { Count: > 0 }) return;
+
+            var problems = new Dictionary<Guid, List<string>>();
+            void AddProblem(Guid? id, string message)
+            {
+                if (id is not { } key) return;
+                if (!problems.TryGetValue(key, out var list)) problems[key] = list = [];
+                if (!list.Contains(message)) list.Add(message);
+            }
+
+            string? failure = null;
+            if (ClipInitializationFailure.IsMarked(clip.ExtraData))
+            {
+                failure = ClipInitializationFailure.GetDescription(clip.ExtraData);
+                if (!string.IsNullOrWhiteSpace(failure))
+                {
+                    ppb.AddText(new Label
+                    {
+                        Text = failure, TextColor = Colors.OrangeRed, FontAttributes = FontAttributes.Bold,
+                        LineBreakMode = LineBreakMode.WordWrap
+                    });
+                }
+            }
+
+            foreach (var provider in providers.Values)
+            {
+                try
+                {
+                    _ = provider.Fields;
+                    _ = provider.GetOutputFields();
+                }
+                catch (Exception ex)
+                {
+                    AddProblem(provider.Id, ex.Message);
+                }
+                if (!string.IsNullOrWhiteSpace(failure)
+                    && failure.Contains(provider.Id.ToString(), StringComparison.OrdinalIgnoreCase))
+                    AddProblem(provider.Id, PPLocalizedResources.ClipFallback_IncorrectConfiguredEffect);
+            }
+
+            try
+            {
+                var dynamicEffects = DynamicEffectCalculation.Enabled(clip.ExtraData);
+                foreach (var d in EffectBindingHelper.ValidateBindings(providers, forward: dynamicEffects))
+                    AddProblem(d.ProviderId, $"[{d.Code}] {d.Message}");
+            }
+            catch (Exception ex)
+            {
+                Log(ex, $"Validate local effect providers for clip {clip.Id}", this);
+                ppb.AddText(new Label
+                {
+                    Text = ex.Message, TextColor = Colors.OrangeRed, LineBreakMode = LineBreakMode.WordWrap
+                });
+            }
+
+            var localizedNames = new Dictionary<string, string>();
+            try { localizedNames = EffectServices.GetLocalizedEffectProviderNames(CapabilityCatalog, "", false); }
+            catch (Exception ex) { Log(ex, "Resolve localized effect names for local recovery panel", this); }
+            var ordered = providers.Values
+                .OrderByDescending(p => problems.ContainsKey(p.Id))
+                .ThenBy(p => p.Stage)
+                .ThenBy(p => p.Name ?? "", StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            foreach (var provider in ordered)
+            {
+                var id = provider.Id;
+                string title;
+                string typeName;
+                string stageName;
+                try
+                {
+                    typeName = provider.TypeName ?? "";
+                    title = string.IsNullOrWhiteSpace(provider.Name)
+                        ? localizedNames.GetValueOrDefault(typeName, typeName)
+                        : provider.Name;
+                    stageName = provider.Stage.ToString();
+                }
+                catch (Exception ex)
+                {
+                    title = typeName = id.ToString();
+                    stageName = ex.Message;
+                }
+
+                ppb.AddSeparator();
+                ppb.AddText(new SingleLineLabel(title, 18));
+                ppb.AddText(new Label
+                {
+                    Text = $"{typeName} · {stageName} · {id}", TextColor = Colors.Gray, FontSize = 11,
+                    LineBreakMode = LineBreakMode.WordWrap
+                });
+                if (problems.TryGetValue(id, out var messages))
+                {
+                    ppb.AddText(new Label
+                    {
+                        Text = "⚠ " + string.Join(Environment.NewLine, messages),
+                        TextColor = Colors.OrangeRed, FontAttributes = FontAttributes.Bold,
+                        LineBreakMode = LineBreakMode.WordWrap
+                    });
+                }
+                ppb.AddButton(PPLocalizedResources.EffectProp_Remove, (s, e) => RunPanelAction(() =>
+                {
+                    if (clip.EffectProviders is not { } current || !current.ContainsKey(id)) return;
+                    EffectBindingHelper.RemoveProvider(current, id);
+                    try
+                    {
+                        RebuildAllEffects(clip);
+                        clip.ClearInitializationFailureIndicator();
+                        Log($"Removed effect provider {id} from clip {clip.Id} through local recovery panel.");
+                    }
+                    catch (Exception ex)
+                    {
+                        ClipInitializationFailure.Mark(clip.ExtraData, "Effect initialization", ex);
+                        clip.ApplyInitializationFailureIndicator();
+                        Log(ex, $"Rebuild effects after removing provider {id} from clip {clip.Id}", this);
+                    }
+                    handler?.Invoke(ppb, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
+                }));
+            }
+        }
+
         /// <summary>Asks the editing backend for the effect panel model of the given clip and stage.</summary>
         private async Task<EffectPanelSnapshot?> RequestEffectPanelAsync(ClipElementUI clip, EffectStage stage, EffectEditAction? action)
         {
             if (page.EditingClient is not { } editing) return null;
-            var providers = (clip.EffectProviders?.Values ?? Enumerable.Empty<IEffectProvider>())
-                .Select(EffectBindingHelper.SerializeProvider).ToArray();
-            var range = page.GetClipFrameRange(clip);
-            var request = new EffectPanelRequest
-            {
-                ProvidersJson = JsonSerializer.Serialize(providers, savingOpts),
-                Stage = (int)stage,
-                ClipType = (int)clip.ClipType,
-                ShowAllEffects = showAllEffect,
-                DynamicEffects = DynamicEffectCalculation.Enabled(clip.ExtraData),
-                HasBoundSoundTrack = !string.IsNullOrWhiteSpace(clip.BindedSoundTrack),
-                SupportsNativeEffects = clip.SupportsNativeEffects,
-                ClipStartFrame = (int)Math.Min(range.Start, int.MaxValue),
-                ClipDuration = (int)Math.Min(range.Duration, int.MaxValue),
-                ActionJson = action is null ? "" : JsonSerializer.Serialize(action, savingOpts),
-                ClipId = action is null ? Guid.Empty : clip.Id,
-                Basis = action is null ? null : page.CaptureEffectEdit(clip),
-            };
             try
             {
+                var providers = (clip.EffectProviders?.Values ?? Enumerable.Empty<IEffectProvider>())
+                    .Select(EffectBindingHelper.SerializeProvider).ToArray();
+                var range = page.GetClipFrameRange(clip);
+                var request = new EffectPanelRequest
+                {
+                    ProvidersJson = JsonSerializer.Serialize(providers, savingOpts),
+                    Stage = (int)stage,
+                    ClipType = (int)clip.ClipType,
+                    ShowAllEffects = showAllEffect,
+                    DynamicEffects = DynamicEffectCalculation.Enabled(clip.ExtraData),
+                    HasBoundSoundTrack = !string.IsNullOrWhiteSpace(clip.BindedSoundTrack),
+                    SupportsNativeEffects = clip.SupportsNativeEffects,
+                    ClipStartFrame = (int)Math.Min(range.Start, int.MaxValue),
+                    ClipDuration = (int)Math.Min(range.Duration, int.MaxValue),
+                    ActionJson = action is null ? "" : JsonSerializer.Serialize(action, savingOpts),
+                    ClipId = action is null ? Guid.Empty : clip.Id,
+                    Basis = action is null ? null : page.CaptureEffectEdit(clip),
+                };
                 var response = action is null
                     ? await editing.GetClipEffectPanelAsync(request)
                     : await editing.ApplyClipEffectEditAsync(request);
@@ -595,7 +727,7 @@ namespace projectFrameCut.DraftStuff
                         Description = uiProvider.GetLocalizedEffectDescription(instance, PluginManager.CurrentLocale),
                         Thumbnail = displayItem.Thumbnail,
                         VideoThumbnail = displayItem.VideoThumbnail,
-                        EffectTypeName = GetEffectTypeName(instance.Target),
+                        EffectTypeName = GetEffectTypeName(instance),
                     });
                 }
                 catch
@@ -1343,6 +1475,13 @@ namespace projectFrameCut.DraftStuff
             return result.ToString();
         }
 
+        private static string GetEffectTypeName(IEffectProvider provider) => provider switch
+        {
+            VirtualAudioSourceProvider => Localized.DraftPage_AssetPanel_AssetType_VirtualAudio,
+            VirtualVideoSourceProvider => Localized.DraftPage_AssetPanel_AssetType_VirtualVideo,
+            _ => GetEffectTypeName(provider.Target),
+        };
+
         internal static bool CanSelectEffectProvider(
             IEffectProvider provider,
             EffectTarget target,
@@ -1352,7 +1491,8 @@ namespace projectFrameCut.DraftStuff
         {
             const EffectTarget targetKinds = EffectTarget.Video | EffectTarget.Audio | EffectTarget.Text
                 | EffectTarget.VectorComponent | EffectTarget.VectorPicture | EffectTarget.SpeedVariance | EffectTarget.Mixture
-                | EffectTarget.ColorAdjustment | EffectTarget.SourceReplacement | EffectTarget.ValueProvider | EffectTarget.ClipPosition;
+                | EffectTarget.ColorAdjustment | EffectTarget.SourceReplacement | EffectTarget.ValueProvider | EffectTarget.ClipPosition
+                | EffectTarget.AudioMixture;
             bool pipeline = provider.Target.HasFlag(EffectTarget.Pipeline);
             if (provider.TypeOfEffect == EffectType.Transform || pipeline && !includePipelineProviders)
                 return false;
@@ -1442,7 +1582,7 @@ namespace projectFrameCut.DraftStuff
                         Description = description,
                         Thumbnail = displayItem.Thumbnail,
                         VideoThumbnail = displayItem.VideoThumbnail,
-                        EffectTypeName = GetEffectTypeName(instance.Target),
+                        EffectTypeName = GetEffectTypeName(instance),
                     });
                 }
                 catch
@@ -1453,7 +1593,7 @@ namespace projectFrameCut.DraftStuff
                         Title = bundleTypeName,
                         Description = "",
                         Thumbnail = null,
-                        EffectTypeName = GetEffectTypeName(instance.Target)
+                        EffectTypeName = GetEffectTypeName(instance)
                     });
                 }
             }

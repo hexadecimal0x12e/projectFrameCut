@@ -892,7 +892,7 @@ Configure auto-run behavior through the OS's Setting.
             await using var httpHost = httpListenUri is null
                 ? null
                 : await StartHttpRpcServerAsync(service, httpListenUri, httpToken!, httpProjectRoot, dataRoot, cancellationToken, editingEndpoint: editing).ConfigureAwait(false);
-            await new NamedPipeRenderServer(service, allowAdditionalPipes: !privateRender, requestDirectory: Path.Combine(AppDataPath, "RpcRequest"),
+            await new NamedPipeRenderServer(service, allowAdditionalPipes: !privateRender || editing is not null, requestDirectory: Path.Combine(AppDataPath, "RpcRequest"),
                 externalRpcAllowed: () => ExternalRpcPipeSettings.Load(dataRoot).AllowExternalRPC,
                 externalSourcesAllowed: () => ExternalSourceSettings.Load(dataRoot).AllowRpcSources,
 #if WINDOWS

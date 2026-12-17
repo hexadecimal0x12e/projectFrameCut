@@ -373,6 +373,10 @@
 		</ItemGroup>
 	</Target>
 
+	<PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+		<EnableMauiIncrementalHotReload>false</EnableMauiIncrementalHotReload>
+	</PropertyGroup>
+
 	<ItemGroup>
 		<MauiXaml Update="AssetsLibraryPage.xaml">
 			<Generator>MSBuild:Compile</Generator>

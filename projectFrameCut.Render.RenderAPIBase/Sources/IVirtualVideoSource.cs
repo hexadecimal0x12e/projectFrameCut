@@ -1,5 +1,6 @@
 ﻿using projectFrameCut.Drawing.Base;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
+using projectFrameCut.Render.RenderAPIBase.Plugins;
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -10,14 +11,9 @@ namespace projectFrameCut.Render.RenderAPIBase.Sources
     /// A mini decoder designed for generating frames from a virtual source. 
     /// This is useful for generating frames from a procedural source, such as a shader or a mathematical function.
     /// </summary>
-    public interface IVirtualVideoSource : IDisposable
+    public interface IVirtualVideoSource : IDisposable, IExtensibleObject
     {
         public bool IsDeterministic { get; }
-
-        /// <summary>
-        /// Get the type name of this virtual decoder. Should be the same as the class name.
-        /// </summary>
-        public string TypeName { get; }
 
         IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields =>
             new Dictionary<string, ClipArgumentFieldDescriptor>();

@@ -15,6 +15,12 @@ public partial class DraftEffectBindingView
         UpdateAddEffectsPanel();
     }
 
+    private void OnCompositionAudioEffectsChanged(object? sender, CheckedChangedEventArgs e)
+    {
+        _addEffectsContext = null;
+        UpdateAddEffectsPanel();
+    }
+
     private enum CompositionPipeline { Mixture, LeftTransform, RightTransform }
 
     private const string CompositionPipelineKey = "__DraftEffectBindingView_CompositionPipeline__";
@@ -62,7 +68,7 @@ public partial class DraftEffectBindingView
     /// 未配置混合器时的虚拟占位符。它只存在于编辑器视图中，不会写入 <see cref="ClipElementUI.EffectProviders"/>；
     /// 只有用户实际修改它（改参数或接线）时才实体化，避免额外的查询与渲染开销。
     /// </summary>
-    private ClassicOverlayMixtureProvider? _mixturePlaceholder;
+    private IEffectProvider? _mixturePlaceholder;
 
     private bool IsMixturePlaceholder(IEffectProvider? provider) =>
         provider is not null && ReferenceEquals(provider, _mixturePlaceholder);
@@ -73,16 +79,17 @@ public partial class DraftEffectBindingView
     private void SyncMixturePlaceholder()
     {
         if (_clip?.EffectProviders is not { } providers) return;
+        bool audio = _clip.ClipType == ClipMode.AudioClip;
+        var mixtureType = audio ? EffectType.AudioMixtureProvider : EffectType.MixtureProvider;
         bool needed = _stage == EffectStage.Composition
             && !IsRenderOutputMarker
             && _compositionPipeline == CompositionPipeline.Mixture
-            && _clip.ClipType != ClipMode.AudioClip
-            && !providers.Values.Any(p => p.TypeOfEffect == EffectType.MixtureProvider);
+            && !providers.Values.Any(p => p.TypeOfEffect == mixtureType);
         if (needed)
         {
             if (_mixturePlaceholder is null)
             {
-                _mixturePlaceholder = CreateMixturePlaceholder(providers);
+                _mixturePlaceholder = CreateMixturePlaceholder(providers, audio);
                 AddProviderNode(_mixturePlaceholder);
                 return;
             }
@@ -113,14 +120,12 @@ public partial class DraftEffectBindingView
     private IEffectProvider? FindDisplayProvider(Guid id) =>
         _clip?.EffectProviders?.GetValueOrDefault(id) ?? (_mixturePlaceholder?.Id == id ? _mixturePlaceholder : null);
 
-    private static ClassicOverlayMixtureProvider CreateMixturePlaceholder(
-        IReadOnlyDictionary<Guid, IEffectProvider> providers)
+    private static IEffectProvider CreateMixturePlaceholder(
+        IReadOnlyDictionary<Guid, IEffectProvider> providers, bool audio)
     {
-        var placeholder = new ClassicOverlayMixtureProvider
-        {
-            Id = MixturePlaceholderId,
-            Stage = EffectStage.Composition,
-        };
+        IEffectProvider placeholder = audio ? new AudioMixtureProvider() : new ClassicOverlayMixtureProvider();
+        placeholder.Id = MixturePlaceholderId;
+        placeholder.Stage = EffectStage.Composition;
         RefreshMixturePlaceholderBindings(placeholder, providers);
         placeholder.SetFinalOutputSource(true);
         EffectBindingHelper.MaterializeFields([placeholder]);
@@ -133,6 +138,22 @@ public partial class DraftEffectBindingView
     private static void RefreshMixturePlaceholderBindings(
         IEffectProvider placeholder, IReadOnlyDictionary<Guid, IEffectProvider> providers)
     {
+        if (placeholder is AudioMixtureProvider)
+        {
+            var audioUpper = providers.Values.FirstOrDefault(p => p.Id != placeholder.Id && p.Stage == EffectStage.Composition && p.IsFinalOutputSource())
+                ?? providers.Values.OfType<AudioMixtureSourceProvider>().FirstOrDefault(p => !p.IsUnder);
+            var audioLower = providers.Values.OfType<AudioMixtureSourceProvider>().FirstOrDefault(p => p.IsUnder);
+            void ApplyAudio(string key, string? source)
+            {
+                if (string.IsNullOrWhiteSpace(source)) return;
+                if (placeholder.TryGetFieldBinding(key, out var current) && current == source) return;
+                placeholder.SetFieldBinding(key, source);
+            }
+            ApplyAudio(AudioMixtureProviderBase.UpperInputKey,
+                audioUpper is null ? null : audioUpper is AudioMixtureSourceProvider ? audioUpper.Id.ToString() : audioUpper.GetFinalOutputSourceId());
+            ApplyAudio(AudioMixtureProviderBase.LowerInputKey, audioLower?.Id.ToString());
+            return;
+        }
         var upper = providers.Values.FirstOrDefault(p => p.Stage == EffectStage.Composition && p.IsFinalOutputSource())
             ?? providers.Values.OfType<MixtureSourceProvider>().FirstOrDefault(p => !p.IsUnder);
         var lower = providers.Values.OfType<MixtureSourceProvider>().FirstOrDefault(p => p.IsUnder);
@@ -157,6 +178,8 @@ public partial class DraftEffectBindingView
         _mixturePlaceholder = null;
         providers[placeholder.Id] = placeholder;
         EffectBindingHelper.SetFinalOutput(providers, placeholder.Id, EffectStage.Composition);
+        if (placeholder is AudioMixtureProvider)
+            AudioOutputProvider.Ensure(providers).SetFieldBinding(AudioOutputProvider.AudioKey, placeholder.GetFinalOutputSourceId());
         return true;
     }
 
@@ -188,8 +211,8 @@ public partial class DraftEffectBindingView
         var left = Collect(composition.Values.Where(p => ProviderPipeline(p) == CompositionPipeline.LeftTransform));
         var right = Collect(composition.Values.Where(p => ProviderPipeline(p) == CompositionPipeline.RightTransform));
         var mixture = Collect(composition.Values.Where(p => p.TypeOfEffect != EffectType.Transform
-            && (p is MixtureSourceProvider || p.IsFinalOutputSource()
-                || p.TypeOfEffect is EffectType.MixtureProvider or EffectType.SpeedVarianceProvider
+            && (p is MixtureSourceProvider or AudioMixtureSourceProvider or AudioOutputProvider || p.IsFinalOutputSource()
+                || p.TypeOfEffect is EffectType.MixtureProvider or EffectType.AudioMixtureProvider or EffectType.SpeedVarianceProvider
                 || ProviderPipeline(p) == CompositionPipeline.Mixture && !left.Contains(p.Id) && !right.Contains(p.Id))));
         foreach (var p in composition.Values.Where(p => p.TypeOfEffect != EffectType.Transform
             && !p.MetaData.ContainsKey(CompositionPipelineKey) && !mixture.Contains(p.Id)))
@@ -210,8 +233,8 @@ public partial class DraftEffectBindingView
 
     private static bool CanAddToPipeline(IEffectProvider provider, EffectStage stage, CompositionPipeline pipeline) =>
         stage != EffectStage.Composition || pipeline == CompositionPipeline.Mixture
-        || (provider.Target.HasFlag(EffectTarget.ValueProvider) || provider.Target.HasFlag(EffectTarget.Pipeline))
-            && provider.TypeOfEffect is not (EffectType.Transform or EffectType.MixtureProvider or EffectType.SpeedVarianceProvider);
+            || (provider.Target.HasFlag(EffectTarget.ValueProvider) || provider.Target.HasFlag(EffectTarget.Pipeline))
+            && provider.TypeOfEffect is not (EffectType.Transform or EffectType.MixtureProvider or EffectType.AudioMixtureProvider or EffectType.SpeedVarianceProvider);
 
     private void AssignCurrentPipeline(IEffectProvider provider)
     {

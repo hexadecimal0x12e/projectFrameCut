@@ -63,7 +63,7 @@ internal sealed class DynamicEffectFrame
         int relativeWidth, int relativeHeight, ClipPositionTuple initialPosition, bool preserveAspect,
         bool processFromCanvas, CancellationToken cancellationToken, Action<IEffect, object?>? afterNode,
         float progress, float? clipProgress, float? vectorProgress, IPicture? underPicture,
-        IPicture.PicturePixelMode? mixturePixelMode)
+        IPicture.PicturePixelMode? mixturePixelMode, IAudioSamples<float>? underAudio = null)
     {
         this.graph = graph;
         Source = source;
@@ -83,6 +83,7 @@ internal sealed class DynamicEffectFrame
         VectorProgress = vectorProgress;
         UnderPicture = underPicture;
         MixturePixelMode = mixturePixelMode;
+        UnderAudio = underAudio;
     }
 
     public DynamicEffectGraph Graph => graph;
@@ -105,6 +106,7 @@ internal sealed class DynamicEffectFrame
     public float? ClipProgress { get; }
     public float? VectorProgress { get; }
     public IPicture? UnderPicture { get; }
+    public IAudioSamples<float>? UnderAudio { get; }
     public IPicture.PicturePixelMode? MixturePixelMode { get; }
     public HashSet<IPicture> Pictures { get; init; } = new(ReferenceEqualityComparer.Instance);
     public Dictionary<Guid, object?> Variables { get; init; } = new();

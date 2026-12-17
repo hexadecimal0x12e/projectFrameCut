@@ -49,10 +49,11 @@ public class ProjectExternalVideoSource : RemoteRpcVideoSource
         TargetFrame = frame, SourceX = x, SourceY = y, SourceWidth = width, SourceHeight = height,
         TargetWidth = targetWidth, TargetHeight = targetHeight, UseRegion = true, HasAlpha = true,
     });
-    protected override ValueTask<ExternalVideoSourceInstance> CreateInstanceAsync(ExternalVideoSourceReference source)
+    protected override ValueTask<ExternalVideoSourceInstance> CreateInstanceAsync(ExternalVideoSourceReference source,
+        IReadOnlyDictionary<string, IsolationValue> arguments)
     {
         client = host.GetClient(source.ClientId);
-        return client.CreateAsync(new() { Source = source });
+        return client.CreateAsync(new() { Source = source, Arguments = new(arguments) });
     }
     protected override ValueTask<ExternalVideoSourceInstance> InitializeInstanceAsync(Guid clientId, ExternalVideoSourceStateRequest state) => client!.InitializeAsync(state);
     protected override ValueTask<ExternalVideoFrame> ReadInstanceAsync(Guid clientId, ExternalVideoSourceReadRequest request)

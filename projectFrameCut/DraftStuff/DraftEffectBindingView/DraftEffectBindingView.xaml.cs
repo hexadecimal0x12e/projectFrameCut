@@ -79,6 +79,7 @@ public partial class DraftEffectBindingView : ContentView
     private bool _loadingStage;
     private ClipElementUI? _clip;
     private EffectFieldTypeResolution? _fieldTypes;
+    private IReadOnlyDictionary<Guid, EffectArgumentFieldType> _expectedOutputTypes = new Dictionary<Guid, EffectArgumentFieldType>();
     private IReadOnlyList<EffectBindingHelper.BindingDiagnostic> _bindingDiagnostics = [];
     private int _fieldTypeVersion;
     private DraftPage? _page;
@@ -274,6 +275,7 @@ public partial class DraftEffectBindingView : ContentView
         _loadingStage = false;
         _clip = clip;
         _fieldTypes = null;
+        _expectedOutputTypes = new Dictionary<Guid, EffectArgumentFieldType>();
         _bindingDiagnostics = [];
         _previewDiagnostics = [];
         SpeedPreviewSummary.IsVisible = false;
@@ -281,10 +283,15 @@ public partial class DraftEffectBindingView : ContentView
         _page = page;
         _showIsNotVisibleInEffectEditorEffect = showIsNotVisibleInEffectEditorEffect;
         EnsureClipArgumentProvider();
-        if (_stage == EffectStage.Composition && _clip.ClipType != ClipMode.AudioClip)
+        if (_stage == EffectStage.Composition)
         {
             _clip.EffectProviders ??= new();
-            MixtureBindings.EnsureSources(_clip.EffectProviders);
+            if (_clip.ClipType != ClipMode.AudioClip) MixtureBindings.EnsureSources(_clip.EffectProviders);
+            if (SupportsAudioComposition)
+            {
+                AudioMixtureBindings.EnsureSources(_clip.EffectProviders, addDefault: true);
+                AudioOutputProvider.Ensure(_clip.EffectProviders);
+            }
         }
         NormalizeBindingConfiguration();
         RefreshCompositionProviders();
@@ -312,7 +319,7 @@ public partial class DraftEffectBindingView : ContentView
                     || !bundle.Target.HasFlag(EffectTarget.Pipeline) && !bundle.Target.HasFlag(EffectTarget.ValueProvider) && !EffectBindingHelper.AreTargetsCompatible(bundle.Target, _clip.GetEffectSelectionTarget(_stage))))
                     continue;
 
-                if (bundle is not (ClipArgumentProvider or RenderOutputProvider)
+                if (bundle is not (ClipArgumentProvider or RenderOutputProvider or AudioOutputProvider)
                     && !(IsRenderOutputMarker && bundle is MixtureSourceProvider { IsUnder: true })
                     && (bundle is not MixtureSourceProvider || IsSourceOutputEnabled("content"))) AddProviderNode(bundle);
             }
@@ -375,12 +382,12 @@ public partial class DraftEffectBindingView : ContentView
         var node = new NodeViewModel
         {
             Id = provider.Id,
-            Kind = provider is MixtureSourceProvider ? NodeKind.Input : NodeKind.Effect,
+            Kind = provider is MixtureSourceProvider or AudioMixtureSourceProvider ? NodeKind.Input : NodeKind.Effect,
             Provider = provider,
             DisplayName = ProviderNodeNameForClip(provider),
         };
         node.BuildPortsFromProvider();
-        if (provider is MixtureSourceProvider { IsUnder: false }) _inputNode = node;
+        if (provider is MixtureSourceProvider { IsUnder: false } or AudioMixtureSourceProvider { IsUnder: false }) _inputNode = node;
         if (provider.MetaData.TryGetValue(ProviderPositionKey("X"), out var x)
             && provider.MetaData.TryGetValue(ProviderPositionKey("Y"), out var y)
             && double.TryParse(x?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var px)
@@ -393,6 +400,10 @@ public partial class DraftEffectBindingView : ContentView
         }
         var position = provider is MixtureSourceProvider source
             ? FindNonOverlappingPosition(node, 50, source.IsUnder ? 350 : 150)
+            : provider is AudioMixtureSourceProvider audioSource
+                ? FindNonOverlappingPosition(node, 50, audioSource.IsUnder ? 650 : 450)
+            : provider.TypeOfEffect == EffectType.AudioMixtureProvider
+                ? FindNonOverlappingPosition(node, 350, 500)
             : FindNonOverlappingPosition(node, 250 + _nodes.Count * 50, 150 + _nodes.Count * 20);
         node.X = position.X;
         node.Y = position.Y;
@@ -421,7 +432,7 @@ public partial class DraftEffectBindingView : ContentView
         }
         foreach (var provider in visible.Values)
         {
-            if (provider is ClipArgumentProvider or RenderOutputProvider
+            if (provider is ClipArgumentProvider or RenderOutputProvider or AudioOutputProvider
                 || provider is MixtureSourceProvider && !IsSourceOutputEnabled("content")) continue;
             if (!_nodes.TryGetValue(provider.Id, out var node))
             {
@@ -431,6 +442,7 @@ public partial class DraftEffectBindingView : ContentView
             node.Provider = provider;
             node.DisplayName = ProviderNodeNameForClip(provider);
             node.FieldTypes = _fieldTypes;
+            node.ExpectedOutputTypes = _expectedOutputTypes;
             node.BuildPortsFromProvider();
             if (node.VisualSignature != GetNodeVisualSignature(node)) RecreateNodeView(node);
         }
@@ -597,7 +609,7 @@ public partial class DraftEffectBindingView : ContentView
         {
             EffectProviderAnchorExtensions.InputKey => "Input",
             EffectProviderAnchorExtensions.OutputKey => "Output",
-            RenderOutputProvider.AudioKey => Localized.Effect_RenderFinalAudio,
+            AudioOutputProvider.AudioKey => Localized.Effect_RenderFinalAudio,
             RenderOutputProvider.PositionKey => Localized.Effect_RenderFinalPosition,
             RenderOutputProvider.ShouldRenderKey => Localized.Effect_RenderShouldRender,
             MixtureProviderBase.UpperInputKey => Localized.Effect_MixtureUpper,
@@ -623,6 +635,8 @@ public partial class DraftEffectBindingView : ContentView
     {
         if (provider is MixtureSourceProvider source)
             return source.IsUnder ? Localized.Effect_UnderClip : Localized.Effect_CurrentClip;
+        if (provider is AudioMixtureSourceProvider audioSource)
+            return audioSource.IsUnder ? "下层混音" : Localized.Effect_RenderSourceAudio;
         if (provider is EffectVariableProvider)
             return $"{provider.Name} ({(provider is EffectVariableReadProvider ? Localized.Effect_VariableRead : Localized.Effect_VariableWrite)})";
         return string.IsNullOrWhiteSpace(provider.Name) || provider.Name.Replace(" ", "") == provider.TypeName
@@ -761,7 +775,7 @@ public partial class DraftEffectBindingView : ContentView
             ToolTipProperties.SetText(box, PortTooltip(node, port));
 
             row.Add(box);
-            if ((node.TerminalField is null || node.Provider is not RenderOutputProvider)
+            if ((node.TerminalField is null || node.Provider is not (RenderOutputProvider or AudioOutputProvider))
                 && (node.Provider is not null || node.Group is not null || node.InputPorts.Count > 1))
             {
                 var nameLabel = new Label { Text = port.DisplayName, FontSize = 10, TextColor = Colors.LightGray,
@@ -1328,7 +1342,7 @@ public partial class DraftEffectBindingView : ContentView
             || interactionVersion != Graph.InteractionVersion
             || !_nodes.TryGetValue(source.Id, out var currentSource) || currentSource != source
             || !_nodes.TryGetValue(target.Id, out var currentTarget) || currentTarget != target) return false;
-        if (DynamicEffectCalculation.HasTypeErrors(types, _clip?.ExtraData) || targetProvider is not null && !types.AreInputsCompatible(targetProvider)
+        if (DynamicEffectCalculation.HasTypeErrors(types, _clip?.ExtraData) || providers.Values.Any(p => !types.AreInputsCompatible(p))
             || target.Kind == NodeKind.Output && target.Provider is null && sourceProvider is not null
                 && !EffectFieldTypes.AreCompatible(types.GetOutputType(sourceProvider, sourcePortKey), _stage.GetContentType()))
         {
@@ -1408,6 +1422,9 @@ public partial class DraftEffectBindingView : ContentView
             return hadOutput;
         }
         if (!providers.TryGetValue(targetId, out var target)) return false;
+        if (target is AudioOutputProvider && (targetPortKey is null && kind is null || targetPortKey == AudioOutputProvider.AudioKey)) return false;
+        if (IsMixtureInput(target, targetPortKey)) return false;
+        if (targetPortKey is null && kind is null && IsCompositionMixture(target)) return false;
 
         if (kind is null && targetPortKey is null)
         {
@@ -1433,6 +1450,14 @@ public partial class DraftEffectBindingView : ContentView
         return hadInput;
     }
 
+    private static bool IsMixtureInput(IEffectProvider? provider, string? fieldId) =>
+        provider?.TypeOfEffect is EffectType.MixtureProvider or EffectType.AudioMixtureProvider
+        && fieldId is MixtureProviderBase.UpperInputKey or MixtureProviderBase.LowerInputKey;
+
+    private static bool IsCompositionMixture(IEffectProvider? provider) =>
+        provider is not null && provider.Stage == EffectStage.Composition
+        && provider.TypeOfEffect is EffectType.MixtureProvider or EffectType.AudioMixtureProvider;
+
     private bool RemoveUIBindingsFrom(Guid sourceId, string? sourcePortKey = null, EffectStage? stage = null, bool currentPipelineOnly = false)
     {
         if (_clip?.EffectProviders is not { } providers) return false;
@@ -1450,6 +1475,8 @@ public partial class DraftEffectBindingView : ContentView
             }
             foreach (var binding in provider.EnumerateFieldBindings().Where(b => Matches(b.Value)).ToList())
             {
+                if (provider is AudioOutputProvider && binding.Key == AudioOutputProvider.AudioKey) continue;
+                if (IsMixtureInput(provider, binding.Key)) continue;
                 provider.ClearFieldBinding(binding.Key);
                 removed = true;
             }
@@ -1472,6 +1499,7 @@ public partial class DraftEffectBindingView : ContentView
     private void DisconnectAllFromNode(NodeViewModel node)
     {
         if (IsMixturePlaceholder(node.Provider)) MaterializeMixturePlaceholder();
+        if (IsCompositionMixture(node.Provider)) return;
         if (node.Group is not null)
         {
             foreach (var port in node.Group.Ports.ToArray())
@@ -1606,7 +1634,7 @@ public partial class DraftEffectBindingView : ContentView
         var description = EffectServices.GetUIProvider(node.Provider).GetLocalizedEffectDescription(node.Provider, PluginManager.CurrentLocale);
         if (!string.IsNullOrWhiteSpace(description))
             PropertiesPanel.Children.Add(new Label { Text = description, FontSize = 12, TextColor = Colors.Gray });
-        if (node.Provider is MixtureSourceProvider) return;
+        if (node.Provider is MixtureSourceProvider or AudioMixtureSourceProvider) return;
 
         if (node.Provider is IClipValueEndpointProvider endpoint)
         {
@@ -1622,7 +1650,9 @@ public partial class DraftEffectBindingView : ContentView
         try
         {
             ArgumentNullException.ThrowIfNull(node.Provider);
-            var ui = node.Provider is ClipArgumentProvider or RenderOutputProvider ? new EffectProviderUI(node.Provider, node.TerminalField is null ? null : node.TerminalFields) : EffectServices.GetUIProvider(node.Provider);
+            var ui = node.Provider is ClipArgumentProvider or RenderOutputProvider or AudioOutputProvider ? new EffectProviderUI(node.Provider, node.TerminalField is null ? null : node.TerminalFields) : EffectServices.GetUIProvider(node.Provider);
+            if (ui is EffectProviderUI typedUi && node.Provider is (IfConditionNodeEffectProvider or EqualityComparisonNodeEffectProvider))
+                typedUi.FieldTypeOverrides = ResolveNodeFieldTypes(node.Provider);
             // Inject the binding host so each field in the property UI can offer a bind action.
             // Note: the property-panel bind channel writes directly into the provider's Fields
             // (via ClipBindingHost), while drag bindings in this view stay in the UI layer only.
@@ -1702,7 +1732,7 @@ public partial class DraftEffectBindingView : ContentView
         var clip = _clip;
         List<(string Text, Action Run)> actions = [];
         AddGroupActions(node, actions);
-        if (GetSourceOutputKey(node) is { } key && !IsFixedSpeedEndpoint(key))
+        if (GetSourceOutputKey(node) is { } key && !IsFixedSpeedEndpoint(key) && node.Provider is not AudioMixtureSourceProvider)
             actions.Add((Localized.DraftPage_ContextMenu_Delete, () => SetSourceOutputEnabled(key, false)));
         if (node.Provider is not null)
         {
@@ -1711,7 +1741,7 @@ public partial class DraftEffectBindingView : ContentView
                 SelectNode(node);
                 RightTabView.SelectedIndex = 0;
             }));
-            if (node.Kind == NodeKind.Effect && !IsMixturePlaceholder(node.Provider))
+            if (node.Kind == NodeKind.Effect && !IsMixturePlaceholder(node.Provider) && !IsCompositionMixture(node.Provider))
                 actions.Add((Localized.DraftPage_ContextMenu_Delete, () => RemoveEffect(node)));
             actions.Add((Localized.Effect_ToggleParamDirection, () => ToggleParamDirection(node)));
         }
@@ -1778,6 +1808,7 @@ public partial class DraftEffectBindingView : ContentView
         if (node.Kind != NodeKind.Effect) return;
         // 默认混合器占位符不是真实配置，不能删除。
         if (IsMixturePlaceholder(node.Provider)) return;
+        if (IsCompositionMixture(node.Provider)) return;
 
         if (_clip.EffectProviders is { } providers)
             EffectBindingHelper.RemoveProvider(providers, node.Id);
@@ -1973,6 +2004,23 @@ public partial class DraftEffectBindingView : ContentView
             && !p.Target.HasFlag(EffectTarget.ValueProvider)
             && p.TypeOfEffect is EffectType.SourceReplacement or EffectType.Transform;
         public EffectFieldTypeResolution? FieldTypes { get; set; }
+        public IReadOnlyDictionary<Guid, EffectArgumentFieldType>? ExpectedOutputTypes { get; set; }
+
+        private EffectArgumentFieldType InputType(string key, EffectArgumentFieldType declared)
+        {
+            var type = FieldTypes?.GetInputType(Provider!, key) ?? declared;
+            if (!type.HasFlag(EffectArgumentFieldType.Any) || Provider is not IfConditionNodeEffectProvider) return type;
+            if (ExpectedOutputTypes is { } expected && expected.TryGetValue(Provider.Id, out var inferred)) return inferred;
+            return type;
+        }
+
+        private EffectArgumentFieldType OutputType(string key, EffectArgumentFieldType declared)
+        {
+            var type = FieldTypes?.GetOutputType(Provider!, key) ?? declared;
+            if (!type.HasFlag(EffectArgumentFieldType.Any) || Provider is not IfConditionNodeEffectProvider) return type;
+            if (ExpectedOutputTypes is { } expected && expected.TryGetValue(Provider.Id, out var inferred)) return inferred;
+            return type;
+        }
 
         public void BuildPortsFromProvider()
         {
@@ -1987,7 +2035,7 @@ public partial class DraftEffectBindingView : ContentView
                 {
                     Kind = PortKind.AnchorInput,
                     Key = kv.Key,
-                    FieldType = FieldTypes?.GetInputType(Provider, kv.Key) ?? kv.Value.FieldType,
+                    FieldType = InputType(kv.Key, kv.Value.FieldType),
                     DeclaredFieldType = kv.Value.FieldType,
                     TypeContract = FieldTypes?.GetInputContract(Provider, kv.Key) ?? kv.Value.TypeContract,
                     DisplayName = EffectProviderUIHelper.FieldName(Provider, kv.Key, true, HumanizePortName(kv.Key)),
@@ -1997,7 +2045,7 @@ public partial class DraftEffectBindingView : ContentView
             OutputPorts = Provider.TypeOfEffect == EffectType.Transform || !DynamicEffectBindings.CanBindOutput(Provider) ? []
                 : Provider.GetOutputFields().Values.Select((p, i) => new NodePort
                 {
-                    Kind = PortKind.AnchorOutput, Key = p.Id, FieldType = FieldTypes?.GetOutputType(Provider, p.Id) ?? p.FieldType,
+                    Kind = PortKind.AnchorOutput, Key = p.Id, FieldType = OutputType(p.Id, p.FieldType),
                     DeclaredFieldType = p.FieldType,
                     TypeContract = FieldTypes?.GetOutputContract(Provider, p.Id) ?? p.TypeContract,
                     DisplayName = EffectProviderUIHelper.FieldName(Provider, p.Id, false, HumanizePortName(p.Id)), Index = i,
@@ -2007,7 +2055,7 @@ public partial class DraftEffectBindingView : ContentView
                 .Where(kv => !kv.Value.FieldType.HasFlag(EffectArgumentFieldType.NotVisibleInEffectPanel)
                           && !IsStageTerminal && !IsNodeInput(Provider, kv.Key))
                 .Select((kv, i) => new NodePort { Kind = PortKind.ParamBind, Key = kv.Key,
-                    FieldType = FieldTypes?.GetInputType(Provider, kv.Key) ?? kv.Value.FieldType,
+                    FieldType = InputType(kv.Key, kv.Value.FieldType),
                     DeclaredFieldType = kv.Value.FieldType,
                     TypeContract = FieldTypes?.GetInputContract(Provider, kv.Key) ?? kv.Value.TypeContract,
                     DisplayName = EffectProviderUIHelper.FieldName(Provider, kv.Key, true,
@@ -2029,6 +2077,7 @@ public partial class DraftEffectBindingView : ContentView
         }
 
         CompositionPictureEffectsOption.IsVisible = _stage == EffectStage.Composition && !IsTransformPipeline && _clip.ClipType != ClipMode.AudioClip;
+        CompositionAudioEffectsOption.IsVisible = _stage == EffectStage.Composition && !IsTransformPipeline && SupportsAudioComposition;
         var target = _clip.GetEffectSelectionTarget(_stage);
         var context = (_clip, _page, target, _stage, _compositionPipeline);
         if (_addEffectsContext == context && AddEffectsPanel.Children.Count > 0) return;
@@ -2040,7 +2089,8 @@ public partial class DraftEffectBindingView : ContentView
                 .Where(p => p.Key is not ("ClipValueInput" or "ClipValueOutput")
                     && (p.Value().Target.HasFlag(EffectTarget.Pipeline) || p.Value().SupportedStages.Contains(_stage)
                         || _stage == EffectStage.Composition && !IsTransformPipeline
-                            && CompositionPictureEffectsCheckBox.IsChecked && p.Value().IsRenderingPictureEffect())
+                            && (CompositionPictureEffectsCheckBox.IsChecked && p.Value().IsRenderingPictureEffect()
+                                || CompositionAudioEffectsCheckBox.IsChecked && SupportsAudioComposition && p.Value().IsRenderingAudioEffect()))
                     && CanAddToPipeline(p.Value(), _stage, _compositionPipeline))
                 .ToDictionary(p => p.Key, p => p.Value),
             new(),
@@ -2271,6 +2321,7 @@ public partial class DraftEffectBindingView : ContentView
         else AddSystemNodes();
         UpdateSourcesAndOutputsPanel();
         _fieldTypes = null;
+        _expectedOutputTypes = new Dictionary<Guid, EffectArgumentFieldType>();
         if (!_availableStages.SequenceEqual(GetAvailableStages(_clip))) Reload();
         else RefreshFieldTypes();
         RecordEditHistory();
@@ -2292,20 +2343,26 @@ public partial class DraftEffectBindingView : ContentView
             cts.Token.ThrowIfCancellationRequested();
             if (!ReferenceEquals(_clip, owner) || version != _fieldTypeVersion) return;
             _fieldTypes = types;
+            _expectedOutputTypes = ResolveExpectedOutputTypes(types, providers.Values);
             _previewDiagnostics = _previewDiagnostics.Where(d => d.Code != "FieldTypeResolutionFailure").ToArray();
             var diagnostics = GetAllBindingDiagnostics();
             _bindingDiagnostics = diagnostics;
+            bool selectedTypesChanged = false;
             foreach (var node in _nodes.Values.Where(n => n.Provider is not null && !IsMixturePlaceholder(n.Provider)).ToArray())
             {
                 string before = GetPortTypeSignature(node);
                 node.FieldTypes = types;
+                node.ExpectedOutputTypes = _expectedOutputTypes;
                 node.BuildPortsFromProvider();
-                if (before != GetPortTypeSignature(node)) RecreateNodeView(node);
+                if (before == GetPortTypeSignature(node)) continue;
+                RecreateNodeView(node);
+                if (ReferenceEquals(node, _selectedNode)) selectedTypesChanged = true;
             }
             ApplyGroupProjection();
             RefreshBindingDiagnosticIndicators(diagnostics);
             RebuildConnections();
             ConnectionsLayer.Invalidate();
+            if (selectedTypesChanged) RefreshSelectedNode();
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
         catch (Exception ex)
@@ -2321,6 +2378,52 @@ public partial class DraftEffectBindingView : ContentView
         {
             if (ReferenceEquals(_fieldTypesCts, cts)) _fieldTypesCts = null;
         }
+    }
+
+    /// <summary>条件选择等自动类型节点没有绑定分支时由使用方需要的类型推断显示类型，仅影响视图。</summary>
+    private static IReadOnlyDictionary<Guid, EffectArgumentFieldType> ResolveExpectedOutputTypes(
+        EffectFieldTypeResolution types, IEnumerable<IEffectProvider> providers)
+    {
+        var list = providers.ToArray();
+        var expected = new Dictionary<Guid, EffectArgumentFieldType>();
+        for (int pass = 0; pass < list.Length; pass++)
+        {
+            bool changed = false;
+            foreach (var p in list.OfType<IfConditionNodeEffectProvider>())
+            {
+                if (expected.ContainsKey(p.Id) || !types.GetOutputType(p).HasFlag(EffectArgumentFieldType.Any)) continue;
+                EffectArgumentFieldType? demand = null;
+                bool conflict = false;
+                foreach (var q in list)
+                foreach (var (key, source) in q.AnchorsBindingState)
+                {
+                    if (EffectProviderAnchorExtensions.IsOutputBindingKey(key)
+                        || !EffectProviderOutputExtensions.TryParseOutputSourceId(source, out var id, out _) || id != p.Id) continue;
+                    var type = types.GetInputType(q, key);
+                    if (type.HasFlag(EffectArgumentFieldType.Any) && q is IfConditionNodeEffectProvider
+                        && expected.TryGetValue(q.Id, out var fallback)) type = fallback;
+                    if (type.HasFlag(EffectArgumentFieldType.Any) || type.BaseType() == EffectArgumentFieldType.Unknown) continue;
+                    if (demand is { } d && d.BaseType() != type.BaseType()) { conflict = true; break; }
+                    demand = type;
+                }
+                if (demand is { } t && !conflict) { expected[p.Id] = t; changed = true; }
+            }
+            if (!changed) break;
+        }
+        return expected;
+    }
+
+    /// <summary>自动类型节点在属性面板中按已解析（或推断）的类型渲染输入控件。</summary>
+    private IReadOnlyDictionary<string, EffectArgumentFieldType> ResolveNodeFieldTypes(IEffectProvider provider)
+    {
+        var result = provider.Fields.ToDictionary(p => p.Key, p => p.Value.FieldType);
+        foreach (var key in result.Keys.ToArray())
+        {
+            var type = _fieldTypes?.GetInputType(provider, key) ?? result[key];
+            if (type.HasFlag(EffectArgumentFieldType.Any) && _expectedOutputTypes.TryGetValue(provider.Id, out var expected)) type = expected;
+            result[key] = type;
+        }
+        return result;
     }
 
     private static string GetPortTypeSignature(NodeViewModel node) =>
@@ -2402,7 +2505,7 @@ public partial class DraftEffectBindingView : ContentView
             }
             if (inputIndex < 0) continue;
             var fieldType = b.Kind == UIBindingKind.Value ? PortOf(to, targetKind, inputIndex)!.FieldType : from.OutputPorts[sourceIndex].FieldType;
-            bool dashed = b.Kind == UIBindingKind.Value && (to.TerminalField is null || to.Provider is not RenderOutputProvider)
+            bool dashed = b.Kind == UIBindingKind.Value && (to.TerminalField is null || to.Provider is not (RenderOutputProvider or AudioOutputProvider))
                 && (targetKind == PortKind.ParamBind
                     || fieldType.BaseType() is not (EffectArgumentFieldType.AudioSample or EffectArgumentFieldType.SizeAndPosition));
             connections.Add(new GraphConnection(GraphPort(from, PortKind.AnchorOutput, sourceIndex),

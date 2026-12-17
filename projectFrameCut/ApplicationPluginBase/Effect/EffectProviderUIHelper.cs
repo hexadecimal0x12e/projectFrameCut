@@ -19,7 +19,8 @@ namespace projectFrameCut.ApplicationPluginBase.Effect
     internal static class EffectProviderUIHelper
     {
         public static void BuildUI(IEffectProvider provider, PropertyPanelBuilder panel, IEffectBindingHost? bindingHost, IEnumerable<string>? fieldIds = null,
-            IReadOnlyDictionary<string, IEffectArgumentField>? fields = null)
+            IReadOnlyDictionary<string, IEffectArgumentField>? fields = null,
+            IReadOnlyDictionary<string, EffectArgumentFieldType>? fieldTypes = null)
         {
             foreach (var kvp in fields ?? provider.Fields)
             {
@@ -27,11 +28,13 @@ namespace projectFrameCut.ApplicationPluginBase.Effect
                 var field = kvp.Value;
                 if (field is null || field.FieldType.HasFlag(EffectArgumentFieldType.NotVisibleInEffectPanel)
                     || field.FieldType.HasFlag(EffectArgumentFieldType.InternalUseOnly)) continue;
+                var fieldType = fieldTypes?.GetValueOrDefault(kvp.Key) is { } resolved
+                    && resolved.BaseType() != EffectArgumentFieldType.Unknown ? resolved : field.FieldType;
                 bool isBound = field.IsDynamic;
                 var componentId = ComponentId(provider, field.Id);
-                if (field.FieldType.IsContent() || field.FieldType.HasFlag(EffectArgumentFieldType.Any)
+                if (fieldType.IsContent() || fieldType.HasFlag(EffectArgumentFieldType.Any)
                     || field.TypeContract is not null
-                    || field.FieldType.BaseType() is EffectArgumentFieldType.AudioSample or EffectArgumentFieldType.SpeedVariance or EffectArgumentFieldType.SizeAndPosition)
+                    || fieldType.BaseType() is EffectArgumentFieldType.AudioSample or EffectArgumentFieldType.SpeedVariance or EffectArgumentFieldType.SizeAndPosition)
                 {
                     if (field.TypeContract is not null && bindingHost is ICustomEffectPortEditorHost editorHost
                         && editorHost.CanOpenExternalEditor(field.Id))
@@ -92,7 +95,7 @@ namespace projectFrameCut.ApplicationPluginBase.Effect
                     continue;
                 }
 
-                var baseType = field.FieldType & (EffectArgumentFieldType)0x3FF;
+                var baseType = fieldType & (EffectArgumentFieldType)0x3FF;
                 switch (baseType)
                 {
                     case EffectArgumentFieldType.Boolean:
@@ -276,13 +279,14 @@ namespace projectFrameCut.ApplicationPluginBase.Effect
         /// <summary>
         /// Writes the changed value back into the provider's fields.
         /// </summary>
-        public static (Dictionary<string, object>? newParams, Dictionary<string, IEffectArgumentField>? newFields) HandleChange(IEffectProvider provider, PropertyPanelPropertyChangedEventArgs args)
+        public static (Dictionary<string, object>? newParams, Dictionary<string, IEffectArgumentField>? newFields) HandleChange(IEffectProvider provider, PropertyPanelPropertyChangedEventArgs args,
+            IReadOnlyDictionary<string, EffectArgumentFieldType>? fieldTypes = null)
         {
             var fields = provider.Fields;
             var fieldId = FieldId(provider, args.Id);
             if (fields.TryGetValue(fieldId, out var field) && field is not null)
             {
-                WriteBack(fields, field, fieldId, args.Value);
+                WriteBack(fields, field, fieldId, args.Value, fieldTypes?.GetValueOrDefault(fieldId));
             }
             else
             {
@@ -304,11 +308,12 @@ namespace projectFrameCut.ApplicationPluginBase.Effect
             return (null, fields);
         }
 
-        private static void WriteBack(Dictionary<string, IEffectArgumentField> fields, IEffectArgumentField field, string id, object? value)
+        private static void WriteBack(Dictionary<string, IEffectArgumentField> fields, IEffectArgumentField field, string id, object? value,
+            EffectArgumentFieldType? fieldType = null)
         {
             object? convertedValue = null;
             bool converted = false;
-            var baseType = field.FieldType.BaseType();
+            var baseType = (fieldType ?? field.FieldType).BaseType();
             switch (baseType)
             {
                 case EffectArgumentFieldType.Any:
@@ -355,7 +360,7 @@ namespace projectFrameCut.ApplicationPluginBase.Effect
             fields[id] = new StaticEffectArgumentField
             {
                 Id = id,
-                FieldType = field.FieldType,
+                FieldType = fieldType ?? field.FieldType,
                 TypeContract = field.TypeContract,
                 DataFormat = field.DataFormat,
                 Value = convertedValue!,

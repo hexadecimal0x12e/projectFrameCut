@@ -69,9 +69,10 @@ internal sealed partial class EffectEditingService(IEffectEditingRuntime runtime
         var selectionTarget = GetSelectionTarget(stage, clipType, request.HasBoundSoundTrack);
         var effectTarget = GetEffectTarget(clipType, request.SupportsNativeEffects);
         IEffectProvider? placeholder = null;
-        if (stage == EffectStage.Composition && clipType != ClipMode.AudioClip
-            && !providers.Values.Any(p => p.TypeOfEffect == EffectType.MixtureProvider)
-            && _runtime.CreateMixturePlaceholder() is { } created)
+        var mixtureType = clipType == ClipMode.AudioClip ? EffectType.AudioMixtureProvider : EffectType.MixtureProvider;
+        if (stage == EffectStage.Composition
+            && !providers.Values.Any(p => p.TypeOfEffect == mixtureType)
+            && (clipType == ClipMode.AudioClip ? _runtime.CreateAudioMixturePlaceholder() : _runtime.CreateMixturePlaceholder()) is { } created)
         {
             placeholder = created;
             placeholder.Id = PlaceholderProviderId;
@@ -95,7 +96,7 @@ internal sealed partial class EffectEditingService(IEffectEditingRuntime runtime
         }
 
         snapshot.ProvidersJson = SerializeProviders(providers, unavailable);
-        if (providers.Values.Any(p => p.TypeOfEffect == EffectType.MixtureProvider)) placeholder = null;
+        if (providers.Values.Any(p => p.TypeOfEffect == mixtureType)) placeholder = null;
         var allProviders = new Dictionary<Guid, IEffectProvider>(providers);
         if (placeholder is not null) allProviders[placeholder.Id] = placeholder;
         BuildPanel(snapshot, allProviders, placeholder, stage, clipType, selectionTarget, effectTarget,
@@ -269,7 +270,10 @@ internal sealed partial class EffectEditingService(IEffectEditingRuntime runtime
                             || AreTargetsCompatible(p.Value.Target,
                                 stage == EffectStage.SourceReplacement ? selectionTarget : effectTarget)))
                     || (p.Value.Target == EffectTarget.SpeedVariance && haveManySpeedVariance)
-                    || (p.Value.Target == EffectTarget.Mixture && stage == EffectStage.Composition)))
+                    || (p.Value.Target == EffectTarget.Mixture && stage == EffectStage.Composition)
+                    || (p.Value.Target.HasFlag(EffectTarget.AudioMixture) && stage == EffectStage.Composition)
+                    || (p.Value.Stage == EffectStage.Composition && p.Value.IsRenderingAudioEffect()
+                        && AreTargetsCompatible(p.Value.Target, selectionTarget))))
             .ToList();
         var sorted = SortProviders(filtered);
 
@@ -311,9 +315,9 @@ internal sealed partial class EffectEditingService(IEffectEditingRuntime runtime
                 IsPlaceholder = ReferenceEquals(provider, placeholder),
                 IsTransform = provider.TypeOfEffect == EffectType.Transform,
                 IsSpeedVariance = provider.TypeOfEffect == EffectType.SpeedVarianceProvider,
-                IsMixture = provider.TypeOfEffect == EffectType.MixtureProvider,
+                IsMixture = provider.TypeOfEffect is EffectType.MixtureProvider or EffectType.AudioMixtureProvider,
                 IsSourceReplacement = provider.TypeOfEffect == EffectType.SourceReplacement,
-                CanRemove = stage != EffectStage.Composition || provider.TypeOfEffect is not (EffectType.Transform or EffectType.MixtureProvider),
+                CanRemove = stage != EffectStage.Composition || provider.TypeOfEffect is not (EffectType.Transform or EffectType.MixtureProvider or EffectType.AudioMixtureProvider),
                 HasMainInputAnchor = provider.InFields.ContainsKey(EffectProviderAnchorExtensions.InputKey),
                 HasMainPictureInput = provider.HasMainPictureInput(),
                 SerializedProviderJson = JsonSerializer.Serialize(_runtime.SerializeProvider(provider), JsonOptions),
@@ -407,7 +411,7 @@ internal sealed partial class EffectEditingService(IEffectEditingRuntime runtime
         foreach (var target in targets)
         {
             if (target.TypeOfEffect is EffectType.Transform or EffectType.SpeedVarianceProvider
-                or EffectType.MixtureProvider or EffectType.SourceReplacement
+                or EffectType.MixtureProvider or EffectType.AudioMixtureProvider or EffectType.SourceReplacement
                 || !target.InFields.ContainsKey(EffectProviderAnchorExtensions.InputKey)) continue;
             var sources = options[target.Id] = [];
             foreach (var output in outputs)
@@ -540,7 +544,8 @@ internal sealed partial class EffectEditingService(IEffectEditingRuntime runtime
     {
         const EffectTarget targetKinds = EffectTarget.Video | EffectTarget.Audio | EffectTarget.Text
             | EffectTarget.VectorComponent | EffectTarget.VectorPicture | EffectTarget.SpeedVariance | EffectTarget.Mixture
-            | EffectTarget.ColorAdjustment | EffectTarget.SourceReplacement | EffectTarget.ValueProvider | EffectTarget.ClipPosition;
+            | EffectTarget.ColorAdjustment | EffectTarget.SourceReplacement | EffectTarget.ValueProvider | EffectTarget.ClipPosition
+            | EffectTarget.AudioMixture;
         bool pipeline = provider.Target.HasFlag(EffectTarget.Pipeline);
         if (provider.TypeOfEffect == EffectType.Transform || pipeline && !includePipelineProviders) return false;
         if (!pipeline && target != EffectTarget.NotSpecified && (provider.Target & target & targetKinds) == 0) return false;
@@ -558,7 +563,9 @@ internal sealed partial class EffectEditingService(IEffectEditingRuntime runtime
         EffectStage.VectorContent => EffectTarget.VectorComponent | EffectTarget.VectorPicture | EffectTarget.ValueProvider,
         EffectStage.SpeedVariance => EffectTarget.SpeedVariance | EffectTarget.ValueProvider,
         EffectStage.Composition => EffectTarget.Transform | EffectTarget.ValueProvider
-            | (clipType == ClipMode.AudioClip ? 0 : EffectTarget.Mixture | EffectTarget.Video | EffectTarget.ColorAdjustment),
+            | (clipType == ClipMode.AudioClip ? EffectTarget.Audio | EffectTarget.AudioMixture
+                : EffectTarget.Mixture | EffectTarget.Video | EffectTarget.ColorAdjustment
+                    | (hasBoundSoundTrack || clipType == ClipMode.VideoClip ? EffectTarget.Audio | EffectTarget.AudioMixture : 0)),
         EffectStage.SourceReplacement => EffectTarget.SourceReplacement | EffectTarget.ValueProvider,
         EffectStage.Render => EffectTarget.ValueProvider | (clipType == ClipMode.AudioClip ? EffectTarget.Audio
             : EffectTarget.Video | EffectTarget.ColorAdjustment | EffectTarget.ClipPosition | (hasBoundSoundTrack ? EffectTarget.Audio : 0)),
@@ -578,7 +585,7 @@ internal sealed partial class EffectEditingService(IEffectEditingRuntime runtime
         => (left & right & (EffectTarget.Video | EffectTarget.Audio | EffectTarget.Text
             | EffectTarget.VectorComponent | EffectTarget.VectorPicture | EffectTarget.SpeedVariance
             | EffectTarget.Mixture | EffectTarget.ColorAdjustment | EffectTarget.SourceReplacement
-            | EffectTarget.ValueProvider | EffectTarget.ClipPosition)) != 0;
+            | EffectTarget.ValueProvider | EffectTarget.ClipPosition | EffectTarget.AudioMixture)) != 0;
 
     private static object? GetFieldValue(IEffectArgumentField field) => field switch
     {

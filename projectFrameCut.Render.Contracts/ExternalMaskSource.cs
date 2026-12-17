@@ -34,14 +34,26 @@ public sealed class ExternalMaskSourceDescriptor
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(SourceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(Name);
-        if (SourceId.Length > 256 || Name.Length > 512 || Fields.Count > 256
-            || Fields.Any(f => string.IsNullOrWhiteSpace(f.Id) || f.Id.Length > 256
-                || f.DefaultValue.Length > 2048 || f.MinimumValue.Length > 256 || f.MaximumValue.Length > 256
-                || f.PresetOptions.Count > 256 || f.PresetOptions.Any(x => x.Length > 2048) || f.Remarks.Length > 4096)
-            || Fields.Select(f => f.Id).Distinct(StringComparer.Ordinal).Count() != Fields.Count)
-            throw new InvalidDataException("External mask source fields are invalid.");
+        if (SourceId.Length > 256 || Name.Length > 512)
+            throw new InvalidDataException("External mask source identity is invalid.");
+        ExternalSourceFieldValidation.Validate(Fields);
         if (RenderRpcSerializer.Serialize(this).Length > 128 * 1024)
             throw new InvalidDataException("External mask source descriptor is too large.");
+    }
+}
+
+/// <summary>Shared validation for source parameter schemas exposed by external providers.</summary>
+public static class ExternalSourceFieldValidation
+{
+    public static void Validate(IReadOnlyList<IsolationFieldDescriptor>? fields)
+    {
+        if (fields is null || fields.Count == 0) return;
+        if (fields.Count > 256
+            || fields.Any(f => string.IsNullOrWhiteSpace(f.Id) || f.Id.Length > 256
+                || f.DefaultValue.Length > 2048 || f.MinimumValue.Length > 256 || f.MaximumValue.Length > 256
+                || f.PresetOptions.Count > 256 || f.PresetOptions.Any(x => x.Length > 2048) || f.Remarks.Length > 4096)
+            || fields.Select(f => f.Id).Distinct(StringComparer.Ordinal).Count() != fields.Count)
+            throw new InvalidDataException("External source fields are invalid.");
     }
 }
 

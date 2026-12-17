@@ -72,6 +72,7 @@ public partial class DraftPage
             var request = new OpenProjectRequest
             {
                 SessionId = sessionId,
+                DisableProjectPlugins = !LoadProjectPlugins,
                 ProjectRoot = WorkingPath,
                 CacheRoot = ProjectCachePaths.GetRoot(WorkingPath),
                 AllowedExternalSources = ProjectExternalSourceService.GetApprovals(WorkingPath),

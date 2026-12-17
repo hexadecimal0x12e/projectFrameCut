@@ -19,6 +19,9 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
     private readonly Dictionary<Guid, DynamicEffectNode> nodes;
     private readonly string? finalSource;
     private readonly RenderOutputProvider? renderOutput;
+    private readonly AudioOutputProvider? audioOutput;
+    private readonly string? audioFinalSource;
+    public bool HasAudioComposition { get; }
     public EffectStage Stage => stage;
     public bool AudioNeedsPicture { get; }
     private readonly InlineValueGraph? inlineValues;
@@ -45,6 +48,9 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
     {
         this.stage = stage;
         renderOutput = providers.Values.OfType<RenderOutputProvider>().SingleOrDefault();
+        audioOutput = providers.Values.OfType<AudioOutputProvider>().SingleOrDefault();
+        audioFinalSource = providers.Values.LastOrDefault(p => p.Stage == EffectStage.Composition && p.TypeOfEffect == EffectType.AudioMixtureProvider)?.GetFinalOutputSourceId();
+        HasAudioComposition = audioFinalSource is not null;
         this.inlineValues = inlineValues;
         types = resolvedTypes ?? inlineValues?.Types ?? new(providers);
         foreach (var provider in providers.Values) provider.ValidateOutputFields();
@@ -156,6 +162,11 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
             clip.PositionTuple, cancellationToken: token, afterNode: ValueProviderFrameContext.NodeObserver, requestedOutput: field).Content;
     }
 
+    internal IAudioSamples<float> EvaluateAudioComposition(IClip clip, uint frame, IAudioSamples<float> upper, IAudioSamples<float> lower, CancellationToken token)
+        => (IAudioSamples<float>)EvaluateContent(upper, clip, frame, 1, 1, 1, 1, clip.PositionTuple,
+            cancellationToken: token, afterNode: ValueProviderFrameContext.NodeObserver, underAudio: lower,
+            requestedOutput: RenderOutputProvider.AudioKey).Content;
+
     public bool ShouldRender(IClip clip, uint frame) => (bool)EvaluateRenderValue(clip, frame, RenderOutputProvider.ShouldRenderKey,
         token: ValueProviderFrameContext.CancellationToken);
 
@@ -183,7 +194,8 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
         CancellationToken cancellationToken = default, Action<IEffect, object?>? afterNode = null, float? clipProgress = null,
         float? vectorProgress = null, IPicture? underPicture = null, IPicture.PicturePixelMode? mixturePixelMode = null,
         string? requestedOutput = null, string? requestedBinding = null, IReadOnlyDictionary<string, string>? requestedBindings = null,
-        bool initializingParameters = false, IReadOnlyDictionary<string, object?>? initializedParameters = null)
+        bool initializingParameters = false, IReadOnlyDictionary<string, object?>? initializedParameters = null,
+        IAudioSamples<float>? underAudio = null)
     {
         bool speedStage = stage == EffectStage.SpeedVariance;
         using var gpuScope = !speedStage && HwAccelPictureScope.Current is null ? new HwAccelPictureScope() : null;
@@ -244,7 +256,7 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
         using var scope = speedStage ? null : ValueProviderFrameContext.PushFrame(frame, progress, reuseComputed: true);
         var frameContext = new DynamicEffectFrame(this, source, clip, frame, width, height, relativeWidth, relativeHeight,
             initialPosition, preserveAspect, processFromCanvas, cancellationToken, afterNode, progress, clipProgress,
-            vectorProgress, underPicture, mixturePixelMode) { Pictures = pictures };
+            vectorProgress, underPicture, mixturePixelMode, underAudio) { Pictures = pictures };
         DynamicEffectValue Inactive(Guid id)
         {
             if (results.TryGetValue(id, out var cached)) return cached;
@@ -450,6 +462,14 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
             }
             else if (stage == EffectStage.Composition && requestedOutput == RenderOutputProvider.ShouldRenderKey)
                 result = Terminal(RenderOutputProvider.ShouldRenderKey, true);
+            else if (stage == EffectStage.Composition && requestedOutput == RenderOutputProvider.AudioKey)
+            {
+                var fallback = audioFinalSource is not null ? Resolve(audioFinalSource) : new DynamicEffectValue(source, initialPosition, preserveAspect);
+                result = audioOutput is { Enabled: true } audioTerminal
+                    && audioTerminal.AnchorsBindingState.GetValueOrDefault(AudioOutputProvider.AudioKey) is { Length: > 0 } audioBinding
+                    && audioBinding != IEffectProvider.NoConnectionGUID.ToString()
+                    ? Resolve(audioBinding) : fallback;
+            }
             else result = finalSource is not null ? Resolve(finalSource) : new(source, initialPosition, preserveAspect);
             cancellationToken.ThrowIfCancellationRequested();
             if (speedStage && requestedBinding is null && (result.IsInactive || result.Value is null))

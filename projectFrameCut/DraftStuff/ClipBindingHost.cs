@@ -142,7 +142,8 @@ namespace projectFrameCut.DraftStuff
 
         private void ApplyBindingCore(string fieldId, string sourceId, EffectFieldTypeResolution? types)
         {
-            if (types is not null && (!types.AreInputsCompatible(_provider) || types.Diagnostics.Count != 0))
+            if (types is not null && (types.Diagnostics.Count != 0
+                || _clip.EffectProviders is { } providers && providers.Values.Any(p => !types.AreInputsCompatible(p))))
                 throw new InvalidOperationException($"Source '{sourceId}' is incompatible with '{fieldId}' on provider {_provider.Id}.");
             var state = new Dictionary<string, string>(_provider.AnchorsBindingState);
             try
@@ -212,13 +213,18 @@ namespace projectFrameCut.DraftStuff
             if (_clip.EffectProviders is { } providers)
             {
                 var types = await EffectFieldTypeResolution.ResolveAsync(providers);
+                bool dynamic = DynamicEffectCalculation.Enabled(_clip.ExtraData);
                 compatible = await Task.Run(() =>
                 {
                     var ids = new HashSet<string>();
                     foreach (var source in sources)
                     {
-                        var candidate = types.ResolveBindingCandidate(_provider, fieldId, source.Id, DynamicEffectCalculation.Enabled(_clip.ExtraData));
-                        if (candidate is not null && candidate.AreInputsCompatible(_provider) && !DynamicEffectCalculation.HasTypeErrors(candidate, _clip.ExtraData)) ids.Add(source.Id);
+                        if (!dynamic && types.ResolveBindingCandidate(_provider, fieldId, source.Id, false) is null) continue;
+                        // 自动类型节点的输出类型会随候选绑定变化并继续传给下游，必须按整张图的输入兼容性判断候选。
+                        var candidate = types.ResolveBindingCandidate(_provider, fieldId, source.Id, true);
+                        if (candidate is null || DynamicEffectCalculation.HasTypeErrors(candidate, _clip.ExtraData)
+                            || providers.Values.Any(p => !candidate.AreInputsCompatible(p))) continue;
+                        ids.Add(source.Id);
                     }
                     return ids;
                 });

@@ -2675,6 +2675,7 @@ namespace projectFrameCut.StandaloneRender
                     continue;
                 }
 
+                EmptySourceMigration.MigrateClip(clip);
                 var clipJson = JsonSerializer.SerializeToElement(clip);
                 var clipInstance = PluginManager.CreateClip(clipJson);
                 if (clipInstance.FilePath?.StartsWith('$') ?? false)
@@ -2732,6 +2733,7 @@ namespace projectFrameCut.StandaloneRender
             foreach (var track in tracks)
             {
                 if (json.IsTrackMuted(track.LayerIndex)) continue;
+                EmptySourceMigration.MigrateTrack(track);
                 var trackJson = JsonSerializer.SerializeToElement(track);
                 var trackInstance = PluginManager.CreateSoundTrack(trackJson);
                 trackInstance.ExtraData = track.MetaData ?? new();

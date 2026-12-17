@@ -16,6 +16,8 @@ namespace projectFrameCut.Render.Compose
     public class AudioComposer<T>
     {
         private const int DefaultChunkSampleCount = 40960;
+        private static readonly IComparer<ISoundTrack> TrackLayerOrder = Comparer<ISoundTrack>.Create((left, right) =>
+            ClipLayerOrder.Compare(left.LayerIndex, left.SubLayerIndex, right.LayerIndex, right.SubLayerIndex));
 
         public AudioWriterBase<T>? Writer { get; init; }
         public required IClip[] Clips { get; init; }
@@ -196,7 +198,7 @@ namespace projectFrameCut.Render.Compose
                             && owner is VideoClip { Decoder: null } or PhotoClip { source: null })
                             owner.ReInit(projectFrameCut.Drawing.Base.IPicture.PicturePixelMode.Float16Picture);
                     }
-                    owner ??= track.EffectStagePlan?.Owner;
+                    owner ??= track.EffectStagePlan?.Owner ?? (track as NormalSoundTrack)?.OwnerClip;
                     SpeedVarianceFrameMap? speedMap = owner?.SpeedVarianceProviderInstance is { } speed
                         ? SpeedVarianceStage.GetMap(speed, owner.Duration, owner.GetAvailableSourceLength()) : null;
                     float ratio = track.Ratio <= 0f ? 1f : track.Ratio;
@@ -251,6 +253,7 @@ namespace projectFrameCut.Render.Compose
                 if (context.SoundTrack.EffectStagePlan is { } plan && plan.Owner.SpeedVarianceProviderInstance is null)
                     plan.Owner.Duration = context.ClipInfo.Duration;
             }
+            contexts = [.. contexts.OrderBy(c => c.SoundTrack, TrackLayerOrder)];
             return (contexts, totalSamples);
         }
 
@@ -270,6 +273,8 @@ namespace projectFrameCut.Render.Compose
             {
                 return;
             }
+            IAudioCompositionPipeline? composition = context.Owner?.MixtureInstance is IAudioCompositionPipeline pipeline
+                && pipeline.HasAudioComposition ? pipeline : null;
 
             while (overlapStart < overlapEnd)
             {
@@ -282,16 +287,70 @@ namespace projectFrameCut.Render.Compose
                 int frameLength = FrameToSample(frame + 1, context.FrameRate, outputSampleRate) - frameStart;
                 if (context.RenderedFrame != frame || context.RenderedSamples is null)
                 {
+                    ApplyExternalSourceArguments(context, (uint)frame);
                     int localStart = offset - (absolute - frameStart);
                     context.RenderedSamples = ApplyAudioEffects(context,
                         ReadClipWindowToFloat(context, localStart, frameLength, outputSampleRate, outputChannels), localStart, out float volume);
                     context.RenderedVolume = volume;
                     context.RenderedFrame = frame;
                 }
-                for (int c = 0; c < outputChannels; c++)
-                    MixSamples(context.RenderedSamples.GetSamples(c).AsSpan(absolute - frameStart, length),
-                        mixed[c].AsSpan(overlapStart - chunkStart, length), context.RenderedVolume);
+                if (composition is null)
+                {
+                    for (int c = 0; c < outputChannels; c++)
+                        MixSamples(context.RenderedSamples.GetSamples(c).AsSpan(absolute - frameStart, length),
+                            mixed[c].AsSpan(overlapStart - chunkStart, length), context.RenderedVolume);
+                }
+                else MixContextWithComposition(context, composition, frame, frameStart, frameLength, absolute - frameStart,
+                    overlapStart - context.TimelineStartSample, overlapStart - chunkStart, length, outputSampleRate, outputChannels, mixed);
                 overlapStart += length;
+            }
+        }
+
+        private static void MixContextWithComposition(SoundTrackContext context, IAudioCompositionPipeline composition,
+            int frame, int frameStart, int frameLength, int frameOffset, int clipLocalSampleStart, int chunkOffset,
+            int length, int sampleRate, int channels, float[][] mixed)
+        {
+            var upperChannels = new float[channels][];
+            var lowerChannels = new float[channels][];
+            for (int c = 0; c < channels; c++)
+            {
+                var source = context.RenderedSamples!.GetSamples(c);
+                var upper = upperChannels[c] = new float[frameLength];
+                float volume = context.RenderedVolume;
+                if (volume == 1f) source.AsSpan(0, frameLength).CopyTo(upper);
+                else for (int i = 0; i < frameLength; i++) upper[i] = source[i] * volume;
+                var lower = lowerChannels[c] = new float[frameLength];
+                mixed[c].AsSpan(chunkOffset, length).CopyTo(lower.AsSpan(frameOffset));
+            }
+            var upperSamples = new FloatAudioSamples { Channels = upperChannels, SampleCount = frameLength, SamplePerSecond = sampleRate };
+            var lowerSamples = new FloatAudioSamples { Channels = lowerChannels, SampleCount = frameLength, SamplePerSecond = sampleRate };
+            int previousAudioIndex = ValueProviderFrameContext.AudioIndex.Value;
+            int previousSampleCount = ValueProviderFrameContext.AudioSampleCount.Value;
+            int previousChannels = ValueProviderFrameContext.AudioChannelCount.Value;
+            int previousSampleRate = ValueProviderFrameContext.AudioSamplePerSecond.Value;
+            ValueProviderFrameContext.AudioIndex.Value = clipLocalSampleStart - frameOffset;
+            ValueProviderFrameContext.AudioSampleCount.Value = frameLength;
+            ValueProviderFrameContext.AudioChannelCount.Value = channels;
+            ValueProviderFrameContext.AudioSamplePerSecond.Value = sampleRate;
+            try
+            {
+                using var clipScope = ValueProviderFrameContext.PushClip(context.Owner);
+                using var frameScope = ValueProviderFrameContext.PushFrame((uint)frame,
+                    Math.Clamp((float)((long)frame - context.ClipInfo.Start) / Math.Max(1, context.ClipInfo.Duration), 0, 1), false);
+                var output = composition.EvaluateAudio(context.Owner!, (uint)frame, upperSamples, lowerSamples,
+                    ValueProviderFrameContext.CancellationToken);
+                if (output.SampleCount != frameLength || output.SamplePerSecond != sampleRate || output.channelCount != channels)
+                    throw new InvalidOperationException($"Audio composition for clip {context.Owner!.Id} changed the sample layout from "
+                        + $"{frameLength} samples, {sampleRate} Hz, {channels} channels to {output.SampleCount} samples, {output.SamplePerSecond} Hz, {output.channelCount} channels.");
+                for (int c = 0; c < channels; c++)
+                    output.GetSamples(c).AsSpan(frameOffset, length).CopyTo(mixed[c].AsSpan(chunkOffset, length));
+            }
+            finally
+            {
+                ValueProviderFrameContext.AudioIndex.Value = previousAudioIndex;
+                ValueProviderFrameContext.AudioSampleCount.Value = previousSampleCount;
+                ValueProviderFrameContext.AudioChannelCount.Value = previousChannels;
+                ValueProviderFrameContext.AudioSamplePerSecond.Value = previousSampleRate;
             }
         }
 
@@ -299,9 +358,15 @@ namespace projectFrameCut.Render.Compose
         {
             var contexts = BuildAudioContexts(fps, sampleRate).contexts;
             var owners = contexts.Where(c => c.Owner is not null).GroupBy(c => c.Owner!.Id).ToDictionary(g => g.Key, g => g.First());
-            return (clip, start, length) => owners.TryGetValue(clip.Id, out var context)
-                ? ReadClipWindowToFloat(context, start - context.TimelineStartSample, length, sampleRate, channels)
-                : new FloatAudioSamples { Channels = CreateZeroChannels(channels, length), SampleCount = length, SamplePerSecond = sampleRate };
+            return (clip, start, length) =>
+            {
+                if (owners.TryGetValue(clip.Id, out var context))
+                {
+                    ApplyExternalSourceArguments(context, (uint)SampleToFrame(start, fps, sampleRate));
+                    return ReadClipWindowToFloat(context, start - context.TimelineStartSample, length, sampleRate, channels);
+                }
+                return new FloatAudioSamples { Channels = CreateZeroChannels(channels, length), SampleCount = length, SamplePerSecond = sampleRate };
+            };
         }
 
         private List<AudioTransformContext> BuildTransforms(List<SoundTrackContext> contexts, int fps, int sampleRate)
@@ -397,6 +462,13 @@ namespace projectFrameCut.Render.Compose
                     return input;
                 }
             }
+        }
+
+        private static void ApplyExternalSourceArguments(SoundTrackContext context, uint frame)
+        {
+            if (context.Owner is not SoundTrackToClipWrapper wrapper) return;
+            var frameClip = ClipArgumentBinding.InitializeFrame(wrapper, frame, readVisibility: false);
+            wrapper.ApplySourceArguments(ExternalSourceClipArguments.ReadArguments(frameClip));
         }
 
         private static FloatAudioSamples ReadClipWindowToFloat(
@@ -552,8 +624,14 @@ namespace projectFrameCut.Render.Compose
                     else source.EffectStagePlan?.Complete(source, EffectStage.Render, frame);
                 }, Effect.DynamicEffectGraph.CopyPicture);
             int previousSample = ValueProviderFrameContext.AudioIndex.Value;
+            int previousSampleCount = ValueProviderFrameContext.AudioSampleCount.Value;
+            int previousChannels = ValueProviderFrameContext.AudioChannelCount.Value;
+            int previousSampleRate = ValueProviderFrameContext.AudioSamplePerSecond.Value;
             var previousTtsWindow = TtsClip.AudioWindow;
             ValueProviderFrameContext.AudioIndex.Value = clipLocalSampleIndex;
+            ValueProviderFrameContext.AudioSampleCount.Value = input.SampleCount;
+            ValueProviderFrameContext.AudioChannelCount.Value = input.channelCount;
+            ValueProviderFrameContext.AudioSamplePerSecond.Value = input.SamplePerSecond;
             try
             {
                 var owner = context.Owner is { } c ? ClipArgumentBinding.InitializeFrame(c, frame, readVisibility: false) : null;
@@ -580,6 +658,9 @@ namespace projectFrameCut.Render.Compose
             {
                 TtsClip.AudioWindow = previousTtsWindow;
                 ValueProviderFrameContext.AudioIndex.Value = previousSample;
+                ValueProviderFrameContext.AudioSampleCount.Value = previousSampleCount;
+                ValueProviderFrameContext.AudioChannelCount.Value = previousChannels;
+                ValueProviderFrameContext.AudioSamplePerSecond.Value = previousSampleRate;
             }
             foreach (var effect in context.Effects)
             {

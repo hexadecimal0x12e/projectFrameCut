@@ -327,7 +327,7 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="25"/>
+            <RowDefinition x:Name="BottomStatusBarRow" Height="25"/>
         </Grid.RowDefinitions>
 
         <Grid x:Name="MobileTitleBar"
@@ -602,7 +602,7 @@
             <BoxView Grid.Row="1" Grid.RowSpan="2" x:Name="PlayheadLine" WidthRequest="5" HeightRequest="0" TranslationX="10" BackgroundColor="Red" InputTransparent="True" ZIndex="999" HorizontalOptions="Start" VerticalOptions="Start"/>
         </Grid>
 
-        <Grid Grid.Row="3" BackgroundColor="#80001122" Margin="0,0,0,0">
+        <Grid x:Name="BottomStatusBarHost" Grid.Row="3" BackgroundColor="#80001122" Margin="0,0,0,0">
             <Grid x:Name="StatusBarGrid">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="25"/>

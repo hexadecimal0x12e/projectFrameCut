@@ -82,6 +82,7 @@ public partial class DraftEffectBindingView
 
     private static string StageTerminalName(StageTerminal terminal, IEffectProvider provider) => terminal.Id switch
     {
+        _ when provider is AudioOutputProvider => provider.Name,
         RenderOutputProvider.AudioKey => Localized.Effect_RenderFinalAudio,
         RenderOutputProvider.PositionKey => Localized.Effect_RenderFinalPosition,
         RenderOutputProvider.ShouldRenderKey => Localized.Effect_RenderShouldRender,
@@ -91,7 +92,8 @@ public partial class DraftEffectBindingView
     private void AddStageTerminals()
     {
         if (_stage is not (EffectStage.Parameters or EffectStage.Render)
-            && !(IsRenderOutputMarker && _stage == EffectStage.Composition)) return;
+            && !(IsRenderOutputMarker && _stage == EffectStage.Composition)
+            && !(_stage == EffectStage.Composition && SupportsAudioComposition)) return;
         if (_clip?.EffectProviders is not { } providers) return;
         double x = _stage == EffectStage.Render && _outputNode is { } output ? output.X
             : Math.Max(600, _nodes.Values.Where(n => n.TerminalField is null).Select(n => n.X).DefaultIfEmpty(250).Max() + 200);
@@ -99,6 +101,8 @@ public partial class DraftEffectBindingView
         {
             if (IsRenderOutputMarker && _stage == EffectStage.Composition
                 && terminal.Id != RenderOutputProvider.ShouldRenderKey) continue;
+            if (_stage == EffectStage.Composition && !IsRenderOutputMarker
+                && (terminal.ProviderId is not { } terminalProviderId || providers[terminalProviderId] is not AudioOutputProvider)) continue;
             if (!IsSourceOutputEnabled(TerminalSourceOutputKey(terminal.Id))) continue;
             if (_stage == EffectStage.Render && (terminal.Id == RenderOutputProvider.AudioKey && !HasClipAudio
                 || terminal.Id == RenderOutputProvider.PositionKey && _clip.ClipType == ClipMode.AudioClip
@@ -123,7 +127,8 @@ public partial class DraftEffectBindingView
                         RenderOutputProvider.AudioKey => 350,
                         RenderOutputProvider.PositionKey => 550,
                         _ => 700,
-                    } : 60 + _nodes.Values.Count(n => n.TerminalField is not null) * 150)),
+                    } : _stage == EffectStage.Composition && providers[terminal.ProviderId!.Value] is AudioOutputProvider ? 520
+                        : 60 + _nodes.Values.Count(n => n.TerminalField is not null) * 150)),
             };
             node.BuildPortsFromProvider();
             if (!_clip.ExtraData.ContainsKey(StagePositionKey(terminal.Id, "X")))
@@ -137,6 +142,7 @@ public partial class DraftEffectBindingView
     }
 
     private bool HasClipAudio => _clip is { } clip && (clip.ClipType == ClipMode.AudioClip || !string.IsNullOrWhiteSpace(clip.BindedSoundTrack));
+    private bool SupportsAudioComposition => HasClipAudio || _clip?.ClipType == ClipMode.VideoClip;
     private bool IsTtsClip => _clip?.ExtraData.ContainsKey(projectFrameCut.Render.ClipsAndTracks.TtsClip.SourceKey) == true;
 
     private void AddRenderPositionSource()

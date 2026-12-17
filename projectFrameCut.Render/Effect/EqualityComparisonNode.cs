@@ -22,11 +22,27 @@ public sealed class EqualityComparisonNodeEffectProvider : EffectProviderBase
     protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() =>
         new Dictionary<string, EffectArgumentFieldDescriptor>
         {
-            ["A"] = Field("A", EffectArgumentFieldType.Any | EffectArgumentFieldType.CanNotBeStatic, ""),
-            ["B"] = Field("B", EffectArgumentFieldType.Any | EffectArgumentFieldType.CanNotBeStatic, ""),
+            ["A"] = Field("A", EffectArgumentFieldType.Any, ""),
+            ["B"] = Field("B", EffectArgumentFieldType.Any, ""),
         };
 
     protected override EffectArgumentFieldDescriptor DefineOutField() => Field(OutputAnchorKey, EffectArgumentFieldType.Boolean, "false");
+
+    public override EffectArgumentFieldType ResolveFieldType(string fieldId, bool isInput, EffectFieldTypeContext context)
+    {
+        if (!isInput || fieldId is not ("A" or "B")) return base.ResolveFieldType(fieldId, isInput, context);
+        var type = OperandType(fieldId);
+        if (type.HasFlag(EffectArgumentFieldType.Any) || type.BaseType() == EffectArgumentFieldType.Unknown)
+            type = OperandType(fieldId == "A" ? "B" : "A");
+        return type;
+
+        EffectArgumentFieldType OperandType(string key)
+        {
+            var bound = context.InputTypes.GetValueOrDefault(key, EffectArgumentFieldType.Any);
+            return bound.HasFlag(EffectArgumentFieldType.Any) || bound.BaseType() == EffectArgumentFieldType.Unknown
+                ? EffectFieldTypes.InferValueType(context.Parameters.GetValueOrDefault(key)) : bound;
+        }
+    }
 }
 
 public sealed class EqualityComparisonNodeEffect : IEffect

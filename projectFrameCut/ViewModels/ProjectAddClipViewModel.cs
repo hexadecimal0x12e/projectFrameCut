@@ -1,4 +1,4 @@
-﻿using projectFrameCut.Render.Text;
+using projectFrameCut.Render.Text;
 using projectFrameCut.Render.RenderAPIBase.Text;
 using ITransform = projectFrameCut.Render.RenderAPIBase.ClipAndTrack.ITransform;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
@@ -128,6 +128,20 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
         }
     } = false;
 
+    public int NonFileSourceTypeFilter
+    {
+        get;
+        set
+        {
+            if (field != value)
+            {
+                field = value;
+                OnPropertyChanged();
+                _ = Task.Run(async () => await FilterAssets());
+            }
+        }
+    }
+
     public bool NotAddTemplateAsGroup
     {
         get;
@@ -221,7 +235,7 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
     public ObservableCollection<AssetItemViewModel> LocalAssets { get; } = new();
     public ObservableCollection<AssetItemViewModel> SharedAssets { get; } = new();
     public ObservableCollection<AssetItemViewModel> ReuseableAssets { get; } = new();
-    public ObservableCollection<RpcVideoSourceItemViewModel> RpcVideoSources { get; } = new();
+    public ObservableCollection<NonFileSourceItemViewModel> RpcVideoSources { get; } = new();
     public ObservableCollection<TemplateItemViewModel> AvailableTemplates { get; } = new();
     public ObservableCollection<TextStyleProviderItemViewModel> AvailableTextStyleProviders { get; } = new();
 
@@ -497,7 +511,7 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
             return;
         }
         int version = ++_rpcLoadVersion;
-        List<RpcVideoSourceItemViewModel> sources = new();
+        List<NonFileSourceItemViewModel> sources = new();
         if (ProjectExternalSourceService.AllowAssemblySources)
         {
             try
@@ -517,6 +531,41 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
                 }
             }
             catch (Exception ex) { Log(ex, "Load project external sources", this); }
+        }
+        foreach (var plugin in PluginManager.LoadedPlugins.Values.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            try
+            {
+                foreach (var type in plugin.VirtualVideoSourceProvider.Keys)
+                    sources.Add(new(this, type, plugin.PluginID, plugin.Name, audio: false));
+                foreach (var type in plugin.VirtualAudioSourceProvider.Keys)
+                    sources.Add(new(this, type, plugin.PluginID, plugin.Name, audio: true));
+            }
+            catch (Exception ex) { Log(ex, $"Load virtual sources of plugin {plugin.PluginID}", this); }
+        }
+        if (ProjectExternalSourceService.AllowAssemblySources && _draftPage.EditingClient is { } editing)
+        {
+            try
+            {
+                await ProjectResourceMigration.EnsureAsync(_draftPage);
+                var resourceClient = new ProjectResourceClient(editing);
+                foreach (var library in await resourceClient.ListLibrariesAsync())
+                {
+                    var offset = 0;
+                    while (true)
+                    {
+                        var page = await resourceClient.QueryAsync(new()
+                        {
+                            Scope = library.Scope, Kind = ProjectResourceKinds.AssemblySource, Offset = offset, Limit = 200
+                        });
+                        foreach (var record in page.Items)
+                            sources.Add(new(this, resourceClient, library.Scope, record));
+                        if (!page.HasMore) break;
+                        offset += page.Items.Count;
+                    }
+                }
+            }
+            catch (Exception ex) { Log(ex, "Load assembly sources from resource libraries", this); }
         }
         if (ProjectExternalSourceService.AllowRpcSources && RenderRpcBootstrap.TryGetClient(out var client) && client is not null)
         {
@@ -592,11 +641,21 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
         }
     }
 
-    public async Task AddRpcVideoSource(RpcVideoSourceItemViewModel? item)
+    public async Task AddRpcVideoSource(NonFileSourceItemViewModel? item)
     {
         if (item is null || !item.CanAdd) return;
         try
         {
+            if (item.ResourceRecord is { } record)
+            {
+                await AddLibraryAssemblySourceAsync(item, record);
+                return;
+            }
+            if (item.IsVirtual)
+            {
+                AddVirtualSourceClip(item);
+                return;
+            }
             if (item.MaskSource is { } mask)
             {
                 AddMaskSource(item.ProjectAsset is null ? RemoteRpcMaskSource.CreatePath(mask)
@@ -604,6 +663,7 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
                 return;
             }
             var source = item.Source;
+            if (source is null) return;
             var audio = item.AudioSource;
             var path = audio is not null
                 ? item.ProjectAsset is null ? RemoteRpcAudioSource.CreatePath(audio) : ProjectExternalAudioSource.CreatePath(item.ProjectAsset.ImportId, audio)
@@ -636,6 +696,98 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
         {
             Log(ex, "Add external source", this);
             await _draftPage.DisplayAlertAsync(Localized._Error, Localized._ExceptionTemplate(ex), Localized._OK);
+        }
+    }
+
+    private void AddVirtualSourceClip(NonFileSourceItemViewModel item)
+    {
+        uint frames = Math.Max(1u, SettingsManager.GetSettingAs<uint>("Edit_DefaultInfLengthClipLength", 300, 300));
+        uint fps = Math.Max(1u, _draftPage.ProjectInfo.TargetFrameRate);
+        if (item.IsVirtualAudio)
+        {
+            BeginTimelineClipPlacement((track, start) =>
+            {
+                var clip = _draftPage.CreateAndAddClip(start, _draftPage.FrameToPixel(frames), track, null, item.Name,
+                    ClipElementUI.DetermineAssetColor(ClipMode.AudioClip), resolveOverlap: true, maxFrames: frames);
+                clip.ClipType = ClipMode.AudioClip;
+                clip.TypeName = nameof(VirtualSourceAudioClip);
+                clip.FromPlugin = InternalPluginBase.InternalPluginBaseID;
+                clip.sourceSecondPerFrame = 1f / fps;
+                clip.isInfiniteLength = false;
+                clip.maxFrameCount = frames;
+                clip.ExtraData[VirtualSourceAudioClip.TypeKey] = item.VirtualSourceType!;
+                clip.ExtraData[VirtualSourceAudioClip.PluginKey] = item.VirtualSourcePlugin!;
+                clip.ExtraData[VirtualSourceAudioClip.SamplePerSecondKey] = 48000;
+                clip.ExtraData[VirtualSourceAudioClip.ChannelCountKey] = 2;
+                Log($"Created virtual audio clip {clip.Id}, source {item.VirtualSourcePlugin}/{item.VirtualSourceType}.");
+                return clip;
+            }, useSubTrack: true, name: item.Name);
+        }
+        else
+        {
+            BeginTimelineClipPlacement((track, start) =>
+            {
+                int width = Math.Max(1, _draftPage.ProjectInfo.RelativeWidth);
+                int height = Math.Max(1, _draftPage.ProjectInfo.RelativeHeight);
+                var clip = _draftPage.CreateAndAddClip(start, _draftPage.FrameToPixel(frames), track, null, item.Name,
+                    new SolidColorBrush(Colors.CornflowerBlue), resolveOverlap: true, maxFrames: frames);
+                clip.ClipType = ClipMode.VideoClip;
+                clip.TypeName = "VirtualSourceVideoClip";
+                clip.FromPlugin = InternalPluginBase.InternalPluginBaseID;
+                clip.sourceSecondPerFrame = 1f / fps;
+                clip.TargetWidth = width;
+                clip.TargetHeight = height;
+                clip.isInfiniteLength = false;
+                clip.maxFrameCount = frames;
+                clip.ExtraData["VirtualSourceType"] = item.VirtualSourceType!;
+                clip.ExtraData["VirtualSourcePlugin"] = item.VirtualSourcePlugin!;
+                clip.ExtraData["VirtualWidth"] = width;
+                clip.ExtraData["VirtualHeight"] = height;
+                clip.ExtraData["VirtualFps"] = (float)fps;
+                Log($"Created virtual video clip {clip.Id}, source {item.VirtualSourcePlugin}/{item.VirtualSourceType}.");
+                return clip;
+            }, name: item.Name);
+        }
+        ClipAdded?.Invoke(this, EventArgs.Empty);
+    }
+
+    private async Task AddLibraryAssemblySourceAsync(NonFileSourceItemViewModel item, ProjectResourceRecord record)
+    {
+        var client = item.ResourceClient ?? throw new InvalidOperationException("Resource library client is unavailable.");
+        var package = ProjectResourceClient.ReadPackage(
+            await client.DownloadPackageAsync(item.ResourceScope, record.Id, record.ContentHash));
+        var root = Path.Combine(MauiProgram.CachePath, "ExternalSourceLibrary", Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(root);
+            foreach (var (relative, content) in package.Files)
+            {
+                var path = relative.Replace('\\', '/');
+                if (path.StartsWith('/') || path.Split('/').Any(x => x is "" or "." or ".."))
+                    throw new InvalidDataException($"资源包包含无效路径：{relative}");
+                var full = Path.GetFullPath(Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar)));
+                var prefix = Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar;
+                if (!full.StartsWith(prefix, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    throw new InvalidDataException($"资源包包含无效路径：{relative}");
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                await File.WriteAllBytesAsync(full, content);
+            }
+            var validated = await projectFrameCut.Render.PluginIsolation.ProjectExternalSourceDatabase.ValidateAsync(root);
+            if (projectFrameCut.Render.PluginIsolation.ProjectExternalSourceDatabase.Read(_draftPage.WorkingPath).Assets
+                .Any(x => x.Manifest.Id == validated.Manifest.Id))
+            {
+                await _draftPage.DisplayAlertAsync(record.Name, Localized.ProjectExternalSource_Duplicate, Localized._OK);
+                return;
+            }
+            await ProjectExternalSourceService.ImportAsync(_draftPage, root);
+            await _draftPage.Save(true);
+            Log($"Imported library assembly source '{record.Name}' ({validated.Manifest.Id}).");
+            await LoadRpcVideoSources();
+        }
+        finally
+        {
+            try { if (Directory.Exists(root)) Directory.Delete(root, true); }
+            catch (Exception ex) { Log(ex, $"Clean library assembly source staging directory {root}."); }
         }
     }
 
@@ -1528,6 +1680,29 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
 
     #region search
 
+    public static bool HasVirtualSources => PluginManager.LoadedPlugins.Values.Any(x =>
+    {
+        try { return x.VirtualVideoSourceProvider.Count > 0 || x.VirtualAudioSourceProvider.Count > 0; }
+        catch { return false; }
+    });
+
+    private static bool IsNonFileSourceAllowed(NonFileSourceItemViewModel item, ExternalSourceSettings externalSources) => item.Kind switch
+    {
+        NonFileSourceKind.Rpc => externalSources.AllowRpcSources,
+        NonFileSourceKind.VirtualVideo or NonFileSourceKind.VirtualAudio => true,
+        _ => externalSources.AllowAssemblySources
+    };
+
+    private static bool MatchesNonFileSourceKind(NonFileSourceItemViewModel item, int filter) => filter switch
+    {
+        1 => item.Kind == NonFileSourceKind.Rpc,
+        2 => item.Kind == NonFileSourceKind.Assembly,
+        3 => item.Kind == NonFileSourceKind.LibraryAssembly,
+        4 => item.Kind == NonFileSourceKind.VirtualVideo,
+        5 => item.Kind == NonFileSourceKind.VirtualAudio,
+        _ => true
+    };
+
     public async Task FilterAssets()
     {
         var state = await MainThread.InvokeOnMainThreadAsync(() => (
@@ -1535,6 +1710,7 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
             Search: SearchText ?? "",
             Order: OrderOption,
             ShowAll: ShowAllTemplates,
+            SourceKind: NonFileSourceTypeFilter,
             Local: LocalAssets.ToArray(),
             Shared: SharedAssets.ToArray(),
             Reuseable: ReuseableAssets.ToArray(),
@@ -1545,7 +1721,7 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
         List<AssetItemViewModel> localFiltered = new();
         List<AssetItemViewModel> sharedFiltered = new();
         List<AssetItemViewModel> reuseableFiltered = new();
-        List<RpcVideoSourceItemViewModel> rpcFiltered = new();
+        List<NonFileSourceItemViewModel> rpcFiltered = new();
         List<TemplateItemViewModel> templateFiltered = new();
 
         if (string.IsNullOrWhiteSpace(state.Search))
@@ -1618,7 +1794,8 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
             localFiltered = localFiltered.OrderByDescending(a => a.OriginalAsset?.CreatedAt ?? DateTime.MinValue).ToList();
             sharedFiltered = sharedFiltered.OrderByDescending(a => a.OriginalAsset?.CreatedAt ?? DateTime.MinValue).ToList();
             reuseableFiltered = reuseableFiltered.OrderByDescending(a => a.OriginalAsset?.CreatedAt ?? DateTime.MinValue).ToList();
-            rpcFiltered = rpcFiltered.OrderByDescending(x => x.ProjectAsset?.CreatedAt ?? DateTime.MinValue).ToList();
+            rpcFiltered = rpcFiltered.OrderByDescending(x => x.ProjectAsset?.CreatedAt
+                ?? x.ResourceRecord?.ModifiedAtUtc.UtcDateTime ?? DateTime.MinValue).ToList();
         }
         else if (state.Order == 1)
         {
@@ -1633,7 +1810,8 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
         await MainThread.InvokeOnMainThreadAsync(() =>
         {
             if (state.Version != _filterVersion || state.Search != (SearchText ?? "")
-                || state.Order != OrderOption || state.ShowAll != ShowAllTemplates) return;
+                || state.Order != OrderOption || state.ShowAll != ShowAllTemplates
+                || state.SourceKind != NonFileSourceTypeFilter) return;
             FilterVectorComponents();
             _ = LoadMaskSources();
             FilteredLocalAssets.Clear();
@@ -1645,7 +1823,8 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
             foreach (var asset in localFiltered) FilteredLocalAssets.Add(asset);
             foreach (var asset in sharedFiltered) FilteredSharedAssets.Add(asset);
             var externalSources = ExternalSourceSettings.Load(MauiProgram.BasicDataPath);
-            foreach (var source in rpcFiltered.Where(x => x.ProjectAsset is null ? externalSources.AllowRpcSources : externalSources.AllowAssemblySources))
+            foreach (var source in rpcFiltered.Where(x => IsNonFileSourceAllowed(x, externalSources)
+                && MatchesNonFileSourceKind(x, state.SourceKind)))
                 FilteredRpcVideoSources.Add(source);
             FilteredLocalAssets.Add(new AddSourceCardViewModel("LocalAssets", Localized.AssetPage_AddAAsset));
             if (!BrowsingExternalAssetSource)
@@ -1903,20 +2082,28 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
     {
         BeginTimelineClipPlacement((track, start) =>
         {
+            uint fps = Math.Max(1u, _draftPage.ProjectInfo.TargetFrameRate);
+            int width = Math.Max(1, _draftPage.ProjectInfo.RelativeWidth);
+            int height = Math.Max(1, _draftPage.ProjectInfo.RelativeHeight);
             var clip = _draftPage.CreateAndAddClip(start,
-                _draftPage.FrameToPixel(Math.Max(1u, _draftPage.ProjectInfo.TargetFrameRate) * 3),
+                _draftPage.FrameToPixel(fps * 3),
                 track, null, Localized.DraftPage_AddClipView_EmptyVideoSource,
                 new SolidColorBrush(Colors.CornflowerBlue), resolveOverlap: true);
             clip.ClipType = ClipMode.VideoClip;
-            clip.TypeName = nameof(VideoClip);
+            clip.TypeName = "VirtualSourceVideoClip";
             clip.FromPlugin = InternalPluginBase.InternalPluginBaseID;
             clip.isInfiniteLength = true;
             clip.maxFrameCount = 0;
-            clip.sourceSecondPerFrame = 1f / Math.Max(1u, _draftPage.ProjectInfo.TargetFrameRate);
-            clip.TargetWidth = Math.Max(1, _draftPage.ProjectInfo.RelativeWidth);
-            clip.TargetHeight = Math.Max(1, _draftPage.ProjectInfo.RelativeHeight);
-            clip.SourcePath = EmptyVideoSource.CreatePath(clip.TargetWidth, clip.TargetHeight);
-            Log($"Created empty video clip {clip.Id}, source {clip.SourcePath}.");
+            clip.sourceSecondPerFrame = 1f / fps;
+            clip.TargetWidth = width;
+            clip.TargetHeight = height;
+            clip.SourcePath = null;
+            clip.ExtraData["VirtualSourceType"] = EmptySourceMigration.VirtualVideoSourceType;
+            clip.ExtraData["VirtualSourcePlugin"] = InternalPluginBase.InternalPluginBaseID;
+            clip.ExtraData["VirtualWidth"] = width;
+            clip.ExtraData["VirtualHeight"] = height;
+            clip.ExtraData["VirtualFps"] = (float)fps;
+            Log($"Created empty video clip {clip.Id}, virtual source {EmptySourceMigration.VirtualVideoSourceType}.");
             return clip;
         }, name: Localized.DraftPage_AddClipView_EmptyVideoSource);
         ClipAdded?.Invoke(this, EventArgs.Empty);
@@ -1926,13 +2113,20 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
     {
         BeginTimelineClipPlacement((track, start) =>
         {
+            uint fps = Math.Max(1u, _draftPage.ProjectInfo.TargetFrameRate);
             var clip = _draftPage.CreateAndAddClip(start, _draftPage.FrameToPixel(90), track, null,
                 Localized.DraftPage_AddClipView_EmptyAudioSource, ClipElementUI.DetermineAssetColor(ClipMode.AudioClip), resolveOverlap: true);
             clip.ClipType = ClipMode.AudioClip;
-            clip.TypeName = nameof(SoundTrackToClipWrapper);
+            clip.TypeName = nameof(VirtualSourceAudioClip);
             clip.FromPlugin = InternalPluginBase.InternalPluginBaseID;
             clip.isInfiniteLength = true;
-            clip.SourcePath = EmptyAudioSource.CreatePath();
+            clip.sourceSecondPerFrame = 1f / fps;
+            clip.SourcePath = null;
+            clip.ExtraData[VirtualSourceAudioClip.TypeKey] = EmptySourceMigration.VirtualAudioSourceType;
+            clip.ExtraData[VirtualSourceAudioClip.PluginKey] = InternalPluginBase.InternalPluginBaseID;
+            clip.ExtraData[VirtualSourceAudioClip.SamplePerSecondKey] = 48000;
+            clip.ExtraData[VirtualSourceAudioClip.ChannelCountKey] = 2;
+            Log($"Created empty audio clip {clip.Id}, virtual source {EmptySourceMigration.VirtualAudioSourceType}.");
             return clip;
         }, useSubTrack: true, name: Localized.DraftPage_AddClipView_EmptyAudioSource);
         ClipAdded?.Invoke(this, EventArgs.Empty);
@@ -2080,9 +2274,21 @@ public class AssetItemViewModel : INotifyPropertyChanged
     }
 }
 
-public sealed class RpcVideoSourceItemViewModel
+public enum NonFileSourceKind
 {
-    public RpcVideoSourceItemViewModel(ProjectAddClipViewModel parent, ExternalMaskSourceDescriptor source,
+    Rpc,
+    Assembly,
+    LibraryAssembly,
+    VirtualVideo,
+    VirtualAudio
+}
+
+public sealed class NonFileSourceItemViewModel
+{
+    private readonly bool canAdd;
+    private readonly string? resourceInfo;
+
+    public NonFileSourceItemViewModel(ProjectAddClipViewModel parent, ExternalMaskSourceDescriptor source,
         ProjectExternalSourceAsset? projectAsset = null, ProjectExternalSourceStatus? status = null)
         : this(parent, new ExternalVideoSourceDescriptor { ClientId = source.ClientId, ClientName = source.ClientName,
             SourceId = source.SourceId, Name = source.Name }, projectAsset, status)
@@ -2090,7 +2296,7 @@ public sealed class RpcVideoSourceItemViewModel
         MaskSource = source;
     }
 
-    public RpcVideoSourceItemViewModel(ProjectAddClipViewModel parent, ExternalAudioSourceDescriptor source,
+    public NonFileSourceItemViewModel(ProjectAddClipViewModel parent, ExternalAudioSourceDescriptor source,
         ProjectExternalSourceAsset? projectAsset = null, ProjectExternalSourceStatus? status = null)
         : this(parent, new ExternalVideoSourceDescriptor { ClientId = source.ClientId, ClientName = source.ClientName,
             SourceId = source.SourceId, Name = source.Name, DecoderName = source.DecoderName }, projectAsset, status)
@@ -2098,38 +2304,83 @@ public sealed class RpcVideoSourceItemViewModel
         AudioSource = source;
     }
 
-    public RpcVideoSourceItemViewModel(ProjectAddClipViewModel parent, ExternalVideoSourceDescriptor source,
+    public NonFileSourceItemViewModel(ProjectAddClipViewModel parent, ExternalVideoSourceDescriptor source,
         ProjectExternalSourceAsset? projectAsset = null, ProjectExternalSourceStatus? status = null)
     {
         Source = source;
         ProjectAsset = projectAsset;
-        LoadStatus = status;
+        Kind = projectAsset is null ? NonFileSourceKind.Rpc : NonFileSourceKind.Assembly;
+        Name = source.Name;
+        ClientName = projectAsset is null
+            ? (string.IsNullOrWhiteSpace(source.ClientName) ? source.ClientId.ToString("D") : source.ClientName)
+            : $"{projectAsset.Manifest.Name} · {projectAsset.Manifest.Author} · {projectAsset.Manifest.Version}";
+        Status = projectAsset is null ? string.Empty : !string.IsNullOrWhiteSpace(status?.Error)
+            ? $"{Localized.ProjectExternalSource_Failed}: {status.Error}"
+            : status?.Loaded == true ? Localized.ProjectExternalSource_Loaded : Localized.ProjectExternalSource_NotLoaded;
+        DecoderName = source.DecoderName;
+        canAdd = !string.IsNullOrWhiteSpace(source.SourceId)
+            && (projectAsset is null ? ProjectExternalSourceService.AllowRpcSources : ProjectExternalSourceService.AllowAssemblySources);
         AddCommand = new Command(async () => await parent.AddRpcVideoSource(this));
     }
 
-    public ExternalVideoSourceDescriptor Source { get; }
+    public NonFileSourceItemViewModel(ProjectAddClipViewModel parent, string virtualSourceType, string pluginId,
+        string pluginName, bool audio)
+    {
+        Kind = audio ? NonFileSourceKind.VirtualAudio : NonFileSourceKind.VirtualVideo;
+        VirtualSourceType = virtualSourceType;
+        VirtualSourcePlugin = pluginId;
+        Name = virtualSourceType;
+        ClientName = string.IsNullOrWhiteSpace(pluginName) ? pluginId : pluginName;
+        Status = audio ? "虚拟音频源" : "虚拟视频源";
+        DecoderName = virtualSourceType;
+        canAdd = !string.IsNullOrWhiteSpace(pluginId) && !parent.IsReadonly && !parent._draftPage.IsRemoteProject;
+        AddCommand = new Command(async () => await parent.AddRpcVideoSource(this));
+    }
+
+    public NonFileSourceItemViewModel(ProjectAddClipViewModel parent, ProjectResourceClient client, string scope, ProjectResourceRecord record)
+    {
+        Kind = NonFileSourceKind.LibraryAssembly;
+        ResourceClient = client;
+        ResourceScope = scope;
+        ResourceRecord = record;
+        Name = record.Name;
+        ClientName = "Assembly 源（资源库）";
+        Status = scope == "project" ? "项目资源库" : "全局资源库";
+        resourceInfo = string.IsNullOrWhiteSpace(record.Description) ? ClientName : record.Description;
+        DecoderName = record.Kind;
+        canAdd = ProjectExternalSourceService.AllowAssemblySources && !parent.IsReadonly && !parent._draftPage.IsRemoteProject;
+        AddCommand = new Command(async () => await parent.AddRpcVideoSource(this));
+    }
+
+    public NonFileSourceKind Kind { get; }
+    public ExternalVideoSourceDescriptor? Source { get; }
     public ExternalAudioSourceDescriptor? AudioSource { get; }
     public ExternalMaskSourceDescriptor? MaskSource { get; }
+    public bool IsVirtualAudio => Kind == NonFileSourceKind.VirtualAudio;
+    public bool IsVirtual => Kind is NonFileSourceKind.VirtualVideo or NonFileSourceKind.VirtualAudio;
+    public string? VirtualSourceType { get; }
+    public string? VirtualSourcePlugin { get; }
+    public ProjectResourceClient? ResourceClient { get; }
+    public string ResourceScope { get; } = "";
+    public ProjectResourceRecord? ResourceRecord { get; }
     public bool IsMediaSource => MaskSource is null;
     public ProjectExternalSourceAsset? ProjectAsset { get; }
-    private ProjectExternalSourceStatus? LoadStatus { get; }
-    public bool CanAdd => !string.IsNullOrWhiteSpace(Source.SourceId)
-        && (ProjectAsset is null ? ProjectExternalSourceService.AllowRpcSources : ProjectExternalSourceService.AllowAssemblySources);
-    public string Status => ProjectAsset is null ? string.Empty : !string.IsNullOrWhiteSpace(LoadStatus?.Error)
-        ? $"{Localized.ProjectExternalSource_Failed}: {LoadStatus.Error}"
-        : LoadStatus?.Loaded == true ? Localized.ProjectExternalSource_Loaded : Localized.ProjectExternalSource_NotLoaded;
-    public string Name => Source.Name;
-    public string ClientName => ProjectAsset is null ? (string.IsNullOrWhiteSpace(Source.ClientName) ? Source.ClientId.ToString("D") : Source.ClientName)
-        : $"{ProjectAsset.Manifest.Name} · {ProjectAsset.Manifest.Author} · {ProjectAsset.Manifest.Version}";
-    public string DecoderName => Source.DecoderName;
-    public string Resolution => Source.Width > 0 && Source.Height > 0 ? $"{Source.Width}×{Source.Height}" : "?";
-    public string FrameRate => Source.Fps > 0 ? $"{Source.Fps:0.###} FPS" : "? FPS";
-    public string Duration => AudioSource is not null ? TimeSpan.FromSeconds(AudioSource.Duration).ToString("hh\\:mm\\:ss")
-        : Source.TotalFrames > 0 && Source.Fps > 0 ? TimeSpan.FromSeconds(Source.TotalFrames / Source.Fps).ToString("hh\\:mm\\:ss") : "--:--:--";
+    public bool CanAdd => canAdd;
+    public string Status { get; }
+    public string Name { get; }
+    public string ClientName { get; }
+    public string DecoderName { get; }
+    public string Resolution => Source is null ? "?" : Source.Width > 0 && Source.Height > 0 ? $"{Source.Width}×{Source.Height}" : "?";
+    public string FrameRate => Source is null ? "? FPS" : Source.Fps > 0 ? $"{Source.Fps:0.###} FPS" : "? FPS";
+    public string Duration => IsVirtual ? "--:--:--" : AudioSource is not null ? TimeSpan.FromSeconds(AudioSource.Duration).ToString("hh\\:mm\\:ss")
+        : Source is { TotalFrames: > 0, Fps: > 0 } ? TimeSpan.FromSeconds(Source.TotalFrames / Source.Fps).ToString("hh\\:mm\\:ss") : "--:--:--";
 
-    public string Capabilities => AudioSource is not null ? $"{AudioSource.ChannelCount} ch · {AudioSource.SamplePerSecond} Hz"
-        : $"{(Source.HasKnownResultBitsPerPixel ? $"{Source.ResultBitsPerPixel}-bit" : "Variable bit depth")} RGB{(Source.SupportsAlpha ? "A" : "")}{(Source.SupportsHdr ? " (HDR)" : "")}";
-    public string SourceInfoDisplay => MaskSource is not null ? Localized.Mask_Title
+    public string Capabilities => IsVirtual ? (IsVirtualAudio ? "程序化音频" : "程序化视频")
+        : AudioSource is not null ? $"{AudioSource.ChannelCount} ch · {AudioSource.SamplePerSecond} Hz"
+        : Source is null ? "" : $"{(Source.HasKnownResultBitsPerPixel ? $"{Source.ResultBitsPerPixel}-bit" : "Variable bit depth")} RGB{(Source.SupportsAlpha ? "A" : "")}{(Source.SupportsHdr ? " (HDR)" : "")}";
+    public string SourceInfoDisplay => Source is null
+        ? (IsVirtual ? $"{Capabilities} ({Status})" : resourceInfo ?? ClientName)
+        : MaskSource is not null ? Localized.Mask_Title
         : AudioSource is not null ? $"{Capabilities} ({Duration})" : $"{Resolution} {FrameRate} ({Duration})";
     public Command AddCommand { get; }
 }

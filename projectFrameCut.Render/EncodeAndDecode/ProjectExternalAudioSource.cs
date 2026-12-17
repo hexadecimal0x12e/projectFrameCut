@@ -41,10 +41,11 @@ public sealed class ProjectExternalAudioSource : RemoteRpcAudioSource
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or FormatException or ProtoBuf.ProtoException or EndOfStreamException) { return false; }
     }
     public override IAudioSource<float> CreateNew(string newSource) => Open(newSource, host);
-    protected override ValueTask<ExternalAudioSourceInstance> CreateInstanceAsync(ExternalAudioSourceReference source)
+    protected override ValueTask<ExternalAudioSourceInstance> CreateInstanceAsync(ExternalAudioSourceReference source,
+        IReadOnlyDictionary<string, IsolationValue> arguments)
     {
         client = host.GetClient(source.ClientId);
-        return client.CreateAudioAsync(new() { Source = source });
+        return client.CreateAudioAsync(new() { Source = source, Arguments = new(arguments) });
     }
     protected override ValueTask<ExternalAudioSourceInstance> InitializeInstanceAsync(Guid clientId, ExternalAudioSourceStateRequest state) => client!.InitializeAudioAsync(state);
     protected override ValueTask<ExternalAudioSamples> ReadInstanceAsync(Guid clientId, ExternalAudioSourceReadRequest request)

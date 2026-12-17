@@ -77,9 +77,25 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public float Opacity { get; set; } = 1;
         public int StartingX { get; set; }
         public int StartingY { get; set; }
+        private IReadOnlyDictionary<string, ClipArgumentFieldDescriptor>? argumentFields;
+        private string? argumentFieldsSourcePath;
+
         [JsonIgnore]
-        public IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields { get; } =
-            new Dictionary<string, ClipArgumentFieldDescriptor>(ClipArgumentHandler.SourceCropFields)
+        public IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields
+        {
+            get
+            {
+                string? path = FilePath;
+                if (argumentFields is not null && string.Equals(argumentFieldsSourcePath, path, StringComparison.Ordinal))
+                    return argumentFields;
+                argumentFieldsSourcePath = path;
+                return argumentFields = BuildArgumentFields(path);
+            }
+        }
+
+        private static IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> BuildArgumentFields(string? path)
+        {
+            var fields = new Dictionary<string, ClipArgumentFieldDescriptor>(ClipArgumentHandler.SourceCropFields)
             {
                 [nameof(FilePath)] = ClipArgumentHandler.Field(nameof(FilePath), c => c.FilePath ?? "",
                     (c, v) => c.FilePath = (string)v, EffectArgumentFieldType.String, "", "General_VideoCodec_Source") with { Evaluation = ClipArgumentEvaluation.Initialization },
@@ -90,6 +106,11 @@ namespace projectFrameCut.Render.ClipsAndTracks
                     c => (float)((VideoClip)c).HDRBrightnessOffset, (c, v) => ((VideoClip)c).HDRBrightnessOffset = (float)v,
                     EffectArgumentFieldType.Numeric, localizedNameKey: "General_VideoCodec_HDRBrightnessOffset"),
             };
+            if (ExternalSourceClipArguments.GetVideoSourceFields(path) is { Count: > 0 } source)
+                foreach (var (id, descriptor) in ExternalSourceClipArguments.CreateFields(source))
+                    fields[id] = descriptor;
+            return fields;
+        }
         public ISpeedVarianceProvider? SpeedVarianceProviderInstance { get; set; }
         public IMixture? MixtureInstance { get; set; }
 
@@ -157,6 +178,8 @@ namespace projectFrameCut.Render.ClipsAndTracks
             {
                 using var decoderLease = _decoderPool.Rent(targetFrame);
                 var decoder = decoderLease.Decoder;
+                if (decoder is RemoteRpcVideoSource argumented)
+                    argumented.SourceArguments = ExternalSourceClipArguments.ReadArguments(this);
                 targetFrame = ClampFrameToDecoderRange(decoder, targetFrame);
                 var (sourceX, sourceY, sourceWidth, sourceHeight) = GetSourceRegion(decoder.Width, decoder.Height);
                 IPicture result;
@@ -651,8 +674,26 @@ namespace projectFrameCut.Render.ClipsAndTracks
         [JsonIgnore]
         public bool NeedFilePath => false;
 
+        /// <summary>Plugin that provides <see cref="VirtualSourceType"/>. Empty searches all loaded plugins.</summary>
+        public string VirtualSourcePlugin { get; set; } = "";
+
+        /// <summary>The registered type name of the virtual video source.</summary>
+        public string VirtualSourceType { get; set; } = "";
+
+        private IVirtualVideoSource? virtualSource;
+
         [JsonIgnore]
-        public IVirtualVideoSource? VirtualSource { get; set; }
+        public IVirtualVideoSource? VirtualSource
+        {
+            get => virtualSource;
+            set
+            {
+                virtualSource = value;
+                if (value is null) return;
+                if (string.IsNullOrWhiteSpace(VirtualSourceType)) VirtualSourceType = value.TypeName;
+                if (string.IsNullOrWhiteSpace(VirtualSourcePlugin)) VirtualSourcePlugin = value.FromPlugin;
+            }
+        }
 
         [JsonIgnore]
         public uint? SourceFrameCount => Duration;
@@ -752,11 +793,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
 
         public IPicture GetUnrotatedFrame(uint targetFrame, int targetWidth, int targetHeight, IPicture.PicturePixelMode targetPPB)
         {
-            if (VirtualSource is null)
-            {
-                throw new NullReferenceException(
-                    $"Virtual source is null for clip '{Name}' ({Id}). Set VirtualSource before rendering.");
-            }
+            var source = EnsureVirtualSource();
 
             // Clamp to valid range — virtual sources are finite (bounded by Duration)
             if (Duration > 0 && targetFrame >= Duration)
@@ -764,10 +801,21 @@ namespace projectFrameCut.Render.ClipsAndTracks
                 targetFrame = Duration - 1;
             }
 
-            return VirtualSource
+            return source
                 .Generate(targetFrame, hasAlpha: true, sourceArguments)
                 .Resize(targetWidth, targetHeight, true)
                 .ToBitPerPixel(targetPPB);
+        }
+
+        private IVirtualVideoSource EnsureVirtualSource()
+        {
+            if (VirtualSource is not null) return VirtualSource;
+            if (string.IsNullOrWhiteSpace(VirtualSourceType))
+            {
+                throw new InvalidOperationException(
+                    $"Virtual source type is not set for clip '{Name}' ({Id}). Assign VirtualSource or set VirtualSourceType before use.");
+            }
+            return VirtualSource = PluginManager.CreateVirtualVideoSource(VirtualSourceType, VirtualSourcePlugin);
         }
 
         /// <summary>
@@ -777,11 +825,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
         void IClip.ReInit(IPicture.PicturePixelMode targetPPB)
         {
             ClipInitializationFailure.Clear(this);
-            if (VirtualSource is null)
-            {
-                throw new NullReferenceException(
-                    $"Virtual source is null for clip '{Name}' ({Id}). Cannot re-initialize.");
-            }
+            var source = EnsureVirtualSource();
 
             EffectHelper.ResolveClipEffects(this);
             var arguments = ClipArgumentBinding.GetInitializationArguments(this);
@@ -808,7 +852,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
             sourceArguments = ArgumentFields.Where(p => p.Key.StartsWith(SourcePrefix, StringComparison.Ordinal)
                     && p.Value.Evaluation != ClipArgumentEvaluation.Initialization)
                 .ToDictionary(p => p.Key[SourcePrefix.Length..], p => p.Value.ReadValue(this));
-            VirtualSource.Init(initWidth, initHeight, fps, duration, targetPPB, initialization);
+            source.Init(initWidth, initHeight, fps, duration, targetPPB, initialization);
         }
 
         void IDisposable.Dispose()

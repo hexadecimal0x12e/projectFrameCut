@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
@@ -93,11 +93,6 @@
 				<desktop:Extension Category="windows.startupTask" Executable="workers\pjfc-daemon-worker.exe" EntryPoint="Windows.FullTrustApplication">
 					<desktop:StartupTask TaskId="projectFrameCutDaemon" Enabled="true" DisplayName="projectFrameCut background daemon" />
 				</desktop:Extension>
-				<uap:Extension Category="windows.protocol">
-					<uap:Protocol Name="projectframecut-daemon-1.8.0.0">
-						<uap:DisplayName>projectFrameCut</uap:DisplayName>
-					</uap:Protocol>
-				</uap:Extension>
 			</Extensions>
 		</Application>
 	</Applications>

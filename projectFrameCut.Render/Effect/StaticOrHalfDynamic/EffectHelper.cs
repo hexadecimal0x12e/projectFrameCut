@@ -357,11 +357,18 @@ namespace projectFrameCut.Render.Effect
         /// All effect providers registered across the loaded plugins, keyed by effect type name.
         /// The value is a factory that creates a fresh provider instance.
         /// </summary>
-        public static Dictionary<string, Func<IEffectProvider>> EffectsProviderEnum =>
-                PluginManager.LoadedPlugins.Values
-                .SelectMany(p => p.EffectProviderProvider)
-                .GroupBy(kv => kv.Key)
-                .ToDictionary(g => g.Key, g => g.First().Value);
+        public static Dictionary<string, Func<IEffectProvider>> EffectsProviderEnum
+        {
+            get
+            {
+                var result = PluginManager.LoadedPlugins.Values
+                    .SelectMany(p => p.EffectProviderProvider)
+                    .GroupBy(kv => kv.Key)
+                    .ToDictionary(g => g.Key, g => g.First().Value);
+                VirtualSourceProviderBase.AddFactories(result);
+                return result;
+            }
+        }
 
         public static IEnumerable<string> GetEffectTypes() => EffectsProviderEnum.Keys;
 
@@ -410,6 +417,8 @@ namespace projectFrameCut.Render.Effect
                 }
                 ClipArgumentBinding.Initialize(clip);
                 var retained = result.ToHashSet(ReferenceEqualityComparer.Instance);
+                clip.MixtureInstance = rebuilt.Values.OfType<IMixture>().FirstOrDefault();
+                if (clip.MixtureInstance is not null) retained.Add(clip.MixtureInstance);
                 if (clip is SoundTrackToClipWrapper && clip.EffectStagePlan is not null
                     && rebuilt.Values.OfType<ISpeedVarianceProvider>().FirstOrDefault() is { } speed)
                 {
@@ -457,4 +466,3 @@ namespace projectFrameCut.Render.Effect
 
     }
 }
-

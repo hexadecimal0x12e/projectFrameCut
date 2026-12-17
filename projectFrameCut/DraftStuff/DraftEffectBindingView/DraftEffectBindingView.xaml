@@ -149,6 +149,10 @@
                                 <CheckBox x:Name="CompositionPictureEffectsCheckBox" CheckedChanged="OnCompositionPictureEffectsChanged"/>
                                 <Label Text="{l:Localized Key=Effect_ShowRenderingPictureEffects}" VerticalOptions="Center"/>
                             </HorizontalStackLayout>
+                            <HorizontalStackLayout x:Name="CompositionAudioEffectsOption" IsVisible="False" Spacing="6">
+                                <CheckBox x:Name="CompositionAudioEffectsCheckBox" CheckedChanged="OnCompositionAudioEffectsChanged"/>
+                                <Label Text="{l:Localized Key=Effect_ShowRenderingAudioEffects}" VerticalOptions="Center"/>
+                            </HorizontalStackLayout>
                             <VerticalStackLayout x:Name="AddEffectsPanel" Spacing="10"/>
                         </VerticalStackLayout>
                     </ScrollView>

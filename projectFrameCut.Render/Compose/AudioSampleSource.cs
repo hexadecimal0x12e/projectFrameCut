@@ -32,7 +32,8 @@ public sealed class AudioSampleSource(IClip[] clips, ISoundTrack[] tracks, int f
     {
         token.ThrowIfCancellationRequested();
         var active = tracks.Where(t => SoundTrackMetadata.ReadBool(t.ExtraData, SoundTrackMetadata.EnabledKey, true)).ToArray();
-        if (active.Any(t => t is not NormalSoundTrack { AudioSource: { IsDeterministic: true, Disposed: false } }
+        if (active.Any(t => t is not NormalSoundTrack track
+            || track.AudioSource is not { IsDeterministic: true, Disposed: false } && track.VirtualSource is not { IsDeterministic: true }
             || ClipInitializationFailure.HasDeferredFailures(t.ExtraData)
             || t.Effects is { Length: > 0 } && t.EffectsInstances is not { Length: > 0 }
             || t.EffectsInstances?.Any(e => e.Enabled && !e.IsDeterministic) == true))
@@ -47,8 +48,11 @@ public sealed class AudioSampleSource(IClip[] clips, ISoundTrack[] tracks, int f
             {
                 State = FrameHashHelper.ReadProperties(t),
                 File = FrameHashHelper.SourceFingerprint(t.FilePath),
-                Source = new { ((NormalSoundTrack)t).AudioSource!.TypeName,
-                    Module = ((NormalSoundTrack)t).AudioSource!.GetType().Module.ModuleVersionId },
+                Source = ((NormalSoundTrack)t).AudioSource is { } audio
+                    ? new { audio.TypeName, Module = audio.GetType().Module.ModuleVersionId, State = (object?)null }
+                    : new { TypeName = ((NormalSoundTrack)t).VirtualSource!.TypeName,
+                        Module = ((NormalSoundTrack)t).VirtualSource!.GetType().Module.ModuleVersionId,
+                        State = (object?)FrameHashHelper.ReadProperties(((NormalSoundTrack)t).VirtualSource!) },
                 Effects = (t.EffectsInstances ?? []).Where(e => e.Enabled)
                     .Select(e => FrameHashHelper.DescribeEffect(e,
                         t.EffectProviders?.Any(p => p.Id.ToString() == e.BindedEffectProvidingSystemID) == true)).ToArray(),

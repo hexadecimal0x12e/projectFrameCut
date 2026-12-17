@@ -30,6 +30,10 @@ public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IClipPara
     internal HashSet<Guid> ContentSources { get; }
     private readonly string? finalSource;
     private readonly RenderOutputProvider? output;
+    private readonly AudioOutputProvider? audioOutput;
+    private readonly string? audioFinalSource;
+    public bool HasAudioComposition { get; }
+    public bool HasPictureComposition => finalSource is not null;
     private readonly Lock sync = new();
     private bool initialized;
     private bool disposed;
@@ -60,6 +64,9 @@ public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IClipPara
         finalSource = providers.Values.FirstOrDefault(p => p.Stage == stage && (stage != EffectStage.SpeedVariance || p.Enabled)
             && p.IsFinalOutputSource())?.GetFinalOutputSourceId();
         output = providers.Values.OfType<RenderOutputProvider>().SingleOrDefault();
+        audioOutput = providers.Values.OfType<AudioOutputProvider>().SingleOrDefault();
+        audioFinalSource = providers.Values.LastOrDefault(p => p.Stage == EffectStage.Composition && p.TypeOfEffect == EffectType.AudioMixtureProvider)?.GetFinalOutputSourceId();
+        HasAudioComposition = audioFinalSource is not null;
         ContentSources = providers.Values.Where(p => p.Stage is EffectStage.Text or EffectStage.VectorContent && !nodes.ContainsKey(p.Id)).Select(p => p.Id).ToHashSet();
         Index = NodeEffects.Select(e => e.Index).DefaultIfEmpty(0).Min();
         var seen = new HashSet<Guid>();
@@ -139,7 +146,8 @@ public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IClipPara
         CancellationToken cancellationToken = default, Action<IEffect, object?>? afterNode = null,
         float? clipProgress = null, float? vectorProgress = null, IPicture? underPicture = null,
         IPicture.PicturePixelMode? mixturePixelMode = null, string? requestedOutput = null, string? requestedBinding = null, IReadOnlyDictionary<string, string>? requestedBindings = null,
-        bool initializingParameters = false, IReadOnlyDictionary<string, object?>? initializedParameters = null)
+        bool initializingParameters = false, IReadOnlyDictionary<string, object?>? initializedParameters = null,
+        IAudioSamples<float>? underAudio = null)
     {
         bool speedStage = Stage == EffectStage.SpeedVariance;
         using var gpuScope = !speedStage && HwAccelPictureScope.Current is null ? new HwAccelPictureScope() : null;
@@ -158,7 +166,7 @@ public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IClipPara
                     / (EffectProcessing.CurrentAudioSource?.FrameRate ?? 30))),
             TargetWidth = width, TargetHeight = height, RelativeWidth = relativeWidth, RelativeHeight = relativeHeight,
             CancellationToken = cancellationToken,
-        }, source, initialPosition, preserveAspect, processFromCanvas, underPicture, mixturePixelMode, afterNode, initializedParameters);
+        }, source, initialPosition, preserveAspect, processFromCanvas, underPicture, mixturePixelMode, afterNode, initializedParameters, underAudio);
         object? returned = null;
         try
         {
@@ -173,7 +181,7 @@ public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IClipPara
                 return value.State == FullDynamicInputState.Inactive || value.Value is null or ""
                     ? value with { Value = fallback } : value;
             }
-            if (requestedOutput == RenderOutputProvider.AudioKey && clip is TtsClip tts)
+            if (Stage == EffectStage.Render && requestedOutput == RenderOutputProvider.AudioKey && clip is TtsClip tts)
             {
                 bool resolvingSpeech = false;
                 execution.GenerateAudio = layout =>
@@ -220,6 +228,16 @@ public sealed class FullDynamicEffectPipeline : IRenderEffectPipeline, IClipPara
             }
             else if (Stage == EffectStage.Composition && requestedOutput == RenderOutputProvider.ShouldRenderKey)
                 result = Terminal(RenderOutputProvider.ShouldRenderKey, true);
+            else if (Stage == EffectStage.Composition && requestedOutput == RenderOutputProvider.AudioKey)
+            {
+                var fallback = audioFinalSource is not null
+                    ? execution.Resolve(audioFinalSource)
+                    : new FullDynamicValue(FullDynamicInputState.Available, source, initialPosition, preserveAspect);
+                result = audioOutput is { Enabled: true } terminal
+                    && terminal.AnchorsBindingState.GetValueOrDefault(AudioOutputProvider.AudioKey) is { Length: > 0 } audioBinding
+                    && audioBinding != IEffectProvider.NoConnectionGUID.ToString()
+                    ? execution.Resolve(audioBinding) : fallback;
+            }
             else result = finalSource is null ? new(FullDynamicInputState.Available, source, initialPosition, preserveAspect) : execution.Resolve(finalSource);
             var value = FullDynamicEffectExecution.Require(result);
             if (speedStage && requestedBinding is null && (result.State == FullDynamicInputState.Inactive || value is null))

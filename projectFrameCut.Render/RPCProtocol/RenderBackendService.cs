@@ -299,7 +299,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         if (previous is null || !string.Equals(previous.ProjectRoot, root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             MaintainPreviewCache(root);
         if (string.IsNullOrWhiteSpace(request.ProxyRoot)) request.ProxyRoot = ProjectCachePaths.ResolvePath(root, "proxy");
-        var hasProjectPlugins = project?.ProjectPlugins?.Any(x => x.Enabled) == true;
+        var hasProjectPlugins = !request.DisableProjectPlugins && project?.ProjectPlugins?.Any(x => x.Enabled) == true;
         var loadedProjectPluginsForOpen = false;
         if (hasProjectPlugins)
         {
@@ -1443,6 +1443,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (dto.ClipType == ClipMode.MarkingClip && !RenderOutputClip.IsRenderOutput(dto)) continue;
+                EmptySourceMigration.MigrateClip(dto);
                 ProjectReferenceRuntime.BindPart(dto.MetaData, projectRoot);
                 if (ProjectReferencePart.Read(dto.MetaData) is not null)
                 {
@@ -1500,6 +1501,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (draft.IsTrackMuted(dto.LayerIndex)) continue;
+                EmptySourceMigration.MigrateTrack(dto);
                 ProjectReferenceRuntime.BindPart(dto.MetaData, projectRoot);
                 if (ProjectReferencePart.Read(dto.MetaData) is not null)
                 {
@@ -1514,25 +1516,41 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                     tracks.Add(oldTrack);
                     continue;
                 }
-                var track = PluginManager.CreateSoundTrack(JsonSerializer.SerializeToElement(dto, _jsonOptions));
-                tracks.Add(track);
-                track.ExtraData = dto.MetaData ?? new();
-                track.ExtraData[ClipDraftDTO.ProjectFrameRateMetaKey] = frameRate;
-                track.Ratio = dto.SecondPerFrameRatio > 0 ? dto.SecondPerFrameRatio : 1f;
-                if (track.ExtraData.TryGetValue("Volume", out object? volumeValue))
+                ISoundTrack? track = null;
+                try
                 {
-                    track.Volume = volumeValue switch
+                    track = PluginManager.CreateSoundTrack(JsonSerializer.SerializeToElement(dto, _jsonOptions));
+                    tracks.Add(track);
+                    track.ExtraData = dto.MetaData ?? new();
+                    track.ExtraData[ClipDraftDTO.ProjectFrameRateMetaKey] = frameRate;
+                    track.Ratio = dto.SecondPerFrameRatio > 0 ? dto.SecondPerFrameRatio : 1f;
+                    if (track.ExtraData.TryGetValue("Volume", out object? volumeValue))
                     {
-                        double value => (float)value,
-                        float value => value,
-                        JsonElement value when value.TryGetDouble(out double parsedDouble) => (float)parsedDouble,
-                        _ when float.TryParse(volumeValue?.ToString(), System.Globalization.NumberStyles.Any,
-                            System.Globalization.CultureInfo.InvariantCulture, out float parsedFloat) => parsedFloat,
-                        _ => 1f,
-                    };
+                        track.Volume = volumeValue switch
+                        {
+                            double value => (float)value,
+                            float value => value,
+                            JsonElement value when value.TryGetDouble(out double parsedDouble) => (float)parsedDouble,
+                            _ when float.TryParse(volumeValue?.ToString(), System.Globalization.NumberStyles.Any,
+                                System.Globalization.CultureInfo.InvariantCulture, out float parsedFloat) => parsedFloat,
+                            _ => 1f,
+                        };
+                    }
+                    ResolveSourcePath(track, dto.FilePath, assets, projectRoot);
+                    if (SoundTrackMetadata.ReadBool(track.ExtraData, SoundTrackMetadata.EnabledKey, true)) SoundTrackMetadata.ReInit(track);
                 }
-                ResolveSourcePath(track, dto.FilePath, assets, projectRoot);
-                if (SoundTrackMetadata.ReadBool(track.ExtraData, SoundTrackMetadata.EnabledKey, true)) SoundTrackMetadata.ReInit(track);
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    if (track is null)
+                    {
+                        Log(ex, $"[RenderRPC] Initialize soundtrack {dto.Id}/{dto.Name}; skipping track", this);
+                        continue;
+                    }
+                    track.ExtraData ??= new();
+                    ClipInitializationFailure.Mark(track.ExtraData, "Initialization", ex);
+                    Log(ex, $"[RenderRPC] Initialize soundtrack {track.Id}/{track.Name}; using it without complete initialization", this);
+                }
             }
 
             if (previous is not null)

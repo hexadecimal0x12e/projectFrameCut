@@ -17,7 +17,7 @@ public partial class CreatePage
         private const double PreviewMaxWidth = 320d;
         private const double PreviewMaxHeight = 190d;
 
-        private string _projectName = string.Empty;
+        private string _projectName = $"Untitled Project {DateTime.Now:yyyy-MM-dd}";
         private ResolutionOption _selectedResolution = DefaultResolution;
         private string _selectedFrameRate = "60";
         private double _previewWidth = 320d;

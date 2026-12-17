@@ -82,6 +82,9 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
         }
         public static readonly AsyncLocal<int> AudioIndex = new();
         public static int AudioSampleIndex => AudioIndex.Value;
+        public static readonly AsyncLocal<int> AudioSampleCount = new();
+        public static readonly AsyncLocal<int> AudioChannelCount = new();
+        public static readonly AsyncLocal<int> AudioSamplePerSecond = new();
         [ThreadStatic] private static uint currentFrame;
 
         public static bool IsBuiltInSource(string? id) => id is BuiltInFrameProviderId or BuiltInProgressProviderId

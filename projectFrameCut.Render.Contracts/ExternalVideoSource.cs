@@ -68,6 +68,8 @@ public sealed class ExternalVideoSourceDescriptor
     [ProtoMember(15)] public Dictionary<string, string> Metadata { get; set; } = [];
     /// <summary>Whether repeated reads of the same frame produce identical content.</summary>
     [ProtoMember(16), DefaultValue(true)] public bool AllowCachingResult { get; set; } = true;
+    /// <summary>Bindable parameters exposed to the clip as <c>Source.&lt;Id&gt;</c> argument fields.</summary>
+    [ProtoMember(18)] public List<IsolationFieldDescriptor> Fields { get; set; } = [];
 }
 
 [ProtoContract]
@@ -99,6 +101,8 @@ public sealed class ExternalVideoSourceReference
 public sealed class ExternalVideoSourceCreateRequest
 {
     [ProtoMember(1)] public ExternalVideoSourceReference Source { get; set; } = new();
+    /// <summary>Initialization-time source parameters.</summary>
+    [ProtoMember(2)] public Dictionary<string, IsolationValue> Arguments { get; set; } = [];
 }
 
 [ProtoContract]
@@ -115,6 +119,8 @@ public sealed class ExternalVideoSourceStateRequest
     [ProtoMember(2)] public uint Index { get; set; }
     [ProtoMember(3)] public bool EnableLock { get; set; }
     [ProtoMember(4)] public bool StrictMode { get; set; }
+    /// <summary>Current source parameters; providers may use them during initialization.</summary>
+    [ProtoMember(5)] public Dictionary<string, IsolationValue> Arguments { get; set; } = [];
 }
 
 [ProtoContract]
@@ -131,6 +137,8 @@ public sealed class ExternalVideoSourceReadRequest
     [ProtoMember(9)] public bool UseRegion { get; set; }
     [ProtoMember(10)] public bool RequestHdr { get; set; }
     [ProtoMember(11)] public bool HasAlpha { get; set; }
+    /// <summary>Per-frame source parameters evaluated from the clip's <c>Source.*</c> argument fields.</summary>
+    [ProtoMember(12)] public Dictionary<string, IsolationValue> Arguments { get; set; } = [];
 }
 
 [ProtoContract]

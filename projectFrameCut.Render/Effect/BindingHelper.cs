@@ -126,6 +126,14 @@ namespace projectFrameCut.Render.Effect
                         result.Add(output.Id, output);
                         continue;
                     }
+                    if (p.TypeName == AudioOutputProvider.ProviderTypeName)
+                    {
+                        var output = new AudioOutputProvider { Id = p.Id, Enabled = p.Enabled,
+                            AnchorsBindingState = p.AnchorsBindingState ?? new(), MetaData = p.MetaData ?? new() };
+                        RestoreStaticFields(output, p.StaticFields);
+                        result.Add(output.Id, output);
+                        continue;
+                    }
                     if (p.TypeName is ClipArgumentProvider.ProviderTypeName or ClipArgumentProvider.LegacyProviderTypeName)
                     {
                         var arguments = new ClipArgumentProvider
@@ -442,7 +450,7 @@ namespace projectFrameCut.Render.Effect
                     var sortedProviders = SortEffectProviders(effectProviders);
                     foreach (var bundleData in sortedProviders.Where(b => b.Enabled))
                     {
-                        if (bundleData is ClipArgumentProvider or RenderOutputProvider) continue;
+                        if (bundleData is ClipArgumentProvider or RenderOutputProvider or AudioOutputProvider) continue;
                         if (bundleData.Target.HasFlag(EffectTarget.ValueProvider) && !DynamicEffectBindings.IsGraphProvider(bundleData))
                         {
                             RemoveProviderEffects(newEffects, bundleData.Id);
@@ -465,8 +473,9 @@ namespace projectFrameCut.Render.Effect
 
                         if (!provider.Target.HasFlag(EffectTarget.ValueProvider)
                             && effects.Any(e => e.TypeOfEffect.GetStage() != provider.Stage
-                                && !(provider.Stage == EffectStage.Composition && provider.IsRenderingPictureEffect()
-                                    && e is INormalEffect or IContinuousEffect)))
+                                && !(provider.Stage == EffectStage.Composition
+                                    && (provider.IsRenderingPictureEffect() && e is INormalEffect or IContinuousEffect
+                                        || provider.IsRenderingAudioEffect() && e is IAudioNormalEffect or IAudioContinuousEffect))))
                         {
                             foreach (var effect in effects.OfType<IDisposable>()) effect.Dispose();
                             throw new InvalidOperationException($"Provider {provider.Id} built effects for another content stage.");
@@ -544,7 +553,7 @@ namespace projectFrameCut.Render.Effect
                 {
                     foreach (var id in graphEffects.Keys) RemoveProviderEffects(result, id);
                     foreach (var stage in graphEffects.Keys.Select(id => effectProviders[id].Stage)
-                        .Concat(effectProviders.Values.Where(p => p is RenderOutputProvider or ClipArgumentProvider).Select(p => p.Stage)).Distinct())
+                        .Concat(effectProviders.Values.Where(p => p is RenderOutputProvider or AudioOutputProvider or ClipArgumentProvider).Select(p => p.Stage)).Distinct())
                     {
                         var graph = new DynamicEffectGraph(effectProviders, graphEffects,
                             stage == EffectStage.SpeedVariance ? null : inlineValues, types, stage)
@@ -1079,6 +1088,26 @@ namespace projectFrameCut.Render.Effect
                     return;
                 }
             }
+            if (newProvider.Stage == EffectStage.Composition && newProvider.IsRenderingAudioEffect())
+            {
+                types ??= new EffectFieldTypeResolution(effectProviders.ToDictionary());
+                var outputs = newProvider.GetOutputFields().Where(p =>
+                    EffectFieldTypes.AreCompatible(types.GetOutputType(newProvider, p.Key), EffectArgumentFieldType.AudioSample)).ToArray();
+                if (newProvider.InFields.ContainsKey(EffectProviderAnchorExtensions.InputKey)
+                    && EffectFieldTypes.AreCompatible(EffectArgumentFieldType.AudioSample, types.GetInputType(newProvider, EffectProviderAnchorExtensions.InputKey))
+                    && outputs.Length == 1)
+                {
+                    var output = AudioOutputProvider.Ensure(effectProviders);
+                    var source = output.AnchorsBindingState.GetValueOrDefault(AudioOutputProvider.AudioKey);
+                    if (string.IsNullOrWhiteSpace(source) || source == IEffectProvider.NoConnectionGUID.ToString())
+                        source = effectProviders.Values.LastOrDefault(p => p.TypeOfEffect == EffectType.AudioMixtureProvider)?.GetFinalOutputSourceId()
+                            ?? IEffectProvider.NoConnectionGUID.ToString();
+                    newProvider.SetMainInputSource(source);
+                    output.SetFieldBinding(AudioOutputProvider.AudioKey, newProvider is IMultipleOutputEffectProvider
+                        ? EffectProviderOutputExtensions.CreateOutputSourceId(newProvider.Id, outputs[0].Key) : newProvider.Id.ToString());
+                    return;
+                }
+            }
             if (newProvider.TypeOfEffect == EffectType.MixtureProvider)
             {
                 Compose.MixtureBindings.EnsureSources(effectProviders);
@@ -1088,6 +1117,20 @@ namespace projectFrameCut.Render.Effect
                 newProvider.SetFieldBinding(MixtureProviderBase.LowerInputKey,
                     effectProviders.Values.OfType<Compose.MixtureSourceProvider>().First(p => p.IsUnder).Id.ToString());
                 SetFinalOutput(effectProviders, newProvider.Id, EffectStage.Composition);
+                return;
+            }
+            if (newProvider.TypeOfEffect == EffectType.AudioMixtureProvider)
+            {
+                Compose.AudioMixtureBindings.EnsureSources(effectProviders);
+                var previousAudio = effectProviders.Values.FirstOrDefault(p => p.Id != newProvider.Id && p.Stage == EffectStage.Composition && p.TypeOfEffect == EffectType.AudioMixtureProvider);
+                string upper = previousAudio is not null && previousAudio.TryGetFieldBinding(AudioMixtureProviderBase.UpperInputKey, out var previousUpper)
+                    ? previousUpper : effectProviders.Values.OfType<Compose.AudioMixtureSourceProvider>().First(p => !p.IsUnder).Id.ToString();
+                string lower = previousAudio is not null && previousAudio.TryGetFieldBinding(AudioMixtureProviderBase.LowerInputKey, out var previousLower)
+                    ? previousLower : effectProviders.Values.OfType<Compose.AudioMixtureSourceProvider>().First(p => p.IsUnder).Id.ToString();
+                if (previousAudio is not null) RemoveProvider(effectProviders, previousAudio.Id);
+                newProvider.SetFieldBinding(AudioMixtureProviderBase.UpperInputKey, upper);
+                newProvider.SetFieldBinding(AudioMixtureProviderBase.LowerInputKey, lower);
+                AudioOutputProvider.Ensure(effectProviders).SetFieldBinding(AudioOutputProvider.AudioKey, newProvider.GetFinalOutputSourceId());
                 return;
             }
             if (newProvider.Stage == EffectStage.SpeedVariance)
@@ -1266,7 +1309,8 @@ namespace projectFrameCut.Render.Effect
                 && (!providers.TryGetValue(providerId.Value, out var selected)
                     || !DynamicEffectBindings.CanBindOutput(selected)
                     || !selected.TryGetOutputField(outputId, out _)
-                    || !EffectFieldTypes.AreCompatible(types!.GetOutputType(selected, outputId), selected.Stage.GetContentType())))
+                    || !(EffectFieldTypes.AreCompatible(types!.GetOutputType(selected, outputId), selected.Stage.GetContentType())
+                        || selected.Stage == EffectStage.Composition && types.GetOutputType(selected, outputId).BaseType() == EffectArgumentFieldType.AudioSample)))
             {
                 throw new ArgumentException($"Provider '{providerId}' cannot be used as the stage output.", nameof(providerId));
             }

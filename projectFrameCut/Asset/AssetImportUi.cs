@@ -206,7 +206,7 @@ internal static class AssetImportUi
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
         if (remote is null && page is DraftPage draft) remote = draft.RemoteAssetsSession?.GlobalAssetEndpoint;
-        copy = remote is not null ? true : copy ?? await PickImportModeAsync(page);
+        copy = remote is not null && !remote.UsesLocalSources ? true : copy ?? await PickImportModeAsync(page);
         if (copy is null) return null;
         path = Path.GetFullPath(path);
         string? filePayloadId = null;

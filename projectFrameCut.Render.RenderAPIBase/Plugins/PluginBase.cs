@@ -145,6 +145,16 @@ namespace projectFrameCut.Render.RenderAPIBase.Plugins
         /// </remarks>
         public Dictionary<string, Func<string, IAudioSource>> AudioSourceProvider { get; }
 
+        /// <summary>
+        /// Virtual video source factories keyed by the globally unique, case-sensitive <see cref="IExtensibleObject.TypeName"/>.
+        /// </summary>
+        public virtual Dictionary<string, Func<IVirtualVideoSource>> VirtualVideoSourceProvider => new();
+
+        /// <summary>
+        /// Virtual audio source factories keyed by the globally unique, case-sensitive <see cref="IExtensibleObject.TypeName"/>.
+        /// </summary>
+        public virtual Dictionary<string, Func<IVirtualAudioSource>> VirtualAudioSourceProvider => new();
+
         /// <summary>Mask source factories keyed by the globally unique, case-sensitive <see cref="IMaskSource.TypeName"/>.</summary>
         public Dictionary<string, Func<IMaskSource>> MaskSourceProvider { get; }
 
@@ -382,6 +392,42 @@ namespace projectFrameCut.Render.RenderAPIBase.Plugins
         }
 
         /// <summary>
+        /// Create a new virtual video source registered by this plugin.
+        /// </summary>
+        public virtual IVirtualVideoSource VirtualVideoSourceCreator(string typeName)
+        {
+            if (!VirtualVideoSourceProvider.TryGetValue(typeName, out var factory))
+            {
+                throw new NotSupportedException($"Virtual video source '{typeName}' is not provided by plugin '{PluginID}'.");
+            }
+            var source = factory() ?? throw new InvalidOperationException($"Virtual video source factory '{typeName}' returned null.");
+            if (!string.Equals(source.TypeName, typeName, StringComparison.Ordinal))
+            {
+                source.Dispose();
+                throw new InvalidOperationException($"Virtual video source factory '{typeName}' returned '{source.TypeName}'.");
+            }
+            return source;
+        }
+
+        /// <summary>
+        /// Create a new virtual audio source registered by this plugin.
+        /// </summary>
+        public virtual IVirtualAudioSource VirtualAudioSourceCreator(string typeName)
+        {
+            if (!VirtualAudioSourceProvider.TryGetValue(typeName, out var factory))
+            {
+                throw new NotSupportedException($"Virtual audio source '{typeName}' is not provided by plugin '{PluginID}'.");
+            }
+            var source = factory() ?? throw new InvalidOperationException($"Virtual audio source factory '{typeName}' returned null.");
+            if (!string.Equals(source.TypeName, typeName, StringComparison.Ordinal))
+            {
+                source.Dispose();
+                throw new InvalidOperationException($"Virtual audio source factory '{typeName}' returned '{source.TypeName}'.");
+            }
+            return source;
+        }
+
+        /// <summary>
         /// Invoked when the plugin is loaded. Return true if loaded successfully, false otherwise.
         /// </summary>
         /// <param name="FailedReason">The reason for failure if loading was unsuccessful. Will be displayed in UI</param>
@@ -537,6 +583,22 @@ namespace projectFrameCut.Render.RenderAPIBase.Plugins
                 foreach (var item in pluginBase.AudioSourceProvider)
                 {
                     providedContent.AppendLine($"- {item.Key}");
+                }
+            }
+            if (pluginBase.VirtualVideoSourceProvider.Any())
+            {
+                providedContent.AppendLine("VirtualVideoSource:");
+                foreach (var key in pluginBase.VirtualVideoSourceProvider.Keys)
+                {
+                    providedContent.AppendLine($"- {key}");
+                }
+            }
+            if (pluginBase.VirtualAudioSourceProvider.Any())
+            {
+                providedContent.AppendLine("VirtualAudioSource:");
+                foreach (var key in pluginBase.VirtualAudioSourceProvider.Keys)
+                {
+                    providedContent.AppendLine($"- {key}");
                 }
             }
             if (pluginBase.SoundTrackProvider.Any())

@@ -9,8 +9,11 @@ namespace projectFrameCut.Render.PluginIsolation;
 
 internal sealed class RemoteClip : IClip
 {
+    private const string ArgumentStoragePrefix = "__IsolationClipArgument_";
+
     private readonly IPluginIsolationSession _session;
     private readonly long _objectId;
+    private readonly IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> _argumentFields;
     private bool _disposed;
 
     public RemoteClip(IPluginIsolationSession session, IsolationClipObjectDescriptor descriptor)
@@ -34,6 +37,14 @@ internal sealed class RemoteClip : IClip
         Effects = JsonSerializer.Deserialize<EffectAndMixtureJSONStructure[]?>(descriptor.EffectsJson);
         EffectProviders = JsonSerializer.Deserialize<EffectProviderJSONStructure[]?>(descriptor.EffectProvidersJson);
         ExtraData = JsonSerializer.Deserialize<Dictionary<string, object>>(descriptor.ExtraDataJson) ?? [];
+        _argumentFields = BuildArgumentFields(DeserializeFields(descriptor.ArgumentFieldsJson));
+        foreach (var (key, value) in descriptor.ArgumentValues)
+            if (_argumentFields.TryGetValue(key, out var field))
+                try
+                {
+                    ExtraData[ArgumentStoragePrefix + key] = EffectFieldTypes.ConvertInput(field.FieldType, IsolationValueConverter.ToObject(value)) ?? string.Empty;
+                }
+                catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException or ArgumentException) { }
         Apply(state);
     }
 
@@ -83,6 +94,7 @@ internal sealed class RemoteClip : IClip
             Width = requiredWidth,
             Height = requiredHeight,
             PixelMode = (int)targetPPB,
+            Arguments = EncodeArguments(initialization: false),
         });
         try { return PicturePayloadCodec.ReadAsync(response.Picture, _session.Payloads, CancellationToken.None).AsTask().GetAwaiter().GetResult(); }
         finally { _session.Payloads.ReleaseAsync(response.Picture).AsTask().GetAwaiter().GetResult(); }
@@ -91,8 +103,66 @@ internal sealed class RemoteClip : IClip
     public void ReInit(IPicture.PicturePixelMode targetPPB)
     {
         var result = Invoke<IsolationClipFrameRequest, IsolationClipObjectDescriptor>(RenderOperation.IsolationReinitializeClip,
-            new() { Clip = Descriptor(), PixelMode = (int)targetPPB });
+            new() { Clip = Descriptor(), PixelMode = (int)targetPPB, Arguments = EncodeArguments(initialization: true) });
         Apply(result.State);
+    }
+
+    public IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields => _argumentFields;
+
+    public IClip CopyForFrame()
+    {
+        var copy = (RemoteClip)ClipArgumentHandler.Copy(this);
+        copy.ExtraData = ExtraData is null ? new() : new(ExtraData);
+        return copy;
+    }
+
+    private static ClipArgumentFieldDescriptor[] DeserializeFields(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try { return JsonSerializer.Deserialize<ClipArgumentFieldDescriptor[]>(json) ?? []; }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException) { return []; }
+    }
+
+    private static IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> BuildArgumentFields(ClipArgumentFieldDescriptor[] fields)
+    {
+        if (fields.Length == 0) return ClipArgumentHandler.DefaultFields;
+        var result = new Dictionary<string, ClipArgumentFieldDescriptor>(StringComparer.Ordinal);
+        foreach (var field in fields)
+        {
+            var descriptor = field;
+            result[descriptor.Id] = descriptor with
+            {
+                ReadValue = clip => ((RemoteClip)clip).ReadArgument(descriptor),
+                WriteValue = (clip, value) => ((RemoteClip)clip).WriteArgument(descriptor, value),
+            };
+        }
+        return result;
+    }
+
+    private object ReadArgument(ClipArgumentFieldDescriptor field)
+    {
+        var stored = ExtraData?.GetValueOrDefault(ArgumentStoragePrefix + field.Id);
+        if (stored is not null && EffectFieldTypes.ConvertInput(field.FieldType, stored) is { } converted) return converted;
+        return EffectFieldTypes.DefaultValue(field) ?? string.Empty;
+    }
+
+    private void WriteArgument(ClipArgumentFieldDescriptor field, object value)
+    {
+        ExtraData ??= [];
+        ExtraData[ArgumentStoragePrefix + field.Id] = EffectFieldTypes.ConvertInput(field.FieldType, value) ?? value;
+    }
+
+    private Dictionary<string, IsolationValue> EncodeArguments(bool initialization)
+    {
+        var result = new Dictionary<string, IsolationValue>(StringComparer.Ordinal);
+        foreach (var (id, field) in _argumentFields)
+        {
+            if ((field.Evaluation == ClipArgumentEvaluation.Initialization) != initialization) continue;
+            if (ExtraData?.GetValueOrDefault(ArgumentStoragePrefix + id) is not { } value) continue;
+            try { result[id] = IsolationValueConverter.FromObject(value); }
+            catch (NotSupportedException) { }
+        }
+        return result;
     }
 
     public void Dispose()

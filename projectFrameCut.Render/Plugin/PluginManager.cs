@@ -461,6 +461,56 @@ namespace projectFrameCut.Render.Plugin
             throw new NotSupportedException($"No suitable audio source found for the given file '{filePath}'.");
         }
 
+        /// <summary>
+        /// Create a registered virtual video source. When <paramref name="pluginId"/> is omitted, the type name must be unique across loaded plugins.
+        /// </summary>
+        public static IVirtualVideoSource CreateVirtualVideoSource(string typeName, string? pluginId = null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(typeName);
+            IPluginBase plugin;
+            if (!string.IsNullOrWhiteSpace(pluginId))
+            {
+                plugin = LoadedPlugins.GetValueOrDefault(pluginId)
+                    ?? throw new KeyNotFoundException($"Plugin '{pluginId}' was not found.");
+            }
+            else
+            {
+                var providers = LoadedPlugins.Values.Where(p => p.VirtualVideoSourceProvider.ContainsKey(typeName)).ToArray();
+                if (providers.Length == 0) throw new NotSupportedException($"No virtual video source registered for '{typeName}'.");
+                if (providers.Length > 1)
+                    throw new InvalidOperationException($"Multiple plugins provide virtual video source '{typeName}': {string.Join(", ", providers.Select(p => p.PluginID))}. Specify the plugin ID.");
+                plugin = providers[0];
+            }
+            var source = plugin.VirtualVideoSourceCreator(typeName);
+            Logger.Log($"Created virtual video source '{typeName}' from plugin '{plugin.PluginID}'.");
+            return source;
+        }
+
+        /// <summary>
+        /// Create a registered virtual audio source. When <paramref name="pluginId"/> is omitted, the type name must be unique across loaded plugins.
+        /// </summary>
+        public static IVirtualAudioSource CreateVirtualAudioSource(string typeName, string? pluginId = null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(typeName);
+            IPluginBase plugin;
+            if (!string.IsNullOrWhiteSpace(pluginId))
+            {
+                plugin = LoadedPlugins.GetValueOrDefault(pluginId)
+                    ?? throw new KeyNotFoundException($"Plugin '{pluginId}' was not found.");
+            }
+            else
+            {
+                var providers = LoadedPlugins.Values.Where(p => p.VirtualAudioSourceProvider.ContainsKey(typeName)).ToArray();
+                if (providers.Length == 0) throw new NotSupportedException($"No virtual audio source registered for '{typeName}'.");
+                if (providers.Length > 1)
+                    throw new InvalidOperationException($"Multiple plugins provide virtual audio source '{typeName}': {string.Join(", ", providers.Select(p => p.PluginID))}. Specify the plugin ID.");
+                plugin = providers[0];
+            }
+            var source = plugin.VirtualAudioSourceCreator(typeName);
+            Logger.Log($"Created virtual audio source '{typeName}' from plugin '{plugin.PluginID}'.");
+            return source;
+        }
+
         public static IVideoWriter CreateVideoWriter(string codec)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(codec);

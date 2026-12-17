@@ -14,9 +14,9 @@ public partial class ProjectAddClipView : ContentView
     [
         ("LocalAssets", Localized.DraftPage_AssetPanel_LocalAssets),
         ("SharedAssets", Localized.DraftPage_AssetPanel_SharedAssets),
-        ("RpcSources", Localized.DraftPage_AssetPanel_RpcSources),
+        ("RpcSources", Localized.DraftPage_AssetPanel_NonFileSources),
         ("Scratch", Localized.DraftPage_AddClipView_CreateFromScratch),
-        ("Resources", "资源"),
+        ("Resources", "Resource"),
         ("Templates", Localized.DraftPage_AssetPanel_Templates),
         ("Graphics", Localized.DraftPage_AddClipView_Graphics),
         ("Masks", Localized.Mask_Title),
@@ -99,7 +99,8 @@ public partial class ProjectAddClipView : ContentView
 
     private void UpdateExternalSourceAvailability()
     {
-        var allowed = Services.ProjectExternalSourceService.AllowRpcSources || Services.ProjectExternalSourceService.AllowAssemblySources;
+        var allowed = Services.ProjectExternalSourceService.AllowRpcSources || Services.ProjectExternalSourceService.AllowAssemblySources
+            || ProjectAddClipViewModel.HasVirtualSources;
         if (allowed == MainTabView.TabItems.Contains(RpcSourcesTab)) return;
         var selected = MainTabView.SelectedItem;
         if (!allowed && (selected == RpcSourcesTab || MainTabView.SelectedIndex >= MainTabView.TabItems.Count - 1))
@@ -193,7 +194,7 @@ public partial class ProjectAddClipView : ContentView
                 await Services.ProjectExternalSourceService.AddAsync(_page);
                 return;
             }
-            var copyToProject = _page.IsRemoteProject ? true : await Asset.AssetImportUi.PickImportModeAsync(_page);
+            var copyToProject = !_page.CanReferenceLocalAssets ? true : await Asset.AssetImportUi.PickImportModeAsync(_page);
             if (copyToProject is null) return;
             var payloadClient = sourceType == "SharedAssets" ? Services.LocalAssetLibrary.Client : _page.EditingClient;
             if (copyToProject == false && Asset.AssetImportUi.CanUseFilePayloads(payloadClient))
@@ -323,7 +324,7 @@ public partial class ProjectAddClipView : ContentView
             deferral = null;
 #endif
             if (paths.Count == 0) return;
-            var copyToProject = _page.IsRemoteProject ? true : await Asset.AssetImportUi.PickImportModeAsync(_page);
+            var copyToProject = !_page.CanReferenceLocalAssets ? true : await Asset.AssetImportUi.PickImportModeAsync(_page);
             if (copyToProject is null) return;
             var payloadClient = source.SourceType == "SharedAssets" ? Services.LocalAssetLibrary.Client : _page.EditingClient;
             if (copyToProject == false && Asset.AssetImportUi.CanUseFilePayloads(payloadClient)

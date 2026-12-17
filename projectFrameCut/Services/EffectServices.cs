@@ -1,4 +1,4 @@
-﻿using projectFrameCut.ApplicationAPIBase.Effect;
+using projectFrameCut.ApplicationAPIBase.Effect;
 using projectFrameCut.ApplicationAPIBase.Plugins;
 using projectFrameCut.ApplicationPluginBase.Effect;
 using projectFrameCut.Render.Effect;
@@ -38,6 +38,7 @@ namespace projectFrameCut.Services
             string GetEffectDisplayName(KeyValuePair<string, Func<IEffectProvider>> e)
             {
                 var instance = e.Value();
+                if (instance is VirtualSourceProviderBase virtualSource) return virtualSource.Name;
                 var type = instance.TypeOfEffect.ToString();
                 if (instance.FromPlugin == InternalPluginBase.InternalPluginBaseID || SettingsManager.IsBoolSettingTrue("edit_AlwaysShowEffectsSource"))
                 {
@@ -67,7 +68,7 @@ namespace projectFrameCut.Services
         public static Dictionary<string, Func<IEffectProvider>> GetAvailableEffectProviders()
         {
             if (!PluginManager.Inited) return [];
-            return PluginManager.LoadedPlugins.Values.SelectMany(c => c.EffectProviderProvider).ToDictionary(k => k.Key, v => v.Value);
+            return EffectHelper.EffectsProviderEnum;
         }
 
         public static Dictionary<string, Func<IEffectProvider>> GetAvailableEffectProviders(Func<IEffectProvider, bool> predicate)
@@ -157,8 +158,9 @@ namespace projectFrameCut.Services
         {
             string GetEffectDisplayName(KeyValuePair<string, Func<IEffectProvider>> e)
             {
-                if (!haveSubFix) return PluginManager.GetLocalizationItem("DisplayName_Effect_" + e.Key, e.Key);
                 var instance = e.Value();
+                if (instance is VirtualSourceProviderBase virtualSource) return virtualSource.Name;
+                if (!haveSubFix) return PluginManager.GetLocalizationItem("DisplayName_Effect_" + e.Key, e.Key);
                 var type = instance.Target.HasFlag(Shared.EffectTarget.Pipeline) ? Localized.EffectType_Pipeline : instance.TypeOfEffect switch
                 {
                     Shared.EffectType.ContinuousEffect => PPLocalizedResources.Effect_ContinuousEffect,

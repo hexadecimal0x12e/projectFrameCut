@@ -799,13 +799,23 @@ public partial class HomePage : ContentPage
 
     CancellationTokenSource globalLaunchCTS = new();
 
-    private async Task GoDraft(ProjectsViewModel pvm, bool isReadonly = false, bool throwOnException = false)
+    private static void ApplyRenderLaunchEnvironment(DraftLaunchEnvironment? launchEnvironment)
+    {
+        RenderServerProcessManager.UseCliRenderProcessOverride = launchEnvironment?.UseExternalBackend;
+        RenderServerProcessManager.ShowBackendConsoleOverride = launchEnvironment?.ShowBackendConsole;
+        EditingServerProcessManager.UseCliEditingProcessOverride = launchEnvironment?.UseIndependentEditingService;
+    }
+
+    private async Task GoDraft(ProjectsViewModel pvm, bool isReadonly = false, bool throwOnException = false,
+        DraftLaunchEnvironment? launchEnvironment = null)
     {
         if (pvm.RemoteSource is not { } source)
         {
-            if (!isReadonly && !pvm.IsCreateButton && await TryOpenLocalViaDaemonAsync(pvm.Name, pvm.ProjectId, pvm._projectPath))
+            ApplyRenderLaunchEnvironment(launchEnvironment);
+            if (!isReadonly && !pvm.IsCreateButton && (launchEnvironment?.UseDaemon ?? true)
+                && await TryOpenLocalViaDaemonAsync(pvm.Name, pvm.ProjectId, pvm._projectPath, launchEnvironment: launchEnvironment))
                 return;
-            await GoDraft(pvm._projectPath, pvm.Name, isReadonly, throwOnException);
+            await GoDraft(pvm._projectPath, pvm.Name, isReadonly, throwOnException, launchEnvironment: launchEnvironment);
             return;
         }
 
@@ -886,7 +896,8 @@ public partial class HomePage : ContentPage
         }
     }
 
-    private async Task<bool> TryOpenLocalViaDaemonAsync(string title, string? projectId, string path, string? loadingText = null)
+    private async Task<bool> TryOpenLocalViaDaemonAsync(string title, string? projectId, string path, string? loadingText = null,
+        DraftLaunchEnvironment? launchEnvironment = null)
     {
         if (!LocalDaemon.IsEnabled) return false;
         if (Interlocked.CompareExchange(ref _openingDaemonProject, 1, 0) != 0) return true;
@@ -898,7 +909,7 @@ public partial class HomePage : ContentPage
                 var server = await LocalDaemon.EnsureStartedAsync(ct);
                 return await RemoteProjectSession.OpenManagedAsync(server, projectId ?? "", ct,
                     splitRendering: true, localPath: projectId is null ? path : null);
-            }, managed: true, lastOpenedServer: "local", loadingText: loadingText);
+            }, managed: true, lastOpenedServer: "local", loadingText: loadingText, launchEnvironment: launchEnvironment);
             return true;
         }
         catch (Exception ex)
@@ -915,8 +926,9 @@ public partial class HomePage : ContentPage
         catch (Exception ex) { Log(ex, "Start local daemon", this); }
     }
 
-    private async Task GoDraft(string draftSourcePath, string title, bool isReadonly = false, bool throwOnException = false, bool? skipAskForRecover = null, bool? overrideLayoutOption = null, Func<DraftPage, Task>? configure = null, string? loadingText = null)
+    private async Task GoDraft(string draftSourcePath, string title, bool isReadonly = false, bool throwOnException = false, bool? skipAskForRecover = null, bool? overrideLayoutOption = null, Func<DraftPage, Task>? configure = null, string? loadingText = null, DraftLaunchEnvironment? launchEnvironment = null)
     {
+        ApplyRenderLaunchEnvironment(launchEnvironment);
         if (Interlocked.CompareExchange(ref _openingLocalProject, 1, 0) != 0)
         {
             if (throwOnException) throw new InvalidOperationException("A local project is already opening.");
@@ -929,7 +941,7 @@ public partial class HomePage : ContentPage
             {
                 foreach (var b in ToolbarItems) b.IsEnabled = false;
             });
-            await LoadDraftAsync(draftSourcePath, title, isReadonly, throwOnException, skipAskForRecover, overrideLayoutOption, configure, loadingText);
+            await LoadDraftAsync(draftSourcePath, title, isReadonly, throwOnException, skipAskForRecover, overrideLayoutOption, configure, loadingText, launchEnvironment);
         }
         finally
         {
@@ -944,7 +956,7 @@ public partial class HomePage : ContentPage
         }
     }
 
-    private async Task LoadDraftAsync(string draftSourcePath, string title, bool isReadonly, bool throwOnException, bool? skipAskForRecover, bool? overrideLayoutOption, Func<DraftPage, Task>? configure = null, string? loadingText = null)
+    private async Task LoadDraftAsync(string draftSourcePath, string title, bool isReadonly, bool throwOnException, bool? skipAskForRecover, bool? overrideLayoutOption, Func<DraftPage, Task>? configure = null, string? loadingText = null, DraftLaunchEnvironment? launchEnvironment = null)
     {
         LogDiagnostic($"Loading draft {draftSourcePath}, {title}, \r\n{Environment.StackTrace}");
         Stopwatch initTimer = Stopwatch.StartNew();
@@ -1097,7 +1109,9 @@ public partial class HomePage : ContentPage
         }
 #endif
 
-        if (!await LoadProjectPluginsForProjectAsync(draftSourcePath, project))
+        if (launchEnvironment?.LoadProjectPlugins == false)
+            await ProjectPluginService.UnloadProjectPluginsAsync();
+        else if (!await LoadProjectPluginsForProjectAsync(draftSourcePath, project))
         {
 #if WINDOWS
             ClearCurrentProjectLink();
@@ -1239,8 +1253,8 @@ public partial class HomePage : ContentPage
                                 LiveVideoPreviewBufferLength = int.TryParse(SettingsManager.GetSetting("Edit_LiveVideoPreviewBufferLength", "240"), out var bufferLen) ? bufferLen : 240,
                                 LivePreviewResolutionFactor = 1,
                                 DynamicPreviewTimeout = SettingsManager.GetSettingAs<int>("Edit_DynamicPreviewTimeout", 5000, 5000),
-                                UseDynamicPreview = true,
-                                UseLightweightDynamicPreviewHost = SettingsManager.IsBoolSettingTrueOrDefault("Edit_UseLightweightDynamicPreviewHost", true),
+                                UseDynamicPreview = launchEnvironment?.UseDynamicPreview ?? true,
+                                UseLightweightDynamicPreviewHost = launchEnvironment?.UseLightweightDynamicPreviewHost ?? SettingsManager.IsBoolSettingTrueOrDefault("Edit_UseLightweightDynamicPreviewHost", true),
                                 ProxyOption = SettingsManager.GetSetting("Edit_ProxyOption", "none"),
                                 AutoSavePreviewAreaHeight = SettingsManager.IsBoolSettingTrue("Edit_UpperContentHeight_AutoSave"),
                                 LockScrollViewAfterSelection = SettingsManager.IsBoolSettingTrueOrDefault("Edit_LockScrollViewAfterSelection", true),
@@ -1248,7 +1262,8 @@ public partial class HomePage : ContentPage
                                 PreviewAreaHeight = double.TryParse(SettingsManager.GetSetting("Edit_UpperContentHeight", "250"), out var upperHeight) ? upperHeight : 250d,
                                 UseCompactLayout = overrideLayoutOption,
                                 EnableClipInfoPopup = SettingsManager.IsBoolSettingTrue("Edit_EnableClipInfoPopup"),
-                                BetterAccessibilityMode = SettingsManager.IsBoolSettingTrue("Edit_BetterAccessibility")
+                                BetterAccessibilityMode = SettingsManager.IsBoolSettingTrue("Edit_BetterAccessibility"),
+                                LoadProjectPlugins = launchEnvironment?.LoadProjectPlugins ?? true
                             };
                             p.InitializeEditingVersion(editingOpened.State.Version, timeline.ChangeReason);
                             await p.InitializeLoadedUiAsync(true, loadCancellation.Token);
@@ -1699,6 +1714,9 @@ public partial class HomePage : ContentPage
             globalLaunchCTS = new();
         }
         App.Current?.Windows?[0]?.Title = Localized.AppBrand;
+        RenderServerProcessManager.UseCliRenderProcessOverride = null;
+        RenderServerProcessManager.ShowBackendConsoleOverride = null;
+        EditingServerProcessManager.UseCliEditingProcessOverride = null;
         if (LocalDaemon.IsEnabled) _ = WarmDaemonAsync();
 
         try
@@ -2050,6 +2068,7 @@ public partial class HomePage : ContentPage
     {
         try
         {
+            ApplyRenderLaunchEnvironment(null);
             draftSourcePath = Path.GetFullPath(draftSourcePath);
             await using var client = LocalProjectManagement.Connect();
             var snapshot = await client.SendAsync<EditingProjectState>(ProjectManagementOperation.ReadRenderSnapshot, new() { LocalPath = draftSourcePath });
@@ -2243,7 +2262,8 @@ public partial class HomePage : ContentPage
     }
 
     private async Task OpenRemoteProjectAsync(string title, string? serverName, Func<CancellationToken, Task<RemoteProjectSession>> connect,
-        bool managed = false, string? lastOpenedServer = null, string? loadingText = null)
+        bool managed = false, string? lastOpenedServer = null, string? loadingText = null,
+        DraftLaunchEnvironment? launchEnvironment = null)
     {
         if (_openingRemoteProject) return;
         var originalContent = Content;
@@ -2287,6 +2307,7 @@ public partial class HomePage : ContentPage
             openedProjectId = session.Project.ProjectUniqueId;
             openedProjectName = string.IsNullOrWhiteSpace(session.Project.ProjectName) ? title : session.Project.ProjectName;
             page = await DraftPage.CreateFromRemoteSessionAsync(session, ct);
+            page.ApplyLaunchEnvironment(launchEnvironment);
             await page.PostInit(ct);
             await page.PrepareRenderBackendAsync(ct);
             ct.ThrowIfCancellationRequested();
@@ -2510,7 +2531,8 @@ public partial class HomePage : ContentPage
             Localized.DraftPage_MenuBar_Project_Option,
             Localized.HomePage_ProjectContextMenu_Clone,
             Localized.HomePage_ProjectContextMenu_Rename,
-            Localized.HomePage_ProjectContextMenu_Delete
+            Localized.HomePage_ProjectContextMenu_Delete,
+            Localized.HomePage_ProjectContextMenu_AdvancedLaunch
         };
 
 
@@ -2576,6 +2598,9 @@ public partial class HomePage : ContentPage
                     break;
                 case 9: //Delete
                     await DeleteProject(vmItem);
+                    break;
+                case 10: //AdvancedLaunch
+                    ShowAdvancedLaunchOptions(vmItem);
                     break;
                 default: //unknown/cancel
                     if (!string.IsNullOrWhiteSpace(action))

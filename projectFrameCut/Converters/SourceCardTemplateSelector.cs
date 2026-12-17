@@ -11,7 +11,7 @@ public sealed class SourceCardTemplateSelector : DataTemplateSelector
     protected override DataTemplate OnSelectTemplate(object item, BindableObject container) => item switch
     {
         AssetItemViewModel => AssetTemplate,
-        RpcVideoSourceItemViewModel => ExternalSourceTemplate,
+        NonFileSourceItemViewModel => ExternalSourceTemplate,
         AddSourceCardViewModel => AddTemplate,
         _ => throw new ArgumentException("Unknown source card type.", nameof(item))
     };

@@ -1,4 +1,4 @@
-﻿﻿using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.Serialization;
@@ -64,6 +64,7 @@ namespace projectFrameCut.Shared
         Transform = 15,
         VectorPictureEffect = 16,
         FullDynamicValueProviderEffect = 17,
+        AudioMixtureProvider = 18,
         NotSpecified = -1,
     }
 
@@ -84,6 +85,7 @@ namespace projectFrameCut.Shared
         VectorPicture = 2048,
         Pipeline = 4096, 
         ClipPosition = 8192,
+        AudioMixture = 1 << 20,
 
         IsKeyFramed = 1 << 16,
         IsNotVisibleInEffectEditor = 1 << 17,

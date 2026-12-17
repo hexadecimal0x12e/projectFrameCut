@@ -159,8 +159,8 @@ public partial class DraftPage : ContentPage, IDraftPage
         var token = cts.Token;
         _ = Task.Run(() => MonitorRenderBackendAsync(token));
         _ = Task.Run(() => MonitorRenderBackendExitAsync(token));
-        if (IsRemoteProject) return;
-        if (EditingRpcBootstrap.ForProject(WorkingPath)?.WorkerExitTask is { } editingExit)
+        if (IsRemoteProject && !(IsSplitRendering && _remoteProjectSession?.IsLocalDaemon == true)) return;
+        if (!IsRemoteProject && EditingRpcBootstrap.ForProject(WorkingPath)?.WorkerExitTask is { } editingExit)
             _ = Task.Run(() => MonitorEditingWorkerExitAsync(editingExit, token));
         _ = Task.Run(() => MonitorExternalRpcRequestsAsync(token));
         _ = Task.Run(() => MonitorGuiRpcAsync(token));

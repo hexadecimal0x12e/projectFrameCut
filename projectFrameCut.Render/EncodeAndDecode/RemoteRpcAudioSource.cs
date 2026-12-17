@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.PluginIsolation;
 using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Render.RPCProtocol;
 
@@ -14,6 +15,9 @@ public class RemoteRpcAudioSource : IAudioSource<float>
     private readonly Lock gate = new();
     private ExternalAudioSourceDescriptor descriptor;
     private Guid instanceId;
+
+    /// <summary>Per-frame source parameters forwarded to the external provider.</summary>
+    public IReadOnlyDictionary<string, object>? SourceArguments { get; set; }
 
     protected RemoteRpcAudioSource(ExternalAudioSourceReference source, bool useRpcCatalog = true)
     {
@@ -59,7 +63,7 @@ public class RemoteRpcAudioSource : IAudioSource<float>
             if (instanceId != Guid.Empty) return;
             try
             {
-                var created = CreateInstanceAsync(source).AsTask().GetAwaiter().GetResult();
+                var created = CreateInstanceAsync(source, EncodeSourceArguments()).AsTask().GetAwaiter().GetResult();
                 if (created.InstanceId == Guid.Empty) throw new InvalidDataException("External audio source returned an empty instance ID.");
                 instanceId = created.InstanceId;
                 var initialized = InitializeInstanceAsync(source.ClientId, State()).AsTask().GetAwaiter().GetResult();
@@ -87,12 +91,12 @@ public class RemoteRpcAudioSource : IAudioSource<float>
             if (count > (RenderProtocol.MaxPipeFrameBytes - 4096L) / ChannelCount / sizeof(float))
                 throw new ArgumentOutOfRangeException(nameof(count), "Requested audio payload is too large.");
             ExternalAudioSamples samples;
-            try { samples = ReadInstanceAsync(source.ClientId, new() { State = State(), StartIndex = startIndex, Count = count }).AsTask().GetAwaiter().GetResult(); }
+            try { samples = ReadInstanceAsync(source.ClientId, BuildReadRequest(startIndex, count)).AsTask().GetAwaiter().GetResult(); }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException)
             {
                 ReleaseInstance();
                 Initialize();
-                samples = ReadInstanceAsync(source.ClientId, new() { State = State(), StartIndex = startIndex, Count = count }).AsTask().GetAwaiter().GetResult();
+                samples = ReadInstanceAsync(source.ClientId, BuildReadRequest(startIndex, count)).AsTask().GetAwaiter().GetResult();
             }
             samples.Validate();
             if (samples.SampleCount > count || samples.ChannelCount != ChannelCount || samples.SamplePerSecond != SamplePerSecond)
@@ -129,8 +133,24 @@ public class RemoteRpcAudioSource : IAudioSource<float>
         finally { instanceId = Guid.Empty; }
     }
 
-    private ExternalAudioSourceStateRequest State() => new() { InstanceId = instanceId };
-    protected virtual ValueTask<ExternalAudioSourceInstance> CreateInstanceAsync(ExternalAudioSourceReference source) => ExternalAudioSourceRegistry.CreateAsync(source, CancellationToken.None);
+    private ExternalAudioSourceStateRequest State() => new() { InstanceId = instanceId, Arguments = EncodeSourceArguments() };
+
+    private ExternalAudioSourceReadRequest BuildReadRequest(uint startIndex, long count) => new()
+    {
+        State = State(), StartIndex = startIndex, Count = count, Arguments = EncodeSourceArguments(),
+    };
+
+    protected Dictionary<string, IsolationValue> EncodeSourceArguments()
+    {
+        var result = new Dictionary<string, IsolationValue>(StringComparer.Ordinal);
+        if (SourceArguments is null) return result;
+        foreach (var (key, value) in SourceArguments)
+            try { result[key] = IsolationValueConverter.FromObject(value); }
+            catch (NotSupportedException) { }
+        return result;
+    }
+
+    protected virtual ValueTask<ExternalAudioSourceInstance> CreateInstanceAsync(ExternalAudioSourceReference source, IReadOnlyDictionary<string, IsolationValue> arguments) => ExternalAudioSourceRegistry.CreateAsync(source, arguments, CancellationToken.None);
     protected virtual ValueTask<ExternalAudioSourceInstance> InitializeInstanceAsync(Guid clientId, ExternalAudioSourceStateRequest state) => ExternalAudioSourceRegistry.InitializeAsync(clientId, state, CancellationToken.None);
     protected virtual ValueTask<ExternalAudioSamples> ReadInstanceAsync(Guid clientId, ExternalAudioSourceReadRequest request) => ExternalAudioSourceRegistry.ReadAsync(clientId, request, CancellationToken.None);
     protected virtual ValueTask ReleaseInstanceAsync(Guid clientId, ExternalAudioSourceStateRequest state) => ExternalAudioSourceRegistry.ReleaseAsync(clientId, state);

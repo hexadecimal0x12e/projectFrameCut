@@ -108,6 +108,23 @@ public static class EffectFieldTypes
         };
     }
 
+    /// <summary>Infers the port type from a static field value.</summary>
+    public static EffectArgumentFieldType InferValueType(object? value) => value switch
+    {
+        bool => EffectArgumentFieldType.Boolean,
+        sbyte or byte or short or ushort or int or uint => EffectArgumentFieldType.Integer,
+        long or nint => EffectArgumentFieldType.Long,
+        ulong or nuint => EffectArgumentFieldType.UnsignedLong,
+        Half or float or double or decimal or Int128 or UInt128 => EffectArgumentFieldType.Numeric,
+        string { Length: > 0 } => EffectArgumentFieldType.String,
+        projectFrameCut.Drawing.Vector.VectorPicture => EffectArgumentFieldType.VectorPicture,
+        IPicture => EffectArgumentFieldType.IPicture,
+        projectFrameCut.Shared.IAudioSamples<float> => EffectArgumentFieldType.AudioSample,
+        projectFrameCut.Shared.ClipPositionTuple => EffectArgumentFieldType.SizeAndPosition,
+        PictureExtensions.Pixel<byte> or PictureExtensions.Pixel<ushort> => EffectArgumentFieldType.Color,
+        _ => EffectArgumentFieldType.Any,
+    };
+
     public static object? ConvertInput(EffectArgumentFieldType type, object? value, bool convertPictures = true)
     {
         if (value is projectFrameCut.Shared.IAudioSamples<float> audio)

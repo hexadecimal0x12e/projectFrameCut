@@ -1,4 +1,4 @@
-﻿using projectFrameCut.Editing;
+using projectFrameCut.Editing;
 using Microsoft.Maui.Controls.PlatformConfiguration;
 using projectFrameCut.Asset;
 using projectFrameCut.DraftStuff;
@@ -51,6 +51,7 @@ namespace projectFrameCut.LivePreview
         public string? RenderProjectRoot { get; set; }
         public string? LocalProjectRoot { get; set; }
         internal bool UseLocalRenderCache { get; set; }
+        public bool DisableProjectPlugins { get; set; }
         internal Func<string?, string?>? FindCachedSource { get; set; }
         public string? RenderProxyRoot { get; set; }
         public IReadOnlyList<AssetPathEntry>? RemoteAssets { get; set; }
@@ -465,6 +466,7 @@ namespace projectFrameCut.LivePreview
                 AllowedExternalSources = ProjectExternalSourceService.GetApprovals(RenderProjectRoot ?? ProjectRoot),
                 EditingSessionId = editing?.SessionId ?? Guid.Empty,
                 EditingRevision = editing?.Revision ?? 0,
+                DisableProjectPlugins = DisableProjectPlugins,
                 ProjectJson = editing is null ? ProjectJson : string.Empty,
                 TimelineJson = editing is null ? JsonSerializer.Serialize(json) : string.Empty,
                 ProxyRoot = string.Empty,

@@ -35,6 +35,7 @@ public interface IEffectEditingRuntime
     void RemoveReferencesTo(IEnumerable<IEffectProvider> providers, string sourceId);
 
     IEffectProvider? CreateMixturePlaceholder();
+    IEffectProvider? CreateAudioMixturePlaceholder();
 }
 
 /// <summary>Runtime used when no plugin host is attached; the panel degrades to read-only.</summary>
@@ -58,4 +59,5 @@ public sealed class UnavailableEffectEditingRuntime(string reason) : IEffectEdit
     public void SetFinalOutput(IDictionary<Guid, IEffectProvider> providers, Guid? providerId, EffectStage stage, string? outputId = null) => throw new NotSupportedException(reason);
     public void RemoveReferencesTo(IEnumerable<IEffectProvider> providers, string sourceId) { }
     public IEffectProvider? CreateMixturePlaceholder() => null;
+    public IEffectProvider? CreateAudioMixturePlaceholder() => null;
 }

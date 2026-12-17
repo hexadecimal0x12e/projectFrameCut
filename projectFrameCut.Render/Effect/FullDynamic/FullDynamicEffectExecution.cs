@@ -37,6 +37,7 @@ internal sealed class FullDynamicEffectExecution : IDisposable
     private readonly EffectExecutionContext frame;
     private readonly object source;
     private readonly IPicture? underPicture;
+    private readonly IAudioSamples<float>? underAudio;
     private readonly ClipPositionTuple initialPosition;
     private readonly bool preserveAspect;
     private readonly bool processFromCanvas;
@@ -54,7 +55,7 @@ internal sealed class FullDynamicEffectExecution : IDisposable
     public FullDynamicEffectExecution(FullDynamicEffectPipeline pipeline, EffectExecutionContext frame, object source,
         ClipPositionTuple initialPosition, bool preserveAspect, bool processFromCanvas,
         IPicture? underPicture, IPicture.PicturePixelMode? pixelMode, Action<IEffect, object?>? observer,
-        IReadOnlyDictionary<string, object?>? initializedParameters = null)
+        IReadOnlyDictionary<string, object?>? initializedParameters = null, IAudioSamples<float>? underAudio = null)
     {
         this.pipeline = pipeline;
         this.frame = frame;
@@ -63,6 +64,7 @@ internal sealed class FullDynamicEffectExecution : IDisposable
         this.preserveAspect = preserveAspect;
         this.processFromCanvas = processFromCanvas;
         this.underPicture = underPicture;
+        this.underAudio = underAudio;
         this.pixelMode = pixelMode;
         this.observer = observer;
         this.initializedParameters = initializedParameters;
@@ -267,6 +269,10 @@ internal sealed class FullDynamicEffectExecution : IDisposable
                 ? new(FullDynamicInputState.Available, underPicture ?? throw new InvalidOperationException("Underlying picture unavailable."),
                     new(0, 0, frame.TargetWidth, frame.TargetHeight, false), false)
                 : Value(source);
+        if (node.Provider is Compose.AudioMixtureSourceProvider audioSource)
+            return audioSource.IsUnder
+                ? new(FullDynamicInputState.Available, underAudio ?? throw new InvalidOperationException("Underlying audio unavailable."), initialPosition, preserveAspect)
+                : Value(source);
         if (node.Provider is IClipValueEndpointProvider { IsExport: false } endpoint)
             return Value(Copy(ClipValueFrameContext.Current?.Read(frame.Clip!, frame.FrameIndex, endpoint)
                 ?? throw new ClipValueBindingException($"Endpoint {node.State.Id} is unavailable.")));
@@ -464,7 +470,15 @@ internal sealed class FullDynamicEffectExecution : IDisposable
             using var valueScope = ValueProviderFrameContext.PushValues(values);
             IRenderContext.CurrentFrameBuffer = input as IPicture;
             object? computed;
-            if (effect is IMixture mixture)
+            if (effect is IAudioMixture audioMixer)
+            {
+                var upper = parameters.GetValueOrDefault(AudioMixtureProviderBase.UpperInputKey) as IAudioSamples<float>
+                    ?? throw new InvalidOperationException("Upper audio unavailable.");
+                var lower = parameters.GetValueOrDefault(AudioMixtureProviderBase.LowerInputKey) as IAudioSamples<float>
+                    ?? throw new InvalidOperationException("Lower audio unavailable.");
+                computed = audioMixer.Mix(upper, lower);
+            }
+            else if (effect is IMixture mixture)
             {
                 var upper = parameters.GetValueOrDefault(MixtureProviderBase.UpperInputKey) as IPicture ?? throw new InvalidOperationException("Upper picture unavailable.");
                 var lower = parameters.GetValueOrDefault(MixtureProviderBase.LowerInputKey) as IPicture ?? throw new InvalidOperationException("Lower picture unavailable.");

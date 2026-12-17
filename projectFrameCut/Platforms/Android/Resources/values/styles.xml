@@ -14,8 +14,11 @@
 		<!-- set a proper status bar color (match colors.xml) -->
 		<item name="android:statusBarColor">@color/colorPrimaryDark</item>
 
-		<!-- navigation bar color (optional) -->
-		<item name="android:navigationBarColor">#000000</item>
+		<!-- 导航栏透明：内容可以一直画到屏幕底部，手势条（小白条）浮在页面自己的底部状态栏上。
+		     对比度遮罩在 MainActivity 里关闭，避免出现一条半透明的黑边。 -->
+		<item name="android:navigationBarColor">@android:color/transparent</item>
+		<item name="android:windowLightNavigationBar">false</item>
+		<item name="android:enforceNavigationBarContrast">false</item>
 
 		<!-- let the system decide light/dark status bar icons where appropriate -->
 		<item name="android:windowLightStatusBar">true</item>

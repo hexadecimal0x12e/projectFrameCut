@@ -33,6 +33,7 @@ namespace projectFrameCut.ApplicationPluginBase.Effect
         /// so each field can offer a bind action.
         /// </summary>
         public IEffectBindingHost? BindingHost { get; set; }
+        public IReadOnlyDictionary<string, EffectArgumentFieldType>? FieldTypeOverrides { get; set; }
 
         /// <summary>
         /// Metadata driven property UI built from the provider's fields.
@@ -40,7 +41,7 @@ namespace projectFrameCut.ApplicationPluginBase.Effect
         public virtual PropertyPanelBuilder CreateUI(IEffectProvider _)
         {
             var panel = new PropertyPanelBuilder();
-            EffectProviderUIHelper.BuildUI(Inner, panel, BindingHost, fieldIds);
+            EffectProviderUIHelper.BuildUI(Inner, panel, BindingHost, fieldIds, null, FieldTypeOverrides);
             return panel;
         }
 
@@ -49,7 +50,7 @@ namespace projectFrameCut.ApplicationPluginBase.Effect
         /// </summary>
         public virtual (Dictionary<string, object>? newParams, Dictionary<string, IEffectArgumentField>? newFields) HandlePropertyPanelChange(IEffectProvider source, PropertyPanelPropertyChangedEventArgs args)
         {
-            return EffectProviderUIHelper.HandleChange(Inner, args);
+            return EffectProviderUIHelper.HandleChange(Inner, args, FieldTypeOverrides);
         }
 
         /// <summary>

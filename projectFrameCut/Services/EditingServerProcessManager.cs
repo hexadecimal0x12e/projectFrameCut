@@ -30,10 +30,16 @@ internal sealed class EditingServerProcessManager(string projectRoot) : IAsyncDi
     public EditingClient Client => _client ?? throw new InvalidOperationException("Editing RPC has not started.");
     public EditingPipeEndpoint? RenderEndpoint { get; private set; }
 
+    private static bool? _useCliEditingProcessOverride;
+
+    /// <summary>Per-launch overrides from the home page advanced launch options; null follows the persisted settings.</summary>
+    public static bool? UseCliEditingProcessOverride { get => _useCliEditingProcessOverride; set => _useCliEditingProcessOverride = value; }
+
     public static bool SupportsCliEditingProcess
     {
         get
         {
+            if (UseCliEditingProcessOverride is { } useCliEditingProcess) return useCliEditingProcess;
 #if WINDOWS || LINUX || MACOS || HEADLESS
             return !SettingsManager.IsBoolSettingTrue("editing_ForceDirectTransport");
 #else
@@ -97,7 +103,8 @@ internal sealed class EditingServerProcessManager(string projectRoot) : IAsyncDi
             ct.ThrowIfCancellationRequested();
             try
             {
-                var noConsole = !SettingsManager.IsBoolSettingTrue("render_RpcServerShowConsole");
+                var noConsole = !(RenderServerProcessManager.ShowBackendConsoleOverride
+                    ?? SettingsManager.IsBoolSettingTrue("render_RpcServerShowConsole"));
                 var info = CliProcessLauncher.CreateStartInfo(executable, noConsole);
                 foreach (var arg in new[]
                 {

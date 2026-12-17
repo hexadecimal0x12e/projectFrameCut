@@ -325,7 +325,9 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                     Name = name,
                     BindedSoundTrack = elem.BindedSoundTrack,
                     FromPlugin = InternalPluginBase.InternalPluginBaseID,
-                    TypeName = normalizedMeta.ContainsKey(TtsClip.SourceKey) ? nameof(TtsClip) : nameof(SoundTrackToClipWrapper),
+                    TypeName = normalizedMeta.ContainsKey(TtsClip.SourceKey) ? nameof(TtsClip)
+                        : elem.TypeName == nameof(VirtualSourceAudioClip) ? nameof(VirtualSourceAudioClip)
+                        : nameof(SoundTrackToClipWrapper),
                     ClipType = ClipMode.AudioClip,
                     LayerIndex = layerIndex,
                     SubLayerIndex = (uint)Math.Max(0, elem.SubLayerIndex),
@@ -499,6 +501,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                     continue;
                 }
 
+                EmptySourceMigration.MigrateClip(clip);
                 var clipJson = JsonSerializer.SerializeToElement(clip);
                 ProjectReferenceRuntime.BindPart(clip.MetaData, Environment.CurrentDirectory);
                 if (clip.ClipType == ClipMode.ProjectReferenceClip && ProjectReference.Read(clip.MetaData) is { } reference)
@@ -593,6 +596,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
             foreach (var track in tracks ?? [])
             {
                 if (json.IsTrackMuted(track.LayerIndex)) continue;
+                EmptySourceMigration.MigrateTrack(track);
                 ProjectReferenceRuntime.BindPart(track.MetaData, Environment.CurrentDirectory);
                 if (ProjectReferencePart.Read(track.MetaData) is not null && !string.IsNullOrWhiteSpace(track.FilePath))
                 {
@@ -896,6 +900,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 MigrateLegacyPlaceResizeToTargetRect(dto, proj);
+                EmptySourceMigration.MigrateClip(dto, proj);
                 if (yieldToDispatcher && ++processed % 16 == 0) await Task.Delay(1, cancellationToken);
             }
 
@@ -998,6 +1003,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
             foreach (var dto in soundtrackDtos.OrderBy(d => d.LayerIndex).ThenBy(d => d.StartFrame))
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                EmptySourceMigration.MigrateTrack(dto);
                 double startPx = dto.StartFrame;
                 double widthPx = Math.Max(1, (double)dto.Duration);
 
