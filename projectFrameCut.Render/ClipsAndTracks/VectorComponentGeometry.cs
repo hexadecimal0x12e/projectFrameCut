@@ -239,6 +239,11 @@ public partial class VectorComponentWrapperClip : IClip
         SyncFromDefinition();
     }
 
+    public bool CanResize => Component.TypeName is "Rectangle" or "RoundedRectangle" or "Ellipse" or "Line"
+        or "CubicBezier" or "QuadraticBezier" or "Arc" or "Text" or "Polygon" or "Polyline" or "ComponentGroup";
+
+    public bool CanFreeScale => CanResize && Component.TypeName != "Text";
+
     // ── Coordinate sync ──────────────────────────────────────
 
     /// <summary>
@@ -570,9 +575,26 @@ public partial class VectorComponentWrapperClip : IClip
                 break;
             case "Polygon":
             case "Polyline":
-                // Polygon/polyline vertices stored via EditorPoints — handled by the editor
+                ScalePointList(parameters, "Points", scaleX, scaleY);
                 break;
         }
+    }
+
+    private static void ScalePointList(Dictionary<string, object> parameters, string key, double scaleX, double scaleY)
+    {
+        if (!parameters.TryGetValue(key, out var raw)) return;
+        List<Point>? points = raw switch
+        {
+            List<Point> list => list,
+            Point[] array => array.ToList(),
+            JsonElement { ValueKind: JsonValueKind.Array } element => element.Deserialize<List<Point>>(),
+            _ => null,
+        };
+        if (points is not { Count: > 0 }) return;
+        float minX = points.Min(p => p.X), minY = points.Min(p => p.Y);
+        parameters[key] = points.Select(p => new Point(
+            minX + (p.X - minX) * (float)scaleX,
+            minY + (p.Y - minY) * (float)scaleY)).ToList();
     }
 
     private static void ScaleShapeParam(Dictionary<string, object>? parameters, string key, double scale)

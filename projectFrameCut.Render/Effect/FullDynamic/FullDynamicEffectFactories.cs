@@ -19,10 +19,10 @@ internal static class FullDynamicEffectFactories
             factories[new(name, EffectImplementType.FullDynamicValueProvider)] = () => name switch
             {
                 "IntConstant" => new FullDynamicIntegerEffect(entry.Value(), null),
-                "IntArithmeticAdd" => new FullDynamicIntegerEffect(entry.Value(), IntArithmeticOperation.Add),
-                "IntArithmeticSubtract" => new FullDynamicIntegerEffect(entry.Value(), IntArithmeticOperation.Subtract),
-                "IntArithmeticMultiply" => new FullDynamicIntegerEffect(entry.Value(), IntArithmeticOperation.Multiply),
-                "IntArithmeticDivide" => new FullDynamicIntegerEffect(entry.Value(), IntArithmeticOperation.Divide),
+                "IntArithmeticAdd" => new FullDynamicArithmeticEffect(entry.Value(), IntArithmeticOperation.Add),
+                "IntArithmeticSubtract" => new FullDynamicArithmeticEffect(entry.Value(), IntArithmeticOperation.Subtract),
+                "IntArithmeticMultiply" => new FullDynamicArithmeticEffect(entry.Value(), IntArithmeticOperation.Multiply),
+                "IntArithmeticDivide" => new FullDynamicArithmeticEffect(entry.Value(), IntArithmeticOperation.Divide),
                 "IfConditionNode" => new FullDynamicSelectionEffect(entry.Value(), false),
                 "IsUpstreamAvailableOrDefault" => new FullDynamicSelectionEffect(entry.Value(), true),
                 "ConditionComputeNode" => new FullDynamicConditionEffect(entry.Value(), false),

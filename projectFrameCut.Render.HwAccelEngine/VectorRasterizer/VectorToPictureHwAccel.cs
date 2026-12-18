@@ -71,7 +71,8 @@ namespace projectFrameCut.Render.HwAccelEngine.VectorRasterizer
                 return PictureFP16.GenerateSolidColor(width, height, (Half)(128 / 255f), Half.Zero, (Half)(128 / 255f), Half.One);
             }
 
-            var result = Windows.ILGpuVectorRasterizer.Render(primitives, build.Edges, renderWidth, renderHeight, transparentBackground);
+            var result = Windows.ILGpuVectorRasterizer.Render(
+                canvas, primitives, build.Edges, renderWidth, renderHeight, transparentBackground, scaleFactor);
 
             if (scaleFactor > 1)
             {

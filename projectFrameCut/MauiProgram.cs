@@ -417,6 +417,7 @@ namespace projectFrameCut
                     Directory.CreateDirectory(Path.Combine(DataPath, item));
                 }
 
+                projectFrameCut.Shared.ProjectCachePaths.Configure(projectFrameCut.Shared.ProjectCachePaths.RedirectRoot, DataPath);
             }
             catch (Exception ex)
             {

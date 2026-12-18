@@ -175,6 +175,8 @@ public partial class AdvancedSettingPage : ContentPage
         .AddText(SettingLocalizedResources.Advanced_RpcBackend, fontSize: 20)
         .AddCheckbox("render_RpcServerShowConsole", SettingLocalizedResources.Render_RpcServerShowConsole, SettingsManager.IsBoolSettingTrue("render_RpcServerShowConsole"), null)
         .AddCheckbox("plugin_IsolationShowConsole", SettingLocalizedResources.Plugin_IsolationShowConsole, SettingsManager.IsBoolSettingTrue("plugin_IsolationShowConsole"), null)
+        .AppendWhen(OperatingSystem.IsWindows() || OperatingSystem.IsLinux(), p => p
+            .AddEntry("daemonManualStartCommand", "Daemon Bootstrap", GetDaemonCliCommand(), "", e => e.IsReadOnly = true))
         .AppendWhen(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || OperatingSystem.IsLinux(), c => c
             .AddEntry("render_RpcServerExtraArguments", SettingLocalizedResources.Advanced_RpcBackendExtraArguments, GetSetting("render_RpcServerExtraArguments"), SettingLocalizedResources.Advanced_RpcBackendEnvironmentVariables_Desc)
             .AddEntry("render_RpcServerEnvironmentVariables", SettingLocalizedResources.Advanced_RpcBackendEnvironmentVariables, GetSetting("render_RpcServerEnvironmentVariables"), SettingLocalizedResources.Advanced_RpcBackendEnvironmentVariables_Desc))
@@ -478,5 +480,13 @@ public partial class AdvancedSettingPage : ContentPage
 #endif
 
         Content = ppb.BuildWithScrollView();
+    }
+
+    static string GetDaemonCliCommand()
+    {
+        var cli = CliProcessLauncher.GetExecutableCandidates().FirstOrDefault(File.Exists);
+        var executable = cli is null ? "pjfc" : $"\"{Path.GetFullPath(cli)}\"";
+        var forceCli = OperatingSystem.IsWindows() ? " --forceRouteToCLI" : "";
+        return $"{executable} daemon --dataRoot=\"{Path.GetFullPath(MauiProgram.BasicDataPath)}\" --userDataRoot=\"{Path.GetFullPath(MauiProgram.DataPath)}\" --consoleLog{forceCli}";
     }
 }

@@ -11,6 +11,7 @@ using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Services;
 using projectFrameCut.Shared;
+using projectFrameCut.ApplicationAPIBase.Project;
 
 namespace projectFrameCut;
 
@@ -1295,5 +1296,65 @@ public partial class DraftPage
             }
             return result.ToArray();
         }, ct);
+    }
+
+    internal async Task CopyEffectStageToClipAsync(ClipElementUI source, ClipElementUI target, EffectStage stage,
+    IReadOnlyList<EffectStage> targetSupportedStages)
+    {
+        if (ProjectEditing is not { } editing) throw new InvalidOperationException("The editing service is unavailable.");
+        var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: false, rebuildEffects: false);
+        var change = new ClipUpdateEventArgs
+        {
+            SourceId = source.Id,
+            SourceName = source.DisplayName,
+            Reason = ClipUpdateReason.PropertyChanged,
+        };
+        var response = await editing.CopyClipEffectStageAsync(new()
+        {
+            SourceClipId = source.Id,
+            TargetClipId = target.Id,
+            Stage = (int)stage,
+            TargetSupportedStages = targetSupportedStages.Select(s => (int)s).ToList(),
+            Basis = CaptureEditingDraft(draft, change, noSave: false),
+        });
+        if (response.Version is { } version) InitializeEditingVersion(version);
+        var structures = JsonSerializer.Deserialize<EffectProviderJSONStructure[]>(response.TargetProvidersJson, savingOpts) ?? [];
+        var restored = EffectBindingHelper.MigrateToEffectProviders(structures, null);
+        if (restored.Count != structures.Length)
+            throw new InvalidOperationException("Some copied effect providers could not be restored.");
+        target.EffectProviders = restored;
+        if (!string.IsNullOrWhiteSpace(response.MetadataChangesJson))
+        {
+            var changes = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(response.MetadataChangesJson, savingOpts);
+            if (changes is not null)
+                foreach (var (key, value) in changes)
+                    if (value.ValueKind == JsonValueKind.Null) target.ExtraData.Remove(key);
+                    else target.ExtraData[key] = value.Clone();
+        }
+        ClipInfoBuilder.RebuildAllEffects(target);
+        Clips[target.Id] = target;
+        MarkHistoryPanelDirty();
+        OnClipChanged?.Invoke(this, new ClipUpdateEventArgs
+        {
+            Reason = ClipUpdateReason.PropertyChanged,
+            SourceId = target.Id,
+            SourceName = target.DisplayName,
+            DetailInfo = "__EFFECT_BINDING_CHANGED__",
+            NoSave = false,
+        });
+        try
+        {
+            await ReRenderUI(target);
+            if (ReferenceEquals(_selected, target)) RefreshPropertyPanel(target);
+            var d = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: false, rebuildEffects: false);
+            await UpdatePreviewDraftAsync(d);
+            DynamicPreviewProvider.SetClips(previewer.Clips);
+            await RefreshPreviewAfterPropertyChangeAsync();
+            StartClipPreviewWarmup(target.Id);
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "Refresh UI after copying effect stage", this);
+        }
     }
 }

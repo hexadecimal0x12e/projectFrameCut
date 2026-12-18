@@ -29,6 +29,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
     private CurrentSnapshotRecord? _current;
     private Guid _sessionId;
     private long _revision;
+    private bool _resumedSession;
     private bool _readOnly;
     private bool _dirty;
     private int _maximum = 8;
@@ -126,8 +127,9 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         _assets = assets;
         _readOnly = request.ReadOnly;
         _dirty = needsRecovery || request.ConfirmRecovery || migratedEmptySources;
-        _sessionId = Guid.NewGuid();
-        _revision = 1;
+        _sessionId = request.ResumeSessionId != Guid.Empty ? request.ResumeSessionId : Guid.NewGuid();
+        _revision = request.ResumeSessionId != Guid.Empty && request.ResumeRevision > 0 ? request.ResumeRevision : 1;
+        _resumedSession = request.ResumeSessionId != Guid.Empty;
         var currentPath = recoveredPath ?? history.Find(draft.SnapshotID);
         _current = currentPath is null ? null : ProjectSnapshotStore.CreateRecord(draft, Path.GetFileName(currentPath), _dirty);
         _project.LastSnapshotID = draft.SnapshotID;
@@ -165,6 +167,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         _renderState = null;
         _renderMedia.Clear();
         _sessionId = Guid.Empty;
+        _resumedSession = false;
         _maximum = 8;
         _projectLock?.Dispose();
         _projectLock = null;
@@ -275,6 +278,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
     private void Advance()
     {
         _revision++;
+        _resumedSession = false;
         _renderState = null;
     }
 

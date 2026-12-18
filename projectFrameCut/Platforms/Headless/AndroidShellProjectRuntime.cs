@@ -28,7 +28,7 @@ internal static class AndroidShellProjectRuntime
             role == AndroidWorkerRole.Export ? "render" : "editing_server",
             $"--dataRoot={options.DataRoot}", $"--userDataRoot={options.UserDataRoot}", $"--locale={options.Locale}",
         };
-        ProjectCachePaths.Configure(options.CacheRoot);
+        ProjectCachePaths.Configure(options.CacheRoot, options.UserDataRoot);
         MauiProgram.InitializeHeadless(args);
         PluginPackageSecurityService.AndroidWorkerApprovedManifests = new(options.ApprovedPluginManifests ?? [], StringComparer.Ordinal);
         PluginPackageSecurityService.AndroidWorkerDevelopmentRoots = options.DevelopmentRoots ?? [];

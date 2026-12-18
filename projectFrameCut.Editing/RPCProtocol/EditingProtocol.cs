@@ -14,7 +14,8 @@ public enum EditingOperation
     StartProjectEditBatch, ReadProjectEditBatch, StageProjectEditBatch, CompleteProjectEditBatch, CancelProjectEditBatch,
     ExecuteProjectEdit, ValidateEffectGraph, ProjectMaintenance, ManageAssets,
     GetFilePayloadCapability, RegisterFilePayloadProvider, PickFilePayloads, ImportFilePayloads,
-    StatFilePayload, ReadFilePayload, ReleaseFilePayload, CreateAdditionalPipe, ProjectResources
+    StatFilePayload, ReadFilePayload, ReleaseFilePayload, CreateAdditionalPipe, ProjectResources,
+    CopyClipEffectStage
 }
 
 [ProtoContract]
@@ -103,6 +104,24 @@ public sealed class EffectPanelResponse
 }
 
 [ProtoContract]
+public sealed class EffectStageCopyRequest
+{
+    [ProtoMember(1)] public Guid SourceClipId { get; set; }
+    [ProtoMember(2)] public Guid TargetClipId { get; set; }
+    [ProtoMember(3)] public int Stage { get; set; }
+    [ProtoMember(4)] public ApplyDraftStateRequest? Basis { get; set; }
+    [ProtoMember(5)] public List<int> TargetSupportedStages { get; set; } = [];
+}
+
+[ProtoContract]
+public sealed class EffectStageCopyResponse
+{
+    [ProtoMember(1)] public string TargetProvidersJson { get; set; } = "";
+    [ProtoMember(2)] public string MetadataChangesJson { get; set; } = "{}";
+    [ProtoMember(3)] public EditingRevision? Version { get; set; }
+}
+
+[ProtoContract]
 public sealed class EffectGraphRequest
 {
     [ProtoMember(1)] public string MermaidText { get; set; } = "";
@@ -126,6 +145,8 @@ public sealed class OpenEditingProjectRequest
     [ProtoMember(3)] public Guid RecoverySnapshotId { get; set; }
     [ProtoMember(4)] public bool UseSavedTimeline { get; set; }
     [ProtoMember(5)] public bool ConfirmRecovery { get; set; }
+    [ProtoMember(6)] public Guid ResumeSessionId { get; set; }
+    [ProtoMember(7)] public long ResumeRevision { get; set; }
 }
 
 [ProtoContract]

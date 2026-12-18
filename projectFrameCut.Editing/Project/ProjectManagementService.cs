@@ -160,7 +160,7 @@ public sealed class ProjectManagementService(string projectsRoot,
             Name = project?.ProjectName ?? Path.GetFileName(path),
             LastChanged = project?.LastChanged,
             LocalPath = local ? path : "",
-            Thumbnail = local && project is not null ? Path.Combine(path, "thumbs", "_project.png") : "",
+            Thumbnail = local && project is not null ? Path.Combine(path, "cover.png") : "",
             IsBroken = project is null
         };
     }
@@ -190,7 +190,7 @@ public sealed class ProjectManagementService(string projectsRoot,
                 && ReadThumbnailFile(Path.Combine(root, project.ThumbPath), root) is { } cover) return cover;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException) { }
-        return ReadThumbnailFile(Path.Combine(root, "thumbs", "_project.png"), root) ?? new();
+        return ReadThumbnailFile(Path.Combine(root, "cover.png"), root) ?? new();
     }
 
     private static ProjectThumbnail? ReadThumbnailFile(string path, string root)

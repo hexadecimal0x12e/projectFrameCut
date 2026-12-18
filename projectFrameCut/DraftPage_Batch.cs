@@ -403,6 +403,7 @@ public partial class DraftPage
             draft.ProjectSettings?.ApplyTo(ProjectInfo);
             RestoreMutedTracks(draft);
             previewer.ProjectJson = state.ProjectJson;
+            RefreshAnnotationMarkers();
         }
         _workspace.GetModule<TimelineModule>().ResetDraft(draft);
         _workspace.GetModule<ProjectModule>().MarkDirty(change.ToString());

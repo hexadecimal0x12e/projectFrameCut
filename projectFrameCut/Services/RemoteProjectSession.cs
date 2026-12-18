@@ -312,7 +312,10 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
             ? ProjectOpenLock.Canonicalize(state.ProjectRoot)
             : Path.Combine(MauiProgram.DataPath, "RenderCache", "Remoteing", server.CacheServerId.ToString("D"), projectId);
         Directory.CreateDirectory(root);
-        ProjectCachePaths.Bind(root, root, pin: true);
+        if (server.IsLocalDaemon)
+            ProjectCachePaths.Initialize(root, project.ProjectName);
+        else
+            ProjectCachePaths.Bind(root, root, pin: true);
         string readerId = clientId + "-render";
         var relay = new RemoteRenderStateRelay(server.IsLocalDaemon ? null : (RemoteServerConnection)server, route + "media", token,
             new EditingClient(server.Connect(route + "editing", readerId, token), readerId), state, root, projectId, server.IsLocalDaemon);

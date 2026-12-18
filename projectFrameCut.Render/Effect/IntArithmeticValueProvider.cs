@@ -4,6 +4,7 @@ using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Shared;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace projectFrameCut.Render.Effect
 {
@@ -19,11 +20,10 @@ namespace projectFrameCut.Render.Effect
     }
 
     /// <summary>
-    /// A value provider effect that computes an integer arithmetic result from two int inputs
+    /// A value provider effect that computes the arithmetic result of two numeric inputs
     /// (<c>A</c> and <c>B</c>). Each input can be a static value or a dynamic binding to another
-    /// value provider; the result is exposed as an int output field (<c>Value</c>).
-    /// This is meant for testing the <see cref="IEffectProvider"/> / <see cref="IValueProviderEffect"/>
-    /// binding pipeline.
+    /// value provider; the result is exposed as a numeric output field (<c>Value</c>).
+    /// Two integer operands use integer arithmetic (division truncates); any other operand uses floating point.
     /// </summary>
     public class IntArithmeticValueProviderEffect : IValueProviderEffect
     {
@@ -67,29 +67,16 @@ namespace projectFrameCut.Render.Effect
         public IEffect WithParameters(Dictionary<string, object> parameters) => FromParametersDictionary(TypeName, Operation, parameters);
         public void Initialize() { }
 
-        /// <summary>
-        /// Resolve a field value that may be a static value or a dynamic getter closure.
-        /// </summary>
-        private static int ResolveInt(Dictionary<string, object> parameters, string key)
-        {
-            if (parameters is not null && parameters.TryGetValue(key, out var raw) && raw is not null)
-            {
-                if (raw is Func<object> func) raw = func();
-                if (EffectParamConvert.TryConvertToInt(raw, out var v)) return v;
-            }
-            return 0;
-        }
-
         // ── IEffectArgumentField members ────────────────────────────────
 
         // IEffectArgumentField.Id: field id (used as the output field name)
         string IEffectArgumentField.Id => "Value";
 
-        string IEffectArgumentField.TypeName => "int";
+        string IEffectArgumentField.TypeName => "float";
 
         string IEffectArgumentField.FromPlugin => InternalPluginBase.InternalPluginBaseID;
 
-        EffectArgumentFieldType IEffectArgumentField.FieldType => EffectArgumentFieldType.Integer;
+        EffectArgumentFieldType IEffectArgumentField.FieldType => EffectArgumentFieldType.Numeric;
 
         bool IEffectArgumentField.IsDynamicAtRenderTime => true;
 
@@ -99,26 +86,78 @@ namespace projectFrameCut.Render.Effect
         string[]? IEffectArgumentField.PresetOptions { get => null; set { } }
         string? IEffectArgumentField.Remarks { get => null; set { } }
 
-        internal static int Calculate(int a, int b, IntArithmeticOperation operation) => operation switch
+        internal static object Calculate(object? a, object? b, IntArithmeticOperation operation)
         {
-            IntArithmeticOperation.Add => a + b,
-            IntArithmeticOperation.Subtract => a - b,
-            IntArithmeticOperation.Multiply => a * b,
-            IntArithmeticOperation.Divide => b == 0 ? 0 : a / b,
-            _ => 0,
-        };
+            if (TryGetWhole(a, out var ai) && TryGetWhole(b, out var bi))
+                return operation switch
+                {
+                    IntArithmeticOperation.Add => ai + bi,
+                    IntArithmeticOperation.Subtract => ai - bi,
+                    IntArithmeticOperation.Multiply => ai * bi,
+                    IntArithmeticOperation.Divide => bi == 0 ? 0 : ai / bi,
+                    _ => 0,
+                };
+            double da = ToDouble(a), db = ToDouble(b);
+            return operation switch
+            {
+                IntArithmeticOperation.Add => da + db,
+                IntArithmeticOperation.Subtract => da - db,
+                IntArithmeticOperation.Multiply => da * db,
+                IntArithmeticOperation.Divide => db == 0 ? 0d : da / db,
+                _ => 0d,
+            };
+        }
+
+        private static object? Unwrap(object? raw) => raw is Func<object> func ? Unwrap(func()) : raw;
+
+        private static bool TryGetWhole(object? raw, out int value)
+        {
+            value = 0;
+            switch (EffectParamConvert.Normalize(Unwrap(raw)))
+            {
+                case int i: value = i; return true;
+                case short s: value = s; return true;
+                case long l when l is >= int.MinValue and <= int.MaxValue: value = (int)l; return true;
+                case uint ui when ui <= int.MaxValue: value = (int)ui; return true;
+                case ushort us: value = us; return true;
+                case byte b: value = b; return true;
+                case sbyte sb: value = sb; return true;
+                case string text when int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed):
+                    value = parsed; return true;
+            }
+            return false;
+        }
+
+        private static double ToDouble(object? raw) => TryParseDouble(Unwrap(raw), out var value) ? value : 0d;
+
+        private static bool TryParseDouble(object? raw, out double value)
+        {
+            object? normalized = EffectParamConvert.Normalize(Unwrap(raw));
+            switch (normalized)
+            {
+                case Half h: value = (double)h; return true;
+                case float f when float.IsFinite(f): value = f; return true;
+                case double d when double.IsFinite(d): value = d; return true;
+                case decimal m: value = (double)m; return true;
+                case sbyte or byte or short or ushort or int or uint or long or ulong:
+                    value = Convert.ToDouble(normalized, CultureInfo.InvariantCulture); return true;
+                case string text:
+                    return double.TryParse(text, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out value)
+                        || double.TryParse(text, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.CurrentCulture, out value);
+                default: value = 0d; return false;
+            }
+        }
 
         public Func<object> GetGetter() => () =>
         {
-            int a = ResolveInt(Parameters, "A");
-            int b = ResolveInt(Parameters, "B");
-            return Calculate(a, b, Operation);
+            var parameters = Parameters;
+            return Calculate(parameters.GetValueOrDefault("A"), parameters.GetValueOrDefault("B"), Operation);
 
         };
     }
 
     /// <summary>
-    /// The Render-side provider of the integer arithmetic value sources.
+    /// The Render-side provider of the arithmetic value sources.
     /// Each registered type (IntArithmeticAdd, IntArithmeticSubtract, IntArithmeticMultiply,
     /// IntArithmeticDivide) is an instance with the corresponding <see cref="Operation"/>.
     /// </summary>
@@ -150,21 +189,11 @@ namespace projectFrameCut.Render.Effect
         protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() =>
             new Dictionary<string, EffectArgumentFieldDescriptor>
             {
-                ["A"] = Field("A", EffectArgumentFieldType.Integer, "0"),
-                ["B"] = Field("B", EffectArgumentFieldType.Integer, "0"),
+                ["A"] = Field("A", EffectArgumentFieldType.Numeric, "0"),
+                ["B"] = Field("B", EffectArgumentFieldType.Numeric, "0"),
             };
 
-        protected override EffectArgumentFieldDescriptor DefineOutField()
-        {
-            return new EffectArgumentFieldDescriptor
-            {
-                Id = OutputAnchorKey,
-                TypeName = "int",
-                FromPlugin = FromPlugin,
-                FieldType = EffectArgumentFieldType.Integer,
-                DefaultValue = "0",
-            };
-        }
+        protected override EffectArgumentFieldDescriptor DefineOutField() => Field(OutputAnchorKey, EffectArgumentFieldType.Numeric, "0");
 
         protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields() => [];
 

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Project;
@@ -161,6 +162,7 @@ public static class TimelineEditing
             audio.SubLayerIndex = Map(audio.SubLayerIndex);
         }
         draft.MutedTracks = (draft.MutedTracks ?? []).Where(t => t != track).Select(Map).ToHashSet();
+        ProjectAnnotations.RemapTracks(workspace.Project.Properties, indices);
         workspace.Tracks.Clear();
         workspace.Tracks.UnionWith(indices.Values);
         return new { TrackId = track, RemovedClipIds = removed.Concat(removedAudio).Distinct().ToArray(), Tracks = workspace.Tracks.Order().ToArray() };

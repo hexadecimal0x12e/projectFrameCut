@@ -18,59 +18,44 @@ namespace projectFrameCut;
 internal sealed class projectFrameCutServer : IManagedProjectWorkers
 #pragma warning restore IDE1006 
 {
+    private readonly object _gate = new();
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private WorkerProcess? _editingProcess;
     private WorkerProcess? _renderProcess;
     private EditingClient? _editingClient;
     private NamedPipeRenderClientTransport? _renderTransport;
+    private Task? _watchTask;
     private string? _uploadDirectory;
+    private string _root = "", _canonicalRoot = "", _userDataRoot = "", _appDataRoot = "", _projectName = "";
+    private string? _allowed, _ffmpegRoot;
+    private bool _startRenderer, _allowLocalFiles;
+    private Guid _editingSessionId;
+    private long _editingRevisionFloor;
+    private int _disposing;
 
     public IRpcDispatcher Editing { get; private set; } = null!;
     public IRpcDispatcher? Rendering { get; private set; }
-    public Task Exited { get; private set; } = Task.CompletedTask;
+    public Task Exited => _exited.Task;
     public static bool RedirectWorkerLog { get; set; }
 
     public static async Task<IManagedProjectWorkers> StartAsync(string root, bool startRenderer, string userDataRoot, string appDataRoot,
         string? allowed, string? ffmpegRoot, CancellationToken ct, bool allowLocalFiles = false)
     {
-        var workers = new projectFrameCutServer();
-        string id = Guid.NewGuid().ToString("N");
-        var gui = Endpoint("edit");
-        var reader = Endpoint("state");
-        var renderer = Endpoint("render");
+        var workers = new projectFrameCutServer
+        {
+            _root = root, _userDataRoot = userDataRoot, _appDataRoot = appDataRoot, _allowed = allowed,
+            _ffmpegRoot = ffmpegRoot, _startRenderer = startRenderer, _allowLocalFiles = allowLocalFiles,
+            _projectName = Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
+        };
+        workers.Editing = new EditingDispatcher(workers);
+        if (startRenderer) workers.Rendering = new RenderDispatcher(workers);
         try
         {
-            string projectName = Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            var editingArgs = new List<string>
-            {
-                $"--projectRoot={root}", $"--dataRoot={appDataRoot}", $"--userDataRoot={userDataRoot}", "--readOnlyRenderPipe"
-            };
-            if (allowLocalFiles) editingArgs.Add("--allowLocalFiles");
-            var editingProcess = workers._editingProcess = StartProcess("editing_server", "Editing", projectName, gui, reader, ffmpegRoot,
-                [.. editingArgs]);
-            var transport = new NamedPipeRenderClientTransport(gui.PipeName, gui.Token, "managed-editing");
-            workers._editingClient = new(transport, "managed-editing");
-            var opened = await AwaitReadyAsync(() => workers._editingClient.OpenProjectAsync(new() { ProjectRoot = root }, ct),
-                editingProcess, ct).ConfigureAwait(false);
-            if (opened.NeedsRecoveryChoice)
-                throw new InvalidOperationException("This project requires recovery before it can be opened remotely.");
-            workers._uploadDirectory = Path.Combine(opened.State.ProjectRoot, ".projectFrameCut-uploads",
-                opened.State.Version.SessionId.ToString("N"));
-            workers.Editing = new EditingDispatcher(transport);
-            workers.Exited = editingProcess.Exited;
-            if (!startRenderer) return workers;
-
-            var renderProcess = workers._renderProcess = StartProcess("managed_render_server", "Rendering", projectName, renderer, reader, ffmpegRoot,
-                $"--projectRoot={opened.State.ProjectRoot}", $"--dataRoot={appDataRoot}", $"--userDataRoot={userDataRoot}",
-                $"--allowExternalSources={allowed}");
-            CLIProgram.WriteServerStatus($"[Headless] Started Rendering worker (PID {renderProcess.Process.Id}) for '{root}'. Waiting for RPC readiness.");
-            workers.Exited = Task.WhenAny(editingProcess.Exited, renderProcess.Exited);
-            workers._renderTransport = new(renderer.PipeName, renderer.Token, "managed-render");
-            var ready = await AwaitReadyAsync(() => workers._renderTransport.SendAsync(new()
-            {
-                RequestId = Guid.NewGuid(), ClientId = "managed-render", Operation = RenderOperation.GetCapabilities
-            }, ct), renderProcess, ct, editingProcess).ConfigureAwait(false);
-            ProjectManagementClient.ThrowIfError(ready);
-            workers.Rendering = new RenderDispatcher(workers._renderTransport);
+            workers.Install(await workers.StartGroupAsync(resume: false, ct).ConfigureAwait(false));
+            workers._ready.TrySetResult();
+            workers._watchTask = Task.Run(workers.WatchAsync, CancellationToken.None);
             return workers;
         }
         catch
@@ -79,8 +64,178 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
             catch (Exception ex) { Logger.Log(ex, "Clean project workers after startup failure"); }
             throw;
         }
+    }
 
+    private sealed record WorkerGroup(WorkerProcess EditingProcess, EditingClient EditingClient, WorkerProcess? RenderProcess,
+        NamedPipeRenderClientTransport? RenderTransport, string Root, string UploadDirectory, Guid SessionId);
+
+    private void Install(WorkerGroup group)
+    {
+        lock (_gate)
+        {
+            _editingProcess = group.EditingProcess;
+            _editingClient = group.EditingClient;
+            _renderProcess = group.RenderProcess;
+            _renderTransport = group.RenderTransport;
+            _canonicalRoot = group.Root;
+            _uploadDirectory = group.UploadDirectory;
+            _editingSessionId = group.SessionId;
+        }
+    }
+
+    private async Task<WorkerGroup> StartGroupAsync(bool resume, CancellationToken ct)
+    {
+        string id = Guid.NewGuid().ToString("N");
         EditingPipeEndpoint Endpoint(string name) => new($"pjfc-{name}-{id}", Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
+        var gui = Endpoint("edit");
+        var reader = Endpoint("state");
+        var renderer = Endpoint("render");
+        WorkerProcess? editingProcess = null, renderProcess = null;
+        EditingClient? editingClient = null;
+        NamedPipeRenderClientTransport? renderTransport = null;
+        try
+        {
+            var editingArgs = new List<string>
+            {
+                $"--projectRoot={_root}", $"--dataRoot={_appDataRoot}", $"--userDataRoot={_userDataRoot}", "--readOnlyRenderPipe"
+            };
+            if (_allowLocalFiles) editingArgs.Add("--allowLocalFiles");
+            editingProcess = StartProcess("editing_server", "Editing", _projectName, gui, reader, _ffmpegRoot, [.. editingArgs]);
+            var transport = new NamedPipeRenderClientTransport(gui.PipeName, gui.Token, "managed-editing");
+            editingClient = new(transport, "managed-editing");
+            var open = new OpenEditingProjectRequest { ProjectRoot = resume && _canonicalRoot.Length > 0 ? _canonicalRoot : _root };
+            if (resume && _editingSessionId != Guid.Empty)
+            {
+                open.ResumeSessionId = _editingSessionId;
+                open.ResumeRevision = NextResumeRevision();
+            }
+            var opened = await AwaitReadyAsync(() => editingClient.OpenProjectAsync(open, ct), editingProcess, ct).ConfigureAwait(false);
+            if (opened.NeedsRecoveryChoice)
+                throw new InvalidOperationException("This project requires recovery before it can be opened remotely.");
+            _editingRevisionFloor = Math.Max(_editingRevisionFloor, opened.State.Version.Revision);
+            string cacheRoot = ProjectCachePaths.Initialize(opened.State.ProjectRoot);
+            if (!string.Equals(cacheRoot, ProjectCachePaths.GetConfiguredRoot(opened.State.ProjectRoot),
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                cacheRoot = string.Empty;
+            string uploadDirectory = Path.Combine(opened.State.ProjectRoot, ".projectFrameCut-uploads",
+                opened.State.Version.SessionId.ToString("N"));
+            if (!_startRenderer)
+                return new(editingProcess, editingClient, null, null, opened.State.ProjectRoot, uploadDirectory, opened.State.Version.SessionId);
+
+            renderProcess = StartProcess("managed_render_server", "Rendering", _projectName, renderer, reader, _ffmpegRoot,
+                $"--projectRoot={opened.State.ProjectRoot}", $"--dataRoot={_appDataRoot}", $"--userDataRoot={_userDataRoot}",
+                $"--allowExternalSources={_allowed}", $"--projectCacheDirectory={cacheRoot}");
+            CLIProgram.WriteServerStatus($"[Headless] Started Rendering worker (PID {renderProcess.Process.Id}) for '{_root}'. Waiting for RPC readiness.");
+            renderTransport = new(renderer.PipeName, renderer.Token, "managed-render");
+            var ready = await AwaitReadyAsync(() => renderTransport.SendAsync(new()
+            {
+                RequestId = Guid.NewGuid(), ClientId = "managed-render", Operation = RenderOperation.GetCapabilities
+            }, ct), renderProcess, ct, editingProcess).ConfigureAwait(false);
+            ProjectManagementClient.ThrowIfError(ready);
+            return new(editingProcess, editingClient, renderProcess, renderTransport, opened.State.ProjectRoot, uploadDirectory,
+                opened.State.Version.SessionId);
+        }
+        catch
+        {
+            try { if (renderTransport is not null) await renderTransport.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception ex) { Logger.Log(ex, "Dispose managed render transport after startup failure"); }
+            try { if (editingClient is not null) await editingClient.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception ex) { Logger.Log(ex, "Dispose managed editing transport after startup failure"); }
+            try { await StopAsync(renderProcess?.Process).ConfigureAwait(false); }
+            catch (Exception ex) { Logger.Log(ex, "Stop managed render worker after startup failure"); }
+            try { await StopAsync(editingProcess?.Process).ConfigureAwait(false); }
+            catch (Exception ex) { Logger.Log(ex, "Stop managed editing worker after startup failure"); }
+            throw;
+        }
+    }
+
+    private long NextResumeRevision()
+        => _editingRevisionFloor = Math.Max(DateTime.UtcNow.Ticks, _editingRevisionFloor + 1_000_000_000L);
+
+    private async Task WatchAsync()
+    {
+        var ct = _lifetime.Token;
+        while (!ct.IsCancellationRequested)
+        {
+            WorkerProcess? editing, render;
+            lock (_gate) { editing = _editingProcess; render = _renderProcess; }
+            if (editing is null) return;
+            Task exited;
+            try
+            {
+                exited = render is null
+                    ? await Task.WhenAny(editing.Exited).WaitAsync(ct).ConfigureAwait(false)
+                    : await Task.WhenAny(editing.Exited, render.Exited).WaitAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            if (ct.IsCancellationRequested) return;
+            string role = render is not null && ReferenceEquals(exited, render.Exited) ? "rendering" : "editing";
+            Logger.Log($"The managed {role} worker exited unexpectedly; restarting the project workers.", "warn");
+            try { await RecoverAsync(ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception ex)
+            {
+                Logger.Log(ex, "Restart managed project workers");
+                try { await Task.Delay(1000, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) { return; }
+            }
+        }
+    }
+
+    private async Task RecoverAsync(CancellationToken ct)
+    {
+        TaskCompletionSource pending;
+        lock (_gate) { pending = _ready = new(TaskCreationOptions.RunContinuationsAsynchronously); }
+        try
+        {
+            int attempt = 0;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    await StopCurrentAsync(closeProject: false).ConfigureAwait(false);
+                    Install(await StartGroupAsync(resume: true, ct).ConfigureAwait(false));
+                    pending.TrySetResult();
+                    Logger.Log("Managed project workers restarted and the editing session resumed.");
+                    return;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    Logger.Log(ex, "Restart managed project workers");
+                    var delay = TimeSpan.FromMilliseconds(Math.Min(30000, 1000L << Math.Min(attempt++, 4)));
+                    await Task.Delay(delay, ct).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            pending.TrySetCanceled(ct);
+            throw;
+        }
+    }
+
+    private async ValueTask<RenderResponseEnvelope> SendEditingAsync(RenderRequestEnvelope request, CancellationToken ct)
+    {
+        Task ready;
+        lock (_gate) ready = _ready.Task;
+        await ready.WaitAsync(ct).ConfigureAwait(false);
+        EditingClient? client;
+        lock (_gate) client = _editingClient;
+        if (client is null) throw new InvalidOperationException("The editing RPC worker is not running.");
+        return await client.DispatchAsync(request, ct).ConfigureAwait(false);
+    }
+
+    private async ValueTask<RenderResponseEnvelope> SendRenderingAsync(RenderRequestEnvelope request, CancellationToken ct)
+    {
+        Task ready;
+        lock (_gate) ready = _ready.Task;
+        await ready.WaitAsync(ct).ConfigureAwait(false);
+        NamedPipeRenderClientTransport? transport;
+        lock (_gate) transport = _renderTransport;
+        if (transport is null) throw new InvalidOperationException("The rendering RPC worker is not running.");
+        return await transport.SendAsync(request, ct).ConfigureAwait(false);
     }
 
     private static async Task<T> AwaitReadyAsync<T>(Func<ValueTask<T>> send, WorkerProcess worker, CancellationToken ct, WorkerProcess? dependency = null)
@@ -115,6 +270,7 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
         if (MyLoggerExtensions.LoggingDiagnosticInfo) info.ArgumentList.Add($"--logDiagnostic");
         info.Environment["PJFC_MANAGED_GUI_TOKEN"] = primary.Token;
         info.Environment["PJFC_MANAGED_RENDER_TOKEN"] = reader.Token;
+        info.Environment[ProjectCachePaths.EnvironmentKey] = ProjectCachePaths.RedirectRoot;
         if (!string.IsNullOrWhiteSpace(ffmpegRoot)) info.ArgumentList.Add($"--ffmpegRoot={ffmpegRoot}");
         foreach (var arg in args) info.ArgumentList.Add(arg);
         var process = Process.Start(info) ?? throw new IOException("Cannot start the project worker.");
@@ -174,6 +330,7 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
         var dataRoot = Option("dataRoot");
         CLIProgram.StartLog($"managed_render_server_{Environment.ProcessId}", dataRoot);
         var root = Option("projectRoot");
+        var cacheRoot = Option("projectCacheDirectory");
         var pipeName = Option("guiPipe");
         var token = GetPrivateToken("PJFC_MANAGED_GUI_TOKEN");
         var editingToken = GetPrivateToken("PJFC_MANAGED_RENDER_TOKEN");
@@ -187,7 +344,7 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
         using var startup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         await backend.VerifyEditingProjectAsync(root, startup.Token).ConfigureAwait(false);
         var approvals = ProjectExternalSourceDatabase.ParseApprovals(root, Option("allowExternalSources"));
-        await new NamedPipeRpcServer(new RenderWorkerDispatcher(backend, root, approvals), (ex, message) => Logger.Log(ex, message))
+        await new NamedPipeRpcServer(new RenderWorkerDispatcher(backend, root, approvals, cacheRoot), (ex, message) => Logger.Log(ex, message))
             .ListenAsync(pipeName, token, Option("parentPid"), stopOnDisconnect: true).ConfigureAwait(false);
         return 0;
     }
@@ -201,37 +358,67 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
 
     public async ValueTask DisposeAsync()
     {
-        try
+        if (Interlocked.Exchange(ref _disposing, 1) != 0) return;
+        Task? watch;
+        lock (_gate) watch = _watchTask;
+        _lifetime.Cancel();
+        lock (_gate) _ready.TrySetCanceled(_lifetime.Token);
+        if (watch is not null)
         {
-            try { if (_renderTransport is not null) await _renderTransport.DisposeAsync().ConfigureAwait(false); }
-            finally { await StopAsync(_renderProcess?.Process).ConfigureAwait(false); }
+            try { await watch.ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { Logger.Log(ex, "Stop managed project worker watcher"); }
         }
-        finally
+        await StopCurrentAsync(closeProject: true).ConfigureAwait(false);
+        if (_uploadDirectory is { } path && Directory.Exists(path))
         {
             try
             {
-                if (_editingClient is not null)
-                {
-                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                    try { await _editingClient.CloseProjectAsync(timeout.Token).ConfigureAwait(false); }
-                    catch (Exception ex) { Logger.Log(ex, "Close editing project worker"); }
-                    await _editingClient.DisposeAsync().ConfigureAwait(false);
-                }
+                if (new DirectoryInfo(path).LinkTarget is null && new DirectoryInfo(Path.GetDirectoryName(path)!).LinkTarget is null)
+                    Directory.Delete(path, true);
             }
-            finally
-            {
-                await StopAsync(_editingProcess?.Process).ConfigureAwait(false);
-                if (_uploadDirectory is { } path && Directory.Exists(path))
-                {
-                    try
-                    {
-                        if (new DirectoryInfo(path).LinkTarget is null && new DirectoryInfo(Path.GetDirectoryName(path)!).LinkTarget is null)
-                            Directory.Delete(path, true);
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Logger.Log(ex, "Clean stopped project worker uploads"); }
-                }
-            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Logger.Log(ex, "Clean stopped project worker uploads"); }
         }
+        _exited.TrySetResult();
+        _lifetime.Dispose();
+    }
+
+    private async Task StopCurrentAsync(bool closeProject)
+    {
+        EditingClient? editingClient;
+        NamedPipeRenderClientTransport? renderTransport;
+        WorkerProcess? editingProcess, renderProcess;
+        lock (_gate)
+        {
+            editingClient = _editingClient;
+            _editingClient = null;
+            renderTransport = _renderTransport;
+            _renderTransport = null;
+            editingProcess = _editingProcess;
+            _editingProcess = null;
+            renderProcess = _renderProcess;
+            _renderProcess = null;
+        }
+        if (renderTransport is not null)
+        {
+            try { await renderTransport.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception ex) { Logger.Log(ex, "Dispose managed render transport"); }
+        }
+        try { await StopAsync(renderProcess?.Process).ConfigureAwait(false); }
+        catch (Exception ex) { Logger.Log(ex, "Stop managed render worker"); }
+        if (editingClient is not null)
+        {
+            if (closeProject)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                try { await editingClient.CloseProjectAsync(timeout.Token).ConfigureAwait(false); }
+                catch (Exception ex) { Logger.Log(ex, "Close editing project worker"); }
+            }
+            try { await editingClient.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception ex) { Logger.Log(ex, "Dispose managed editing transport"); }
+        }
+        try { await StopAsync(editingProcess?.Process).ConfigureAwait(false); }
+        catch (Exception ex) { Logger.Log(ex, "Stop managed editing worker"); }
     }
 
     private static async Task StopAsync(Process? process)
@@ -249,22 +436,22 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
         }
     }
 
-    private sealed class EditingDispatcher(IRenderTransport transport) : IRpcDispatcher
+    private sealed class EditingDispatcher(projectFrameCutServer owner) : IRpcDispatcher
     {
         public ValueTask<RenderResponseEnvelope> DispatchAsync(RenderRequestEnvelope request, CancellationToken cancellationToken = default)
             => (EditingOperation)request.OperationCode is EditingOperation.OpenProject or EditingOperation.CloseProject
                 ? ValueTask.FromResult(Error(request, RenderErrorCode.Unsupported, "Use project management to open and close the project."))
-                : transport.SendAsync(request, cancellationToken);
+                : owner.SendEditingAsync(request, cancellationToken);
     }
 
-    private sealed class RenderDispatcher(IRenderTransport transport) : IRpcDispatcher
+    private sealed class RenderDispatcher(projectFrameCutServer owner) : IRpcDispatcher
     {
         public ValueTask<RenderResponseEnvelope> DispatchAsync(RenderRequestEnvelope request, CancellationToken cancellationToken = default)
-            => transport.SendAsync(request, cancellationToken);
+            => owner.SendRenderingAsync(request, cancellationToken);
     }
 
     private sealed class RenderWorkerDispatcher(RenderBackendService backend, string root,
-        IReadOnlyList<ProjectExternalSourceApproval> approvals) : IRpcDispatcher
+        IReadOnlyList<ProjectExternalSourceApproval> approvals, string cacheRoot) : IRpcDispatcher
     {
         private List<ProjectExternalSourceApproval> _activeApprovals = [.. approvals];
         private readonly SemaphoreSlim _projectGate = new(1, 1);
@@ -288,7 +475,8 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
                         var open = RenderRpcSerializer.Deserialize<OpenProjectRequest>(request.Payload);
                         open.ProjectRoot = root;
                         open.UseSuppliedState = false;
-                        open.CacheRoot = open.ProxyRoot = open.CacheNamespace = "";
+                        open.CacheRoot = cacheRoot;
+                        open.ProxyRoot = open.CacheNamespace = "";
                         open.AllowedExternalSources = [.. _activeApprovals];
                         request.Payload = RenderRpcSerializer.Serialize(open);
                         break;

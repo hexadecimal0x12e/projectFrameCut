@@ -519,6 +519,17 @@ public partial class ClipInfoBuilder
         {
             selector.IsEnabled = false;
         }
+        if (!page.IsReadonly
+            && clip.ClipType is ClipMode.VectorCanvasClip or ClipMode.VectorComponentClip
+            && clip.ExtraData?.ContainsKey(VectorComponentSerializer.ComponentsKey) == true
+            && !clip.ExtraData.ContainsKey(VectorComponentClip.ChildrenKey))
+        {
+            layout.Children.Add(new Button
+            {
+                Text = Localized.VectorCanvasLayout_Open,
+                Command = new Command(async () => await RunPanelActionAsync(async () => await page.ShowVectorCanvasComponentEditorAsync(clip)))
+            });
+        }
         layout.Children.Add(selector);
         ShowComponent();
         layout.Children.Add(properties);

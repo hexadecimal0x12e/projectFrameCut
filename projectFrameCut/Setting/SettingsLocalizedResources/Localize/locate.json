@@ -36,6 +36,14 @@
         "DontTranslate": false
       },
       {
+        "Id": "Advanced_ClearJumpList",
+        "Value": "\u6E05\u7A7A\u8DF3\u8F6C\u5217\u8868",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Advanced_ClearPrefs",
         "Value": "\u6E05\u7A7A\u5E73\u53F0\u9996\u9009\u9879\uFF08\u5305\u62EC\u5B89\u5168\u5B58\u50A8\uFF09",
         "Mode": "ConstString",
@@ -50,14 +58,6 @@
         "Args": [],
         "ArgsComment": [],
         "Comment": "\u4E0D\u8981\u7FFB\u8BD1\u201Cyes\u201D\uFF0C\u8FD9\u662F\u7528\u6237\u8981\u8F93\u5165\u7684\u4E1C\u897F",
-        "DontTranslate": false
-      },
-      {
-        "Id": "Advanced_ClearJumpList",
-        "Value": "\u6E05\u7A7A\u8DF3\u8F6C\u5217\u8868",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
         "DontTranslate": false
       },
       {
@@ -1359,24 +1359,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "General_UserData_Open",
-        "Value": "\u6253\u5F00\u7528\u6237\u6570\u636E\u76EE\u5F55",
-        "Mode": "InterpolationString",
-        "Args": [
-          {
-            "Key": "string",
-            "Value": "path"
-          }
-        ],
-        "ArgsComment": [
-          {
-            "Key": "path",
-            "Value": ""
-          }
-        ],
-        "DontTranslate": false
-      },
-      {
         "Id": "General_UserData_Open_Android",
         "Value": "\u5982\u679C\u6CA1\u6709\u4EFB\u4F55\u7A0B\u5E8F\u88AB\u6253\u5F00\uFF0C\u4F60\u53EF\u4EE5\u6253\u5F00\u8BBE\u5907\u4E0A\u7684\u6587\u4EF6\u7BA1\u7406\u5668 \uFF0C\u8F6C\u5230 \u5185\u90E8\u5B58\u50A8-\u003EAndroid-\u003Edata-\u003E{pfm}\uFF0C\u5373\u53EF\u627E\u5230\u7528\u6237\u6570\u636E\u3002\r\u5982\u679C\u4F60\u4ECD\u7136\u627E\u4E0D\u5230\u7528\u6237\u6570\u636E\uFF0C\u8BF7\u53C2\u9605\u652F\u6301\u6587\u6863\u3002",
         "Mode": "InterpolationString",
@@ -1835,6 +1817,30 @@
       {
         "Id": "Misc_Remote_UseLocalDaemon",
         "Value": "\u4F7F\u7528\u540E\u53F0\u5B88\u62A4\u7A0B\u5E8F\u6253\u5F00\u672C\u5730\u9879\u76EE",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon_AutoStart",
+        "Value": "\u5F00\u673A\u81EA\u52A8\u542F\u52A8\u5B88\u62A4\u7A0B\u5E8F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon_AutoStart_Desc",
+        "Value": "\u4F60\u9700\u8981\u5728\u7CFB\u7EDF\u8BBE\u7F6E\u4E2D\u914D\u7F6E\u6B64\u9009\u9879\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Misc_Remote_UseLocalDaemon_AutoStart_OpenSetting",
+        "Value": "\u6253\u5F00\u7CFB\u7EDF\u8BBE\u7F6E",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -3890,24 +3896,16 @@
         "DontTranslate": false
       },
       {
-        "Id": "Misc_Remote_UseLocalDaemon_AutoStart",
-        "Value": "\u5F00\u673A\u81EA\u52A8\u542F\u52A8\u5B88\u62A4\u7A0B\u5E8F",
+        "Id": "General_UserData_OpenCache",
+        "Value": "\u6253\u5F00\u7F13\u5B58\u76EE\u5F55",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
       },
       {
-        "Id": "Misc_Remote_UseLocalDaemon_AutoStart_Desc",
-        "Value": "\u4F60\u9700\u8981\u5728\u7CFB\u7EDF\u8BBE\u7F6E\u4E2D\u914D\u7F6E\u6B64\u9009\u9879\u3002",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "Misc_Remote_UseLocalDaemon_AutoStart_OpenSetting",
-        "Value": "\u6253\u5F00\u7CFB\u7EDF\u8BBE\u7F6E",
+        "Id": "General_UserData_Open",
+        "Value": "\u6253\u5F00\u7528\u6237\u6570\u636E\u76EE\u5F55",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -4312,25 +4310,6 @@
         "Args": [],
         "ArgsComment": [],
         "Comment": "",
-        "DontTranslate": false
-      },
-      {
-        "Id": "General_UserData_Open",
-        "Value": "Open user data directory",
-        "Mode": "InterpolationString",
-        "Args": [
-          {
-            "Key": "string",
-            "Value": "path"
-          }
-        ],
-        "ArgsComment": [
-          {
-            "Key": "path",
-            "Value": ""
-          }
-        ],
-        "Comment": "UI text for opening the user data directory",
         "DontTranslate": false
       },
       {
@@ -8379,25 +8358,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "General_UserData_Open",
-        "Value": "\u6253\u958B\u7528\u6236\u6578\u64DA\u76EE\u9304",
-        "Mode": "InterpolationString",
-        "Args": [
-          {
-            "Key": "string",
-            "Value": "path"
-          }
-        ],
-        "ArgsComment": [
-          {
-            "Key": "path",
-            "Value": ""
-          }
-        ],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
         "Id": "General_UserData_Path",
         "Value": "\u4F7F\u7528\u8005\u8CC7\u6599\u76EE\u9304",
         "Mode": "ConstString",
@@ -12440,25 +12400,6 @@
         "Args": [],
         "ArgsComment": [],
         "Comment": "",
-        "DontTranslate": false
-      },
-      {
-        "Id": "General_UserData_Open",
-        "Value": "\u30E6\u30FC\u30B6\u30FC\u30C7\u30FC\u30BF\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u300C{path}\u300D\u3092\u958B\u3044\u3066\u3044\u307E\u3059",
-        "Mode": "InterpolationString",
-        "Args": [
-          {
-            "Key": "string",
-            "Value": "path"
-          }
-        ],
-        "ArgsComment": [
-          {
-            "Key": "path",
-            "Value": ""
-          }
-        ],
-        "Comment": "\u7528\u6237\u6570\u636E\u76EE\u5F55\u7684\u65E5\u6587\u8868\u8FBE\uFF1A\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\uFF08\u76EE\u5F55\uFF09\u3001\u958B\u304F\uFF08\u6253\u5F00\uFF09\uFF0C\u4F7F\u7528\u300C\u300D\u62EC\u8D77\u8DEF\u5F84\u53C2\u6570",
         "DontTranslate": false
       },
       {
@@ -16511,25 +16452,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "General_UserData_Open",
-        "Value": "\uC0AC\uC6A9\uC790 \uB370\uC774\uD130 \uB514\uB809\uD1A0\uB9AC \uC5F4\uAE30",
-        "Mode": "InterpolationString",
-        "Args": [
-          {
-            "Key": "string",
-            "Value": "path"
-          }
-        ],
-        "ArgsComment": [
-          {
-            "Key": "path",
-            "Value": ""
-          }
-        ],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
         "Id": "General_UserData_Path",
         "Value": "\uC0AC\uC6A9\uC790 \uB370\uC774\uD130 \uB514\uB809\uD1A0\uB9AC",
         "Mode": "ConstString",
@@ -20569,25 +20491,6 @@
         "Args": [],
         "ArgsComment": [],
         "Comment": "Traduction directe de \u0027\u7BA1\u7406\u7528\u6237\u6570\u636E\u0027 en fran\u00E7ais, correspondant \u00E0 l\u0027action d\u0027administration des donn\u00E9es d\u0027utilisateur dans une interface logicielle.",
-        "DontTranslate": false
-      },
-      {
-        "Id": "General_UserData_Open",
-        "Value": "Ouvrir le r\u00E9pertoire des donn\u00E9es utilisateur {path}",
-        "Mode": "InterpolationString",
-        "Args": [
-          {
-            "Key": "string",
-            "Value": "path"
-          }
-        ],
-        "ArgsComment": [
-          {
-            "Key": "path",
-            "Value": ""
-          }
-        ],
-        "Comment": "",
         "DontTranslate": false
       },
       {
@@ -25229,25 +25132,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "General_UserData_Open",
-        "Value": "\u0641\u062A\u062D \u062F\u0644\u064A\u0644 \u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645",
-        "Mode": "InterpolationString",
-        "Args": [
-          {
-            "Key": "string",
-            "Value": "path"
-          }
-        ],
-        "ArgsComment": [
-          {
-            "Key": "path",
-            "Value": ""
-          }
-        ],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
         "Id": "General_UserData_Open_Android",
         "Value": "\u0625\u0630\u0627 \u0644\u0645 \u064A\u062A\u0645 \u0641\u062A\u062D \u0623\u064A \u0628\u0631\u0646\u0627\u0645\u062C\u060C \u064A\u0645\u0643\u0646\u0643 \u0641\u062A\u062D \u0645\u062F\u064A\u0631 \u0627\u0644\u0645\u0644\u0641\u0627\u062A \u0639\u0644\u0649 \u0627\u0644\u062C\u0647\u0627\u0632\u060C \u0648\u0627\u0644\u0627\u0646\u062A\u0642\u0627\u0644 \u0625\u0644\u0649 \u0627\u0644\u062A\u062E\u0632\u064A\u0646 \u0627\u0644\u062F\u0627\u062E\u0644\u064A -\u003E Android -\u003E data -\u003E {pfm} \u0644\u0644\u0639\u062B\u0648\u0631 \u0639\u0644\u0649 \u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645.\r\n\u0625\u0630\u0627 \u0643\u0646\u062A \u0644\u0627 \u062A\u0632\u0627\u0644 \u063A\u064A\u0631 \u0642\u0627\u062F\u0631 \u0639\u0644\u0649 \u0627\u0644\u0639\u062B\u0648\u0631 \u0639\u0644\u0649 \u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645\u060C \u0641\u064A\u0631\u062C\u0649 \u0627\u0644\u0631\u062C\u0648\u0639 \u0625\u0644\u0649 \u0648\u062B\u0627\u0626\u0642 \u0627\u0644\u062F\u0639\u0645.",
         "Mode": "InterpolationString",
@@ -29294,25 +29178,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "General_UserData_Open",
-        "Value": "\u00D6ffne das Benutzerdatenverzeichnis {path}",
-        "Mode": "InterpolationString",
-        "Args": [
-          {
-            "Key": "string",
-            "Value": "path"
-          }
-        ],
-        "ArgsComment": [
-          {
-            "Key": "path",
-            "Value": ""
-          }
-        ],
-        "Comment": "\u6253\u5F00\u7528\u6237\u6570\u636E\u76EE\u5F55\uFF0C\u53C2\u6570path\u8868\u793A\u8DEF\u5F84",
-        "DontTranslate": false
-      },
-      {
         "Id": "General_UserData_Open_Android",
         "Value": "Falls kein Programm ge\u00F6ffnet wurde, kannst du den Dateimanager auf dem Ger\u00E4t \u00F6ffnen, zu Interner Speicher -\u003E Android -\u003E data -\u003E {pfm} navigieren, um die Benutzerdaten zu finden.\r\nWenn du die Benutzerdaten immer noch nicht finden kannst, lies bitte die Support-Dokumentation.",
         "Mode": "InterpolationString",
@@ -33351,25 +33216,6 @@
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
-        "Id": "General_UserData_Open",
-        "Value": "Abrir el directorio de datos de usuario {path}",
-        "Mode": "InterpolationString",
-        "Args": [
-          {
-            "Key": "string",
-            "Value": "path"
-          }
-        ],
-        "ArgsComment": [
-          {
-            "Key": "path",
-            "Value": ""
-          }
-        ],
         "Comment": "",
         "DontTranslate": false
       },
@@ -37419,24 +37265,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "General_UserData_Open",
-        "Value": "Apri la directory dei dati utente",
-        "Mode": "InterpolationString",
-        "Args": [
-          {
-            "Key": "string",
-            "Value": "path"
-          }
-        ],
-        "ArgsComment": [
-          {
-            "Key": "path",
-            "Value": ""
-          }
-        ],
-        "DontTranslate": false
-      },
-      {
         "Id": "General_UserData_Open_Android",
         "Value": "Se non viene aperto alcun programma, puoi aprire il file manager del dispositivo, andare su Memoria interna \u2192 Android \u2192 data \u2192 {pfm} per trovare i dati utente.\r\nSe ancora non trovi i dati utente, consulta la documentazione di supporto.",
         "Mode": "InterpolationString",
@@ -41482,25 +41310,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "General_UserData_Open",
-        "Value": "Otw\u00F3rz katalog danych u\u017Cytkownika {path}",
-        "Mode": "InterpolationString",
-        "Args": [
-          {
-            "Key": "string",
-            "Value": "path"
-          }
-        ],
-        "ArgsComment": [
-          {
-            "Key": "path",
-            "Value": ""
-          }
-        ],
-        "Comment": "Interpolated string: open the user data directory",
-        "DontTranslate": false
-      },
-      {
         "Id": "General_UserData_Open_Android",
         "Value": "Je\u015Bli \u017Cadna aplikacja nie zosta\u0142a otwarta, mo\u017Cesz otworzy\u0107 mened\u017Cer plik\u00F3w na urz\u0105dzeniu, przejd\u017A do Pami\u0119\u0107 wewn\u0119trzna -\u003E Android -\u003E data -\u003E {pfm}, a znajdziesz dane u\u017Cytkownika.\rJe\u015Bli nadal nie mo\u017Cesz znale\u017A\u0107 danych u\u017Cytkownika, zapoznaj si\u0119 z dokumentacj\u0105 pomocy.",
         "Mode": "InterpolationString",
@@ -45541,25 +45350,6 @@
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
-        "Id": "General_UserData_Open",
-        "Value": "Abrir diret\u00F3rio de dados do usu\u00E1rio {path}",
-        "Mode": "InterpolationString",
-        "Args": [
-          {
-            "Key": "string",
-            "Value": "path"
-          }
-        ],
-        "ArgsComment": [
-          {
-            "Key": "path",
-            "Value": ""
-          }
-        ],
         "Comment": "",
         "DontTranslate": false
       },
@@ -49609,25 +49399,6 @@
         "DontTranslate": false
       },
       {
-        "Id": "General_UserData_Open",
-        "Value": "\u041E\u0442\u043A\u0440\u044B\u0442\u044C \u043A\u0430\u0442\u0430\u043B\u043E\u0433 \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044C\u0441\u043A\u0438\u0445 \u0434\u0430\u043D\u043D\u044B\u0445 {path}",
-        "Mode": "InterpolationString",
-        "Args": [
-          {
-            "Key": "string",
-            "Value": "path"
-          }
-        ],
-        "ArgsComment": [
-          {
-            "Key": "path",
-            "Value": ""
-          }
-        ],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
         "Id": "General_UserData_Open_Android",
         "Value": "\u0415\u0441\u043B\u0438 \u043D\u0438 \u043E\u0434\u043D\u0430 \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 \u043D\u0435 \u043E\u0442\u043A\u0440\u044B\u0442\u0430, \u0432\u044B \u043C\u043E\u0436\u0435\u0442\u0435 \u043E\u0442\u043A\u0440\u044B\u0442\u044C \u0444\u0430\u0439\u043B\u043E\u0432\u044B\u0439 \u043C\u0435\u043D\u0435\u0434\u0436\u0435\u0440 \u043D\u0430 \u0443\u0441\u0442\u0440\u043E\u0439\u0441\u0442\u0432\u0435, \u043F\u0435\u0440\u0435\u0439\u0442\u0438 \u0432\u043E \u0412\u043D\u0443\u0442\u0440\u0435\u043D\u043D\u044F\u044F \u043F\u0430\u043C\u044F\u0442\u044C \u2192 Android \u2192 data \u2192 {pfm}, \u0447\u0442\u043E\u0431\u044B \u043D\u0430\u0439\u0442\u0438 \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044C\u0441\u043A\u0438\u0435 \u0434\u0430\u043D\u043D\u044B\u0435.\r\n\u0415\u0441\u043B\u0438 \u0432\u044B \u0432\u0441\u0451 \u0435\u0449\u0451 \u043D\u0435 \u043C\u043E\u0436\u0435\u0442\u0435 \u043D\u0430\u0439\u0442\u0438 \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044C\u0441\u043A\u0438\u0435 \u0434\u0430\u043D\u043D\u044B\u0435, \u043E\u0431\u0440\u0430\u0442\u0438\u0442\u0435\u0441\u044C \u043A \u0434\u043E\u043A\u0443\u043C\u0435\u043D\u0442\u0430\u0446\u0438\u0438 \u043F\u043E\u0434\u0434\u0435\u0440\u0436\u043A\u0438.",
         "Mode": "InterpolationString",
@@ -53671,25 +53442,6 @@
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
-        "Comment": "",
-        "DontTranslate": false
-      },
-      {
-        "Id": "General_UserData_Open",
-        "Value": "Kullan\u0131c\u0131 veri dizinini a\u00E7: {path}",
-        "Mode": "InterpolationString",
-        "Args": [
-          {
-            "Key": "string",
-            "Value": "path"
-          }
-        ],
-        "ArgsComment": [
-          {
-            "Key": "path",
-            "Value": ""
-          }
-        ],
         "Comment": "",
         "DontTranslate": false
       },

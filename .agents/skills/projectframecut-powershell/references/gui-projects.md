@@ -129,12 +129,15 @@ Additional editing commands:
 - `Add-ProjectExternalSourceClip -ImportId <id> -SourceId <source> -SourceKind Video|Audio|Mask -TrackId <id>`; RPC clients use `ClientId` instead of `ImportId`.
 - `Get-ProjectTransformType [-Audio]`, `Get-ProjectClipTransform`, `Set-ProjectClipTransform`, `Remove-ProjectClipTransform`, `Get-ProjectClipTransformPreview`
 - `Get-ProjectSettings`, `Set-ProjectSettings`
+- `Get-ProjectAnnotation [-TrackId <id>]`, `Add-ProjectAnnotation -TrackId <id> -Text <text> -Frame <frame>`, `Set-ProjectAnnotation`, `Remove-ProjectAnnotation`
 
 Subtitle cue times and offsets use milliseconds relative to the subtitle source, independently of project-frame clip timing. Cue writes validate unique IDs, positive intervals and non-overlapping times. File imports support SRT/VTT/ASS/SSA and optional `EncodingName`; importing into an existing clip preserves its style.
 
 Transitions use `Side Left|Right`, `InputMode OneInput|TwoInput`, `DurationFrames`, `RenderOrder BeforeEffects|AfterEffects`, and provider `Fields`. Neighbor selection and shared ownership follow the GUI. Picture-transition previews return a video path. External-source loading is session state; import/removal updates the project index.
 
 Project settings include frame rate, resolution, HDR brightness, imported covers, cover-as-first-frame and `UserDefinedProperties` (null removes a key). Keep using the standard `ChangeReason/WhatIf/PassThru` workflow and persist with `Save-Project` or batch completion when finished.
+
+Timeline annotations are stored in `Properties["Annotations"]`, belong to one track and use project frames. `Add-ProjectAnnotation` picks a random color that differs from existing clips and annotations unless `-Color` is given; `Set-ProjectAnnotation` updates `Text`, `TrackId`, `Frame` and/or `Color` by `Id`. Removing a track also removes its annotations and reindexes the rest.
 
 Text:
 
@@ -161,6 +164,7 @@ Effect binding graphs:
 - `Remove-ProjectClipEffectBinding -ClipId <id> [-ProviderId] -FieldId <field>`
 - `Clear-ProjectClipEffectBinding -ClipId <id> [-ProviderId] [-OutputFieldId] [-Pipeline]`
 - `Set-ProjectClipEffectOutput -ClipId <id> [-ProviderId] [-OutputFieldId] [-Pipeline]`
+- `Copy-ProjectClipEffectStage -ClipId <sourceClipId> -TargetClipId <targetClipId> [-Stage Render|Composition|Text|VectorContent|SourceReplacement|SpeedVariance|Parameters]`
 - `Get-ProjectClipArgument -ClipId <id> [-FieldId]`
 - `Set-ProjectClipArgument -ClipId <id> [-Fields <hashtable>] [-ResetToDefaults]`
 

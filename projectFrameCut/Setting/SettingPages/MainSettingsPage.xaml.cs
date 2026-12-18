@@ -61,6 +61,10 @@ namespace projectFrameCut
         {
             await NavigateAsync(new EditSettingPage());
         }
+        private async void OnUserDataSettingClicked(object sender, EventArgs e)
+        {
+            await NavigateAsync(new UserDataManagePage());
+        }
         private async void OnSecuritySettingClicked(object sender, EventArgs e)
         {
             await NavigateAsync(new SecuritySettingPage());

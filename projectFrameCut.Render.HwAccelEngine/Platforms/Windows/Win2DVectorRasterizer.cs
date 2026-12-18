@@ -22,6 +22,7 @@ namespace projectFrameCut.Render.HwAccelEngine.VectorRasterizer.Windows
     /// </summary>
     internal static class Win2DVectorRasterizer
     {
+        private static readonly RasterizedPictureCache s_pictureCache = new();
         private static readonly object s_deviceLock = new();
         private static CanvasDevice? s_device;
 
@@ -50,18 +51,28 @@ namespace projectFrameCut.Render.HwAccelEngine.VectorRasterizer.Windows
         public static IPicture Render(VectorPicture canvas, int width, int height,
             bool transparentBackground, bool antialias, CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
+            ulong uniqueId = canvas.GetUniqueID();
+            if (s_pictureCache.TryGet(uniqueId, width, height, transparentBackground,
+                    antialias, 1, out var cached) && cached is not null)
+                return cached;
+
             var sw = Stopwatch.StartNew();
+            PictureFP16 result;
             try
             {
-                return RenderCore(canvas, width, height, transparentBackground, antialias, ct, sw);
+                result = (PictureFP16)RenderCore(canvas, width, height, transparentBackground, antialias, ct, sw);
             }
             catch (Exception ex) when (GetDevice().IsDeviceLost(ex.HResult))
             {
                 // Device lost (driver reset, adapter removed, ...): recreate once and retry.
                 Logger.Log("Win2D device lost during vector rasterization; recreating device and retrying.", "warning");
                 DropDevice();
-                return RenderCore(canvas, width, height, transparentBackground, antialias, ct, sw);
+                result = (PictureFP16)RenderCore(canvas, width, height, transparentBackground, antialias, ct, sw);
             }
+
+            s_pictureCache.Add(uniqueId, width, height, transparentBackground, antialias, 1, result);
+            return result;
         }
 
         private static IPicture RenderCore(VectorPicture canvas, int width, int height,

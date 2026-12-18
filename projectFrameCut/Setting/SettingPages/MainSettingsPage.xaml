@@ -16,6 +16,7 @@
                 <VerticalStackLayout Spacing="8">
                     <Button x:Name="GeneralSettingButton" Text="{l:Localized Key=MainSettingsPage_Tab_General}" FontSize="24" Clicked="OnGeneralSettingClicked" />
                     <Button x:Name="EditSettingButton" Text="{l:Localized Key=MainSettingsPage_Tab_Edit}" FontSize="24" Clicked="OnEditSettingClicked" />
+                    <Button x:Name="UserDataSettingButton" Text="{l:Localized Key=MainSettingsPage_Tab_UserData}" FontSize="24" Clicked="OnUserDataSettingClicked" />
                     <Button x:Name="RenderSettingButton" Text="{l:Localized Key=MainSettingsPage_Tab_Render}" FontSize="24" Clicked="OnRenderSettingClicked" />
                     <Button x:Name="ExtensibilitySettingButton" Text="{l:Localized Key=MainSettingsPage_Tab_Extensibility}" FontSize="24" Clicked="OnExtensibilitySettingClicked" />
                     <Button x:Name="RemoteSourcesSettingButton" Text="{l:SettingLocalized Key=RemoteSources_Title}" FontSize="24" Clicked="OnRemoteSourcesSettingClicked" />

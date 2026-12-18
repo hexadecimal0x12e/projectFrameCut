@@ -25,7 +25,7 @@ namespace projectFrameCut.Setting.SettingManager
                 else throw new ArgumentNullException(nameof(Settings), "Settings has been already inited.");
 
                 projectFrameCut.Shared.ProjectCachePaths.Configure(Environment.GetEnvironmentVariable(projectFrameCut.Shared.ProjectCachePaths.EnvironmentKey)
-                    ?? settings.GetValueOrDefault(projectFrameCut.Shared.ProjectCachePaths.SettingKey, string.Empty));
+                    ?? settings.GetValueOrDefault(projectFrameCut.Shared.ProjectCachePaths.SettingKey, string.Empty), MauiProgram.DataPath);
 
                 if (!MauiProgram.CmdlineArgs.Contains("--noSettings") || Environment.GetEnvironmentVariables().Contains("PJFC_DISABLE_SETTING_SAVE"))
                 {
@@ -44,7 +44,7 @@ namespace projectFrameCut.Setting.SettingManager
                 ? new(JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path)) ?? [])
                 : new();
             projectFrameCut.Shared.ProjectCachePaths.Configure(Environment.GetEnvironmentVariable(projectFrameCut.Shared.ProjectCachePaths.EnvironmentKey)
-                ?? settings.GetValueOrDefault(projectFrameCut.Shared.ProjectCachePaths.SettingKey, string.Empty));
+                ?? settings.GetValueOrDefault(projectFrameCut.Shared.ProjectCachePaths.SettingKey, string.Empty), MauiProgram.DataPath);
             Log($"Loaded {settings.Count} settings for the render runtime from '{path}'.");
         }
 

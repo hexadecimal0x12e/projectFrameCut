@@ -122,12 +122,6 @@ public partial class DraftSettingPage
             Header = Localized.MainSettingsPage_Tab_General,
             Content = BuildGeneralTab()
         });
-        tabView.TabItems.Add(new TabbedViewItem
-        {
-            Header = "多输出",
-            Tag = "multiOutput",
-            LazyContentFactory = BuildMultiOutputTab
-        });
         var historyTabContent = BuildHistoryGraphTab();
         HistoryTabContent = historyTabContent;
         tabView.TabItems.Add(new TabbedViewItem
@@ -159,6 +153,12 @@ public partial class DraftSettingPage
             Header = Localized.DraftSettingPage_Tab_ExternalSources,
             Tag = "externalSources",
             LazyAsyncContentFactory = BuildExternalSourcesTabAsync
+        });
+        tabView.TabItems.Add(new TabbedViewItem
+        {
+            Header = Localized.DraftSettingPage_Tab_MultiOutput,
+            Tag = "multiOutput",
+            LazyContentFactory = BuildMultiOutputTab
         });
         tabView.TabItems.Add(new TabbedViewItem
         {

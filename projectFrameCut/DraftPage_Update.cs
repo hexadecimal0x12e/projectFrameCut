@@ -817,6 +817,37 @@ public partial class DraftPage : ContentPage, IDraftPage
         }
     }
 
+    private double _playheadDragStartX;
+
+    private async void PlayheadPanUpdated(object? sender, PanUpdatedEventArgs e)
+    {
+        try
+        {
+            switch (e.StatusType)
+            {
+                case GestureStatus.Started:
+                    _playheadDragStartX = FrameToPixel((uint)_currentFrame);
+                    _movePlayheadDebounceCts?.Cancel();
+                    break;
+                case GestureStatus.Running:
+                    var timelineX = SnapPixels(_playheadDragStartX + e.TotalX);
+                    _currentFrame = Math.Min(EditPixelToFrame(timelineX), ProjectDuration);
+                    SyncClipEditorCurrentFrame();
+                    UpdatePlayheadPosition();
+                    CurrentPlayheadLabel.Text = $"{TimeSpan.FromSeconds(_currentFrame * SecondsPerFrame):mm\\:ss\\.ff} / {TimeSpan.FromSeconds(ProjectDuration * SecondsPerFrame):mm\\:ss\\.ff}";
+                    break;
+                case GestureStatus.Completed:
+                case GestureStatus.Canceled:
+                    await RenderOneFrame((uint)_currentFrame);
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "playhead drag", this);
+        }
+    }
+
     private void TimelineScrollView_Scrolled(object sender, ScrolledEventArgs e)
     {
         if (AlreadyDisappeared) return;
@@ -920,6 +951,11 @@ public partial class DraftPage : ContentPage, IDraftPage
             double end = ((double)range.Start + range.Duration) / (FramePerPixel * tracksZoomOffest);
             if (end > maxPixel) maxPixel = end;
         }
+        foreach (var annotation in ReadAnnotations())
+        {
+            double end = FrameToPixel(annotation.Frame) + 24;
+            if (end > maxPixel) maxPixel = end;
+        }
 
         ProjectDuration = GetTimelineDuration();
         UpdatePreviewFormPlaybackControls();
@@ -930,6 +966,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
         TimelineContentLayout.WidthRequest = maxPixel;
         RulerLayout.Invalidate();
+        RefreshAnnotationMarkers();
 
         // 更新所有ext endToWholeDraft的clips，使其能延伸到整个项目
         UpdateAllExtendToWholeDraftClips();

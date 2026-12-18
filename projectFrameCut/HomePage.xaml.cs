@@ -1,23 +1,35 @@
-using projectFrameCut.Editing;
 using LocalizedResources;
 using Microsoft.Maui.Dispatching;
 using Microsoft.Maui.Graphics;
 using Microsoft.Maui.Platform;
+using Microsoft.Win32;
 using projectFrameCut.ApplicationAPIBase.Helpers;
 using projectFrameCut.ApplicationAPIBase.Plugins;
 using projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders;
 using projectFrameCut.Asset;
+using projectFrameCut.Controls;
 using projectFrameCut.DraftStuff;
-using projectFrameCut.InteractableEditor;
+using projectFrameCut.ApplicationAPIBase.Project;
+using projectFrameCut.Drawing.Base;
+using projectFrameCut.Drawing.Text.Typology;
+using projectFrameCut.Drawing.Vector.ImportExport;
+using projectFrameCut.Editing;
 using projectFrameCut.IntegratedAPIServer;
-using projectFrameCut.Render.EncodeAndDecode;
+using projectFrameCut.InteractableEditor;
+using projectFrameCut.Render.ClipsAndTracks;
+using projectFrameCut.Render.Compose;
 using projectFrameCut.Render.Contracts;
-using projectFrameCut.Rpc;
+using projectFrameCut.Render.Effect;
+using projectFrameCut.Render.EncodeAndDecode;
 using projectFrameCut.Render.Plugin;
-using projectFrameCut.Render.RenderAPIBase.Text;
-using projectFrameCut.Render.Text;
+using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.Plugins;
 using projectFrameCut.Render.RenderAPIBase.Project;
+using projectFrameCut.Render.RenderAPIBase.Sources;
+using projectFrameCut.Render.RenderAPIBase.Text;
+using projectFrameCut.Render.RPCProtocol;
+using projectFrameCut.Render.Text;
+using projectFrameCut.Rpc;
 using projectFrameCut.Services;
 using projectFrameCut.Setting.SettingManager;
 using projectFrameCut.Setting.SettingPages;
@@ -29,24 +41,13 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using Application = Microsoft.Maui.Controls.Application;
-
-using projectFrameCut.Render.RenderAPIBase.Sources;
-using projectFrameCut.Render.Compose;
-using projectFrameCut.Render.RPCProtocol;
-using projectFrameCut.Drawing.Base;
-using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
-using projectFrameCut.Drawing.Vector.ImportExport;
-using projectFrameCut.Drawing.Text.Typology;
-using projectFrameCut.Render.ClipsAndTracks;
-using projectFrameCut.Render.Effect;
-using Microsoft.Win32;
-using System.Runtime;
-using projectFrameCut.Controls;
+using Switch = Microsoft.Maui.Controls.Switch;
 
 #if WINDOWS
 using projectFrameCut.Platforms.Windows;
@@ -453,8 +454,14 @@ public partial class HomePage : ContentPage
                                         {
                                             await using var projects = LocalProjectManagement.Connect();
                                             var draft = await projects.SendAsync<ProjectCatalogEntry>(ProjectManagementOperation.ReadProject, new() { LocalPath = p });
-                                            if (!openRenderPage && await TryOpenLocalViaDaemonAsync(draft.Name, null, p)) return;
-                                            await GoDraft(p, draft.Name, skipAskForRecover: args.Any(c => c.StartsWith("--fromCrashHandler")));
+                                            if (LocalDaemon.IsEnabled)
+                                            {
+                                                await TryOpenLocalViaDaemonAsync(draft.Name, null, p);
+                                            }
+                                            else
+                                            {
+                                                await GoDraft(p, draft.Name, skipAskForRecover: args.Any(c => c.StartsWith("--fromCrashHandler")));
+                                            }
                                         }
                                         return;
 
@@ -502,8 +509,15 @@ public partial class HomePage : ContentPage
                                 }
                                 else
                                 {
-                                    if (!await TryOpenLocalViaDaemonAsync(Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)), null, path))
+                                    if (LocalDaemon.IsEnabled)
+                                    {
+                                        await TryOpenLocalViaDaemonAsync(Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)), null, path);
+                                    }
+                                    else
+                                    {
                                         await GoDraft(path, (Path.GetDirectoryName(path) ?? "Project").Split('.')?.FirstOrDefault("Project")!, false, false);
+                                    }
+
                                 }
 
                             }
@@ -567,8 +581,14 @@ public partial class HomePage : ContentPage
                 await GoRender(path, launchOptions: renderOptions);
                 return;
             }
-            if (await TryOpenLocalViaDaemonAsync(draft.Name, null, path, loadingText)) return;
-            await GoDraft(path, draft.Name, skipAskForRecover: args.Any(c => c.StartsWith("--fromCrashHandler")), loadingText: loadingText);
+            if (LocalDaemon.IsEnabled)
+            {
+                await TryOpenLocalViaDaemonAsync(draft.Name, null, path, loadingText);
+            }
+            else
+            {
+                await GoDraft(path, draft.Name, skipAskForRecover: args.Any(c => c.StartsWith("--fromCrashHandler")), loadingText: loadingText);
+            }
             return;
         }
 
@@ -799,7 +819,7 @@ public partial class HomePage : ContentPage
 
     CancellationTokenSource globalLaunchCTS = new();
 
-    private static void ApplyRenderLaunchEnvironment(DraftLaunchEnvironment? launchEnvironment)
+    private static void ApplyRenderLaunchEnvironment(DraftPage.DraftLaunchEnvironment? launchEnvironment)
     {
         RenderServerProcessManager.UseCliRenderProcessOverride = launchEnvironment?.UseExternalBackend;
         RenderServerProcessManager.ShowBackendConsoleOverride = launchEnvironment?.ShowBackendConsole;
@@ -807,15 +827,23 @@ public partial class HomePage : ContentPage
     }
 
     private async Task GoDraft(ProjectsViewModel pvm, bool isReadonly = false, bool throwOnException = false,
-        DraftLaunchEnvironment? launchEnvironment = null)
+        DraftPage.DraftLaunchEnvironment? launchEnvironment = null)
     {
+        await Dispatcher.DispatchAsync(() =>
+        {
+            foreach (var b in ToolbarItems) b.IsEnabled = false;
+        });
         if (pvm.RemoteSource is not { } source)
         {
             ApplyRenderLaunchEnvironment(launchEnvironment);
-            if (!isReadonly && !pvm.IsCreateButton && (launchEnvironment?.UseDaemon ?? true)
-                && await TryOpenLocalViaDaemonAsync(pvm.Name, pvm.ProjectId, pvm._projectPath, launchEnvironment: launchEnvironment))
-                return;
-            await GoDraft(pvm._projectPath, pvm.Name, isReadonly, throwOnException, launchEnvironment: launchEnvironment);
+            if (!isReadonly && !pvm.IsCreateButton && (launchEnvironment?.UseDaemon ?? true))
+            {
+                await TryOpenLocalViaDaemonAsync(pvm.Name, pvm.ProjectId, pvm._projectPath, launchEnvironment: launchEnvironment);
+            }
+            else
+            {
+                await GoDraft(pvm._projectPath, pvm.Name, isReadonly, throwOnException, launchEnvironment: launchEnvironment);
+            }
             return;
         }
 
@@ -896,11 +924,11 @@ public partial class HomePage : ContentPage
         }
     }
 
-    private async Task<bool> TryOpenLocalViaDaemonAsync(string title, string? projectId, string path, string? loadingText = null,
-        DraftLaunchEnvironment? launchEnvironment = null)
+    private async Task TryOpenLocalViaDaemonAsync(string title, string? projectId, string path, string? loadingText = null,
+        DraftPage.DraftLaunchEnvironment? launchEnvironment = null)
     {
-        if (!LocalDaemon.IsEnabled) return false;
-        if (Interlocked.CompareExchange(ref _openingDaemonProject, 1, 0) != 0) return true;
+        if (!LocalDaemon.IsEnabled) throw new InvalidOperationException("LocalDaemon is disabled");
+        if (Interlocked.CompareExchange(ref _openingDaemonProject, 1, 0) != 0) return;
         LogDiagnostic($"Loading draft {projectId}, {title}, \r\n{Environment.StackTrace}");
         try
         {
@@ -910,12 +938,6 @@ public partial class HomePage : ContentPage
                 return await RemoteProjectSession.OpenManagedAsync(server, projectId ?? "", ct,
                     splitRendering: true, localPath: projectId is null ? path : null);
             }, managed: true, lastOpenedServer: "local", loadingText: loadingText, launchEnvironment: launchEnvironment);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Log(ex, "Open local project through daemon", this);
-            return false;
         }
         finally { Volatile.Write(ref _openingDaemonProject, 0); }
     }
@@ -926,7 +948,7 @@ public partial class HomePage : ContentPage
         catch (Exception ex) { Log(ex, "Start local daemon", this); }
     }
 
-    private async Task GoDraft(string draftSourcePath, string title, bool isReadonly = false, bool throwOnException = false, bool? skipAskForRecover = null, bool? overrideLayoutOption = null, Func<DraftPage, Task>? configure = null, string? loadingText = null, DraftLaunchEnvironment? launchEnvironment = null)
+    private async Task GoDraft(string draftSourcePath, string title, bool isReadonly = false, bool throwOnException = false, bool? skipAskForRecover = null, bool? overrideLayoutOption = null, Func<DraftPage, Task>? configure = null, string? loadingText = null, DraftPage.DraftLaunchEnvironment? launchEnvironment = null)
     {
         ApplyRenderLaunchEnvironment(launchEnvironment);
         if (Interlocked.CompareExchange(ref _openingLocalProject, 1, 0) != 0)
@@ -956,7 +978,7 @@ public partial class HomePage : ContentPage
         }
     }
 
-    private async Task LoadDraftAsync(string draftSourcePath, string title, bool isReadonly, bool throwOnException, bool? skipAskForRecover, bool? overrideLayoutOption, Func<DraftPage, Task>? configure = null, string? loadingText = null, DraftLaunchEnvironment? launchEnvironment = null)
+    private async Task LoadDraftAsync(string draftSourcePath, string title, bool isReadonly, bool throwOnException, bool? skipAskForRecover, bool? overrideLayoutOption, Func<DraftPage, Task>? configure = null, string? loadingText = null, DraftPage.DraftLaunchEnvironment? launchEnvironment = null)
     {
         LogDiagnostic($"Loading draft {draftSourcePath}, {title}, \r\n{Environment.StackTrace}");
         Stopwatch initTimer = Stopwatch.StartNew();
@@ -1529,7 +1551,7 @@ public partial class HomePage : ContentPage
             }
             if (cover is null)
             {
-                var thumbnail = Path.Combine(projectRoot, "thumbs", "_project.png");
+                var thumbnail = Path.Combine(projectRoot, "cover.png");
                 if (File.Exists(thumbnail)) cover = thumbnail;
             }
             if (cover is null) return null;
@@ -2263,7 +2285,7 @@ public partial class HomePage : ContentPage
 
     private async Task OpenRemoteProjectAsync(string title, string? serverName, Func<CancellationToken, Task<RemoteProjectSession>> connect,
         bool managed = false, string? lastOpenedServer = null, string? loadingText = null,
-        DraftLaunchEnvironment? launchEnvironment = null)
+        DraftPage.DraftLaunchEnvironment? launchEnvironment = null)
     {
         if (_openingRemoteProject) return;
         var originalContent = Content;
@@ -2524,6 +2546,7 @@ public partial class HomePage : ContentPage
         {
             Localized.HomePage_ProjectContextMenu_Open,
             Localized.HomePage_ProjectContextMenu_OpenReadonly,
+            Localized.HomePage_ProjectContextMenu_AdvancedLaunch,
             Localized.DraftPage_GoRender,
             Localized.HomePage_ProjectContextMenu_ToTemplate,
             Localized.HomePage_ProjectContextMenu_Export,
@@ -2532,42 +2555,11 @@ public partial class HomePage : ContentPage
             Localized.HomePage_ProjectContextMenu_Clone,
             Localized.HomePage_ProjectContextMenu_Rename,
             Localized.HomePage_ProjectContextMenu_Delete,
-            Localized.HomePage_ProjectContextMenu_AdvancedLaunch
         };
-
-
-        if (SettingsManager.IsBoolSettingTrue("DeveloperMode"))
-        {
-            verbs.Add("Debug: throw the exceptions while opening");
-            verbs.Add("Debug: use mobile layout");
-        }
-
-        var action = await DisplayActionSheetAsync(vmItem.Name, Localized._Cancel, null, verbs.ToArray());
-
-        if (SettingsManager.IsBoolSettingTrue("DeveloperMode"))
-        {
-            switch (action)
-            {
-                case "Debug: throw the exceptions while opening":
-                    {
-                        await GoDraft(vmItem, throwOnException: true);
-                        return;
-                    }
-                case "Debug: use mobile layout":
-                    {
-                        await GoDraft(vmItem._projectPath, vmItem.Name, false, false, true, true);
-                        return;
-                    }
-
-                default:
-                    {
-                        break;
-                    }
-            }
-        }
+        string action = "";
         await Dispatcher.DispatchAsync(async () =>
         {
-            switch (verbs.IndexOf(action))
+            switch (verbs.IndexOf((action = await DisplayActionSheetAsync(vmItem.Name, Localized._Cancel, null, verbs.ToArray()))))
             {
                 case 0: //Open
                     await GoDraft(vmItem);
@@ -2575,32 +2567,32 @@ public partial class HomePage : ContentPage
                 case 1: //OpenReadonly 
                     await GoDraft(vmItem, isReadonly: true);
                     break;
-                case 2: //Render
+                case 2: //AdvancedLaunch
+                    ShowAdvancedLaunchOptions(vmItem);
+                    break;
+                case 3: //Render
                     await GoRender(vmItem);
                     break;
-                case 3: //ToTemplate
+                case 4: //ToTemplate
                     await ExportToTemplate(vmItem);
                     break;
-                case 4: //Export
+                case 5: //Export
                     await ExportProject(vmItem);
                     break;
-                case 5: //OpenInFileManager
+                case 6: //OpenInFileManager
                     await FileSystemService.OpenFolderAsync(vmItem._projectPath);
                     break;
-                case 6: //ManageProject
+                case 7: //ManageProject
                     await ManageProject(vmItem);
                     break;
-                case 7: //Clone
+                case 8: //Clone
                     await CloneDraft(vmItem);
                     break;
-                case 8: //Rename
+                case 9: //Rename
                     await RenameProject(vmItem);
                     break;
-                case 9: //Delete
+                case 10: //Delete
                     await DeleteProject(vmItem);
-                    break;
-                case 10: //AdvancedLaunch
-                    ShowAdvancedLaunchOptions(vmItem);
                     break;
                 default: //unknown/cancel
                     if (!string.IsNullOrWhiteSpace(action))
@@ -2722,6 +2714,436 @@ public partial class HomePage : ContentPage
 
     }
 
+    private readonly List<(Switch Toggle, bool Default)> _advancedLaunchToggles = [];
+    private readonly List<Action> _advancedLaunchValueResets = [];
+    private readonly List<Func<DraftPage.DraftLaunchEnvironment, string?>> _advancedLaunchValueReaders = [];
+    private ProjectsViewModel? _advancedLaunchProject;
+    private Switch? _advancedLaunchDaemonSwitch;
+    private Switch? _advancedLaunchIndependentEditingSwitch;
+    private Switch? _advancedLaunchExternalBackendSwitch;
+    private Switch? _advancedLaunchPluginsSwitch;
+    private Switch? _advancedLaunchConsoleSwitch;
+    private Switch? _advancedLaunchDynamicPreviewSwitch;
+    private Switch? _advancedLaunchLightweightHostSwitch;
+    private Grid? _advancedLaunchConsoleRow;
+    private Grid? _advancedLaunchIndependentEditingRow;
+    private Grid? _advancedLaunchLightweightHostRow;
+    private Picker? _advancedLaunchUseCompactLayoutPicker;
+    private Picker? _advancedLaunchInitialFormPicker;
+    private Grid? _advancedLaunchInitialFormRow;
+    private bool _advancedLaunchCanUseIndependentEditing;
+
+    private void ShowAdvancedLaunchOptions(ProjectsViewModel vmItem)
+    {
+        _advancedLaunchProject = vmItem;
+        BuildAdvancedLaunchOptions();
+        AdvancedLaunchTitle.Text = Localized.HomePage_ProjectContextMenu_AdvancedLaunch;
+        AdvancedLaunchDescription.Text = Localized.HomePage_AdvancedLaunch_Description;
+        AdvancedLaunchResetButton.Text = Localized.HomePage_AdvancedLaunch_Reset;
+        AdvancedLaunchCancelButton.Text = Localized._Cancel;
+        AdvancedLaunchStartButton.Text = Localized.HomePage_AdvancedLaunch_Start;
+        AdvancedLaunchOverlay.IsVisible = true;
+    }
+
+    private void BuildAdvancedLaunchOptions()
+    {
+        _advancedLaunchToggles.Clear();
+        _advancedLaunchValueResets.Clear();
+        _advancedLaunchValueReaders.Clear();
+        _advancedLaunchUseCompactLayoutPicker = null;
+        _advancedLaunchInitialFormPicker = null;
+        _advancedLaunchInitialFormRow = null;
+        AdvancedLaunchOptionsHost.Children.Clear();
+        bool canUseDaemon = LocalDaemon.IsEnabled;
+        bool canUseExternalBackend = OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()
+            || RenderRpcBootstrap.SupportsCliRenderProcess;
+        AddAdvancedLaunchOption(out _advancedLaunchDaemonSwitch, Localized.HomePage_AdvancedLaunch_UseDaemon,
+            canUseDaemon ? Localized.HomePage_AdvancedLaunch_UseDaemon_Desc : Localized.HomePage_AdvancedLaunch_DaemonUnavailable,
+            canUseDaemon, canUseDaemon);
+        _advancedLaunchCanUseIndependentEditing = OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS();
+        _advancedLaunchIndependentEditingRow = AddAdvancedLaunchOption(out _advancedLaunchIndependentEditingSwitch,
+            Localized.HomePage_AdvancedLaunch_UseIndependentEditingService,
+            Localized.HomePage_AdvancedLaunch_UseIndependentEditingService_Desc,
+            EditingServerProcessManager.SupportsCliEditingProcess, _advancedLaunchCanUseIndependentEditing);
+        AddAdvancedLaunchOption(out _advancedLaunchExternalBackendSwitch, Localized.HomePage_AdvancedLaunch_UseExternalBackend,
+            Localized.HomePage_AdvancedLaunch_UseExternalBackend_Desc,
+            RenderRpcBootstrap.SupportsCliRenderProcess, canUseExternalBackend);
+        AddAdvancedLaunchOption(out _advancedLaunchPluginsSwitch, Localized.HomePage_AdvancedLaunch_LoadProjectPlugins,
+            Localized.HomePage_AdvancedLaunch_LoadProjectPlugins_Desc, true, true);
+        _advancedLaunchConsoleRow = AddAdvancedLaunchOption(out _advancedLaunchConsoleSwitch, Localized.HomePage_AdvancedLaunch_ShowBackendConsole,
+            Localized.HomePage_AdvancedLaunch_ShowBackendConsole_Desc,
+            SettingsManager.IsBoolSettingTrue("render_RpcServerShowConsole"), true);
+        AddAdvancedLaunchOption(out _advancedLaunchDynamicPreviewSwitch, Localized.HomePage_AdvancedLaunch_UseDynamicPreview,
+            Localized.HomePage_AdvancedLaunch_UseDynamicPreview_Desc, true, true);
+        _advancedLaunchLightweightHostRow = AddAdvancedLaunchOption(out _advancedLaunchLightweightHostSwitch,
+            Localized.HomePage_AdvancedLaunch_UseLightweightDynamicPreviewHost,
+            Localized.HomePage_AdvancedLaunch_UseLightweightDynamicPreviewHost_Desc,
+            SettingsManager.IsBoolSettingTrueOrDefault("Edit_UseLightweightDynamicPreviewHost", true), true);
+        AddAdvancedLaunchEnvironmentOptions();
+        _advancedLaunchExternalBackendSwitch.Toggled += (_, _) => SyncAdvancedLaunchDependencies();
+        _advancedLaunchDynamicPreviewSwitch.Toggled += (_, _) => SyncAdvancedLaunchDependencies();
+        _advancedLaunchDaemonSwitch.Toggled += (_, _) => SyncAdvancedLaunchDependencies();
+        SyncAdvancedLaunchDependencies();
+    }
+
+    private void AddAdvancedLaunchEnvironmentOptions()
+    {
+        var defaults = new DraftPage.DraftLaunchEnvironment();
+        foreach (var member in typeof(DraftPage.DraftLaunchEnvironment).GetMembers(BindingFlags.Instance | BindingFlags.Public))
+        {
+            if (member.Name is nameof(DraftPage.DraftLaunchEnvironment.UseDaemon)
+                or nameof(DraftPage.DraftLaunchEnvironment.UseIndependentEditingService)
+                or nameof(DraftPage.DraftLaunchEnvironment.UseExternalBackend)
+                or nameof(DraftPage.DraftLaunchEnvironment.LoadProjectPlugins)
+                or nameof(DraftPage.DraftLaunchEnvironment.ShowBackendConsole)
+                or nameof(DraftPage.DraftLaunchEnvironment.UseDynamicPreview)
+                or nameof(DraftPage.DraftLaunchEnvironment.UseLightweightDynamicPreviewHost))
+                continue;
+
+            var type = member switch
+            {
+                PropertyInfo property => property.PropertyType,
+                FieldInfo field => field.FieldType,
+                _ => null
+            };
+            if (type is null) continue;
+
+            var title = GetAdvancedLaunchMemberTitle(member.Name);
+            var value = GetAdvancedLaunchMemberValue(member, defaults);
+            if (type == typeof(bool))
+            {
+                AddAdvancedLaunchOption(out var toggle, title, GetAdvancedLaunchMemberDescription(member.Name), value is true, true);
+                _advancedLaunchValueReaders.Add(env =>
+                {
+                    SetAdvancedLaunchMemberValue(member, env, toggle.IsToggled);
+                    return null;
+                });
+            }
+            else if (type == typeof(bool?))
+            {
+                var picker = new Picker
+                {
+                    ItemsSource = new[]
+                    {
+                        Localized.HomePage_AdvancedLaunch_Auto,
+                        Localized.HomePage_AdvancedLaunch_On,
+                        Localized.HomePage_AdvancedLaunch_Off
+                    },
+                    SelectedIndex = value is null ? 0 : value is true ? 1 : 2,
+                    VerticalOptions = LayoutOptions.Center
+                };
+                AddAdvancedLaunchValueOption(title, GetAdvancedLaunchMemberDescription(member.Name), picker);
+                if (member.Name == nameof(DraftPage.DraftLaunchEnvironment.UseCompactLayout))
+                {
+                    _advancedLaunchUseCompactLayoutPicker = picker;
+                    picker.SelectedIndexChanged += (_, _) => SyncAdvancedLaunchDependencies();
+                }
+                _advancedLaunchValueResets.Add(() => picker.SelectedIndex = value is null ? 0 : value is true ? 1 : 2);
+                _advancedLaunchValueReaders.Add(env =>
+                {
+                    if (picker.SelectedIndex < 0) return Localized.HomePage_AdvancedLaunch_InvalidOptionValue;
+                    SetAdvancedLaunchMemberValue(member, env, picker.SelectedIndex switch
+                    {
+                        0 => null,
+                        1 => true,
+                        _ => false
+                    });
+                    return null;
+                });
+            }
+            else if (Nullable.GetUnderlyingType(type) == typeof(DraftPageForm))
+            {
+                var forms = Enum.GetValues<DraftPageForm>()
+                    .Where(form => form != DraftPageForm.Mobile || OperatingSystem.IsAndroid() || OperatingSystem.IsIOS())
+                    .ToArray();
+                var picker = new Picker
+                {
+                    ItemsSource = new[] { Localized.HomePage_AdvancedLaunch_Auto }.Concat(forms.Select(GetAdvancedLaunchFormTitle)).ToArray(),
+                    SelectedIndex = value is DraftPageForm selectedForm ? Array.IndexOf(forms, selectedForm) + 1 : 0,
+                    VerticalOptions = LayoutOptions.Center
+                };
+                var row = AddAdvancedLaunchValueOption(title, GetAdvancedLaunchMemberDescription(member.Name), picker);
+                _advancedLaunchInitialFormPicker = picker;
+                _advancedLaunchInitialFormRow = row;
+                _advancedLaunchValueResets.Add(() => picker.SelectedIndex = value is DraftPageForm selectedForm ? Array.IndexOf(forms, selectedForm) + 1 : 0);
+                _advancedLaunchValueReaders.Add(env =>
+                {
+                    if (picker.SelectedIndex < 0 || picker.SelectedIndex > forms.Length)
+                        return Localized.HomePage_AdvancedLaunch_InvalidOptionValue;
+                    SetAdvancedLaunchMemberValue(member, env, picker.SelectedIndex == 0 ? null : forms[picker.SelectedIndex - 1]);
+                    return null;
+                });
+            }
+            else if (type == typeof(int) || type == typeof(double) || type == typeof(TimeSpan))
+            {
+                var entry = new Entry
+                {
+                    Text = value switch
+                    {
+                        TimeSpan timeSpan => timeSpan.TotalMilliseconds.ToString("G", CultureInfo.InvariantCulture),
+                        IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+                        _ => ""
+                    },
+                    Keyboard = type == typeof(int) || type == typeof(TimeSpan) ? Keyboard.Numeric : Keyboard.Text,
+                    VerticalOptions = LayoutOptions.Center
+                };
+                AddAdvancedLaunchValueOption(title, GetAdvancedLaunchMemberDescription(member.Name), entry);
+                _advancedLaunchValueResets.Add(() => entry.Text = value switch
+                {
+                    TimeSpan timeSpan => timeSpan.TotalMilliseconds.ToString("G", CultureInfo.InvariantCulture),
+                    IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+                    _ => ""
+                });
+                _advancedLaunchValueReaders.Add(env => TryReadAdvancedLaunchNumber(member, entry.Text, env));
+            }
+            else
+            {
+                throw new NotSupportedException($"Advanced launch does not support {member.Name} ({type.Name}).");
+            }
+        }
+    }
+
+    private static string GetAdvancedLaunchFormTitle(DraftPageForm form) => form switch
+    {
+        DraftPageForm.Workspace => Localized.HomePage_AdvancedLaunch_FormWorkspace,
+        DraftPageForm.Mobile => Localized.HomePage_AdvancedLaunch_FormMobile,
+        DraftPageForm.Preview => Localized.HomePage_AdvancedLaunch_FormPreview,
+        _ => form.ToString()
+    };
+
+    private static string GetAdvancedLaunchMemberTitle(string name) => name switch
+    {
+        nameof(DraftPage.DraftLaunchEnvironment.BetterAccessibilityMode) => Localized.HomePage_AdvancedLaunch_BetterAccessibilityMode,
+        nameof(DraftPage.DraftLaunchEnvironment.ShowShadow) => Localized.HomePage_AdvancedLaunch_ShowShadow,
+        nameof(DraftPage.DraftLaunchEnvironment.LogUIMessageToLogger) => Localized.HomePage_AdvancedLaunch_LogUIMessageToLogger,
+        nameof(DraftPage.DraftLaunchEnvironment.DraggingDenoise) => Localized.HomePage_AdvancedLaunch_DraggingDenoise,
+        nameof(DraftPage.DraftLaunchEnvironment.SnapGridPixels) => Localized.HomePage_AdvancedLaunch_SnapGridPixels,
+        nameof(DraftPage.DraftLaunchEnvironment.SnapThresholdPixels) => Localized.HomePage_AdvancedLaunch_SnapThresholdPixels,
+        nameof(DraftPage.DraftLaunchEnvironment.SnapEnabled) => Localized.InteractableEditor_EnableSnapping,
+        nameof(DraftPage.DraftLaunchEnvironment.MaximumSaveSlot) => Localized.HomePage_AdvancedLaunch_MaximumSaveSlot,
+        nameof(DraftPage.DraftLaunchEnvironment.SyncCooldown) => Localized.HomePage_AdvancedLaunch_SyncCooldown,
+        nameof(DraftPage.DraftLaunchEnvironment.LiveVideoPreviewBufferLength) => Localized.HomePage_AdvancedLaunch_LiveVideoPreviewBufferLength,
+        nameof(DraftPage.DraftLaunchEnvironment.LivePreviewResolutionFactor) => Localized.HomePage_AdvancedLaunch_LivePreviewResolutionFactor,
+        nameof(DraftPage.DraftLaunchEnvironment.DefaultPreviewWidth) => Localized.HomePage_AdvancedLaunch_DefaultPreviewWidth,
+        nameof(DraftPage.DraftLaunchEnvironment.DefaultPreviewHeight) => Localized.HomePage_AdvancedLaunch_DefaultPreviewHeight,
+        nameof(DraftPage.DraftLaunchEnvironment.UseCompactLayout) => Localized.HomePage_AdvancedLaunch_UseCompactLayout,
+        nameof(DraftPage.DraftLaunchEnvironment.InitialForm) => Localized.HomePage_AdvancedLaunch_InitialForm,
+        nameof(DraftPage.DraftLaunchEnvironment.IsFixedLayout) => Localized.InteractableEditor_LockLayout,
+        nameof(DraftPage.DraftLaunchEnvironment.QuickCommandSlotCount) => Localized.DraftPage_QuickCommand,
+        nameof(DraftPage.DraftLaunchEnvironment.LockScrollViewAfterSelection) => Localized.DraftPage_MenuBar_View_Timeline_LockScrollWhenSelected,
+        nameof(DraftPage.DraftLaunchEnvironment.EnableClipInfoPopup) => Localized.HomePage_AdvancedLaunch_EnableClipInfoPopup,
+        nameof(DraftPage.DraftLaunchEnvironment.UseCommunityToolkitPopupInsteadOfOverlayLayer) => Localized.HomePage_AdvancedLaunch_UseCommunityToolkitPopup,
+        nameof(DraftPage.DraftLaunchEnvironment.IsPopupClosableByTapBackground) => Localized.HomePage_AdvancedLaunch_IsPopupClosableByTapBackground,
+        nameof(DraftPage.DraftLaunchEnvironment.DynamicPreviewTimeout) => Localized.HomePage_AdvancedLaunch_DynamicPreviewTimeout,
+        nameof(DraftPage.DraftLaunchEnvironment.ReverseScrollLockKeyBehavior) => Localized.DraftPage_MenuBar_View_Timeline_ReverseScrollBehavior,
+        nameof(DraftPage.DraftLaunchEnvironment.RemoteProjectSyncIntervalMs) => Localized.HomePage_AdvancedLaunch_RemoteProjectSyncIntervalMs,
+        nameof(DraftPage.DraftLaunchEnvironment.RenderBackendHealthCheckIntervalMs) => Localized.HomePage_AdvancedLaunch_RenderBackendHealthCheckIntervalMs,
+        nameof(DraftPage.DraftLaunchEnvironment.RenderBackendReconnectTimeout) => Localized.HomePage_AdvancedLaunch_RenderBackendReconnectTimeout,
+        nameof(DraftPage.DraftLaunchEnvironment.DraftContextMenuWidth) => Localized.HomePage_AdvancedLaunch_DraftContextMenuWidth,
+        nameof(DraftPage.DraftLaunchEnvironment.DraftContextMenuMaxHeight) => Localized.HomePage_AdvancedLaunch_DraftContextMenuMaxHeight,
+        _ => throw new NotSupportedException($"No localized advanced launch title for {name}.")
+    };
+
+    private static string GetAdvancedLaunchMemberDescription(string name) => name switch
+    {
+        nameof(DraftPage.DraftLaunchEnvironment.BetterAccessibilityMode) => Localized.HomePage_AdvancedLaunch_BetterAccessibilityMode_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.ShowShadow) => Localized.HomePage_AdvancedLaunch_ShowShadow_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.LogUIMessageToLogger) => Localized.HomePage_AdvancedLaunch_LogUIMessageToLogger_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.DraggingDenoise) => Localized.HomePage_AdvancedLaunch_DraggingDenoise_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.SnapGridPixels) => Localized.HomePage_AdvancedLaunch_SnapGridPixels_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.SnapThresholdPixels) => Localized.HomePage_AdvancedLaunch_SnapThresholdPixels_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.SnapEnabled) => Localized.HomePage_AdvancedLaunch_SnapEnabled_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.MaximumSaveSlot) => Localized.HomePage_AdvancedLaunch_MaximumSaveSlot_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.SyncCooldown) => Localized.HomePage_AdvancedLaunch_SyncCooldown_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.LiveVideoPreviewBufferLength) => Localized.HomePage_AdvancedLaunch_LiveVideoPreviewBufferLength_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.LivePreviewResolutionFactor) => Localized.HomePage_AdvancedLaunch_LivePreviewResolutionFactor_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.DefaultPreviewWidth) => Localized.HomePage_AdvancedLaunch_DefaultPreviewWidth_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.DefaultPreviewHeight) => Localized.HomePage_AdvancedLaunch_DefaultPreviewHeight_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.UseCompactLayout) => Localized.HomePage_AdvancedLaunch_UseCompactLayout_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.InitialForm) => Localized.HomePage_AdvancedLaunch_InitialForm_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.IsFixedLayout) => Localized.HomePage_AdvancedLaunch_IsFixedLayout_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.QuickCommandSlotCount) => Localized.HomePage_AdvancedLaunch_QuickCommandSlotCount_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.LockScrollViewAfterSelection) => Localized.HomePage_AdvancedLaunch_LockScrollViewAfterSelection_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.EnableClipInfoPopup) => Localized.HomePage_AdvancedLaunch_EnableClipInfoPopup_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.UseCommunityToolkitPopupInsteadOfOverlayLayer) => Localized.HomePage_AdvancedLaunch_UseCommunityToolkitPopup_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.IsPopupClosableByTapBackground) => Localized.HomePage_AdvancedLaunch_IsPopupClosableByTapBackground_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.DynamicPreviewTimeout) => Localized.HomePage_AdvancedLaunch_DynamicPreviewTimeout_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.ReverseScrollLockKeyBehavior) => Localized.HomePage_AdvancedLaunch_ReverseScrollLockKeyBehavior_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.RemoteProjectSyncIntervalMs) => Localized.HomePage_AdvancedLaunch_RemoteProjectSyncIntervalMs_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.RenderBackendHealthCheckIntervalMs) => Localized.HomePage_AdvancedLaunch_RenderBackendHealthCheckIntervalMs_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.RenderBackendReconnectTimeout) => Localized.HomePage_AdvancedLaunch_RenderBackendReconnectTimeout_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.DraftContextMenuWidth) => Localized.HomePage_AdvancedLaunch_DraftContextMenuWidth_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.DraftContextMenuMaxHeight) => Localized.HomePage_AdvancedLaunch_DraftContextMenuMaxHeight_Desc,
+        _ => throw new NotSupportedException($"No localized advanced launch description for {name}.")
+    };
+
+    private static object? GetAdvancedLaunchMemberValue(MemberInfo member, DraftPage.DraftLaunchEnvironment environment) =>
+        member switch
+        {
+            PropertyInfo property => property.GetValue(environment),
+            FieldInfo field => field.GetValue(environment),
+            _ => null
+        };
+
+    private static void SetAdvancedLaunchMemberValue(MemberInfo member, DraftPage.DraftLaunchEnvironment environment, object? value)
+    {
+        switch (member)
+        {
+            case PropertyInfo property:
+                property.SetValue(environment, value);
+                break;
+            case FieldInfo field:
+                field.SetValue(environment, value);
+                break;
+        }
+    }
+
+    private Grid AddAdvancedLaunchValueOption(string title, string description, View control)
+    {
+        var text = new VerticalStackLayout { Spacing = 2 };
+        text.Children.Add(new Label { Text = title, FontSize = 15 });
+        text.Children.Add(new Label { Text = description, FontSize = 12, TextColor = Colors.Gray });
+        var row = new Grid
+        {
+            ColumnDefinitions = [new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto)],
+            ColumnSpacing = 12
+        };
+        Grid.SetColumn(control, 1);
+        row.Children.Add(text);
+        row.Children.Add(control);
+        AdvancedLaunchOptionsHost.Children.Add(row);
+        return row;
+    }
+
+    private static string? TryReadAdvancedLaunchNumber(MemberInfo member, string? text, DraftPage.DraftLaunchEnvironment environment)
+    {
+        var type = member is PropertyInfo property ? property.PropertyType : ((FieldInfo)member).FieldType;
+        object? value;
+        if (type == typeof(int))
+        {
+            if (!int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) || number < 0)
+                return Localized.HomePage_AdvancedLaunch_InvalidOptionValue;
+            value = number;
+        }
+        else if (type == typeof(double) || type == typeof(TimeSpan))
+        {
+            if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number) || number < 0)
+                return Localized.HomePage_AdvancedLaunch_InvalidOptionValue;
+            if (type == typeof(TimeSpan))
+            {
+                if (number > TimeSpan.MaxValue.TotalMilliseconds) return Localized.HomePage_AdvancedLaunch_InvalidOptionValue;
+                value = TimeSpan.FromMilliseconds(number);
+            }
+            else value = number;
+        }
+        else
+        {
+            return Localized.HomePage_AdvancedLaunch_InvalidOptionValue;
+        }
+
+        SetAdvancedLaunchMemberValue(member, environment, value);
+        return null;
+    }
+
+    private Grid AddAdvancedLaunchOption(out Switch toggle, string title, string description, bool isOn, bool isEnabled)
+    {
+        toggle = new Switch
+        {
+            IsToggled = isOn,
+            IsEnabled = isEnabled,
+            VerticalOptions = LayoutOptions.Center
+        };
+        _advancedLaunchToggles.Add((toggle, isOn));
+        var text = new VerticalStackLayout { Spacing = 2 };
+        text.Children.Add(new Label { Text = title, FontSize = 15 });
+        if (!string.IsNullOrWhiteSpace(description))
+            text.Children.Add(new Label { Text = description, FontSize = 12, TextColor = Colors.Gray });
+        var row = new Grid
+        {
+            ColumnDefinitions = [new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto)],
+            ColumnSpacing = 12
+        };
+        Grid.SetColumn(toggle, 1);
+        row.Children.Add(text);
+        row.Children.Add(toggle);
+        AdvancedLaunchOptionsHost.Children.Add(row);
+        return row;
+    }
+
+    private void SyncAdvancedLaunchDependencies()
+    {
+        bool editingEnabled = _advancedLaunchCanUseIndependentEditing && _advancedLaunchDaemonSwitch?.IsToggled != true;
+        if (_advancedLaunchIndependentEditingSwitch is { } editing)
+        {
+            editing.IsEnabled = editingEnabled;
+            if (_advancedLaunchIndependentEditingRow is { } editingRow) editingRow.Opacity = editingEnabled ? 1 : 0.5;
+        }
+        bool consoleEnabled = _advancedLaunchExternalBackendSwitch?.IsToggled == true;
+        if (_advancedLaunchConsoleSwitch is { } console)
+        {
+            console.IsEnabled = consoleEnabled;
+            if (_advancedLaunchConsoleRow is { } consoleRow) consoleRow.Opacity = consoleEnabled ? 1 : 0.5;
+        }
+        bool lightweightEnabled = _advancedLaunchDynamicPreviewSwitch?.IsToggled == true;
+        if (_advancedLaunchLightweightHostSwitch is { } lightweight)
+        {
+            lightweight.IsEnabled = lightweightEnabled;
+            if (_advancedLaunchLightweightHostRow is { } lightweightRow) lightweightRow.Opacity = lightweightEnabled ? 1 : 0.5;
+        }
+        bool initialFormEnabled = _advancedLaunchUseCompactLayoutPicker?.SelectedIndex is null or 0;
+        if (_advancedLaunchInitialFormPicker is { } initialForm)
+        {
+            initialForm.IsEnabled = initialFormEnabled;
+            if (_advancedLaunchInitialFormRow is { } initialFormRow) initialFormRow.Opacity = initialFormEnabled ? 1 : 0.5;
+        }
+    }
+
+    private void AdvancedLaunchReset_Clicked(object? sender, EventArgs e)
+    {
+        foreach (var (toggle, value) in _advancedLaunchToggles) toggle.IsToggled = value;
+        foreach (var reset in _advancedLaunchValueResets) reset();
+        SyncAdvancedLaunchDependencies();
+    }
+
+    private void AdvancedLaunchCancel_Clicked(object? sender, EventArgs e) => HideAdvancedLaunchOverlay();
+
+    private void AdvancedLaunchOverlay_Tapped(object? sender, TappedEventArgs e) => HideAdvancedLaunchOverlay();
+
+    private void AdvancedLaunchCard_Tapped(object? sender, TappedEventArgs e) { }
+
+    private void HideAdvancedLaunchOverlay()
+    {
+        AdvancedLaunchOverlay.IsVisible = false;
+        _advancedLaunchProject = null;
+    }
+
+    private async void AdvancedLaunchStart_Clicked(object? sender, EventArgs e)
+    {
+        if (_advancedLaunchProject is not { } project) return;
+        var env = new DraftPage.DraftLaunchEnvironment
+        {
+            UseDaemon = _advancedLaunchDaemonSwitch is { IsEnabled: true, IsToggled: true },
+            UseIndependentEditingService = _advancedLaunchIndependentEditingSwitch is { IsEnabled: true, IsToggled: true },
+            UseExternalBackend = _advancedLaunchExternalBackendSwitch?.IsToggled == true,
+            LoadProjectPlugins = _advancedLaunchPluginsSwitch?.IsToggled == true,
+            ShowBackendConsole = _advancedLaunchConsoleSwitch is { IsEnabled: true, IsToggled: true },
+            UseDynamicPreview = _advancedLaunchDynamicPreviewSwitch?.IsToggled == true,
+            UseLightweightDynamicPreviewHost = _advancedLaunchLightweightHostSwitch is { IsEnabled: true, IsToggled: true }
+        };
+        foreach (var readValue in _advancedLaunchValueReaders)
+        {
+            if (readValue(env) is { } error)
+            {
+                await DisplayAlertAsync(Localized._Error, error, Localized._OK);
+                return;
+            }
+        }
+        if (env.UseCompactLayout is not null) env.InitialForm = null;
+        HideAdvancedLaunchOverlay();
+        Log($"Advanced launch for '{project.Name}': daemon={env.UseDaemon}, independentEditing={env.UseIndependentEditingService}, externalBackend={env.UseExternalBackend}, projectPlugins={env.LoadProjectPlugins}, backendConsole={env.ShowBackendConsole}, dynamicPreview={env.UseDynamicPreview}, lightweightPreview={env.UseLightweightDynamicPreviewHost}.");
+        await GoDraft(project, launchEnvironment: env);
+    }
+
     public async void EasterEgg()
     {
         try
@@ -2808,6 +3230,11 @@ public class ProjectsListViewModel
         foreach (var project in catalog.Projects.OrderBy(p => p.IsBroken).ThenByDescending(p => p.LastChanged))
         {
             string thumbnailPath = project.Thumbnail;
+            if (server is null && !File.Exists(thumbnailPath) && !string.IsNullOrWhiteSpace(project.LocalPath))
+            {
+                string legacyThumbnailPath = Path.Combine(project.LocalPath, "thumbs", "_project.png");
+                if (File.Exists(legacyThumbnailPath)) thumbnailPath = legacyThumbnailPath;
+            }
             if (server is not null && thumbnailPath.Length == 0)
                 thumbnailPath = cache!.FindProjectThumbnail(server.CacheServerId, project.Id, project.LastChanged) ?? string.Empty;
             var item = new ProjectsViewModel(project.Name, project.LastChanged, thumbnailPath)

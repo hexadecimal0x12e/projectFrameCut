@@ -148,3 +148,12 @@ internal sealed class FullDynamicIntegerEffect(IEffect effect, IntArithmeticOper
         return operation is { } op ? IntArithmeticValueProviderEffect.Calculate(Read("A"), Read("B"), op) : Read("Value");
     }
 }
+
+internal sealed class FullDynamicArithmeticEffect(IEffect effect, IntArithmeticOperation operation) : FullDynamicValueEffect(effect)
+{
+    public override IEffect WithParameters(Dictionary<string, object> parameters)
+        => new FullDynamicArithmeticEffect(Inner.WithParameters(parameters), operation);
+
+    public override object? ComputeValue(FullDynamicEffectContext c, string portToCompute)
+        => IntArithmeticValueProviderEffect.Calculate(c.ReadInput("A"), c.ReadInput("B"), operation);
+}

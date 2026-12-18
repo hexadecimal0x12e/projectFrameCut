@@ -22,6 +22,8 @@
             <FlexLayout x:Name="TopCommandBar" Wrap="Wrap" AlignItems="Center" VerticalOptions="Start" Margin="10" ZIndex="10">
                 <Picker x:Name="StagePicker" Margin="0,0,4,4" SelectedIndexChanged="OnStageChanged" />
                 <Picker x:Name="CompositionPipelinePicker" IsVisible="False" Margin="0,0,4,4" SelectedIndexChanged="OnCompositionPipelineChanged" />
+                <Button x:Name="CopyStageToClipButton" Text="{l:Localized Key=Effect_CopyStageToClip}"
+                        Margin="0,0,4,4" Clicked="OnCopyStageToClipClicked"/>
                 <Button Text="{l:Localized Key=Effect_AutoArrange}" Margin="0,0,4,4" Clicked="OnAutoArrangeClicked"/>
                 <Button x:Name="MoreActionsButton" Text="··· ›" Margin="0,0,4,4" Clicked="OnMoreActionsClicked"/>
                 <Button x:Name="SourcesAndOutputsButton" Text="{l:Localized Key=Effect_SourcesAndOutputs}"

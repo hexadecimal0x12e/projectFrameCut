@@ -64,6 +64,15 @@ public sealed class ClearProjectClipEffectBindingCommand : ProjectWriteCmdlet
     [Parameter][ValidateSet("Render", "Composition", "Text", "VectorContent", "SourceReplacement", "SpeedVariance")] public string? Stage { get; set; }
 }
 
+[Cmdlet("Copy", "ProjectClipEffectStage", SupportsShouldProcess = true)]
+public sealed class CopyProjectClipEffectStageCommand : ProjectWriteCmdlet
+{
+    protected override GuiProjectOperation Operation => GuiProjectOperation.CopyClipEffectStage;
+    [Parameter(Mandatory = true, ValueFromPipelineByPropertyName = true)] public Guid ClipId { get; set; }
+    [Parameter(Mandatory = true)] public Guid TargetClipId { get; set; }
+    [Parameter][ValidateSet("Render", "Composition", "Text", "VectorContent", "SourceReplacement", "SpeedVariance", "Parameters")] public string Stage { get; set; } = "Render";
+}
+
 [Cmdlet("Set", "ProjectClipEffectOutput", SupportsShouldProcess = true)]
 public sealed class SetProjectClipEffectOutputCommand : ProjectWriteCmdlet
 {

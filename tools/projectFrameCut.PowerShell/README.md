@@ -367,6 +367,21 @@ Save-Project
 
 封面导入项目的 `assets/covers` 目录；清除封面时同时关闭封面写入首帧。自定义属性按键更新，null 删除键。帧率修改沿用界面设置行为，片段时间线位置仍以项目帧表示。所有编辑命令通过项目历史流程记录修改，最后显式调用 `Save-Project`。
 
+## 时间线批注
+
+批注保存在项目 `Properties["Annotations"]` 的 JSON 数组中，归属于指定轨道，位置使用项目帧。界面右键时间线的“批注...”也能添加、编辑和删除同一个数组。
+
+```powershell
+Get-ProjectAnnotation -TrackId 0
+$annotation = Add-ProjectAnnotation -TrackId 0 -Text '这里需要重新配音' -Frame 120 -PassThru
+Set-ProjectAnnotation -Id $annotation.Id -Text '改到 150 帧' -Frame 150
+Set-ProjectAnnotation -Id $annotation.Id -TrackId 1
+Remove-ProjectAnnotation -Id $annotation.Id
+Save-Project
+```
+
+`Add-ProjectAnnotation` 省略 `-Color` 时会随机选择一种不与已有片段或批注重复的颜色；也可以传入 `#RRGGBB` 或 `#AARRGGBB`。`Get-ProjectAnnotation` 支持按 `-Id`、`-TrackId` 或 `-Frame` 过滤。`Set-ProjectAnnotation` 可以修改文本、所在轨道、帧位置和颜色。批注属于项目设置，修改同样会记录到项目历史；删除轨道时该轨道的批注一并删除。
+
 ## 矢量剪辑与组件
 
 `VectorContentClip.cs` 中的可编辑画布类型是 `VectorCanvasClip`。画布剪辑默认使用项目尺寸，可包含多个组件；`VectorComponentClip` 默认按组件内容计算视口和显示边界。
@@ -435,6 +450,7 @@ Save-Project
 | `Set-ProjectClipEffectBinding -ClipId ... [-ProviderId ...] -FieldId ...` | 设置主输入、普通参数或节点内的输入字段 |
 | `Remove-ProjectClipEffectBinding -ClipId ... [-ProviderId ...] -FieldId ...` | 断开输入，恢复字段的静态值 |
 | `Clear-ProjectClipEffectBinding -ClipId ... [-ProviderId ...] [-OutputFieldId ...] [-Pipeline ...]` | 断开整图、单节点的全部连线，或指定输出端口的全部出线 |
+| `Copy-ProjectClipEffectStage -ClipId ... -TargetClipId ... [-Stage ...]` | 把来源 Clip 指定 Stage 的全部 Effect 覆盖到目标 Clip 的同 Stage（重新生成节点 ID 并重映射内部绑定） |
 | `Set-ProjectClipEffectOutput -ClipId ... [-ProviderId ...] [-OutputFieldId ...] [-Pipeline ...]` | 选择最终输出；不指定 provider 时清除该管线的输出 |
 | `Get-ProjectClipArgument -ClipId ... [-FieldId ...]` | 查询该 Clip 实际支持的参数及绑定 |
 | `Set-ProjectClipArgument -ClipId ... [-Fields ...] [-ResetToDefaults]` | 设置 Clip 参数静态覆盖，或恢复使用 Clip 自身的值 |
@@ -457,6 +473,9 @@ Get-ProjectClipArgument -ClipId $clipId
 Set-ProjectClipArgument -ClipId $clipId -Fields @{ TargetX = 100 }
 Set-ProjectClipEffectBinding -ClipId $clipId -FieldId TargetX -BuiltIn Frame
 Get-ProjectClipEffectGraph -ClipId $clipId
+
+# 把来源 Clip 的 Render 阶段完整复制到目标 Clip（目标 Clip 必须能拥有来源阶段的全部节点类型）。
+Copy-ProjectClipEffectStage -ClipId $clipId -TargetClipId $otherClipId -Stage Render -PassThru
 ```
 
 `Add/Set-ProjectClipEffectProvider` 新增 `-Pipeline Picture/NativeContent` 和 `-Metadata @{ ... }`，metadata 值为 null 时删除对应键，可配置实现类型、连续效果和节点位置等 provider 元数据。`Add` 的 `-NoAutoConnect` 保留未连线的节点；默认仍自动接入输出链。静态 `-Fields` 写入会解除对应字段绑定。`Set-ProjectClipArgument -ResetToDefaults` 同时清除静态覆盖和参数绑定。

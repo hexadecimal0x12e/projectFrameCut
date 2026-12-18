@@ -75,6 +75,7 @@
         'Set-ProjectClipEffectBinding',
         'Remove-ProjectClipEffectBinding',
         'Clear-ProjectClipEffectBinding',
+        'Copy-ProjectClipEffectStage',
         'Set-ProjectClipEffectOutput',
         'Get-ProjectClipArgument',
         'Set-ProjectClipArgument',
@@ -124,7 +125,11 @@
         'Remove-ProjectClipTransform',
         'Get-ProjectClipTransformPreview',
         'Get-ProjectSettings',
-        'Set-ProjectSettings'
+        'Set-ProjectSettings',
+        'Get-ProjectAnnotation',
+        'Add-ProjectAnnotation',
+        'Set-ProjectAnnotation',
+        'Remove-ProjectAnnotation'
     )
     FunctionsToExport = @()
     AliasesToExport = @()

@@ -1,5 +1,6 @@
 using ProtoBuf;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace projectFrameCut.Render.Contracts;
@@ -178,8 +179,8 @@ public enum RenderOperation
     [ProtoEnum] IsolationEditKeyFrames = 2067,
     [ProtoEnum] IsolationFullDynamicEffect = 2068,
 
-    [ProtoEnum] ForceCollect = int.MaxValue - 1, 
-    [ProtoEnum] TestingBackendCrash = int.MaxValue, 
+    [ProtoEnum] ForceCollect = int.MaxValue - 1,
+    [ProtoEnum] TestingBackendCrash = int.MaxValue,
 
 }
 
@@ -257,17 +258,23 @@ public sealed class RemoteError
     public RemoteError(Exception ex, RenderErrorCode code = RenderErrorCode.BackendFailure, bool retryable = false, string? customMessage = null, string? customDetails = null)
     {
         Code = code;
-        Message = customMessage ?? ex.Message;
-        Details = customDetails ?? ex.ToString();
+        Message = customMessage ?? ex?.Message ?? "An error occurred.";
+        Details = customDetails ?? ex?.ToString() ?? Environment.StackTrace;
         Retryable = retryable;
         HasException = true;
-        ExceptionTypeFullName = ex.GetType().FullName ?? string.Empty;
-        ExceptionMessage = ex.Message;
-        ExceptionStackTrace = ex.StackTrace ?? string.Empty;
+        ExceptionTypeFullName = ex?.GetType().FullName ?? string.Empty;
+        ExceptionMessage = ex?.Message ?? string.Empty;
+        ExceptionStackTrace = ex?.StackTrace ?? string.Empty;
     }
-
     public RemoteError()
     {
+        if (Environment.GetEnvironmentVariables().Contains("PJFC_ANNOUNCE_EXCEPTIONLESS_REMOTEERROR"))
+        {
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+            static extern int MessageBox(IntPtr hWnd, String text, String caption, uint type);
+
+            _ = MessageBox(0, Environment.StackTrace, "RemoteError", 0);
+        }
     }
 }
 

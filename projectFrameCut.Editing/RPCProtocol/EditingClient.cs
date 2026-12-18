@@ -290,6 +290,8 @@ public sealed class EditingClient : IAsyncDisposable, IRpcDispatcher
         => SendAsync<EffectPanelRequest, EffectPanelResponse>(EditingOperation.GetClipEffectPanel, request, ct);
     public ValueTask<EffectPanelResponse> ApplyClipEffectEditAsync(EffectPanelRequest request, CancellationToken ct = default)
         => SendAsync<EffectPanelRequest, EffectPanelResponse>(EditingOperation.ApplyClipEffectEdit, request, ct);
+    public ValueTask<EffectStageCopyResponse> CopyClipEffectStageAsync(EffectStageCopyRequest request, CancellationToken ct = default)
+        => SendAsync<EffectStageCopyRequest, EffectStageCopyResponse>(EditingOperation.CopyClipEffectStage, request, ct);
 
     public ValueTask<ProjectEditResponse> ExecuteProjectEditAsync(ProjectEditRequest request, CancellationToken ct = default)
         => SendAsync<ProjectEditRequest, ProjectEditResponse>(EditingOperation.ExecuteProjectEdit, request, ct);

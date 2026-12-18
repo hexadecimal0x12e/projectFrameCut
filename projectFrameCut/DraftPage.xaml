@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8" ?>
+<?xml version="1.0" encoding="utf-8" ?>
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="projectFrameCut.DraftPage"
@@ -582,9 +582,6 @@
 
                     <ScrollView x:Name="TimelineScrollView" Grid.Column="1" Orientation="Horizontal" Scrolled="TimelineScrollView_Scrolled" SizeChanged="ClipPreviewViewport_SizeChanged" HandlerChanging="TimelineScrollView_HandlerChanging" HandlerChanged="TimelineScrollView_HandlerChanged" HorizontalOptions="Fill" VerticalScrollBarVisibility="Never">
                         <VerticalStackLayout x:Name="TimelineContentLayout" HorizontalOptions="Fill" SizeChanged="ClipPreviewViewport_SizeChanged">
-                            <VerticalStackLayout.GestureRecognizers>
-                                <PinchGestureRecognizer PinchUpdated="TimelinePinchUpdated" />
-                            </VerticalStackLayout.GestureRecognizers>
                             <VerticalStackLayout x:Name="TrackContentLayout" Padding="2" HorizontalOptions="Fill" />
                             <VerticalStackLayout x:Name="SubTrackContentLayout" Padding="2" HorizontalOptions="Fill" />
                         </VerticalStackLayout>
@@ -599,7 +596,7 @@
                             HeightRequest="80" />
                 </Grid>
             </ScrollView>
-            <BoxView Grid.Row="1" Grid.RowSpan="2" x:Name="PlayheadLine" WidthRequest="5" HeightRequest="0" TranslationX="10" BackgroundColor="Red" InputTransparent="True" ZIndex="999" HorizontalOptions="Start" VerticalOptions="Start"/>
+            <BoxView Grid.Row="1" Grid.RowSpan="2" x:Name="PlayheadLine" WidthRequest="5" HeightRequest="0" TranslationX="10" BackgroundColor="Red" ZIndex="999" HorizontalOptions="Start" VerticalOptions="Start"/>
         </Grid>
 
         <Grid x:Name="BottomStatusBarHost" Grid.Row="3" BackgroundColor="#80001122" Margin="0,0,0,0">

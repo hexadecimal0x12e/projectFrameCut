@@ -1619,6 +1619,9 @@ public partial class DraftPage : ContentPage, IDraftPage
             _clipPreviewZoomTimer = null;
         }
         ClipPreviewsSuspendedForZoom = false;
+#if WINDOWS
+        ResetTimelineTouchInput(false);
+#endif
         _timelinePinching = false;
         foreach (var preview in _activeClipPreviews.Values) preview.Dispose();
         _activeClipPreviews.Clear();

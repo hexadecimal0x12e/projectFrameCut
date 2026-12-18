@@ -24,11 +24,13 @@ public partial class DraftPage
     public static DraftPageForm DefaultForm => DeviceInfo.Idiom == DeviceIdiom.Phone
         ? DraftPageForm.Mobile : DraftPageForm.Workspace;
 
+    public DraftPageForm? InitialForm { get; set; }
+
     public DraftPageForm CurrentForm => _currentForm ?? (UseCompactLayout switch
     {
         true => DraftPageForm.Mobile,
         false => DraftPageForm.Workspace,
-        _ => DefaultForm
+        _ => InitialForm ?? DefaultForm
     });
 
     public bool IsWorkspaceForm => CurrentForm == DraftPageForm.Workspace;
@@ -95,6 +97,7 @@ public partial class DraftPage
         Interlocked.Increment(ref _selectionUiVersion);
         _fixedClipInfoVersion++;
         _currentForm = form;
+        IsFixedLayout = IsMobileForm;
         UseCompactLayout = IsMobileForm;
         if (_workspaceWindowHost is not null)
         {
@@ -463,6 +466,13 @@ public partial class DraftPage
         return DraftPageForm.Workspace;
 #endif
     }
+
+    private DraftPageForm GetInitialForm() => UseCompactLayout switch
+    {
+        true => DraftPageForm.Mobile,
+        false => DraftPageForm.Workspace,
+        _ => InitialForm ?? GetAdaptiveForm()
+    };
 
     private void StartAdaptiveFormMonitoring()
     {

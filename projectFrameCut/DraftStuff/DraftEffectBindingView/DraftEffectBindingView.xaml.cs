@@ -281,6 +281,7 @@ public partial class DraftEffectBindingView : ContentView
         SpeedPreviewSummary.IsVisible = false;
         _fieldTypeVersion++;
         _page = page;
+        CopyStageToClipButton.IsEnabled = page is { IsReadonly: false };
         _showIsNotVisibleInEffectEditorEffect = showIsNotVisibleInEffectEditorEffect;
         EnsureClipArgumentProvider();
         if (_stage == EffectStage.Composition)

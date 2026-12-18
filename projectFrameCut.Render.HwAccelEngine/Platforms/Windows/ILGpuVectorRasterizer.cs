@@ -4,6 +4,7 @@ using GpuHalf = ILGPU.Half;
 using ILGPU.Algorithms;
 using ILGPU.Runtime;
 using projectFrameCut.Drawing.Base.Picture;
+using projectFrameCut.Drawing.Vector;
 
 using projectFrameCut.Render.WindowsRender;
 using projectFrameCut.Shared;
@@ -19,6 +20,8 @@ namespace projectFrameCut.Render.HwAccelEngine.VectorRasterizer.Windows
     /// </summary>
     internal static class ILGpuVectorRasterizer
     {
+        private static readonly RasterizedPictureCache s_pictureCache = new();
+
         /// <summary>
         /// Floats per primitive in the flat GPU buffer:
         /// r,g,b,a, d0..d5, bboxMinX, bboxMinY, bboxMaxX, bboxMaxY.
@@ -26,8 +29,14 @@ namespace projectFrameCut.Render.HwAccelEngine.VectorRasterizer.Windows
         private const int FloatsPerPrimitive = 14;
 
         /// <summary>Render primitives using the first available ILGPU accelerator.</summary>
-        public static IPicture Render(List<GpuPrimitive> primitives, List<float> polygonEdges, int width, int height, bool transparentBg)
+        public static IPicture Render(VectorPicture canvas, List<GpuPrimitive> primitives,
+            List<float> polygonEdges, int width, int height, bool transparentBg, int scaleFactor)
         {
+            ulong uniqueId = canvas.GetUniqueID();
+            if (s_pictureCache.TryGet(uniqueId, width, height, transparentBg,
+                    false, scaleFactor, out var cached) && cached is not null)
+                return cached;
+
             Logger.LogDiagnostic($"Ready to start GPU rasterization with {primitives.Count} primitives at {width}x{height} resolution.");
             var sw = Stopwatch.StartNew();
             using var deviceLease = AcceleratorsManager.AcquireExecution();
@@ -139,7 +148,7 @@ namespace projectFrameCut.Render.HwAccelEngine.VectorRasterizer.Windows
             var hasAlpha = alphaFlag != 0;
             Logger.LogDiagnostic($"Rasterization operation done within {sw.Elapsed}.");
 
-            return new PictureFP16(width, height)
+            var result = new PictureFP16(width, height)
             {
                 r = rOut,
                 g = gOut,
@@ -147,6 +156,8 @@ namespace projectFrameCut.Render.HwAccelEngine.VectorRasterizer.Windows
                 a = hasAlpha ? aOut : null,
                 HasAlphaChannel = hasAlpha,
             };
+            s_pictureCache.Add(uniqueId, width, height, transparentBg, false, scaleFactor, result);
+            return result;
         }
 
         // ---------------------------------------------------------------

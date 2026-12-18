@@ -6,17 +6,35 @@
              Shell.NavBarIsVisible="False"
              Shell.TabBarIsVisible="False">
 
-    <VerticalStackLayout Padding="24" Spacing="12" VerticalOptions="Center">
-        <Image x:Name="AppLogoIcon" WidthRequest="180" HeightRequest="180" Source="appicon.png"/>
-        <Label Text="{l:Localized Key=WelcomeMessage}" FontSize="30" FontAttributes="Bold" HorizontalOptions="Center" />
-        <HorizontalStackLayout HorizontalOptions="Center">
-            <CheckBox x:Name="AgreeEULACheckbox" VerticalOptions="Center"  />
-            <Label Text="{l:Localized Key=WelocmePage_AgreeEULA}" VerticalOptions="Center" Margin="-8,0,0,0" />
-        </HorizontalStackLayout>
-        <HorizontalStackLayout x:Name="CreateShortcutLayout" HorizontalOptions="Center" IsVisible="{OnIdiom Desktop=true, Default=false}">
-            <CheckBox x:Name="CreateDesktopShortcutCheckbox" VerticalOptions="Center"  />
-            <Label Text="{l:Localized Key=WelocmePage_CreateShortcutToDesktop}" VerticalOptions="Center" Margin="-8,0,0,0" />
-        </HorizontalStackLayout>
-        <Button Text="{l:Localized Key=WelocmePage_Start}" HorizontalOptions="Center" WidthRequest="220" Clicked="Button_Clicked" IsEnabled="{Binding Source={x:Reference AgreeEULACheckbox}, Path=IsChecked}" />
-    </VerticalStackLayout>
+    <ScrollView>
+        <VerticalStackLayout Padding="24" Spacing="12" VerticalOptions="Center">
+            <VerticalStackLayout x:Name="WelcomeStep" Spacing="12">
+                <Image x:Name="AppLogoIcon" WidthRequest="180" HeightRequest="180" Source="appicon.png"/>
+                <Label Text="{l:Localized Key=WelcomeMessage}" FontSize="30" FontAttributes="Bold" HorizontalOptions="Center" />
+                <HorizontalStackLayout HorizontalOptions="Center">
+                    <CheckBox x:Name="AgreeEULACheckbox" VerticalOptions="Center"  />
+                    <Label Text="{l:Localized Key=WelocmePage_AgreeEULA}" VerticalOptions="Center" Margin="-8,0,0,0" />
+                </HorizontalStackLayout>
+                <HorizontalStackLayout x:Name="CreateShortcutLayout" HorizontalOptions="Center" IsVisible="{OnIdiom Desktop=true, Default=false}">
+                    <CheckBox x:Name="CreateDesktopShortcutCheckbox" VerticalOptions="Center"  />
+                    <Label Text="{l:Localized Key=WelocmePage_CreateShortcutToDesktop}" VerticalOptions="Center" Margin="-8,0,0,0" />
+                </HorizontalStackLayout>
+                <Button Text="{l:Localized Key=_Next}" HorizontalOptions="Center" WidthRequest="220" Clicked="NextStep_Clicked" IsEnabled="{Binding Source={x:Reference AgreeEULACheckbox}, Path=IsChecked}" />
+            </VerticalStackLayout>
+
+            <VerticalStackLayout x:Name="StorageStep" Spacing="12" IsVisible="False">
+                <Label x:Name="StorageStepTitle" FontSize="26" FontAttributes="Bold" HorizontalOptions="Center" />
+                <Label x:Name="DataPathTitle" FontSize="18" FontAttributes="Bold" />
+                <Label x:Name="DataPathValue" LineBreakMode="WordWrap" />
+                <Button x:Name="SelectDataPathButton" Clicked="SelectDataPath_Clicked" />
+                <Label x:Name="CachePathTitle" FontSize="18" FontAttributes="Bold" />
+                <Label x:Name="CachePathValue" LineBreakMode="WordWrap" />
+                <Button x:Name="SelectCachePathButton" Clicked="SelectCachePath_Clicked" />
+                <HorizontalStackLayout HorizontalOptions="Center" Spacing="12">
+                    <Button Text="{l:Localized Key=_Back}" WidthRequest="120" Clicked="PreviousStep_Clicked" />
+                    <Button Text="{l:Localized Key=WelocmePage_Start}" WidthRequest="180" Clicked="Button_Clicked" />
+                </HorizontalStackLayout>
+            </VerticalStackLayout>
+        </VerticalStackLayout>
+    </ScrollView>
 </ContentPage>

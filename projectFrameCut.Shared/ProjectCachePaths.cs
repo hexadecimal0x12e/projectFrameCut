@@ -13,16 +13,26 @@ public static class ProjectCachePaths
     private static readonly ConcurrentDictionary<string, CacheLocation> Locations = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private static readonly object Gate = new();
     private static bool configured;
+    private static string userDataRoot = Normalize(GetDefaultUserDataPath());
     public static string RedirectRoot { get; private set; } = string.Empty;
 
     private sealed record CacheLocation(string Root, Exception? Error = null, bool Pinned = false);
 
-    public static void Configure(string? root)
+    public static void Configure(string? root, string? userDataPath = null, bool overrideRoot = false)
     {
         lock (Gate)
         {
-            if (configured) return;
+            if (configured)
+            {
+                if (Locations.IsEmpty)
+                {
+                    if (overrideRoot) RedirectRoot = root?.Trim() ?? string.Empty;
+                    if (!string.IsNullOrWhiteSpace(userDataPath)) userDataRoot = Normalize(userDataPath);
+                }
+                return;
+            }
             RedirectRoot = root?.Trim() ?? string.Empty;
+            userDataRoot = Normalize(string.IsNullOrWhiteSpace(userDataPath) ? GetDefaultUserDataPath() : userDataPath);
             configured = true;
         }
     }
@@ -30,7 +40,7 @@ public static class ProjectCachePaths
     public static string GetConfiguredRoot(string projectRoot, string? projectName = null)
     {
         projectRoot = Normalize(projectRoot);
-        if (string.IsNullOrWhiteSpace(RedirectRoot)) return projectRoot;
+        if (string.IsNullOrWhiteSpace(RedirectRoot)) return GetDefaultCacheRoot(projectRoot, projectName);
         string name = string.IsNullOrWhiteSpace(projectName) ? ReadProjectName(projectRoot) : projectName;
         name = new string(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) || c is '/' or '\\' ? '_' : c).ToArray()).Trim().TrimEnd('.');
         if (string.IsNullOrWhiteSpace(name) || name is "." or "..") name = Path.GetFileName(projectRoot);
@@ -49,18 +59,15 @@ public static class ProjectCachePaths
             try
             {
                 root = GetConfiguredRoot(projectRoot, name);
-                if (!string.Equals(root, projectRoot, Comparison))
-                {
-                    VerifyWritable(root);
-                    foreach (string directory in DirectoryNames) VerifyWritable(Path.Combine(root, directory));
-                    File.WriteAllText(Path.Combine(root, MarkerFileName), string.Empty);
-                }
+                if (!string.Equals(root, projectRoot, Comparison)) PrepareRoot(root);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                root = projectRoot;
+                if (string.IsNullOrWhiteSpace(RedirectRoot)) throw;
+                root = GetDefaultCacheRoot(projectRoot, name);
+                PrepareRoot(root);
                 error = ex;
-                Logger.Log($"Project cache redirection failed for '{projectRoot}'; using the project directory: {ex.Message}", "warn");
+                Logger.Log($"Project cache redirection failed for '{projectRoot}'; using '{root}': {ex.Message}", "warn");
             }
             Locations[projectRoot] = new(root, error);
             if (!string.Equals(root, projectRoot, Comparison)) Logger.Log($"Project cache for '{projectRoot}': '{root}'.");
@@ -150,8 +157,14 @@ public static class ProjectCachePaths
     }
 
     public static bool IsProjectCover(string path)
-        => string.Equals(Path.GetFileName(path), "_project.png", Comparison) &&
-           string.Equals(Path.GetFileName(Path.GetDirectoryName(path)), "thumbs", Comparison);
+    {
+        string fileName = Path.GetFileName(path);
+        string? directory = Path.GetDirectoryName(path);
+        if (string.Equals(fileName, "cover.png", Comparison)) return IsProjectDirectory(directory);
+        return string.Equals(fileName, "_project.png", Comparison) &&
+               string.Equals(Path.GetFileName(directory), "thumbs", Comparison) &&
+               IsProjectDirectory(Path.GetDirectoryName(directory));
+    }
 
     public static string TimelineThumbnailPath(Guid clipId, string? cachedSource = null)
         => cachedSource is null ? $"thumbs/perClip/{clipId}/timeline" : $"thumbs/perClip/{clipId}/timeline/{Path.GetFileNameWithoutExtension(cachedSource)}";
@@ -171,6 +184,17 @@ public static class ProjectCachePaths
         file.WriteByte(0);
     }
 
+    private static void PrepareRoot(string root)
+    {
+        VerifyWritable(root);
+        foreach (string directory in DirectoryNames)
+            if (directory != "thumbs") VerifyWritable(Path.Combine(root, directory));
+        File.WriteAllText(Path.Combine(root, MarkerFileName), string.Empty);
+    }
+
+    private static bool IsProjectDirectory(string? path)
+        => path is not null && (File.Exists(Path.Combine(path, "project.pjfc")) || File.Exists(Path.Combine(path, "project.json")));
+
     private static string ResolveUnder(string root, string relativePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(relativePath);
@@ -182,6 +206,38 @@ public static class ProjectCachePaths
     }
 
     private static string Normalize(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+
+    private static string GetDefaultCacheRoot(string projectRoot, string? projectName)
+    {
+        string name = string.IsNullOrWhiteSpace(projectName) ? ReadProjectName(projectRoot) : projectName;
+        name = new string(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) || c is '/' or '\\' ? '_' : c).ToArray()).Trim().TrimEnd('.');
+        if (string.IsNullOrWhiteSpace(name) || name is "." or "..") name = Path.GetFileName(projectRoot);
+        return Normalize(Path.Combine(userDataRoot, "Caches", name));
+    }
+
+    private static string GetDefaultUserDataPath()
+    {
+        string path;
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsMacCatalyst())
+        {
+            path = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            if (string.IsNullOrWhiteSpace(path))
+                path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents");
+        }
+        else if (OperatingSystem.IsLinux())
+        {
+            path = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (string.IsNullOrWhiteSpace(path)) throw new InvalidOperationException("The user data directory is unavailable.");
+            return Normalize(Path.Combine(path, ".projectFrameCut"));
+        }
+        else
+        {
+            path = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrWhiteSpace(path)) path = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        }
+        if (string.IsNullOrWhiteSpace(path)) throw new InvalidOperationException("The user data directory is unavailable.");
+        return Path.Combine(path, "projectFrameCut");
+    }
 
     private static string ReadProjectName(string root)
     {

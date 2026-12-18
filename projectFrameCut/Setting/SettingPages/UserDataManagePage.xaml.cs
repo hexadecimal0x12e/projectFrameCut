@@ -1,9 +1,12 @@
 using LocalizedResources;
 using projectFrameCut.Asset;
 using projectFrameCut.DraftStuff;
+using projectFrameCut.Editing;
 using projectFrameCut.Services;
 using projectFrameCut.Shared;
+using projectFrameCut.Setting.SettingManager;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Globalization;
 
 namespace projectFrameCut.Setting.SettingPages;
@@ -21,7 +24,11 @@ public partial class UserDataManagePage : ContentPage
         ConfigResources,
         SupportingFramework,
         RemoteCache,
-        Unspecified
+        Unspecified,
+        TextStyles,
+        EffectGroups,
+        VectorCompositions,
+        AssemblySource
     }
 
     private sealed class ProjectSizeBuilder
@@ -188,13 +195,244 @@ public partial class UserDataManagePage : ContentPage
     {
         InitializeComponent();
         BindingContext = this;
+        StorageLocationsTitle.Text = SettingsManager.SettingLocalizedResources.General_UserData;
+        SelectDataPathButton.Text = SettingsManager.SettingLocalizedResources.General_UserData_SelectPath;
+        SelectProjectCacheButton.Text = SettingsManager.SettingLocalizedResources.General_ProjectCache_Select;
+        ResetProjectCacheButton.Text = SettingsManager.SettingLocalizedResources.General_ProjectCache_Reset;
+        OpenDataPathButton.Text = SettingsManager.SettingLocalizedResources.General_UserData_Open;
+        OpenProjectCacheButton.Text = SettingsManager.SettingLocalizedResources.General_UserData_OpenCache;
+        UpdateStorageLocationLabels();
         EnsureManagedDirectories();
+    }
+
+    private void UpdateStorageLocationLabels()
+    {
+        DataPathLabel.Text = $"{SettingsManager.SettingLocalizedResources.General_UserData_Path}: {MauiProgram.DataPath}";
+        var cachePath = SettingsManager.GetSetting(ProjectCachePaths.SettingKey, string.Empty);
+        ProjectCachePathLabel.Text = $"{SettingsManager.SettingLocalizedResources.General_ProjectCache_Path}: {(string.IsNullOrWhiteSpace(cachePath) ? SettingsManager.SettingLocalizedResources.General_ProjectCache_Default : cachePath)}";
     }
 
     protected override async void OnAppearing()
     {
         base.OnAppearing();
         SubscribeTheme();
+        await RefreshStatsAsync();
+    }
+
+    private async void OnSelectUserDataPathClicked(object sender, EventArgs e)
+        => await SelectUserDataPathAsync();
+
+    private async Task SelectUserDataPathAsync()
+    {
+#if WINDOWS
+        var picker = new Windows.Storage.Pickers.FolderPicker();
+        picker.FileTypeFilter.Add("*");
+
+        var mauiWin = Application.Current?.Windows?.FirstOrDefault();
+        if (mauiWin?.Handler?.PlatformView is Microsoft.UI.Xaml.Window window)
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+        }
+        picker.CommitButtonText = SettingsManager.SettingLocalizedResources.General_UserData_SelectFolder_ConfirmButton;
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder == null)
+        {
+            var conf = await DisplayAlertAsync(Localized._Warn,
+                SettingsManager.SettingLocalizedResources.General_UserData_SelectFolder_ConfirmReset,
+                Localized._Confirm,
+                Localized._Cancel);
+            if (conf)
+            {
+                var overridePath = Path.Combine(MauiProgram.BasicDataPath, "OverrideUserDataPath.txt");
+                if (File.Exists(overridePath))
+                    File.Delete(overridePath);
+                await FinishStorageChangeAsync(needReboot: true);
+            }
+            else
+            {
+                await FinishStorageChangeAsync();
+            }
+            return;
+        }
+
+        var fullPath = folder.Path;
+        if (fullPath == null)
+        {
+            await FinishStorageChangeAsync();
+            return;
+        }
+
+        var conf1 = await DisplayAlertAsync(Localized._Info,
+            SettingsManager.SettingLocalizedResources.General_UserData_SelectFolder_Confirm(fullPath),
+            Localized._Confirm,
+            Localized._Cancel);
+        if (!conf1) return;
+
+        var conf2 = await DisplayAlertAsync(Localized._Info,
+            SettingsManager.SettingLocalizedResources.General_UserData_SelectFolder_ConfirmMigrateData,
+            Localized._Confirm,
+            Localized._Cancel);
+        if (conf2)
+        {
+            var cont = Content;
+            var files = Directory.GetFiles(MauiProgram.DataPath, "*", SearchOption.AllDirectories);
+            uint finished = 0;
+            int duplicated = 0;
+            Stopwatch cd = Stopwatch.StartNew();
+            var procLabel = new Label
+            {
+                Text = Localized._Processing,
+                FontSize = 20,
+                HorizontalOptions = LayoutOptions.Center,
+                VerticalOptions = LayoutOptions.Center,
+            };
+            var mover = Task.Run(async () =>
+            {
+                try
+                {
+                    foreach (var f in files)
+                    {
+                        var destFile = Path.Combine(fullPath, Path.GetRelativePath(MauiProgram.DataPath, f));
+                        LogDiagnostic($"Clone {f} to {destFile}...");
+                        try
+                        {
+                            Directory.CreateDirectory(Path.GetDirectoryName(destFile));
+                            if (!File.Exists(destFile))
+                            {
+                                File.Copy(f, destFile);
+                                await Task.Delay(1);
+                                File.Delete(f);
+                            }
+                            else duplicated++;
+                            finished++;
+                            if (cd.Elapsed.Seconds > 2)
+                            {
+                                await Dispatcher.DispatchAsync(() =>
+                                {
+                                    procLabel.Text = Localized._ProcessingWithProg(finished / files.Length);
+                                });
+                                cd.Restart();
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            var contMigration = await Dispatcher.DispatchAsync(async () =>
+                            {
+                                return await DisplayAlertAsync(Localized._Warn,
+                                    SettingsManager.SettingLocalizedResources.General_UserData_SelectFolder_MigrateError(Path.GetFileName(f), ex),
+                                    SettingsManager.SettingLocalizedResources.General_UserData_SelectFolder_MigrateError_Skip,
+                                    Localized._Cancel);
+                            });
+                            if (!contMigration)
+                            {
+                                await Dispatcher.DispatchAsync(() => Content = cont);
+                                return;
+                            }
+                        }
+                    }
+                }
+                catch { }
+            });
+            await Dispatcher.DispatchAsync(() =>
+            {
+                Content = new VerticalStackLayout
+                {
+                    Children =
+                    {
+                        new ActivityIndicator
+                        {
+                            IsRunning = true,
+                            VerticalOptions = LayoutOptions.Center,
+                            HorizontalOptions = LayoutOptions.Center
+                        },
+                        procLabel,
+                        new Label
+                        {
+                            Text = SettingsManager.SettingLocalizedResources.Diag_MakingReport_Sub,
+                            FontSize = 28,
+                            TextColor = Colors.OrangeRed,
+                            HorizontalOptions = LayoutOptions.Center,
+                            VerticalOptions = LayoutOptions.Center
+                        }
+                    },
+                    HorizontalOptions = LayoutOptions.Center,
+                    VerticalOptions = LayoutOptions.Center
+                };
+            });
+            await mover;
+
+            Dispatcher.Dispatch(() => Content = cont);
+            if (duplicated > 0)
+            {
+                await DisplayAlertAsync(Localized._Info,
+                    SettingsManager.SettingLocalizedResources.General_UserData_SelectFolder_FinishedWithConflict(duplicated),
+                    Localized._OK);
+            }
+            else
+            {
+                var del = await DisplayAlertAsync(Localized._Info,
+                    SettingsManager.SettingLocalizedResources.General_UserData_SelectFolder_FinishedNoConflict(),
+                    Localized._OK,
+                    Localized._Cancel);
+                if (del)
+                {
+                    await Task.Run(() =>
+                    {
+                        try
+                        {
+                            Directory.Delete(MauiProgram.DataPath, true);
+                        }
+                        catch { }
+                    });
+                }
+            }
+        }
+
+        File.WriteAllText(Path.Combine(MauiProgram.BasicDataPath, "OverrideUserDataPath.txt"), fullPath);
+        await FinishStorageChangeAsync(needReboot: true);
+#else
+        await Task.CompletedTask;
+#endif
+    }
+
+    private async void OnSelectProjectCacheClicked(object sender, EventArgs e)
+    {
+        var cachePath = await FileSystemService.PickFolderAsync();
+        if (string.IsNullOrWhiteSpace(cachePath)) return;
+        cachePath = Path.GetFullPath(cachePath);
+        await Task.Run(() => ProjectCachePaths.VerifyWritable(cachePath));
+        SettingsManager.WriteSetting(ProjectCachePaths.SettingKey, cachePath);
+        await FinishStorageChangeAsync(needReboot: true);
+    }
+
+    private async void OnResetProjectCacheClicked(object sender, EventArgs e)
+    {
+        SettingsManager.WriteSetting(ProjectCachePaths.SettingKey, string.Empty);
+        await FinishStorageChangeAsync(needReboot: true);
+    }
+
+    private async void OnOpenUserDataAsync(object sender, EventArgs e)
+    {
+        await FileSystemService.OpenFolderAsync(MauiProgram.DataPath);
+#if ANDROID
+        await DisplayAlertAsync(Localized._Info, SettingsManager.SettingLocalizedResources.General_UserData_Open_Android(projectFrameCut.Platforms.Android.MainApplication.MainContext?.PackageName ?? "com.hexadecimal0x12e.projectframecut"), Localized._OK);
+#elif iDevices
+        await DisplayAlertAsync(Localized._Info, SettingsManager.SettingLocalizedResources.General_UserData_Open_iDevices(DeviceInfo.Idiom switch { var t when t == DeviceIdiom.Phone => "iPhone", var t when t == DeviceIdiom.Tablet => "iPad", _ => "Devices" }), Localized._OK);
+#endif
+    }
+    private async void OnOpenProjectCacheClicked(object sender, EventArgs e)
+    {
+        await OpenDirectoryAsync(string.IsNullOrWhiteSpace(ProjectCachePaths.RedirectRoot)
+            ? Path.Combine(MauiProgram.DataPath, "Caches")
+            : ProjectCachePaths.RedirectRoot);
+    }
+
+    private async Task FinishStorageChangeAsync(bool needReboot = false)
+    {
+        if (needReboot)
+            await MainSettingsPage.RebootApp(this);
+        UpdateStorageLocationLabels();
         await RefreshStatsAsync();
     }
 
@@ -398,10 +636,22 @@ public partial class UserDataManagePage : ContentPage
         if (GetCacheRoots().Any(root => IsUnder(file, root))) return StorageCategory.Cache;
         if (IsUnder(file, _draftPath)) return StorageCategory.Projects;
         if (IsUnder(file, _assetPath)) return StorageCategory.Assets;
-        if (IsUnder(file, _templatePath)) return StorageCategory.Templates;
+        foreach (var category in ProjectResourceKinds.Categories)
+            if (IsUnder(file, Path.Combine(MauiProgram.DataPath, category.Directory)))
+                return GetResourceStorageCategory(category.Kind);
         if (IsUnder(file, MauiProgram.DataPath)) return StorageCategory.Unspecified;
         return StorageCategory.ConfigResources;
     }
+
+    private static StorageCategory GetResourceStorageCategory(string kind) => kind switch
+    {
+        ProjectResourceKinds.Template => StorageCategory.Templates,
+        ProjectResourceKinds.TextStyle => StorageCategory.TextStyles,
+        ProjectResourceKinds.EffectGroup => StorageCategory.EffectGroups,
+        ProjectResourceKinds.VectorComposition => StorageCategory.VectorCompositions,
+        ProjectResourceKinds.AssemblySource => StorageCategory.AssemblySource,
+        _ => StorageCategory.Unspecified
+    };
 
     private bool IsCrashCachePath(string file)
     {
@@ -495,6 +745,10 @@ public partial class UserDataManagePage : ContentPage
                 (Localized.UserDataManagePage_CategoryProjects, disk.Categories.GetValueOrDefault(StorageCategory.Projects), GetCategoryColor(StorageCategory.Projects)),
                 (Localized.UserDataManagePage_CategoryAssets, disk.Categories.GetValueOrDefault(StorageCategory.Assets), GetCategoryColor(StorageCategory.Assets)),
                 (Localized.UserDataManagePage_CategoryTemplates, disk.Categories.GetValueOrDefault(StorageCategory.Templates), GetCategoryColor(StorageCategory.Templates)),
+                (Localized.UserDataManagePage_CategoryTextStyles, disk.Categories.GetValueOrDefault(StorageCategory.TextStyles), GetCategoryColor(StorageCategory.TextStyles)),
+                (Localized.UserDataManagePage_CategoryEffectGroups, disk.Categories.GetValueOrDefault(StorageCategory.EffectGroups), GetCategoryColor(StorageCategory.EffectGroups)),
+                (Localized.UserDataManagePage_CategoryVectorCompositions, disk.Categories.GetValueOrDefault(StorageCategory.VectorCompositions), GetCategoryColor(StorageCategory.VectorCompositions)),
+                (Localized.UserDataManagePage_CategoryAssemblySource, disk.Categories.GetValueOrDefault(StorageCategory.AssemblySource), GetCategoryColor(StorageCategory.AssemblySource)),
                 (Localized.UserDataManagePage_CategoryPlugins, disk.Categories.GetValueOrDefault(StorageCategory.Plugins), GetCategoryColor(StorageCategory.Plugins)),
                 (Localized.UserDataManagePage_CategoryCache, disk.Categories.GetValueOrDefault(StorageCategory.Cache), GetCategoryColor(StorageCategory.Cache)),
                 (Localized.UserDataManagePage_CategoryDiagnostics, disk.Categories.GetValueOrDefault(StorageCategory.Diagnostics), GetCategoryColor(StorageCategory.Diagnostics)),

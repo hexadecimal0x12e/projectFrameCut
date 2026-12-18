@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RenderAPIBase.Project;
 
 namespace projectFrameCut.Editing;
@@ -57,6 +58,17 @@ public static class ProjectSettingsEditing
         if (patch.TryGetProperty("WriteCoverAsFirstFrame", out value) && value.GetBoolean() && !File.Exists(coverSource))
             throw new ArgumentException("Writing a cover as the first frame requires a cover file.");
         if (clearCover) settings.Properties["WriteCoverAsFirstFrame"] = bool.FalseString;
+        if (patch.TryGetProperty(ProjectAnnotations.PropertyKey, out value))
+        {
+            if (value.ValueKind == JsonValueKind.Null) settings.Properties.Remove(ProjectAnnotations.PropertyKey);
+            else if (value.ValueKind == JsonValueKind.String)
+            {
+                var json = value.GetString();
+                if (string.IsNullOrWhiteSpace(json)) settings.Properties.Remove(ProjectAnnotations.PropertyKey);
+                else settings.Properties[ProjectAnnotations.PropertyKey] = ProjectAnnotations.Serialize(ProjectAnnotations.ReadJson(json));
+            }
+            else throw new ArgumentException("Annotations must be a JSON string.");
+        }
         if (patch.TryGetProperty("UserDefinedProperties", out value))
             foreach (var item in value.EnumerateObject())
             {

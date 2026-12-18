@@ -180,6 +180,8 @@ internal sealed class EditingBackendService(
                         return Reply(state.HandleEffectPanel(Read<EffectPanelRequest>(), effects, edit: false));
                     case EditingOperation.ApplyClipEffectEdit:
                         return Reply(state.HandleEffectPanel(Read<EffectPanelRequest>(), effects, edit: true));
+                    case EditingOperation.CopyClipEffectStage:
+                        return Reply(state.HandleEffectStageCopy(Read<EffectStageCopyRequest>(), effects));
                     case EditingOperation.ValidateEffectGraph:
                         return Reply(effects.ValidateGraph(Read<EffectGraphRequest>()));
                     case EditingOperation.StartProjectEditBatch:

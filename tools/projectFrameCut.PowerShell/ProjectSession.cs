@@ -60,6 +60,10 @@ internal sealed partial class ProjectSession
                 GuiProjectOperation.RestoreProjectHistory => Navigate(EditingOperation.RestoreSnapshot),
                 GuiProjectOperation.GetSettings => GetSettings(),
                 GuiProjectOperation.SetSettings => SetSettings(),
+                GuiProjectOperation.GetAnnotation => GetAnnotations(),
+                GuiProjectOperation.AddAnnotation => AddAnnotation(),
+                GuiProjectOperation.SetAnnotation => SetAnnotation(),
+                GuiProjectOperation.RemoveAnnotation => RemoveAnnotation(),
                 GuiProjectOperation.SplitClip => SplitClip(),
                 GuiProjectOperation.JoinClip => JoinClips(),
                 GuiProjectOperation.SplitClipGroup => SplitClipGroup(),
@@ -99,6 +103,7 @@ internal sealed partial class ProjectSession
                 GuiProjectOperation.AddClipEffectProvider => AddClipEffectProvider(),
                 GuiProjectOperation.SetClipEffectProvider => SetClipEffectProvider(),
                 GuiProjectOperation.RemoveClipEffectProvider => RemoveClipEffectProvider(),
+                GuiProjectOperation.CopyClipEffectStage => CopyClipEffectStage(),
                 GuiProjectOperation.GetClipEffectGraph => GetClipEffectGraph(),
                 GuiProjectOperation.GetClipEffectBinding => GetClipEffectBindings(),
                 GuiProjectOperation.GetClipEffectBindingSource => GetClipEffectBindingSources(),
@@ -646,6 +651,7 @@ internal sealed partial class ProjectSession
         }
         Document.ExtraTracks.Clear();
         foreach (var track in Document.TrackIds()) Document.ExtraTracks.Add(track);
+        RemapAnnotations(map);
     }
 
     #endregion

@@ -134,7 +134,8 @@ internal sealed partial class ProjectStateService
         }
         if (_projectEditBatch is not null || _batch is not null) throw new InvalidOperationException("A project batch is active.");
         if (request.SessionId != Guid.Empty && request.SessionId != _sessionId
-            || request.ExpectedRevision > 0 && request.ExpectedRevision != _revision)
+            || request.ExpectedRevision > 0 && request.ExpectedRevision != _revision
+                && !(_resumedSession && request.ExpectedRevision < _revision))
             throw new RenderRpcException(new() { Code = RenderErrorCode.VersionConflict, Message = "The project revision has changed." });
 
         var edit = CreateEditWorkspace(request.Basis, request.Tracks);
@@ -209,6 +210,46 @@ internal sealed partial class ProjectStateService
         };
         response.Version = Apply(updated);
         return response;
+    }
+
+    internal EffectStageCopyResponse HandleEffectStageCopy(EffectStageCopyRequest request, EffectEditingService effects)
+    {
+        RequireProject();
+        RequireWritable();
+        if (_projectEditBatch is not null || _batch is not null) throw new InvalidOperationException("A project batch is active.");
+        ResolveAssetState(request.Basis);
+        var workspace = request.Basis is not null
+            ? CreateEditWorkspace(request.Basis, [])
+            : CreateEditWorkspace(null, []);
+        var source = workspace.Draft.Clips.FirstOrDefault(c => c.Id == request.SourceClipId)
+            ?? throw new KeyNotFoundException("Source clip not found.");
+        var target = workspace.Draft.Clips.FirstOrDefault(c => c.Id == request.TargetClipId)
+            ?? throw new KeyNotFoundException("Target clip not found.");
+        var stage = (EffectStage)request.Stage;
+        if (!Enum.IsDefined(stage)) throw new ArgumentException("Invalid effect stage.");
+        var result = effects.CopyStage(source, target, stage,
+            request.TargetSupportedStages.Count > 0 ? request.TargetSupportedStages.Select(s => (EffectStage)s).ToArray() : null);
+        target.EffectProviders = result.TargetProviders;
+        target.MetaData ??= new();
+        foreach (var (key, value) in result.MetadataChanges)
+        {
+            if (value is null) target.MetaData.Remove(key);
+            else target.MetaData[key] = value;
+        }
+        var updated = new ApplyDraftStateRequest
+        {
+            ProjectJson = Encode(workspace.Project), TimelineJson = Encode(workspace.Draft), AssetsJson = Encode(workspace.Assets),
+            MaximumSaveSlot = request.Basis?.MaximumSaveSlot ?? _maximum, GlobalAssets = request.Basis?.GlobalAssets ?? _globalAssets,
+            RenderDuration = request.Basis?.RenderDuration ?? _renderDuration,
+            Change = request.Basis?.Change
+        };
+        var version = Apply(updated);
+        return new()
+        {
+            TargetProvidersJson = Encode(result.TargetProviders),
+            MetadataChangesJson = Encode(result.MetadataChanges),
+            Version = version,
+        };
     }
 
     private ProjectEditBatch RequireProjectEditBatch(Guid id, Guid owner)

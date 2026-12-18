@@ -246,6 +246,329 @@ internal sealed partial class ProjectSession
         return null;
     }
 
+    private object CopyClipEffectStage()
+    {
+        var sourceId = G("ClipId");
+        var targetId = G("TargetClipId");
+        if (sourceId == targetId) throw new ArgumentException("The source and target clips must be different.");
+        var source = Document.RequireClip(sourceId);
+        var target = Document.RequireEditableClip(targetId);
+        var targetClipType = Document.FindRealSoundTrack(targetId) is not null
+            ? (int)ClipType.AudioClip : ProjectDocument.GetInt(target, "ClipType");
+        var stageName = StageName(new JsonObject { ["Stage"] = StageValue(S("Stage")) });
+        var stage = StageValue(stageName);
+        var sourceProviders = Providers(source).OfType<JsonObject>()
+            .Where(provider => StageValueOf(provider) == stage && !IsClipArgumentsType(ProjectDocument.GetString(provider, "TypeName")))
+            .ToList();
+        if (!CanTargetReceiveStage(target, targetClipType, stageName, sourceProviders))
+            throw new ArgumentException($"Clip {targetId} cannot own all effect node types from clip {sourceId} at stage '{stageName}'.");
+
+        var targetProviders = Providers(target);
+        var removedIds = targetProviders.OfType<JsonObject>()
+            .Where(provider => StageValueOf(provider) == stage && !IsClipArgumentsType(ProjectDocument.GetString(provider, "TypeName")))
+            .Select(provider => ProjectDocument.GetGuid(provider, "Id")).ToHashSet();
+        foreach (var provider in targetProviders.OfType<JsonObject>().ToArray())
+            if (removedIds.Contains(ProjectDocument.GetGuid(provider, "Id"))) targetProviders.Remove(provider);
+        foreach (var provider in targetProviders.OfType<JsonObject>())
+            foreach (var removed in removedIds) ClearReferences(provider, removed);
+
+        var occupiedIds = targetProviders.OfType<JsonObject>().Select(provider => ProjectDocument.GetGuid(provider, "Id")).ToHashSet();
+        var remainingIds = new HashSet<Guid>(occupiedIds);
+        var idMap = new Dictionary<Guid, Guid>();
+        foreach (var provider in sourceProviders)
+        {
+            var id = ProjectDocument.GetGuid(provider, "Id");
+            if (id == Guid.Empty || !idMap.TryAdd(id, NewId(occupiedIds)))
+                throw new InvalidDataException("The source stage contains duplicate or empty effect provider IDs.");
+        }
+        var variableMap = new Dictionary<Guid, Guid>();
+        foreach (var provider in sourceProviders)
+        {
+            if (ProjectDocument.GetString(provider, "TypeName") is not ("EffectVariableRead" or "EffectVariableWrite")) continue;
+            var variable = ReadGuid(ProjectDocument.GetObject(provider, "MetaData"), "VariableId") ?? ProjectDocument.GetGuid(provider, "Id");
+            variableMap.TryAdd(variable, Guid.NewGuid());
+        }
+        foreach (var provider in sourceProviders)
+        {
+            var oldId = ProjectDocument.GetGuid(provider, "Id");
+            var copy = (JsonObject)provider.DeepClone();
+            copy["Id"] = idMap[oldId].ToString("D");
+            var typeName = ProjectDocument.GetString(copy, "TypeName");
+            if (typeName is "EffectVariableRead" or "EffectVariableWrite")
+            {
+                var meta = ProjectDocument.GetObject(copy, "MetaData") ?? (JsonObject)(copy["MetaData"] = new JsonObject());
+                var variable = ReadGuid(meta, "VariableId") ?? oldId;
+                if (variableMap.TryGetValue(variable, out var mappedVariable)) meta["VariableId"] = mappedVariable.ToString("D");
+            }
+            if ((typeName is "ClipValueInput" or "ClipValueOutput")
+                && ProjectDocument.GetObject(copy, "MetaData") is { } endpointMetadata
+                && ReadGuid(endpointMetadata, "SourceClipId") == sourceId
+                && ReadGuid(endpointMetadata, "SourceEndpointId") is { } endpointId
+                && idMap.TryGetValue(endpointId, out var mappedEndpoint))
+            {
+                endpointMetadata["SourceClipId"] = targetId.ToString("D");
+                endpointMetadata["SourceEndpointId"] = mappedEndpoint.ToString("D");
+            }
+            RemapCopiedStageBindings(copy, idMap, remainingIds);
+            targetProviders.Add(copy);
+        }
+
+        var finalIds = targetProviders.OfType<JsonObject>().Select(provider => ProjectDocument.GetGuid(provider, "Id")).ToHashSet();
+        var targetGroups = ReadGroups(target);
+        PruneStageGroups(targetGroups, finalIds);
+        var sourceGroups = ReadGroups(source);
+        var groupIdMap = new Dictionary<Guid, Guid>();
+        foreach (var group in sourceGroups)
+        {
+            var members = Members(group, sourceGroups);
+            if (members.Count > 0 && members.All(idMap.ContainsKey))
+                groupIdMap[ProjectDocument.GetGuid(group, "Id")] = Guid.NewGuid();
+        }
+        var copiedGroups = new List<JsonObject>();
+        foreach (var group in sourceGroups)
+        {
+            if (!groupIdMap.TryGetValue(ProjectDocument.GetGuid(group, "Id"), out var groupId)) continue;
+            var copy = (JsonObject)group.DeepClone();
+            copy["Id"] = groupId.ToString("D");
+            copy["ProviderIds"] = new JsonArray(GuidArray(group, "ProviderIds").Where(idMap.ContainsKey)
+                .Select(id => (JsonNode)idMap[id].ToString("D")).ToArray());
+            copy["ChildGroupIds"] = new JsonArray(GuidArray(group, "ChildGroupIds").Where(groupIdMap.ContainsKey)
+                .Select(id => (JsonNode)groupIdMap[id].ToString("D")).ToArray());
+            if (ProjectDocument.GetArray(group, "Ports") is { } ports)
+            {
+                var mappedPorts = new JsonArray();
+                foreach (var port in ports.OfType<JsonObject>())
+                    if (Guid.TryParse(ProjectDocument.GetString(port, "ProviderId"), out var providerId)
+                        && idMap.TryGetValue(providerId, out var mappedId))
+                    {
+                        var mappedPort = (JsonObject)port.DeepClone();
+                        mappedPort["ProviderId"] = mappedId.ToString("D");
+                        mappedPorts.Add(mappedPort);
+                    }
+                copy["Ports"] = mappedPorts;
+            }
+            copiedGroups.Add(copy);
+        }
+        targetGroups.AddRange(copiedGroups);
+        WriteGroups(target, targetGroups);
+
+        var variablePrefix = $"__EffectVariables_{stageName}_";
+        foreach (var key in target.Select(pair => pair.Key).Where(key => key.StartsWith(variablePrefix, StringComparison.Ordinal)).ToArray())
+            target.Remove(key);
+        foreach (var (key, value) in source.ToArray())
+            if (key.StartsWith(variablePrefix, StringComparison.Ordinal)
+                && RemapVariableDefinitions(value, variableMap) is { } definitions)
+                target[key] = definitions;
+
+        Commit();
+        return new
+        {
+            SourceClipId = sourceId,
+            TargetClipId = targetId,
+            Stage = stageName,
+            CopiedProviderCount = sourceProviders.Count,
+            Providers = targetProviders.OfType<JsonObject>().Where(provider => StageValueOf(provider) == stage)
+                .Select(provider => ProviderSnapshot(targetId, provider)).ToArray(),
+            Groups = ReadGroups(target).Select(group => GroupSnapshot(targetId, group)).ToArray(),
+        };
+    }
+
+    private static bool IsClipArgumentsType(string? typeName) => typeName is ClipArgumentsType or "TextArguments";
+
+    private static Guid NewId(HashSet<Guid> occupied)
+    {
+        Guid id;
+        do { id = Guid.NewGuid(); } while (!occupied.Add(id));
+        return id;
+    }
+
+    private static Guid? ReadGuid(JsonObject? obj, string name)
+        => Guid.TryParse(ProjectDocument.GetString(obj, name), out var id) ? id : null;
+
+    private static void RemapCopiedStageBindings(JsonObject provider, IReadOnlyDictionary<Guid, Guid> idMap, IReadOnlySet<Guid> remainingIds)
+    {
+        if (ProjectDocument.GetObject(provider, "AnchorsBindingState") is not { } bindings) return;
+        foreach (var (key, value) in bindings.ToArray())
+        {
+            if (key is OutputKey or OutputFieldKey || value is null) continue;
+            var source = value.ToString();
+            if (string.IsNullOrWhiteSpace(source) || source == InputAnchor || source == NoConnection
+                || source.StartsWith("builtin://", StringComparison.Ordinal)) continue;
+            if (source.StartsWith("provider://", StringComparison.Ordinal))
+            {
+                var rest = source["provider://".Length..];
+                int slash = rest.IndexOf('/');
+                if (slash <= 0 || !Guid.TryParse(rest[..slash], out var id)) continue;
+                var output = rest[(slash + 1)..];
+                if (idMap.TryGetValue(id, out var mapped)) bindings[key] = $"provider://{mapped:D}/{output}";
+                else if (!remainingIds.Contains(id)) bindings[key] = NoConnection;
+            }
+            else if (Guid.TryParse(source, out var sourceId))
+            {
+                if (idMap.TryGetValue(sourceId, out var mapped)) bindings[key] = mapped.ToString("D");
+                else if (!remainingIds.Contains(sourceId)) bindings[key] = NoConnection;
+            }
+        }
+    }
+
+    private static void PruneStageGroups(List<JsonObject> groups, IReadOnlySet<Guid> providerIds)
+    {
+        foreach (var group in groups)
+        {
+            foreach (var name in new[] { "ProviderIds", "Ports" })
+                if (ProjectDocument.GetArray(group, name) is { } items)
+                    for (int i = items.Count - 1; i >= 0; i--)
+                    {
+                        var id = name == "Ports"
+                            ? items[i] is JsonObject port ? ReadGuid(port, "ProviderId") : null
+                            : items[i] is not null && Guid.TryParse(items[i]!.ToString(), out var providerId) ? providerId : (Guid?)null;
+                        if (id is null || !providerIds.Contains(id.Value)) items.RemoveAt(i);
+                    }
+        }
+        while (true)
+        {
+            var empty = groups.Where(group => (ProjectDocument.GetArray(group, "ProviderIds")?.Count ?? 0) == 0
+                    && (ProjectDocument.GetArray(group, "ChildGroupIds")?.Count ?? 0) == 0)
+                .Select(group => ProjectDocument.GetGuid(group, "Id")).ToHashSet();
+            if (empty.Count == 0) break;
+            groups.RemoveAll(group => empty.Contains(ProjectDocument.GetGuid(group, "Id")));
+            foreach (var group in groups)
+                if (ProjectDocument.GetArray(group, "ChildGroupIds") is { } children)
+                    for (int i = children.Count - 1; i >= 0; i--)
+                        if (Guid.TryParse(children[i]?.ToString(), out var id) && empty.Contains(id)) children.RemoveAt(i);
+        }
+    }
+
+    private static JsonArray? RemapVariableDefinitions(JsonNode? value, IReadOnlyDictionary<Guid, Guid> variableMap)
+    {
+        var array = value as JsonArray
+            ?? (value is JsonValue textValue && textValue.TryGetValue<string>(out var text) ? JsonNode.Parse(text) as JsonArray : null);
+        if (array is null) return null;
+        var result = new JsonArray();
+        foreach (var item in array)
+        {
+            if (item is not JsonObject obj) continue;
+            var idKey = obj.Select(pair => pair.Key).FirstOrDefault(key => string.Equals(key, "Id", StringComparison.OrdinalIgnoreCase));
+            if (idKey is null || !Guid.TryParse(ProjectDocument.AsString(obj[idKey]), out var id)
+                || !variableMap.TryGetValue(id, out var mapped)) continue;
+            var copy = (JsonObject)obj.DeepClone();
+            copy[idKey] = mapped.ToString("D");
+            result.Add(copy);
+        }
+        return result.Count > 0 ? result : null;
+    }
+
+    private static readonly string[] PictureStageNames = ["SpeedVariance", "Parameters", "SourceReplacement", "Render", "Composition"];
+    private static readonly string[] TextStageNames = ["SpeedVariance", "Parameters", "Text", "VectorContent", "SourceReplacement", "Render", "Composition"];
+    private static readonly string[] VectorStageNames = ["SpeedVariance", "Parameters", "VectorContent", "SourceReplacement", "Render", "Composition"];
+    private static readonly string[] AudioStageNames = ["SpeedVariance", "Parameters", "Render", "Composition"];
+
+    private bool SupportsNativeEffects(JsonObject clip, int clipType) => clipType is (int)ClipType.TextClip or (int)ClipType.SubtitleClip
+        or (int)ClipType.VectorCanvasClip or (int)ClipType.VectorComponentClip
+        || clipType == (int)ClipType.PhotoClip && (ProjectDocument.GetString(clip, "TypeName") == "VectorPhotoClip"
+            || string.Equals(Path.GetExtension(ProjectDocument.GetString(clip, "FilePath")), ".svg", StringComparison.OrdinalIgnoreCase));
+
+    private string[] SupportedStageNames(JsonObject clip, int clipType)
+    {
+        if (clipType == (int)ClipType.AudioClip) return AudioStageNames;
+        if (clipType == (int)ClipType.MarkingClip && ProjectDocument.GetString(clip, "TypeName") == "RenderOutputClip")
+            return ["Composition"];
+        if (clipType is (int)ClipType.TextClip or (int)ClipType.SubtitleClip) return TextStageNames;
+        if (clipType is (int)ClipType.VectorCanvasClip or (int)ClipType.VectorComponentClip) return VectorStageNames;
+        return SupportsNativeEffects(clip, clipType) ? VectorStageNames : PictureStageNames;
+    }
+
+    private HashSet<string> TargetTokens(string? target) => (target ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Where(token => token is not ("IsKeyFramed" or "IsNotVisibleInEffectEditor" or "IsNotVisibleInNewEffectSelector"))
+        .ToHashSet(StringComparer.Ordinal);
+
+    private static HashSet<string> SelectionTargetFor(string stageName, int clipType, bool hasBoundSoundTrack)
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        bool audio = clipType == (int)ClipType.AudioClip;
+        switch (stageName)
+        {
+            case "Text":
+                result.UnionWith(["Text", "ValueProvider"]);
+                break;
+            case "VectorContent":
+                result.UnionWith(["VectorComponent", "VectorPicture", "ValueProvider"]);
+                break;
+            case "SpeedVariance":
+                result.UnionWith(["SpeedVariance", "ValueProvider"]);
+                break;
+            case "Composition":
+                result.UnionWith(["Transform", "ValueProvider"]);
+                if (audio) result.UnionWith(["Audio", "AudioMixture"]);
+                else
+                {
+                    result.UnionWith(["Mixture", "Video", "ColorAdjustment"]);
+                    if (clipType == (int)ClipType.VideoClip || hasBoundSoundTrack) result.UnionWith(["Audio", "AudioMixture"]);
+                }
+                break;
+            case "SourceReplacement":
+                result.UnionWith(["SourceReplacement", "ValueProvider"]);
+                break;
+            case "Render":
+                result.Add("ValueProvider");
+                if (audio) result.Add("Audio");
+                else
+                {
+                    result.UnionWith(["Video", "ColorAdjustment", "ClipPosition"]);
+                    if (hasBoundSoundTrack) result.Add("Audio");
+                }
+                break;
+            default:
+                result.UnionWith(["Video", "ColorAdjustment", "ClipPosition", "ValueProvider"]);
+                break;
+        }
+        return result;
+    }
+
+    private HashSet<string>? EffectTargetFor(JsonObject clip, int clipType)
+    {
+        if (clipType is (int)ClipType.Special or (int)ClipType.MarkingClip) return null;
+        if (clipType == (int)ClipType.AudioClip) return ["Audio"];
+        if (clipType is (int)ClipType.TextClip or (int)ClipType.SubtitleClip)
+            return ["Text", "Video", "VectorPicture", "ClipPosition"];
+        if (clipType is (int)ClipType.VectorCanvasClip or (int)ClipType.VectorComponentClip)
+            return ["Video", "VectorComponent", "VectorPicture", "ClipPosition"];
+        var result = new HashSet<string>(["Video", "ClipPosition"], StringComparer.Ordinal);
+        if (SupportsNativeEffects(clip, clipType)) result.Add("VectorPicture");
+        return result;
+    }
+
+    private bool CanTargetReceiveStage(JsonObject target, int clipType, string stageName, List<JsonObject> sourceProviders)
+    {
+        if (!SupportedStageNames(target, clipType).Contains(stageName)) return false;
+        var selection = SelectionTargetFor(stageName, clipType, !string.IsNullOrWhiteSpace(ProjectDocument.GetString(target, "BindedSoundTrack")));
+        var effect = EffectTargetFor(target, clipType);
+        foreach (var provider in sourceProviders)
+        {
+            var typeName = ProjectDocument.GetString(provider, "TypeName") ?? "";
+            var capability = Catalog().Effects.FirstOrDefault(item => string.Equals(item.TypeName, typeName, StringComparison.Ordinal))
+                ?? throw new KeyNotFoundException($"Effect provider type '{typeName}' is unavailable.");
+            bool render = capability.SupportedStages.Contains("Render");
+            bool pictureEffect = capability.EffectType is "NormalEffect" or "ContinuousEffect";
+            bool audioEffect = capability.EffectType is "AudioNormalEffect" or "AudioContinuousEffect";
+            bool rendering = capability.EffectType == "Transform" ? stageName == "Composition"
+                : capability.SupportedStages.Contains(stageName) || stageName == "Composition" && render
+                    && (pictureEffect && (capability.Target.Contains("Video", StringComparison.Ordinal)
+                            || capability.Target.Contains("ColorAdjustment", StringComparison.Ordinal))
+                        || audioEffect && capability.Target.Contains("Audio", StringComparison.Ordinal));
+            if (!rendering) return false;
+            if (typeName is "RenderOutput" or "AudioOutput" or "ClipValueInput" or "ClipValueOutput"
+                or "EffectVariableRead" or "EffectVariableWrite" or "__Self__" or "__Under__" or "__AudioSelf__" or "__AudioUnder__") continue;
+            var tokens = TargetTokens(capability.Target);
+            if (tokens.Contains("Pipeline") || tokens.Contains("ValueProvider") || tokens.Contains("InternalUse")) continue;
+            if (capability.EffectType == "Transform") continue;
+            if (tokens.Contains("NotSpecified")) continue;
+            if (!tokens.Overlaps(selection) && (effect is null || !tokens.Overlaps(effect))) return false;
+        }
+        return true;
+    }
+
     private void ApplyProviderFields(JsonObject provider, JsonObject values, bool reset)
     {
         var capability = Capability(ProjectDocument.GetString(provider, "TypeName"));

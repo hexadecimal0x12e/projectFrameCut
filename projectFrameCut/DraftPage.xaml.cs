@@ -117,18 +117,8 @@ public partial class DraftPage : ContentPage, IDraftPage
     public readonly string[] DirectoriesNeeded =
     [
         "saveSlots",
-        "thumbs",
         "assets",
-        "proxy",
-#if WINDOWS
-        "thumbs\\perClip\\timeline",
-        "thumbs\\perClip\\dynamic",
-        "thumbs\\clipLocalFallback",
-#else
-        "thumbs/perClip/timeline",
-        "thumbs/perClip/dynamic",
-        "thumbs/clipLocalFallback",
-#endif
+        "proxy"
     ];
 
     static readonly JsonSerializerOptions savingOpts = DraftImportAndExportHelper.DraftJSONOption;
@@ -148,7 +138,8 @@ public partial class DraftPage : ContentPage, IDraftPage
     private double _currentFrame = 0;
     public double CurrentFrame => _currentFrame;
 
-    TapGestureRecognizer nopGesture = new(), rulerTapGesture = new();
+    TapGestureRecognizer nopGesture = new(), rulerTapGesture = new(), playheadTapGesture = new();
+    PanGestureRecognizer playheadPanGesture = new();
 
     int trackCount = 0;
     double _startPreviewHeight = 0;
@@ -159,6 +150,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     // Parameters for resizing popup when window size changes
     private double _popupHeightRatio = 0;
     private double _popupWidthRatio = 0;
+    private Grid? _popupResizeLayer;
 
 
     private Size WindowSize = new(500, 500);
@@ -177,10 +169,8 @@ public partial class DraftPage : ContentPage, IDraftPage
     private bool _syncingFixedClipInfoTabs;
     private int _fixedClipInfoVersion;
 
-
-
-    private const double SnapGridPixels = 10.0;
-    private const double SnapThresholdPixels = 8.0;
+    private double SnapGridPixels = 10.0;
+    private double SnapThresholdPixels = 8.0;
     private bool SnapEnabled = true;
     private Func<int, double, ClipElementUI>? _pendingClipPlacementFactory = null;
     private string? _pendingClipPlacementName = null;
@@ -211,11 +201,23 @@ public partial class DraftPage : ContentPage, IDraftPage
     private Border? _draftContextMenu;
     private Point _draftContextMenuAnchor;
     private double _draftContextMenuNaturalHeight;
-    private const double DraftContextMenuWidth = 300;
-    private const double DraftContextMenuMaxHeight = 420;
+    private double DraftContextMenuWidth = 300;
+    private double DraftContextMenuMaxHeight = 420;
     private const string OverlayPopupExpandAnimationName = "OverlayPopupExpand";
 #if WINDOWS
     private Guid? _panAuthorizedClipId = null;
+    private Microsoft.UI.Xaml.Controls.ScrollViewer? _timelineTouchViewer;
+    private Microsoft.UI.Xaml.Controls.ScrollViewer? _timelineTouchTracksViewer;
+    private readonly Dictionary<uint, Windows.Foundation.Point> _timelineTouchPoints = [];
+    private readonly Dictionary<uint, Microsoft.UI.Xaml.Input.Pointer> _timelineTouchPointers = [];
+    private uint _timelinePinchPointerA;
+    private uint _timelinePinchPointerB;
+    private double _timelinePinchStartZoom = 1d;
+    private double _timelinePinchStartDistance = 1d;
+    private bool _timelineTouchZoomActive;
+    private bool _timelineTouchScrollDisabled;
+    private Microsoft.UI.Xaml.Controls.ScrollMode _timelineSavedHorizontalScrollMode;
+    private Microsoft.UI.Xaml.Controls.ScrollMode _tracksSavedVerticalScrollMode;
 #endif
     readonly ConcurrentDictionary<Guid, Guid> _ghostByClipId = new();  // original clip ID → ghost clip ID
     readonly ConcurrentDictionary<Guid, Guid> _shadowByClipId = new(); // original clip ID → shadow clip ID
@@ -256,13 +258,13 @@ public partial class DraftPage : ContentPage, IDraftPage
     private IHistoryGraphProvider? _activeHistoryProvider;
     private RemoteProjectSession? _remoteProjectSession;
     private bool _remoteSessionDetached;
-    private const int RemoteProjectSyncIntervalMs = 2000;
+    private int RemoteProjectSyncIntervalMs = 2000;
     private CancellationTokenSource? _remoteProjectMonitorCts;
     private CancellationTokenSource? _localEditingMonitorCts;
     private long _remoteChangePromptedRevision = -1;
     private string _remoteChangePromptedHash = string.Empty;
-    private const int RenderBackendHealthCheckIntervalMs = 5000;
-    private static readonly TimeSpan RenderBackendReconnectTimeout = TimeSpan.FromSeconds(30);
+    private int RenderBackendHealthCheckIntervalMs = 5000;
+    private TimeSpan RenderBackendReconnectTimeout = TimeSpan.FromSeconds(30);
     private readonly SemaphoreSlim _renderBackendRestartLock = new(1, 1);
     private CancellationTokenSource? _renderBackendWatchdogCts;
     private DateTime? _renderBackendDisconnectedSinceUtc;
@@ -425,7 +427,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     public bool AutoSavePreviewAreaHeight { get; set; } = true;
     /// <summary>Initial form override. Use SwitchFormAsync to change the active form.</summary>
     public bool? UseCompactLayout { get; set; } = null;
-    public bool IsFixedLayout => IsMobileForm;
+    public bool IsFixedLayout { get; set; }
     public int QuickCommandSlotCount { get; set; } = DeviceInfo.Idiom switch
     {
         var t when t == DeviceIdiom.Desktop => 8,
@@ -463,6 +465,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     private readonly SemaphoreSlim _propertyPreviewLock = new(1, 1);
     private int _propertyPreviewVersion;
     public bool ReverseScrollLockKeyBehavior { get { return field; } set { if (field == value) return; field = value; OnPropertyChanged(nameof(ReverseScrollLockKeyBehavior)); RefreshToggleCommandStates(); } } = false;
+    public bool EnableTimelineQuickAdd { get; set; } = false;
     public bool IsKeyframeRecordingEnabled
     {
         get => ClipEditor?.EnableKeyframeRecording ?? false;
@@ -648,7 +651,9 @@ public partial class DraftPage : ContentPage, IDraftPage
     {
         int completed = 0;
         var trackIds = Clips.Values.Select(c => c.origTrack ?? 0)
-            .Concat(MutedTracks.Where(id => id <= int.MaxValue).Select(id => (int)id)).ToArray();
+            .Concat(MutedTracks.Where(id => id <= int.MaxValue).Select(id => (int)id))
+            .Concat(ReadAnnotations().Select(a => a.TrackId).Where(id => id >= 0))
+            .ToArray();
         var maxMainTrack = trackIds.Where(id => id < SubTrackOffset).DefaultIfEmpty(0).Max();
         for (int i = 0; i <= maxMainTrack; i++)
         {
@@ -678,6 +683,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         if (yieldToDispatcher) await Task.Delay(1, cancellationToken);
         await UpdateAdjacencyForTrack(cancellationToken);
         UpdateTimelineWidth();
+        RefreshAnnotationMarkers();
         // Preview initialization can be slow (especially for vector content), so make the editor's
         // clip map available before the page becomes interactive, but only after every clip has a
         // corresponding element in Tracks.
@@ -917,7 +923,6 @@ public partial class DraftPage : ContentPage, IDraftPage
         if (IsRemoteProject)
         {
             Directory.CreateDirectory(dynamicPreviewCacheRoot);
-            Directory.CreateDirectory(ProjectCachePaths.ResolvePath(previewer.ProjectRoot, "thumbs"));
         }
         DynamicPreview.DiskCacheRoot = dynamicPreviewCacheRoot;
 
@@ -990,6 +995,8 @@ public partial class DraftPage : ContentPage, IDraftPage
             }
 
             rulerTapGesture.Tapped += PlayheadTapped;
+            playheadTapGesture.Tapped += PlayheadTapped;
+            playheadPanGesture.PanUpdated += PlayheadPanUpdated;
             OnClipChanged += DraftChanged;
             UpdatePlayheadPosition();
             Loaded += DraftPage_Loaded;
@@ -1006,6 +1013,37 @@ public partial class DraftPage : ContentPage, IDraftPage
         LoadProjectPlugins = environment.LoadProjectPlugins;
         UseDynamicPreview = environment.UseDynamicPreview;
         UseLightweightDynamicPreviewHost = environment.UseLightweightDynamicPreviewHost;
+
+        static bool IsHandledElsewhere(string name) =>
+            name is nameof(DraftLaunchEnvironment.UseDaemon)
+                or nameof(DraftLaunchEnvironment.UseIndependentEditingService)
+                or nameof(DraftLaunchEnvironment.UseExternalBackend)
+                or nameof(DraftLaunchEnvironment.LoadProjectPlugins)
+                or nameof(DraftLaunchEnvironment.ShowBackendConsole)
+                or nameof(DraftLaunchEnvironment.UseDynamicPreview)
+                or nameof(DraftLaunchEnvironment.UseLightweightDynamicPreviewHost);
+
+        void ApplyValue(string name, object? value)
+        {
+            if (IsHandledElsewhere(name)) return;
+            var targetName = name == nameof(DraftLaunchEnvironment.DraggingDenoise) ? nameof(Denoise) : name;
+            var property = GetType().GetProperty(targetName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (property?.GetSetMethod(true) is not null)
+            {
+                property.SetValue(this, value);
+                return;
+            }
+
+            var field = GetType().GetField(targetName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                ?? throw new InvalidOperationException($"Draft launch option '{name}' has no matching DraftPage member.");
+            field.SetValue(this, value);
+        }
+
+        foreach (var property in typeof(DraftLaunchEnvironment).GetProperties(BindingFlags.Instance | BindingFlags.Public))
+            ApplyValue(property.Name, property.GetValue(environment));
+        foreach (var field in typeof(DraftLaunchEnvironment).GetFields(BindingFlags.Instance | BindingFlags.Public))
+            ApplyValue(field.Name, field.GetValue(environment));
+        if (UseCompactLayout is not null) InitialForm = null;
     }
 
     internal async Task PrepareRenderBackendAsync(CancellationToken cancellationToken)
@@ -1129,6 +1167,8 @@ public partial class DraftPage : ContentPage, IDraftPage
         if (Width < Height) RightMenuBar.IsVisible = false;
 
         RulerLayout.GestureRecognizers.Add(rulerTapGesture);
+        PlayheadLine.GestureRecognizers.Add(playheadTapGesture);
+        PlayheadLine.GestureRecognizers.Add(playheadPanGesture);
 
         UpdatePlayheadHeight();
         Window.SizeChanged += Window_SizeChanged;
@@ -1199,7 +1239,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         CurrentPlayheadLabel.Text = $"{TimeSpan.FromSeconds(_currentFrame * SecondsPerFrame):mm\\:ss\\.ff} / {TimeSpan.FromSeconds(ProjectDuration * SecondsPerFrame):mm\\:ss\\.ff}";
         if (!SupportsRemoteHttpRpc || !SettingsManager.IsBoolSettingTrue("remote_EnableRemoteRPC")) ProjectNameMenuBarItem.Remove(RemoteHttpRpcMenuItem);
         StartAdaptiveFormMonitoring();
-        await SwitchFormAsync(IsPreviewForm ? DraftPageForm.Preview : GetAdaptiveForm());
+        await SwitchFormAsync(IsPreviewForm ? DraftPageForm.Preview : GetInitialForm());
         RestoreInteractableEditorState();
         StartRenderBackendWatchdog();
         await DraftChangedAsync(sender, new ClipUpdateEventArgs { NoSave = true });
@@ -1426,6 +1466,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     private async Task InitializeWorkspaceAsync(bool yieldToDispatcher, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        InitializeTimelinePinchGesture();
         var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, wrapSoundtrackAsClip: true, includeUiOnlyClips: true, fixOverlap: false, rebuildEffects: false);
         var storageRoot = IsRemoteProject ? previewer.LocalProjectRoot : WorkingPath;
         IWorkspaceStorage storage = string.IsNullOrWhiteSpace(storageRoot) ? NullWorkspaceStorage.Instance : new FileWorkspaceStorage(storageRoot);
@@ -2546,6 +2587,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             }
         }
         Tracks = rebuiltTracks;
+        ProjectAnnotations.RemapTracks(ProjectInfo.Properties, remap);
         var mutedTracks = remap.Where(entry => MutedTracks.Contains((uint)entry.Key)).Select(entry => (uint)entry.Value).ToArray();
         MutedTracks.Clear();
         MutedTracks.UnionWith(mutedTracks);
@@ -3486,6 +3528,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     {
         if (sender is not Border border) return;
         if (border.BindingContext is not ClipElementUI clip) return;
+        if (_timelinePinching) return;
 
 #if WINDOWS
         if (e.StatusType == GestureStatus.Started && !IsClipPanStartAuthorized(clip))
@@ -4793,6 +4836,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     private void HandleResizePan(object? sender, PanUpdatedEventArgs e, bool left)
     {
         if (sender is not Border { BindingContext: ClipElementUI clip }) return;
+        if (_timelinePinching) return;
         switch (e.StatusType)
         {
             case GestureStatus.Started:
@@ -6936,7 +6980,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             _suppressTimelineTapOnce = false;
             _suppressClipTapOnce = false;
             CancelQuickAddLongPress();
-            if (IsReadonly || IsClipMoving || _pendingClipPlacementFactory is not null) return;
+            if (IsReadonly || IsClipMoving || _pendingClipPlacementFactory is not null || !EnableTimelineQuickAdd) return;
             int? trackId = trackIdOf();
             var trackLayout = trackLayoutOf();
             if (trackId is null || trackLayout is null) return;
@@ -6967,7 +7011,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 var candidate = _quickAddPressCandidate;
                 _quickAddPressCandidate = null;
                 if (candidate is null) return;
-                if (IsReadonly || IsClipMoving || _pendingClipPlacementFactory is not null) return;
+                if (IsReadonly || IsClipMoving || _pendingClipPlacementFactory is not null || !EnableTimelineQuickAdd) return;
                 _suppressTimelineTapOnce = true;
                 _suppressClipTapOnce = true;
                 ShowQuickAddMenu(candidate.Value.TrackId, candidate.Value.StartX, candidate.Value.Anchor);
@@ -7458,17 +7502,17 @@ public partial class DraftPage : ContentPage, IDraftPage
             Spacing = 0,
             Padding = new Thickness(4, 2)
         };
-        content.Add(new Label
-        {
-            Text = clip?.DisplayName ?? Localized.DraftPage_ContextMenu_Edit,
-            FontSize = 13,
-            FontAttributes = FontAttributes.Bold,
-            Margin = new Thickness(8, 4, 8, 6),
-            HeightRequest = 30,
-            VerticalTextAlignment = TextAlignment.Center,
-            LineBreakMode = LineBreakMode.TailTruncation,
-            MaxLines = 1
-        });
+        //content.Add(new Label
+        //{
+        //    Text = clip?.DisplayName ?? Localized.DraftPage_ContextMenu_Edit,
+        //    FontSize = 13,
+        //    FontAttributes = FontAttributes.Bold,
+        //    Margin = new Thickness(8, 4, 8, 6),
+        //    HeightRequest = 30,
+        //    VerticalTextAlignment = TextAlignment.Center,
+        //    LineBreakMode = LineBreakMode.TailTruncation,
+        //    MaxLines = 1
+        //});
 
         int groupBreakCount = 0;
         foreach (var action in actions)
@@ -7497,14 +7541,21 @@ public partial class DraftPage : ContentPage, IDraftPage
             HideDraftContextMenu,
             out var scrim,
             out var tail);
-        _draftContextMenuScrim = scrim;
-        _draftContextMenuTail = tail;
-        UpdateDraftContextMenuLayout();
-        OverlayLayer.Add(scrim);
-        OverlayLayer.Add(tail);
-        OverlayLayer.Add(_draftContextMenu);
-        LogDiagnostic($"Open draft context menu: target={context.TargetKind}, track={trackId}, clip={clip?.Id}.");
-        await AnimateOverlayPopupExpandAsync(_draftContextMenu, tail, scrim);
+        if (CurrentForm == DraftPageForm.Mobile)
+        {
+            await ShowAPopup(_draftContextMenu, mode: "bottom", disableScrollWrapping: true);
+        }
+        else
+        {
+            _draftContextMenuScrim = scrim;
+            _draftContextMenuTail = tail;
+            UpdateDraftContextMenuLayout();
+            OverlayLayer.Add(scrim);
+            OverlayLayer.Add(tail);
+            OverlayLayer.Add(_draftContextMenu);
+            LogDiagnostic($"Open draft context menu: target={context.TargetKind}, track={trackId}, clip={clip?.Id}.");
+            await AnimateOverlayPopupExpandAsync(_draftContextMenu, tail, scrim);
+        }
     }
 
     private List<DraftContextMenuAction> BuildDraftContextMenuActions(
@@ -7517,21 +7568,24 @@ public partial class DraftPage : ContentPage, IDraftPage
         bool canEdit = !context.IsReadOnly;
         var actions = new List<DraftContextMenuAction>
         {
-            new(Localized.DraftPage_ContextMenu_Edit, "\ue8b8",
-                () => targetClip is null ? Task.CompletedTask
-                    : ShowAPopup(clip: targetClip, border: targetClip.Clip),
-                targetClip is not null),
+            new(Localized.DraftPage_ContextMenu_Annotation, "\ue266",
+                () => AddAnnotationAsync(context.Frame, context.TrackId ?? targetClip?.origTrack ?? 0, targetClip),
+                canEdit),
             new(Localized.DraftPage_MenuBar_Edit_Add, "\ue145", () =>
             {
                 if (context.TrackId is not int trackId) return Task.CompletedTask;
                 ShowQuickAddMenu(trackId, Math.Max(0, startX), anchor);
                 return Task.CompletedTask;
             }, context.TrackId is not null && canEdit),
+            new(Localized.DraftPage_ContextMenu_Edit, "\ue8b8",
+                () => targetClip is null ? Task.CompletedTask
+                    : ShowAPopup(clip: targetClip, border: targetClip.Clip),
+                targetClip is not null, StartsGroup: true),
             new(Localized.DraftPage_MenuBar_Edit_Copy, "\ue14d", () =>
             {
                 CaptureSelectionToClipboard(false);
                 return Task.CompletedTask;
-            }, hasSelection, StartsGroup: true),
+            }, hasSelection),
             new(Localized.DraftPage_MenuBar_Edit_Cut, "\ue14e", CutSelectionAsync,
                 hasSelection && canEdit),
             new(Localized.DraftPage_MenuBar_Edit_Paste, "\ue14f", PasteClipboardAsync,
@@ -7802,7 +7856,6 @@ public partial class DraftPage : ContentPage, IDraftPage
     private void ReAdjustPopupForWindowSize()
     {
         if (popupShowingDirection == "none") return;
-        if (UseCommunityToolkitPopupInsteadOfOverlayLayer) return;
 
         var size = GetPopupHostSize();
         if (size.Width <= 0 || size.Height <= 0) return;
@@ -7812,6 +7865,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             switch (popupShowingDirection)
             {
                 case "bottom":
+                    if (UseCommunityToolkitPopupInsteadOfOverlayLayer) return;
                     if (_popupHeightRatio > 0)
                     {
                         double newHeight = Math.Min(size.Height * _popupHeightRatio, size.Height - 20);
@@ -7825,19 +7879,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 case "dialog":
                     if (_popupHeightRatio > 0 && _popupWidthRatio > 0)
                     {
-                        double desiredHeight = size.Height * _popupHeightRatio;
-                        double desiredWidth = size.Width * _popupWidthRatio;
-                        const double margin = 20;
-                        double popupWidth = Math.Min(desiredWidth, Math.Max(200, size.Width - margin * 2));
-                        double popupHeight = Math.Min(desiredHeight, Math.Max(120, size.Height - margin * 2));
-                        double targetX = (size.Width - popupWidth) / 2.0;
-                        double targetY = (size.Height - popupHeight) / 2.0;
-                        if (targetX < margin) targetX = margin;
-                        if (targetY < margin) targetY = margin;
-                        Popup.WidthRequest = popupWidth;
-                        Popup.HeightRequest = popupHeight;
-                        Popup.TranslationX = targetX;
-                        Popup.TranslationY = targetY;
+                        ApplyDialogPopupSize(size.Width * _popupWidthRatio, size.Height * _popupHeightRatio, size);
                     }
                     break;
             }
@@ -7890,6 +7932,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         popupShowingDirection = "none";
         _popupHeightRatio = 0;
         _popupWidthRatio = 0;
+        _popupResizeLayer = null;
         OverlayLayer.BackgroundColor = Colors.Transparent;
         RestoreMobilePanelContent();
     }
@@ -7980,7 +8023,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         OverlayLayer.BackgroundColor = Colors.Transparent;
 
 
-        var size = new Size(OverlayLayer.Width, OverlayLayer.Height);
+        var size = GetPopupHostSize();
         if (size.Width <= 0 || size.Height <= 0) size = new Size(this.Width, this.Height);
         if (size.Width <= 0 || size.Height <= 0) size = WindowSize;
 
@@ -7989,35 +8032,27 @@ public partial class DraftPage : ContentPage, IDraftPage
         if (double.IsNaN(size.Width) || size.Width <= 0) size.Width = 1000;
         if (double.IsNaN(size.Height) || size.Height <= 0) size.Height = 800;
 
-        _popupHeightRatio = size.Height > 0 ? desiredHeight / size.Height : 0;
-        _popupWidthRatio = size.Width > 0 ? desiredWidth / size.Width : 0;
-
-        // NOTE: call site passes (height, width). Keep signature but treat:
-        // x => desired height, y => desired width.
-
-        const double Ymargin = 20;
-        double Xmargin = DeviceInfo.Idiom switch { var t when t == DeviceIdiom.Phone => 8, _ => 20 };
-        double popupWidth = Math.Min(desiredWidth, Math.Max(200, size.Width - Xmargin * 2));
-        double popupHeight = Math.Min(desiredHeight, Math.Max(120, size.Height - Ymargin * 2));
-
-        double targetX = (size.Width - popupWidth) / 2.0;
-        double targetY = (size.Height - popupHeight) / 2.0;
-        if (targetX < Xmargin) targetX = Xmargin;
-        if (targetY < Ymargin) targetY = Ymargin;
+        const double minimumMargin = 50;
+        double maxPopupWidth = Math.Max(0, size.Width - minimumMargin * 2);
+        double maxPopupHeight = Math.Max(0, size.Height - minimumMargin * 2);
+        double popupWidth = Math.Min(desiredWidth, maxPopupWidth);
+        double popupHeight = Math.Min(desiredHeight, maxPopupHeight);
+        View popupContent = UseCommunityToolkitPopupInsteadOfOverlayLayer && !disableScrollWrapping
+            ? new ScrollView { Content = content }
+            : content;
+        bool useToolkitPopup = UseCommunityToolkitPopupInsteadOfOverlayLayer;
+        _popupHeightRatio = size.Height > 0 ? popupHeight / size.Height : 0;
+        _popupWidthRatio = size.Width > 0 ? popupWidth / size.Width : 0;
 
         try
         {
-            if (Popup is not null)
-                OverlayLayer.Remove(Popup);
+            if (_popupResizeLayer is not null)
+                OverlayLayer.Remove(_popupResizeLayer);
         }
         catch { }
 
         Popup = new Border
         {
-            WidthRequest = popupWidth,
-            HeightRequest = popupHeight,
-            TranslationX = targetX,
-            TranslationY = size.Height + 10,
             BackgroundColor = colors.Background,
             Stroke = colors.Border,
             StrokeShape = new RoundRectangle
@@ -8025,32 +8060,30 @@ public partial class DraftPage : ContentPage, IDraftPage
                 CornerRadius = 8,
                 StrokeThickness = 1
             },
-            Padding = 12,
+            Padding = useToolkitPopup ? 0 : 12,
             Shadow = new Shadow
             {
                 Radius = 0,
                 Brush = Colors.Transparent
             },
-            Content = content,
-            Opacity = 0.0,
-            Scale = 0.97
+            Content = useToolkitPopup ? null : popupContent,
+            HorizontalOptions = LayoutOptions.Fill,
+            VerticalOptions = LayoutOptions.Fill
         };
+        var popupResizeLayer = CreatePopupResizeLayer(
+            popupContent, Popup, popupWidth, popupHeight, maxPopupWidth, maxPopupHeight, useToolkitPopup);
+        _popupResizeLayer = popupResizeLayer;
+        if (!useToolkitPopup)
+        {
+            popupResizeLayer.TranslationX = (size.Width - popupWidth) / 2.0;
+            popupResizeLayer.TranslationY = size.Height + 10;
+        }
+
         if (UseCommunityToolkitPopupInsteadOfOverlayLayer)
         {
-            // 使用 CommunityToolkit Popup
-            View popupContentView = disableScrollWrapping
-                ? content
-                : new ScrollView
-                {
-                    Content = content
-                };
-
-            popupContentView.WidthRequest = popupWidth;
-            popupContentView.HeightRequest = popupHeight;
-
             _currentCommunityToolkitPopup = new CommunityToolkit.Maui.Views.Popup
             {
-                Content = popupContentView,
+                Content = popupResizeLayer,
                 CanBeDismissedByTappingOutsideOfPopup = IsPopupClosableByTapBackground,
                 HorizontalOptions = LayoutOptions.Center,
                 VerticalOptions = LayoutOptions.Center
@@ -8063,8 +8096,8 @@ public partial class DraftPage : ContentPage, IDraftPage
             try
             {
                 OverlayLayer.InputTransparent = false;
-                Popup.GestureRecognizers.Add(nopGesture);
-                OverlayLayer.Add(Popup);
+                popupResizeLayer.GestureRecognizers.Add(nopGesture);
+                OverlayLayer.Add(popupResizeLayer);
             }
             catch (Exception ex)
             {
@@ -8075,26 +8108,148 @@ public partial class DraftPage : ContentPage, IDraftPage
             const uint entranceMs = 220u;
             try
             {
-                await Task.WhenAll(
-                    Popup.FadeToAsync(1.0, entranceMs, Easing.CubicOut),
-                    Popup.ScaleToAsync(1, entranceMs, Easing.CubicOut),
-                    Popup.TranslateToAsync(targetX, targetY, entranceMs, Easing.CubicOut),
+                var entranceAnimations = new List<Task>
+                {
+                    popupResizeLayer.FadeToAsync(1.0, entranceMs, Easing.CubicOut),
+                    popupResizeLayer.ScaleToAsync(1, entranceMs, Easing.CubicOut),
+                    popupResizeLayer.TranslateToAsync(
+                        (size.Width - popupWidth) / 2.0, (size.Height - popupHeight) / 2.0, entranceMs, Easing.CubicOut),
                     AnimatePopupScrimAsync(entranceMs)
-                );
+                };
+                await Task.WhenAll(entranceAnimations);
             }
             catch
             {
                 try
                 {
-                    Popup.Opacity = 1.0;
-                    Popup.Scale = 1;
-                    Popup.TranslationX = targetX;
-                    Popup.TranslationY = targetY;
+                    popupResizeLayer.Opacity = 1.0;
+                    popupResizeLayer.Scale = 1;
+                    popupResizeLayer.TranslationX = (size.Width - popupWidth) / 2.0;
+                    popupResizeLayer.TranslationY = (size.Height - popupHeight) / 2.0;
                     OverlayLayer.BackgroundColor = Color.FromArgb("#55000000");
                 }
                 catch { }
             }
 
+        }
+    }
+
+    private Grid CreatePopupResizeLayer(
+        View content, Border popupBorder, double width, double height,
+        double maxWidth, double maxHeight, bool useToolkitPopup)
+    {
+        const double handleSize = 12;
+        var grid = new Grid
+        {
+            WidthRequest = width,
+            HeightRequest = height,
+            MaximumWidthRequest = maxWidth,
+            MaximumHeightRequest = maxHeight,
+            Opacity = useToolkitPopup ? 1 : 0,
+            Scale = useToolkitPopup ? 1 : 0.97,
+            CascadeInputTransparent = false,
+            BackgroundColor = Colors.Transparent
+        };
+        if (useToolkitPopup)
+        {
+            grid.Children.Add(new ContentView { Content = content, Margin = handleSize });
+        }
+        else
+        {
+            grid.Children.Add(popupBorder);
+        }
+
+        var handles = new Grid
+        {
+            InputTransparent = true,
+            CascadeInputTransparent = false,
+            RowDefinitions =
+            {
+                new RowDefinition(handleSize),
+                new RowDefinition(GridLength.Star),
+                new RowDefinition(handleSize)
+            },
+            ColumnDefinitions =
+            {
+                new ColumnDefinition(handleSize),
+                new ColumnDefinition(GridLength.Star),
+                new ColumnDefinition(handleSize)
+            }
+        };
+        grid.Children.Add(handles);
+
+        void AddHandle(int row, int column, int horizontalDirection, int verticalDirection, PointerCursorKind cursorKind)
+        {
+            var handle = new BoxView
+            {
+                BackgroundColor = Color.FromArgb("#01000000"),
+                InputTransparent = false
+            };
+            Grid.SetRow(handle, row);
+            Grid.SetColumn(handle, column);
+            handles.Children.Add(handle);
+            PointerCursorHelper.SetCursor(handle, cursorKind);
+
+            double startWidth = width, startHeight = height;
+            Size startHostSize = default;
+            var pan = new PanGestureRecognizer();
+            pan.PanUpdated += (_, e) =>
+            {
+                if (e.StatusType == GestureStatus.Started)
+                {
+                    startWidth = grid.WidthRequest > 0 ? grid.WidthRequest : grid.Width;
+                    startHeight = grid.HeightRequest > 0 ? grid.HeightRequest : grid.Height;
+                    startHostSize = GetPopupHostSize();
+                }
+                else if (e.StatusType == GestureStatus.Running)
+                {
+                    ApplyDialogPopupSize(
+                        startWidth + e.TotalX * horizontalDirection,
+                        startHeight + e.TotalY * verticalDirection,
+                        startHostSize);
+                }
+            };
+            handle.GestureRecognizers.Add(pan);
+        }
+
+        AddHandle(0, 0, -1, -1, PointerCursorKind.NorthwestSoutheastResize);
+        AddHandle(0, 1, 0, -1, PointerCursorKind.VerticalResize);
+        AddHandle(0, 2, 1, -1, PointerCursorKind.NortheastSouthwestResize);
+        AddHandle(1, 0, -1, 0, PointerCursorKind.HorizontalResize);
+        AddHandle(1, 2, 1, 0, PointerCursorKind.HorizontalResize);
+        AddHandle(2, 0, -1, 1, PointerCursorKind.NortheastSouthwestResize);
+        AddHandle(2, 1, 0, 1, PointerCursorKind.VerticalResize);
+        AddHandle(2, 2, 1, 1, PointerCursorKind.NorthwestSoutheastResize);
+        return grid;
+    }
+
+    private void ApplyDialogPopupSize(double width, double height, Size? hostSize = null)
+    {
+        if (_popupResizeLayer is null) return;
+        var size = hostSize ?? GetPopupHostSize();
+        if (size.Width <= 0 || size.Height <= 0) return;
+
+        const double minimumMargin = 50;
+        double maxWidth = Math.Max(0, size.Width - minimumMargin * 2);
+        double maxHeight = Math.Max(0, size.Height - minimumMargin * 2);
+        width = Math.Clamp(width, Math.Min(200, maxWidth), maxWidth);
+        height = Math.Clamp(height, Math.Min(120, maxHeight), maxHeight);
+
+        if (_popupResizeLayer.MaximumWidthRequest != maxWidth)
+            _popupResizeLayer.MaximumWidthRequest = maxWidth;
+        if (_popupResizeLayer.MaximumHeightRequest != maxHeight)
+            _popupResizeLayer.MaximumHeightRequest = maxHeight;
+        if (_popupResizeLayer.WidthRequest != width) _popupResizeLayer.WidthRequest = width;
+        if (_popupResizeLayer.HeightRequest != height) _popupResizeLayer.HeightRequest = height;
+        _popupWidthRatio = width / size.Width;
+        _popupHeightRatio = height / size.Height;
+
+        if (!UseCommunityToolkitPopupInsteadOfOverlayLayer)
+        {
+            double x = (size.Width - width) / 2.0;
+            double y = (size.Height - height) / 2.0;
+            if (_popupResizeLayer.TranslationX != x) _popupResizeLayer.TranslationX = x;
+            if (_popupResizeLayer.TranslationY != y) _popupResizeLayer.TranslationY = y;
         }
     }
 
@@ -8126,18 +8281,25 @@ public partial class DraftPage : ContentPage, IDraftPage
                     await Popup.TranslateToAsync(Popup.TranslationX, size.Height + 10, 300, Easing.SinIn);
                     break;
                 case "dialog":
-                    await Task.WhenAll(
-                        Popup.FadeToAsync(0, 180u, Easing.CubicIn),
-                        Popup.ScaleToAsync(0.97, 180u, Easing.CubicIn),
-                        Popup.TranslateToAsync(Popup.TranslationX, size.Height + 10, 220u, Easing.CubicIn)
-                    );
+                    if (_popupResizeLayer is not null)
+                    {
+                        await Task.WhenAll(
+                            _popupResizeLayer.FadeToAsync(0, 180u, Easing.CubicIn),
+                            _popupResizeLayer.ScaleToAsync(0.97, 180u, Easing.CubicIn),
+                            _popupResizeLayer.TranslateToAsync(
+                                _popupResizeLayer.TranslationX, size.Height + 10, 220u, Easing.CubicIn)
+                        );
+                    }
                     break;
             }
         }
         catch { }
 
         Popup.Content = null;
-        OverlayLayer.Remove(Popup);
+        if (popupShowingDirection == "dialog" && _popupResizeLayer is not null)
+            OverlayLayer.Remove(_popupResizeLayer);
+        else
+            OverlayLayer.Remove(Popup);
         OverlayLayer.InputTransparent = true;
         OverlayLayer.BackgroundColor = Colors.Transparent;
         popupShowingDirection = "none";
@@ -9374,13 +9536,21 @@ public partial class DraftPage : ContentPage, IDraftPage
         PerformZoom(1.0 / 1.2);
     }
 
+    private void InitializeTimelinePinchGesture()
+    {
+#if !WINDOWS
+        var pinch = new PinchGestureRecognizer();
+        pinch.PinchUpdated += TimelinePinchUpdated;
+        TimelineContentLayout.GestureRecognizers.Add(pinch);
+#endif
+    }
+
     private void TimelinePinchUpdated(object? sender, PinchGestureUpdatedEventArgs e)
     {
         if (AlreadyDisappeared) return;
         if (e.Status == GestureStatus.Started)
         {
-            _timelinePinching = true;
-            SuspendClipPreviewsForZoom();
+            BeginTimelinePinch();
         }
         else if (e.Status == GestureStatus.Running)
             PerformZoom(1.0 / e.Scale);
@@ -9389,6 +9559,39 @@ public partial class DraftPage : ContentPage, IDraftPage
             _timelinePinching = false;
             ScheduleClipPreviewsAfterZoom();
             LogDiagnostic($"[TimelineZoom] Pinch completed at {1.0 / tracksZoomOffest:F2}x.");
+        }
+    }
+
+    private void BeginTimelinePinch()
+    {
+        _timelinePinching = true;
+        CancelActiveClipInteractionForPinch();
+        SuspendClipPreviewsForZoom();
+    }
+
+    private void CancelActiveClipInteractionForPinch()
+    {
+#if WINDOWS
+        _panAuthorizedClipId = null;
+#endif
+        foreach (var clip in Clips.Values.ToArray())
+        {
+            if (clip.IsGhost || clip.IsShadow) continue;
+            if (clip.MovingStatus == ClipMovingStatus.Move)
+            {
+                HandlePanCanceled(clip.Clip, clip);
+            }
+            else if (clip.MovingStatus == ClipMovingStatus.Resize && _resizeTiming.Remove(clip.Id, out var before))
+            {
+                RestoreResizeTiming(clip, before);
+                clip.ProjectTiming();
+                clip.Clip.BatchCommit();
+                clip.MovingStatus = ClipMovingStatus.Free;
+                ApplyClipPreview(clip);
+                _ = UpdateAdjacencyForTrack();
+                UpdateTimelineWidth();
+                SetStateOK();
+            }
         }
     }
 
@@ -9898,9 +10101,8 @@ public partial class DraftPage : ContentPage, IDraftPage
             if (IsRemoteProject || _remoteSessionDetached || string.IsNullOrWhiteSpace(WorkingPath)) return;
 
             var projectThumbPath = ProjectInfo.ThumbPath;
-            var destPath = Path.Combine(WorkingPath, "thumbs", "_project.png");
+            var destPath = Path.Combine(WorkingPath, "cover.png");
             var tempPath = $"{destPath}.{Guid.NewGuid():N}.tmp";
-            Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
             try
             {
                 if (!string.IsNullOrWhiteSpace(projectThumbPath) && File.Exists(projectThumbPath))
@@ -10037,6 +10239,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 content.PointerWheelChanged -= OnTimelineScrollViewPointerWheelChanged;
             sv.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerWheelChangedEvent,
                 new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTimelineScrollViewPointerWheelChanged));
+            if (ReferenceEquals(_timelineTouchViewer, sv)) DetachTimelineTouchInput();
         }
 #endif
     }
@@ -10051,6 +10254,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         sv.Loaded += OnTimelineScrollViewerLoaded;
         AttachTimelineWheelSurface(sv);
         if (view.Orientation != ScrollOrientation.Horizontal) return;
+        AttachTimelineTouchInput(sv);
         sv.VerticalScrollMode = Microsoft.UI.Xaml.Controls.ScrollMode.Disabled;
         sv.VerticalScrollBarVisibility = Microsoft.UI.Xaml.Controls.ScrollBarVisibility.Disabled;
         sv.IsVerticalScrollChainingEnabled = true;
@@ -10071,6 +10275,167 @@ public partial class DraftPage : ContentPage, IDraftPage
     private void OnTimelineScrollViewerLoaded(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
         if (sender is Microsoft.UI.Xaml.Controls.ScrollViewer sv) AttachTimelineWheelSurface(sv);
+    }
+
+    private void AttachTimelineTouchInput(Microsoft.UI.Xaml.Controls.ScrollViewer sv)
+    {
+        if (ReferenceEquals(_timelineTouchViewer, sv)) return;
+        DetachTimelineTouchInput();
+        _timelineTouchViewer = sv;
+        sv.AddHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTimelineTouchPointerPressed), true);
+        sv.AddHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTimelineTouchPointerMoved), true);
+        sv.AddHandler(Microsoft.UI.Xaml.UIElement.PointerReleasedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTimelineTouchPointerEnded), true);
+        sv.AddHandler(Microsoft.UI.Xaml.UIElement.PointerCanceledEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTimelineTouchPointerEnded), true);
+    }
+
+    private void DetachTimelineTouchInput()
+    {
+        var sv = _timelineTouchViewer;
+        if (sv is null) return;
+        sv.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTimelineTouchPointerPressed));
+        sv.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTimelineTouchPointerMoved));
+        sv.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerReleasedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTimelineTouchPointerEnded));
+        sv.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerCanceledEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTimelineTouchPointerEnded));
+        ResetTimelineTouchInput(false);
+        _timelineTouchViewer = null;
+    }
+
+    private void OnTimelineTouchPointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (AlreadyDisappeared || e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Touch) return;
+        var sv = _timelineTouchViewer;
+        if (sv is null) return;
+
+        uint id = e.Pointer.PointerId;
+        _timelineTouchPoints[id] = e.GetCurrentPoint(sv).Position;
+        _timelineTouchPointers[id] = e.Pointer;
+        if (_timelinePinching)
+        {
+            sv.CapturePointer(e.Pointer);
+            if (!_timelineTouchZoomActive && _timelineTouchPoints.Count >= 2)
+            {
+                _timelineTouchZoomActive = true;
+                BeginTimelineTouchZoom();
+            }
+            e.Handled = true;
+            return;
+        }
+
+        if (_timelineTouchPoints.Count < 2) return;
+        _panAuthorizedClipId = null;
+        BeginTimelinePinch();
+        DisableTimelineTouchScrolling(sv);
+        foreach (var pointer in _timelineTouchPointers.Values) sv.CapturePointer(pointer);
+        _timelineTouchZoomActive = true;
+        BeginTimelineTouchZoom();
+        e.Handled = true;
+        LogDiagnostic($"[TimelineZoom] Touch pinch started, touches={_timelineTouchPoints.Count}.");
+    }
+
+    private void OnTimelineTouchPointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (_timelineTouchPoints.Count == 0) return;
+        var sv = _timelineTouchViewer;
+        if (sv is null || !_timelineTouchPoints.ContainsKey(e.Pointer.PointerId)) return;
+        _timelineTouchPoints[e.Pointer.PointerId] = e.GetCurrentPoint(sv).Position;
+        if (!_timelineTouchZoomActive
+            || !_timelineTouchPoints.TryGetValue(_timelinePinchPointerA, out var a)
+            || !_timelineTouchPoints.TryGetValue(_timelinePinchPointerB, out var b)) return;
+
+        double distance = GetTouchDistance(a, b);
+        if (distance < 1d || _timelinePinchStartDistance < 1d) return;
+        double targetZoom = Math.Clamp(_timelinePinchStartZoom * _timelinePinchStartDistance / distance, 0.01d, 100d);
+        if (Math.Abs(targetZoom - tracksZoomOffest) > 1e-6)
+            PerformZoom(targetZoom / tracksZoomOffest);
+        e.Handled = true;
+    }
+
+    private void OnTimelineTouchPointerEnded(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        uint id = e.Pointer.PointerId;
+        if (!_timelineTouchPoints.Remove(id)) return;
+        _timelineTouchPointers.Remove(id);
+        if (!_timelinePinching) return;
+
+        if (_timelineTouchPoints.Count == 0)
+        {
+            e.Handled = true;
+            ResetTimelineTouchInput(true);
+            LogDiagnostic($"[TimelineZoom] Touch pinch completed at {1.0 / tracksZoomOffest:F2}x.");
+            return;
+        }
+        if (_timelineTouchZoomActive && (id == _timelinePinchPointerA || id == _timelinePinchPointerB))
+        {
+            if (_timelineTouchPoints.Count >= 2) BeginTimelineTouchZoom();
+            else _timelineTouchZoomActive = false;
+        }
+        e.Handled = true;
+    }
+
+    private void BeginTimelineTouchZoom()
+    {
+        var pair = _timelineTouchPoints.Take(2).ToArray();
+        if (pair.Length < 2)
+        {
+            _timelineTouchZoomActive = false;
+            return;
+        }
+        _timelinePinchPointerA = pair[0].Key;
+        _timelinePinchPointerB = pair[1].Key;
+        _timelinePinchStartDistance = GetTouchDistance(pair[0].Value, pair[1].Value);
+        _timelinePinchStartZoom = tracksZoomOffest;
+    }
+
+    private static double GetTouchDistance(Windows.Foundation.Point a, Windows.Foundation.Point b)
+    {
+        double dx = a.X - b.X;
+        double dy = a.Y - b.Y;
+        return Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    private void DisableTimelineTouchScrolling(Microsoft.UI.Xaml.Controls.ScrollViewer sv)
+    {
+        if (!_timelineTouchScrollDisabled)
+        {
+            _timelineSavedHorizontalScrollMode = sv.HorizontalScrollMode;
+            _timelineTouchTracksViewer = TracksAndClipsLayout.Handler?.PlatformView as Microsoft.UI.Xaml.Controls.ScrollViewer;
+            _tracksSavedVerticalScrollMode = _timelineTouchTracksViewer?.VerticalScrollMode
+                ?? Microsoft.UI.Xaml.Controls.ScrollMode.Auto;
+            _timelineTouchScrollDisabled = true;
+        }
+        sv.HorizontalScrollMode = Microsoft.UI.Xaml.Controls.ScrollMode.Disabled;
+        sv.CancelDirectManipulations();
+        if (_timelineTouchTracksViewer is null) return;
+        _timelineTouchTracksViewer.VerticalScrollMode = Microsoft.UI.Xaml.Controls.ScrollMode.Disabled;
+        _timelineTouchTracksViewer.CancelDirectManipulations();
+    }
+
+    private void RestoreTimelineTouchScrollModes()
+    {
+        if (!_timelineTouchScrollDisabled) return;
+        if (_timelineTouchViewer is not null) _timelineTouchViewer.HorizontalScrollMode = _timelineSavedHorizontalScrollMode;
+        if (_timelineTouchTracksViewer is not null) _timelineTouchTracksViewer.VerticalScrollMode = _tracksSavedVerticalScrollMode;
+        _timelineTouchScrollDisabled = false;
+        _timelineTouchTracksViewer = null;
+    }
+
+    private void ResetTimelineTouchInput(bool resumePreviews)
+    {
+        bool wasPinching = _timelinePinching;
+        _timelinePinching = false;
+        _timelineTouchZoomActive = false;
+        _timelineTouchPoints.Clear();
+        _timelineTouchPointers.Clear();
+        RestoreTimelineTouchScrollModes();
+        if (wasPinching && resumePreviews) ScheduleClipPreviewsAfterZoom();
     }
 
     private void AttachTimelineWheelSurface(Microsoft.UI.Xaml.Controls.ScrollViewer sv)
@@ -10554,6 +10919,52 @@ public partial class DraftPage : ContentPage, IDraftPage
             RenderRpcBootstrap.SupportsCliRenderProcess;
     }
 #endif
+
+    internal sealed record DraftLaunchEnvironment
+    {
+        public bool UseDaemon { get; init; } = true;
+        public bool UseIndependentEditingService { get; init; } = true;
+        public bool UseExternalBackend { get; init; } = true;
+        public bool LoadProjectPlugins { get; init; } = true;
+        public bool ShowBackendConsole { get; init; }
+        public bool UseDynamicPreview { get; init; } = true;
+        public bool UseLightweightDynamicPreviewHost { get; init; } = true;
+        public bool BetterAccessibilityMode { get; set; } = false;
+        public bool ShowShadow { get; set; } = true;
+        public bool LogUIMessageToLogger { get; set; } = false;
+        public bool DraggingDenoise { get; set; } = false;
+        public double SnapGridPixels = 10.0;
+        public double SnapThresholdPixels = 8.0;
+        public bool SnapEnabled = true;
+        public int MaximumSaveSlot { get; set; } = 8;
+        public TimeSpan SyncCooldown { get; set; } = TimeSpan.FromMilliseconds(500);
+        public int LiveVideoPreviewBufferLength { get; set; } = 50;
+        public int LivePreviewResolutionFactor { get; set; } = 15;
+        public int DefaultPreviewWidth { get; set; } = 1280;
+        public int DefaultPreviewHeight { get; set; } = 720;
+        public bool? UseCompactLayout { get; set; } = null;
+        public projectFrameCut.ApplicationAPIBase.Project.DraftPageForm? InitialForm { get; set; }
+        public bool IsFixedLayout { get; set; }
+        public int QuickCommandSlotCount { get; set; } = DeviceInfo.Idiom switch
+        {
+            var t when t == DeviceIdiom.Desktop => 8,
+            var t when t == DeviceIdiom.Tablet => 6,
+            var t when t == DeviceIdiom.Phone => 3,
+            _ => 8
+        };
+        public bool LockScrollViewAfterSelection { get; set; }
+        public bool EnableClipInfoPopup { get; set; }
+        public bool UseCommunityToolkitPopupInsteadOfOverlayLayer { get { return (OperatingSystem.IsMacCatalyst() || OperatingSystem.IsIOS()) || field; } set; }
+        public bool IsPopupClosableByTapBackground { get; set; } = true;
+        public int DynamicPreviewTimeout { get; set; } = 4096;
+        public bool ReverseScrollLockKeyBehavior { get; set; } = false;
+        public int RemoteProjectSyncIntervalMs = 2000;
+        public int RenderBackendHealthCheckIntervalMs = 5000;
+        public TimeSpan RenderBackendReconnectTimeout = TimeSpan.FromSeconds(30);
+        public double DraftContextMenuWidth = 300;
+        public double DraftContextMenuMaxHeight = 420;
+    }
+
     #endregion
 
 }

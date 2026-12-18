@@ -33,6 +33,8 @@ public enum GuiProjectOperation
     ExportFrameSequence, GetRequestProgress,
     ExportAudioSamples,
     ImportVectorFile,
+    GetAnnotation, AddAnnotation, SetAnnotation, RemoveAnnotation,
+    CopyClipEffectStage,
 }
 
 [ProtoContract]

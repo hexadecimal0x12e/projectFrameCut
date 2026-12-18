@@ -1181,7 +1181,8 @@ namespace projectFrameCut.StandaloneRender
                 return 1;
             }
 
-            ProjectCachePaths.Configure(switches.GetValueOrDefault("projectCacheRoot", Environment.GetEnvironmentVariable(ProjectCachePaths.EnvironmentKey) ?? string.Empty));
+            ProjectCachePaths.Configure(switches.GetValueOrDefault("projectCacheRoot", Environment.GetEnvironmentVariable(ProjectCachePaths.EnvironmentKey) ?? string.Empty),
+                switches.GetValueOrDefault("userDataRoot"));
             if (switches.TryGetValue("projectCacheDirectory", out var projectCacheDirectory)) ProjectCachePaths.Bind(workingPath, projectCacheDirectory, project.ProjectName);
             else ProjectCachePaths.Initialize(workingPath, project.ProjectName);
 

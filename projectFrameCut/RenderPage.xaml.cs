@@ -3043,6 +3043,7 @@ public partial class RenderPage : ContentPage
         {
             $"-project={_workingPath}",
             $"--dataRoot={MauiProgram.BasicDataPath}",
+            $"--userDataRoot={MauiProgram.DataPath}",
             $"--projectCacheRoot={ProjectCachePaths.RedirectRoot}",
             $"--projectCacheDirectory={ProjectCachePaths.Initialize(_workingPath, _project.ProjectName)}",
             $"-output={outputPath}",

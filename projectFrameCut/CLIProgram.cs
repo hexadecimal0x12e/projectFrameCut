@@ -472,6 +472,7 @@ namespace projectFrameCut
                     MauiProgram.DataPath
 #endif
                     : Path.GetFullPath(ResolveDataRoot(GetOption(args, "dataRoot", required: false)));
+                SettingsManager.InitializeReadOnly(MauiProgram.BasicDataPath);
                 string listen = GetOption(args, "listen") ?? string.Empty;
                 string token = GetOption(args, "token") ?? string.Empty;
                 if (!Uri.TryCreate(listen, UriKind.Absolute, out var listenUri))
@@ -496,6 +497,9 @@ namespace projectFrameCut
                     if (!Directory.Exists(ffmpegRoot))
                         throw new DirectoryNotFoundException($"FFmpeg library directory does not exist: {ffmpegRoot}");
                 }
+                var projectCacheRoot = GetOption(args, "projectCacheRoot", required: false);
+                if (projectCacheRoot is not null)
+                    ProjectCachePaths.Configure(projectCacheRoot, dataRoot, overrideRoot: true);
                 if (serverMode)
                     return RunHttpServerModeAsync(listenUri, token, dataRoot, MauiProgram.BasicDataPath,
                         allowed, ffmpegRoot, timeoutSeconds, redirectWorkerLog, enableRemoteRender, cancellation.Token).GetAwaiter().GetResult();
@@ -538,13 +542,18 @@ namespace projectFrameCut
                     return SuccessExitCode;
                 }
 
+                projectFrameCutServer.RedirectWorkerLog = args.Contains("--redirectWorkerLog", StringComparer.OrdinalIgnoreCase);
                 int timeoutSeconds = 120;
                 if (GetOption(args, "sessionTimeoutSeconds", required: false) is { } timeout
                     && (!int.TryParse(timeout, out timeoutSeconds) || timeoutSeconds <= 0))
                     throw new ArgumentException("--sessionTimeoutSeconds must be a positive integer.");
                 var allowed = GetOption(args, "allowExternalSources", required: false);
                 var ffmpegRoot = GetOption(args, "ffmpegRoot", required: false);
+                var projectCacheRoot = GetOption(args, "projectCacheRoot", required: false);
+                if (projectCacheRoot is not null)
+                    ProjectCachePaths.Configure(projectCacheRoot, MauiProgram.DataPath, overrideRoot: true);
                 var userDataRoot = MauiProgram.DataPath;
+                SettingsManager.InitializeReadOnly(MauiProgram.BasicDataPath);
                 return LocalDaemonHost.RunAsync(userDataRoot, Path.Combine(userDataRoot, "My Drafts"), MauiProgram.BasicDataPath,
                     timeoutSeconds, allowed, ffmpegRoot, cancellation.Token).GetAwaiter().GetResult();
             }
@@ -568,6 +577,8 @@ Starts a desktop background daemon that opens project sessions over a named pipe
 The daemon outlives the GUI and stops when it is shut down or when the user session ends. 
 --start launches it in the background and returns. 
 --stop and --shutdown stop the running daemon.
+When run in the foreground, --redirectWorkerLog forwards project worker output to the console.
+Use --projectCacheRoot=<path> in foreground mode to override the per-project cache root.
 
 Daemon will automatically start when device is booted if the GUI is installed as a packaged application (MSIX on Windows, AppImage on Linux). 
 Configure auto-run behavior through the OS's Setting.
@@ -1078,13 +1089,12 @@ Configure auto-run behavior through the OS's Setting.
                     if (pair.Length == 2) switches[pair[0].TrimStart('-', '/')] = pair[1];
                 }
 
-                if (switches.TryGetValue("projectCacheRoot", out var projectCacheRoot)) ProjectCachePaths.Configure(projectCacheRoot);
-
                 var dataRoot = switches.TryGetValue("dataRoot", out var specifiedDataRoot)
                     ? Path.GetFullPath(specifiedDataRoot)
                     : switches.TryGetValue("assetDbFile", out var db)
                     ? Path.GetFullPath(Path.Combine(Path.GetDirectoryName(db) ?? Environment.CurrentDirectory, "..", ".."))
                     : AppDataPath;
+                ProjectCachePaths.Configure(switches.GetValueOrDefault("projectCacheRoot", Environment.GetEnvironmentVariable(ProjectCachePaths.EnvironmentKey) ?? string.Empty), MauiProgram.DataPath);
                 if (!TryGetRenderRpcOptions(switches, out var rpcOptions))
                 {
                     Console.Error.WriteLine("Error: 'render' mode was designed for internal use only.");
@@ -2521,6 +2531,8 @@ Options:
   --token       Bearer token used by RPC clients. It must contain at least 32
                 non-whitespace characters.
   --projectRoot Project directory to load before the RPC server starts.
+  --projectCacheRoot
+                Root directory for this project's caches. For server mode, each project uses a subdirectory named after the project.
   --allowExternalSources=all|<ImportId,ImportId,...>
                 Load the listed project external sources for this run. Default: none.
   --dataRoot    projectFrameCut's User Data directory. If not specified, default to the path defined in
@@ -2534,12 +2546,13 @@ Options:
 @"Start the projectFrameCut server
 
 Usage:
-  pjfc server --listen=<http[s]://host:port> --token=<token> --dataRoot=<path> [--sessionTimeoutSeconds=120]
+  pjfc server --listen=<http[s]://host:port> --token=<token> --dataRoot=<path> [--projectCacheRoot=<path>] [--sessionTimeoutSeconds=120]
 
 Options:
   --listen                 HTTP or HTTPS listen address. Use 0.0.0.0 to bind all IPv4 interfaces.
   --token                  Bearer token with at least 32 non-whitespace characters.
   --dataRoot               Data directory containing pjfcServer.json server identify file, and assets/drafts/templates.
+  --projectCacheRoot       Root directory for per-project caches. Each project uses a subdirectory named after the project.
   --allowExternalSources   Load all or a comma-separated list of external source import IDs.
   --sessionTimeoutSeconds  Idle session timeout in seconds. Defaults to 120.
   --enableRemoteRender     Accept project packages uploaded for remote rendering. The server

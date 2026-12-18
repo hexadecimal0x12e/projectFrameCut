@@ -1058,7 +1058,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticAdd",
-        "Value": "\u5BF9\u4E24\u4E2A\u6574\u6570\u8BA1\u7B97 A \u002B B\uFF0C\u5E76\u8F93\u51FA\u6574\u6570\u7ED3\u679C\u3002",
+        "Value": "\u5bf9\u4e24\u4e2a\u6570\u503c\u8ba1\u7b97 A + B \u5e76\u8f93\u51fa\u7ed3\u679c\uff1b\u652f\u6301\u5c0f\u6570\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -1066,7 +1066,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticDivide",
-        "Value": "\u5BF9\u4E24\u4E2A\u6574\u6570\u8BA1\u7B97 A \u00F7 B\uFF0C\u5E76\u8F93\u51FA\u6574\u6570\u7ED3\u679C\u3002\u9664\u6CD5\u5411\u96F6\u622A\u65AD\uFF0C\u9664\u6570\u4E3A 0 \u65F6\u8FD4\u56DE 0\u3002",
+        "Value": "\u5bf9\u4e24\u4e2a\u6570\u503c\u8ba1\u7b97 A \u00f7 B \u5e76\u8f93\u51fa\u7ed3\u679c\uff1b\u652f\u6301\u5c0f\u6570\u3002\u4e24\u6570\u5747\u4e3a\u6574\u6570\u65f6\u5411\u96f6\u622a\u65ad\uff0c\u9664\u6570\u4e3a 0 \u65f6\u8fd4\u56de 0\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -1074,7 +1074,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticMultiply",
-        "Value": "\u5BF9\u4E24\u4E2A\u6574\u6570\u8BA1\u7B97 A \u00D7 B\uFF0C\u5E76\u8F93\u51FA\u6574\u6570\u7ED3\u679C\u3002",
+        "Value": "\u5bf9\u4e24\u4e2a\u6570\u503c\u8ba1\u7b97 A \u00d7 B \u5e76\u8f93\u51fa\u7ed3\u679c\uff1b\u652f\u6301\u5c0f\u6570\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -1082,7 +1082,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticSubtract",
-        "Value": "\u5BF9\u4E24\u4E2A\u6574\u6570\u8BA1\u7B97 A \u2212 B\uFF0C\u5E76\u8F93\u51FA\u6574\u6570\u7ED3\u679C\u3002",
+        "Value": "\u5bf9\u4e24\u4e2a\u6570\u503c\u8ba1\u7b97 A \u2212 B \u5e76\u8f93\u51fa\u7ed3\u679c\uff1b\u652f\u6301\u5c0f\u6570\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -1818,7 +1818,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd___Output__",
-        "Value": "A \u002B B \u7684\u6574\u6570\u7ED3\u679C\u3002",
+        "Value": "A \u548c B \u7684\u8fd0\u7b97\u7ed3\u679c\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -1826,7 +1826,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_A",
-        "Value": "\u7B2C\u4E00\u4E2A\u52A0\u6570\u3002\u53EF\u76F4\u63A5\u8BBE\u7F6E\u6216\u7ED1\u5B9A\u6570\u503C\u6765\u6E90\u3002",
+        "Value": "\u53c2\u4e0e\u8fd0\u7b97\u7684\u6570\u503c A\u3002\u53ef\u76f4\u63a5\u8bbe\u7f6e\u6216\u7ed1\u5b9a\u6570\u503c\u6765\u6e90\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -1834,7 +1834,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_B",
-        "Value": "\u7B2C\u4E8C\u4E2A\u52A0\u6570\u3002\u53EF\u76F4\u63A5\u8BBE\u7F6E\u6216\u7ED1\u5B9A\u6570\u503C\u6765\u6E90\u3002",
+        "Value": "\u53c2\u4e0e\u8fd0\u7b97\u7684\u6570\u503c B\u3002\u53ef\u76f4\u63a5\u8bbe\u7f6e\u6216\u7ed1\u5b9a\u6570\u503c\u6765\u6e90\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -1842,7 +1842,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide___Output__",
-        "Value": "A \u00F7 B \u7684\u6574\u6570\u7ED3\u679C\u3002\u5C0F\u6570\u90E8\u5206\u5411\u96F6\u622A\u65AD\uFF1B\u9664\u6570\u4E3A 0 \u65F6\u8FD4\u56DE 0\u3002",
+        "Value": "A \u548c B \u7684\u8fd0\u7b97\u7ed3\u679c\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -1850,7 +1850,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_A",
-        "Value": "\u88AB\u9664\u6570\u3002\u53EF\u76F4\u63A5\u8BBE\u7F6E\u6216\u7ED1\u5B9A\u6570\u503C\u6765\u6E90\u3002",
+        "Value": "\u53c2\u4e0e\u8fd0\u7b97\u7684\u6570\u503c A\u3002\u53ef\u76f4\u63a5\u8bbe\u7f6e\u6216\u7ed1\u5b9a\u6570\u503c\u6765\u6e90\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -1858,7 +1858,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_B",
-        "Value": "\u9664\u6570\u3002\u4E3A 0 \u65F6\u7ED3\u679C\u8FD4\u56DE 0\u3002\u53EF\u76F4\u63A5\u8BBE\u7F6E\u6216\u7ED1\u5B9A\u6570\u503C\u6765\u6E90\u3002",
+        "Value": "\u53c2\u4e0e\u8fd0\u7b97\u7684\u6570\u503c B\u3002\u53ef\u76f4\u63a5\u8bbe\u7f6e\u6216\u7ed1\u5b9a\u6570\u503c\u6765\u6e90\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -1866,7 +1866,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply___Output__",
-        "Value": "A \u00D7 B \u7684\u6574\u6570\u7ED3\u679C\u3002",
+        "Value": "A \u548c B \u7684\u8fd0\u7b97\u7ed3\u679c\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -1874,7 +1874,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_A",
-        "Value": "\u7B2C\u4E00\u4E2A\u56E0\u6570\u3002\u53EF\u76F4\u63A5\u8BBE\u7F6E\u6216\u7ED1\u5B9A\u6570\u503C\u6765\u6E90\u3002",
+        "Value": "\u53c2\u4e0e\u8fd0\u7b97\u7684\u6570\u503c A\u3002\u53ef\u76f4\u63a5\u8bbe\u7f6e\u6216\u7ed1\u5b9a\u6570\u503c\u6765\u6e90\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -1882,7 +1882,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_B",
-        "Value": "\u7B2C\u4E8C\u4E2A\u56E0\u6570\u3002\u53EF\u76F4\u63A5\u8BBE\u7F6E\u6216\u7ED1\u5B9A\u6570\u503C\u6765\u6E90\u3002",
+        "Value": "\u53c2\u4e0e\u8fd0\u7b97\u7684\u6570\u503c B\u3002\u53ef\u76f4\u63a5\u8bbe\u7f6e\u6216\u7ed1\u5b9a\u6570\u503c\u6765\u6e90\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -1890,7 +1890,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract___Output__",
-        "Value": "A \u2212 B \u7684\u6574\u6570\u7ED3\u679C\u3002",
+        "Value": "A \u548c B \u7684\u8fd0\u7b97\u7ed3\u679c\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -1898,7 +1898,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_A",
-        "Value": "\u88AB\u51CF\u6570\u3002\u53EF\u76F4\u63A5\u8BBE\u7F6E\u6216\u7ED1\u5B9A\u6570\u503C\u6765\u6E90\u3002",
+        "Value": "\u53c2\u4e0e\u8fd0\u7b97\u7684\u6570\u503c A\u3002\u53ef\u76f4\u63a5\u8bbe\u7f6e\u6216\u7ed1\u5b9a\u6570\u503c\u6765\u6e90\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -1906,7 +1906,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_B",
-        "Value": "\u51CF\u6570\u3002\u53EF\u76F4\u63A5\u8BBE\u7F6E\u6216\u7ED1\u5B9A\u6570\u503C\u6765\u6E90\u3002",
+        "Value": "\u53c2\u4e0e\u8fd0\u7b97\u7684\u6570\u503c B\u3002\u53ef\u76f4\u63a5\u8bbe\u7f6e\u6216\u7ed1\u5b9a\u6570\u503c\u6765\u6e90\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -3050,7 +3050,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticAdd",
-        "Value": "\u6574\u6570\u52A0\u6CD5",
+        "Value": "\u52a0\u6cd5",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -3058,7 +3058,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticDivide",
-        "Value": "\u6574\u6570\u9664\u6CD5",
+        "Value": "\u9664\u6cd5",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -3066,7 +3066,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticMultiply",
-        "Value": "\u6574\u6570\u4E58\u6CD5",
+        "Value": "\u4e58\u6cd5",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -3074,7 +3074,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticSubtract",
-        "Value": "\u6574\u6570\u51CF\u6CD5",
+        "Value": "\u51cf\u6cd5",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -4596,7 +4596,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_A",
-        "Value": "\u6574\u6570 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -4604,7 +4604,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_B",
-        "Value": "\u6574\u6570 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -4620,7 +4620,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_A",
-        "Value": "\u6574\u6570 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -4628,7 +4628,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_B",
-        "Value": "\u6574\u6570 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -4644,7 +4644,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_A",
-        "Value": "\u6574\u6570 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -4652,7 +4652,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_B",
-        "Value": "\u6574\u6570 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -4668,7 +4668,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_A",
-        "Value": "\u6574\u6570 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -4676,7 +4676,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_B",
-        "Value": "\u6574\u6570 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -12683,7 +12683,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticAdd",
-        "Value": "Calculate A \u002B B for two integers and output the integer result.",
+        "Value": "Calculate A + B for two numbers and output the result; fractional values are supported.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -12691,7 +12691,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticDivide",
-        "Value": "Calculate A \u00F7 B for two integers and output the integer result. Division is truncated towards zero and returns 0 when the divisor is 0.",
+        "Value": "Calculate A \u00f7 B for two numbers and output the result; fractional values are supported. Whole-number division truncates towards zero and returns 0 when the divisor is 0.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -12699,7 +12699,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticMultiply",
-        "Value": "Calculate A \u00D7 B for two integers and output the integer result.",
+        "Value": "Calculate A \u00d7 B for two numbers and output the result; fractional values are supported.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -12707,7 +12707,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticSubtract",
-        "Value": "Calculate A \u2212 B for two integers and output the integer result.",
+        "Value": "Calculate A \u2212 B for two numbers and output the result; fractional values are supported.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -13291,7 +13291,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd___Output__",
-        "Value": "The integer result of A \u002B B.",
+        "Value": "The result of A and B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -13299,7 +13299,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_A",
-        "Value": "The first addend. Value sources can be set or bound directly.",
+        "Value": "The numeric operand A. Value sources can be set or bound directly.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -13307,7 +13307,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_B",
-        "Value": "The second addend. Value sources can be set or bound directly.",
+        "Value": "The numeric operand B. Value sources can be set or bound directly.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -13315,7 +13315,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide___Output__",
-        "Value": "The integer result of A \u00F7 B. Fractional part is truncated towards zero; returns 0 if the divisor is 0.",
+        "Value": "The result of A and B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -13323,7 +13323,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_A",
-        "Value": "Dividend. Value sources can be set or bound directly.",
+        "Value": "The numeric operand A. Value sources can be set or bound directly.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -13331,7 +13331,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_B",
-        "Value": "Divisor. If 0, the result is 0. Value sources can be set or bound directly.",
+        "Value": "The numeric operand B. Value sources can be set or bound directly.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -13339,7 +13339,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply___Output__",
-        "Value": "The integer result of A \u00D7 B.",
+        "Value": "The result of A and B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -13347,7 +13347,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_A",
-        "Value": "The first factor. Value sources can be set or bound directly.",
+        "Value": "The numeric operand A. Value sources can be set or bound directly.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -13355,7 +13355,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_B",
-        "Value": "Second factor. Value sources can be set or bound directly.",
+        "Value": "The numeric operand B. Value sources can be set or bound directly.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -13363,7 +13363,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract___Output__",
-        "Value": "The integer result of A \u2212 B.",
+        "Value": "The result of A and B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -13371,7 +13371,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_A",
-        "Value": "Minuend. Value sources can be set or bound directly.",
+        "Value": "The numeric operand A. Value sources can be set or bound directly.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -13379,7 +13379,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_B",
-        "Value": "Subtraction. Value sources can be set or bound directly.",
+        "Value": "The numeric operand B. Value sources can be set or bound directly.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -14379,7 +14379,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticAdd",
-        "Value": "Integer addition",
+        "Value": "Addition",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -14387,7 +14387,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticDivide",
-        "Value": "Integer division",
+        "Value": "Division",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -14395,7 +14395,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticMultiply",
-        "Value": "Integer multiplication",
+        "Value": "Multiplication",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -14403,7 +14403,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticSubtract",
-        "Value": "Integer subtraction",
+        "Value": "Subtraction",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -14907,7 +14907,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_A",
-        "Value": "Integer A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -14915,7 +14915,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_B",
-        "Value": "Integer B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -14931,7 +14931,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_A",
-        "Value": "Integer A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -14939,7 +14939,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_B",
-        "Value": "Integer B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -14955,7 +14955,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_A",
-        "Value": "Integer A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -14963,7 +14963,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_B",
-        "Value": "Integer B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -14979,7 +14979,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_A",
-        "Value": "Integer A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -14987,7 +14987,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_B",
-        "Value": "Integer B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -20486,7 +20486,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticAdd",
-        "Value": "\u4EE5\u5169\u500B\u6574\u6578\u8A08\u7B97 A \u002B B\uFF0C\u4E26\u8F38\u51FA\u6574\u6578\u7D50\u679C\u3002",
+        "Value": "\u5c0d\u5169\u500b\u6578\u503c\u8a08\u7b97 A + B \u4e26\u8f38\u51fa\u7d50\u679c\uff1b\u652f\u63f4\u5c0f\u6578\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -20494,7 +20494,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticDivide",
-        "Value": "\u4EE5\u5169\u500B\u6574\u6578\u8A08\u7B97 A \u00F7 B\uFF0C\u4E26\u8F38\u51FA\u6574\u6578\u7D50\u679C\u3002\u9664\u6CD5\u5411\u96F6\u622A\u65B7\uFF0C\u9664\u6578\u70BA 0 \u6642\u50B3\u56DE 0\u3002",
+        "Value": "\u5c0d\u5169\u500b\u6578\u503c\u8a08\u7b97 A \u00f7 B \u4e26\u8f38\u51fa\u7d50\u679c\uff1b\u652f\u63f4\u5c0f\u6578\u3002\u5169\u6578\u7686\u70ba\u6574\u6578\u6642\u5411\u96f6\u622a\u65b7\uff0c\u9664\u6578\u70ba 0 \u6642\u50b3\u56de 0\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -20502,7 +20502,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticMultiply",
-        "Value": "\u4EE5\u5169\u500B\u6574\u6578\u8A08\u7B97 A \u00D7 B\uFF0C\u4E26\u8F38\u51FA\u6574\u6578\u7D50\u679C\u3002",
+        "Value": "\u5c0d\u5169\u500b\u6578\u503c\u8a08\u7b97 A \u00d7 B \u4e26\u8f38\u51fa\u7d50\u679c\uff1b\u652f\u63f4\u5c0f\u6578\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -20510,7 +20510,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticSubtract",
-        "Value": "\u4EE5\u5169\u500B\u6574\u6578\u8A08\u7B97 A \u2212 B\uFF0C\u4E26\u8F38\u51FA\u6574\u6578\u7D50\u679C\u3002",
+        "Value": "\u5c0d\u5169\u500b\u6578\u503c\u8a08\u7b97 A \u2212 B \u4e26\u8f38\u51fa\u7d50\u679c\uff1b\u652f\u63f4\u5c0f\u6578\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -21158,7 +21158,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd___Output__",
-        "Value": "A \u002B B \u7684\u6574\u6578\u7D50\u679C\u3002",
+        "Value": "A \u8207 B \u7684\u904b\u7b97\u7d50\u679c\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -21166,7 +21166,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_A",
-        "Value": "\u7B2C\u4E00\u500B\u52A0\u6578\u3002\u53EF\u76F4\u63A5\u8A2D\u5B9A\u6216\u7E6B\u7D50\u6578\u503C\u4F86\u6E90\u3002",
+        "Value": "\u53c3\u8207\u904b\u7b97\u7684\u6578\u503c A\u3002\u53ef\u76f4\u63a5\u8a2d\u5b9a\u6216\u7e6b\u7d50\u6578\u503c\u4f86\u6e90\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -21174,7 +21174,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_B",
-        "Value": "\u7B2C\u4E8C\u500B\u52A0\u6578\u3002\u53EF\u76F4\u63A5\u8A2D\u5B9A\u6216\u7E6B\u7D50\u6578\u503C\u4F86\u6E90\u3002",
+        "Value": "\u53c3\u8207\u904b\u7b97\u7684\u6578\u503c B\u3002\u53ef\u76f4\u63a5\u8a2d\u5b9a\u6216\u7e6b\u7d50\u6578\u503c\u4f86\u6e90\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -21182,7 +21182,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide___Output__",
-        "Value": "A \u00F7 B \u7684\u6574\u6578\u7D50\u679C\u3002\u5C0F\u6578\u90E8\u5206\u5411\u96F6\u622A\u65B7\uFF1B\u9664\u200B\u200B\u6578\u70BA 0 \u6642\u50B3\u56DE 0\u3002",
+        "Value": "A \u8207 B \u7684\u904b\u7b97\u7d50\u679c\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -21190,7 +21190,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_A",
-        "Value": "\u88AB\u9664\u6578\u3002\u53EF\u76F4\u63A5\u8A2D\u5B9A\u6216\u7E6B\u7D50\u6578\u503C\u4F86\u6E90\u3002",
+        "Value": "\u53c3\u8207\u904b\u7b97\u7684\u6578\u503c A\u3002\u53ef\u76f4\u63a5\u8a2d\u5b9a\u6216\u7e6b\u7d50\u6578\u503c\u4f86\u6e90\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -21198,7 +21198,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_B",
-        "Value": "\u9664\u6578\u3002\u70BA 0 \u6642\u7D50\u679C\u56DE\u50B3 0\u3002\u53EF\u76F4\u63A5\u8A2D\u5B9A\u6216\u7E6B\u7D50\u6578\u503C\u4F86\u6E90\u3002",
+        "Value": "\u53c3\u8207\u904b\u7b97\u7684\u6578\u503c B\u3002\u53ef\u76f4\u63a5\u8a2d\u5b9a\u6216\u7e6b\u7d50\u6578\u503c\u4f86\u6e90\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -21206,7 +21206,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply___Output__",
-        "Value": "A \u00D7 B \u7684\u6574\u6578\u7D50\u679C\u3002",
+        "Value": "A \u8207 B \u7684\u904b\u7b97\u7d50\u679c\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -21214,7 +21214,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_A",
-        "Value": "\u7B2C\u4E00\u500B\u56E0\u6578\u3002\u53EF\u76F4\u63A5\u8A2D\u5B9A\u6216\u7E6B\u7D50\u6578\u503C\u4F86\u6E90\u3002",
+        "Value": "\u53c3\u8207\u904b\u7b97\u7684\u6578\u503c A\u3002\u53ef\u76f4\u63a5\u8a2d\u5b9a\u6216\u7e6b\u7d50\u6578\u503c\u4f86\u6e90\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -21222,7 +21222,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_B",
-        "Value": "\u7B2C\u4E8C\u500B\u56E0\u6578\u3002\u53EF\u76F4\u63A5\u8A2D\u5B9A\u6216\u7E6B\u7D50\u6578\u503C\u4F86\u6E90\u3002",
+        "Value": "\u53c3\u8207\u904b\u7b97\u7684\u6578\u503c B\u3002\u53ef\u76f4\u63a5\u8a2d\u5b9a\u6216\u7e6b\u7d50\u6578\u503c\u4f86\u6e90\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -21230,7 +21230,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract___Output__",
-        "Value": "A \u2212 B \u7684\u6574\u6578\u7D50\u679C\u3002",
+        "Value": "A \u8207 B \u7684\u904b\u7b97\u7d50\u679c\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -21238,7 +21238,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_A",
-        "Value": "\u88AB\u6E1B\u6578\u3002\u53EF\u76F4\u63A5\u8A2D\u5B9A\u6216\u7E6B\u7D50\u6578\u503C\u4F86\u6E90\u3002",
+        "Value": "\u53c3\u8207\u904b\u7b97\u7684\u6578\u503c A\u3002\u53ef\u76f4\u63a5\u8a2d\u5b9a\u6216\u7e6b\u7d50\u6578\u503c\u4f86\u6e90\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -21246,7 +21246,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_B",
-        "Value": "\u6E1B\u6578\u3002\u53EF\u76F4\u63A5\u8A2D\u5B9A\u6216\u7E6B\u7D50\u6578\u503C\u4F86\u6E90\u3002",
+        "Value": "\u53c3\u8207\u904b\u7b97\u7684\u6578\u503c B\u3002\u53ef\u76f4\u63a5\u8a2d\u5b9a\u6216\u7e6b\u7d50\u6578\u503c\u4f86\u6e90\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22262,7 +22262,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticAdd",
-        "Value": "\u6574\u6578\u52A0\u6CD5",
+        "Value": "\u52a0\u6cd5",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22270,7 +22270,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticDivide",
-        "Value": "\u6574\u6578\u9664\u6CD5",
+        "Value": "\u9664\u6cd5",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22278,7 +22278,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticMultiply",
-        "Value": "\u6574\u6578\u4E58\u6CD5",
+        "Value": "\u4e58\u6cd5",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22286,7 +22286,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticSubtract",
-        "Value": "\u6574\u6578\u6E1B\u6CD5",
+        "Value": "\u6e1b\u6cd5",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22854,7 +22854,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_A",
-        "Value": "\u6574\u6578 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22862,7 +22862,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_B",
-        "Value": "\u6574\u6578 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22878,7 +22878,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_A",
-        "Value": "\u6574\u6578 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22886,7 +22886,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_B",
-        "Value": "\u6574\u6578 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22902,7 +22902,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_A",
-        "Value": "\u6574\u6578 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22910,7 +22910,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_B",
-        "Value": "\u6574\u6578 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22926,7 +22926,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_A",
-        "Value": "\u6574\u6578 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -22934,7 +22934,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_B",
-        "Value": "\u6574\u6578 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -28656,7 +28656,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticAdd",
-        "Value": "2 \u3064\u306E\u6574\u6570\u306B\u5BFE\u3057\u3066 A \u002B B \u3092\u8A08\u7B97\u3057\u3001\u6574\u6570\u306E\u7D50\u679C\u3092\u51FA\u529B\u3057\u307E\u3059\u3002",
+        "Value": "2 \u3064\u306e\u6570\u5024\u306b\u5bfe\u3057\u3066 A + B \u3092\u8a08\u7b97\u3057\u3001\u7d50\u679c\u3092\u51fa\u529b\u3057\u307e\u3059\u3002\u5c0f\u6570\u3082\u4f7f\u7528\u3067\u304d\u307e\u3059\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -28664,7 +28664,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticDivide",
-        "Value": "2 \u3064\u306E\u6574\u6570\u306B\u5BFE\u3057\u3066 A \u00F7 B \u3092\u8A08\u7B97\u3057\u3001\u6574\u6570\u306E\u7D50\u679C\u3092\u51FA\u529B\u3057\u307E\u3059\u3002\u9664\u7B97\u306F\u30BC\u30ED\u306B\u5411\u304B\u3063\u3066\u5207\u308A\u6368\u3066\u3089\u308C\u3001\u9664\u6570\u304C 0 \u306E\u5834\u5408\u306F 0 \u3092\u8FD4\u3057\u307E\u3059\u3002",
+        "Value": "2 \u3064\u306e\u6570\u5024\u306b\u5bfe\u3057\u3066 A \u00f7 B \u3092\u8a08\u7b97\u3057\u3001\u7d50\u679c\u3092\u51fa\u529b\u3057\u307e\u3059\u3002\u5c0f\u6570\u3082\u4f7f\u7528\u3067\u304d\u307e\u3059\u3002\u4e21\u65b9\u304c\u6574\u6570\u306e\u5834\u5408\u306f\u30bc\u30ed\u65b9\u5411\u3078\u5207\u308a\u6368\u3066\u3001\u9664\u6570\u304c 0 \u306e\u5834\u5408\u306f 0 \u3092\u8fd4\u3057\u307e\u3059\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -28672,7 +28672,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticMultiply",
-        "Value": "2 \u3064\u306E\u6574\u6570\u306B\u5BFE\u3057\u3066 A \u00D7 B \u3092\u8A08\u7B97\u3057\u3001\u6574\u6570\u306E\u7D50\u679C\u3092\u51FA\u529B\u3057\u307E\u3059\u3002",
+        "Value": "2 \u3064\u306e\u6570\u5024\u306b\u5bfe\u3057\u3066 A \u00d7 B \u3092\u8a08\u7b97\u3057\u3001\u7d50\u679c\u3092\u51fa\u529b\u3057\u307e\u3059\u3002\u5c0f\u6570\u3082\u4f7f\u7528\u3067\u304d\u307e\u3059\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -28680,7 +28680,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticSubtract",
-        "Value": "2 \u3064\u306E\u6574\u6570\u306B\u5BFE\u3057\u3066 A \u2212 B \u3092\u8A08\u7B97\u3057\u3001\u6574\u6570\u306E\u7D50\u679C\u3092\u51FA\u529B\u3057\u307E\u3059\u3002",
+        "Value": "2 \u3064\u306e\u6570\u5024\u306b\u5bfe\u3057\u3066 A \u2212 B \u3092\u8a08\u7b97\u3057\u3001\u7d50\u679c\u3092\u51fa\u529b\u3057\u307e\u3059\u3002\u5c0f\u6570\u3082\u4f7f\u7528\u3067\u304d\u307e\u3059\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -29328,7 +29328,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd___Output__",
-        "Value": "A \u002B B \u306E\u6574\u6570\u306E\u7D50\u679C\u3002",
+        "Value": "A \u3068 B \u306e\u6f14\u7b97\u7d50\u679c\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -29336,7 +29336,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_A",
-        "Value": "\u6700\u521D\u306E\u8FFD\u52A0\u3002\u5024\u306E\u30BD\u30FC\u30B9\u306F\u76F4\u63A5\u8A2D\u5B9A\u307E\u305F\u306F\u30D0\u30A4\u30F3\u30C9\u3067\u304D\u307E\u3059\u3002",
+        "Value": "\u6f14\u7b97\u3059\u308b\u6570\u5024 A\u3002\u5024\u306e\u30bd\u30fc\u30b9\u306f\u76f4\u63a5\u8a2d\u5b9a\u307e\u305f\u306f\u30d0\u30a4\u30f3\u30c9\u3067\u304d\u307e\u3059\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -29344,7 +29344,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_B",
-        "Value": "2 \u756A\u76EE\u306E\u8FFD\u52A0\u3002\u5024\u306E\u30BD\u30FC\u30B9\u306F\u76F4\u63A5\u8A2D\u5B9A\u307E\u305F\u306F\u30D0\u30A4\u30F3\u30C9\u3067\u304D\u307E\u3059\u3002",
+        "Value": "\u6f14\u7b97\u3059\u308b\u6570\u5024 B\u3002\u5024\u306e\u30bd\u30fc\u30b9\u306f\u76f4\u63a5\u8a2d\u5b9a\u307e\u305f\u306f\u30d0\u30a4\u30f3\u30c9\u3067\u304d\u307e\u3059\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -29352,7 +29352,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide___Output__",
-        "Value": "A \u00F7 B \u306E\u6574\u6570\u306E\u7D50\u679C\u3002\u5C0F\u6570\u90E8\u5206\u306F\u30BC\u30ED\u306B\u5411\u304B\u3063\u3066\u5207\u308A\u6368\u3066\u3089\u308C\u307E\u3059\u3002\u9664\u6570\u304C 0 \u306E\u5834\u5408\u306F 0 \u3092\u8FD4\u3057\u307E\u3059\u3002",
+        "Value": "A \u3068 B \u306e\u6f14\u7b97\u7d50\u679c\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -29360,7 +29360,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_A",
-        "Value": "\u914D\u5F53\u91D1\u3002\u5024\u306E\u30BD\u30FC\u30B9\u306F\u76F4\u63A5\u8A2D\u5B9A\u307E\u305F\u306F\u30D0\u30A4\u30F3\u30C9\u3067\u304D\u307E\u3059\u3002",
+        "Value": "\u6f14\u7b97\u3059\u308b\u6570\u5024 A\u3002\u5024\u306e\u30bd\u30fc\u30b9\u306f\u76f4\u63a5\u8a2d\u5b9a\u307e\u305f\u306f\u30d0\u30a4\u30f3\u30c9\u3067\u304d\u307e\u3059\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -29368,7 +29368,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_B",
-        "Value": "\u9664\u6570\u3002 0 \u306E\u5834\u5408\u3001\u7D50\u679C\u306F 0 \u3067\u3059\u3002\u5024\u30BD\u30FC\u30B9\u306F\u76F4\u63A5\u8A2D\u5B9A\u307E\u305F\u306F\u30D0\u30A4\u30F3\u30C9\u3067\u304D\u307E\u3059\u3002",
+        "Value": "\u6f14\u7b97\u3059\u308b\u6570\u5024 B\u3002\u5024\u306e\u30bd\u30fc\u30b9\u306f\u76f4\u63a5\u8a2d\u5b9a\u307e\u305f\u306f\u30d0\u30a4\u30f3\u30c9\u3067\u304d\u307e\u3059\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -29376,7 +29376,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply___Output__",
-        "Value": "A \u00D7 B \u306E\u6574\u6570\u7D50\u679C\u3002",
+        "Value": "A \u3068 B \u306e\u6f14\u7b97\u7d50\u679c\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -29384,7 +29384,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_A",
-        "Value": "\u6700\u521D\u306E\u8981\u56E0\u3002\u5024\u306E\u30BD\u30FC\u30B9\u306F\u76F4\u63A5\u8A2D\u5B9A\u307E\u305F\u306F\u30D0\u30A4\u30F3\u30C9\u3067\u304D\u307E\u3059\u3002",
+        "Value": "\u6f14\u7b97\u3059\u308b\u6570\u5024 A\u3002\u5024\u306e\u30bd\u30fc\u30b9\u306f\u76f4\u63a5\u8a2d\u5b9a\u307e\u305f\u306f\u30d0\u30a4\u30f3\u30c9\u3067\u304d\u307e\u3059\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -29392,7 +29392,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_B",
-        "Value": "2\u756A\u76EE\u306E\u8981\u56E0\u3002\u5024\u306E\u30BD\u30FC\u30B9\u306F\u76F4\u63A5\u8A2D\u5B9A\u307E\u305F\u306F\u30D0\u30A4\u30F3\u30C9\u3067\u304D\u307E\u3059\u3002",
+        "Value": "\u6f14\u7b97\u3059\u308b\u6570\u5024 B\u3002\u5024\u306e\u30bd\u30fc\u30b9\u306f\u76f4\u63a5\u8a2d\u5b9a\u307e\u305f\u306f\u30d0\u30a4\u30f3\u30c9\u3067\u304d\u307e\u3059\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -29400,7 +29400,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract___Output__",
-        "Value": "A \u2212 B \u306E\u6574\u6570\u306E\u7D50\u679C\u3002",
+        "Value": "A \u3068 B \u306e\u6f14\u7b97\u7d50\u679c\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -29408,7 +29408,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_A",
-        "Value": "\u30DF\u30CB\u30A8\u30F3\u30C9\u3002\u5024\u306E\u30BD\u30FC\u30B9\u306F\u76F4\u63A5\u8A2D\u5B9A\u307E\u305F\u306F\u30D0\u30A4\u30F3\u30C9\u3067\u304D\u307E\u3059\u3002",
+        "Value": "\u6f14\u7b97\u3059\u308b\u6570\u5024 A\u3002\u5024\u306e\u30bd\u30fc\u30b9\u306f\u76f4\u63a5\u8a2d\u5b9a\u307e\u305f\u306f\u30d0\u30a4\u30f3\u30c9\u3067\u304d\u307e\u3059\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -29416,7 +29416,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_B",
-        "Value": "\u5F15\u304D\u7B97\u3002\u5024\u306E\u30BD\u30FC\u30B9\u306F\u76F4\u63A5\u8A2D\u5B9A\u307E\u305F\u306F\u30D0\u30A4\u30F3\u30C9\u3067\u304D\u307E\u3059\u3002",
+        "Value": "\u6f14\u7b97\u3059\u308b\u6570\u5024 B\u3002\u5024\u306e\u30bd\u30fc\u30b9\u306f\u76f4\u63a5\u8a2d\u5b9a\u307e\u305f\u306f\u30d0\u30a4\u30f3\u30c9\u3067\u304d\u307e\u3059\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -30432,7 +30432,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticAdd",
-        "Value": "\u6574\u6570\u306E\u52A0\u7B97",
+        "Value": "\u52a0\u7b97",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -30440,7 +30440,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticDivide",
-        "Value": "\u6574\u6570\u306E\u9664\u7B97",
+        "Value": "\u9664\u7b97",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -30448,7 +30448,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticMultiply",
-        "Value": "\u6574\u6570\u4E57\u7B97",
+        "Value": "\u4e57\u7b97",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -30456,7 +30456,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticSubtract",
-        "Value": "\u6574\u6570\u306E\u6E1B\u7B97",
+        "Value": "\u6e1b\u7b97",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -31024,7 +31024,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_A",
-        "Value": "\u6574\u6570 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -31032,7 +31032,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_B",
-        "Value": "\u6574\u6570 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -31048,7 +31048,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_A",
-        "Value": "\u6574\u6570 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -31056,7 +31056,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_B",
-        "Value": "\u6574\u6570 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -31072,7 +31072,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_A",
-        "Value": "\u6574\u6570 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -31080,7 +31080,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_B",
-        "Value": "\u6574\u6570 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -31096,7 +31096,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_A",
-        "Value": "\u6574\u6570 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -31104,7 +31104,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_B",
-        "Value": "\u6574\u6570 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -36825,7 +36825,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticAdd",
-        "Value": "\uB450 \uC815\uC218\uC5D0 \uB300\uD574 A \u002B B\uB97C \uACC4\uC0B0\uD558\uACE0 \uC815\uC218 \uACB0\uACFC\uB97C \uCD9C\uB825\uD569\uB2C8\uB2E4.",
+        "Value": "\ub450 \uc22b\uc790\uc5d0 \ub300\ud574 A + B\ub97c \uacc4\uc0b0\ud558\uace0 \uacb0\uacfc\ub97c \ucd9c\ub825\ud569\ub2c8\ub2e4. \uc18c\uc218\ub3c4 \uc9c0\uc6d0\ud569\ub2c8\ub2e4.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -36833,7 +36833,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticDivide",
-        "Value": "\uB450 \uC815\uC218\uC5D0 \uB300\uD574 A \u00F7 B\uB97C \uACC4\uC0B0\uD558\uACE0 \uC815\uC218 \uACB0\uACFC\uB97C \uCD9C\uB825\uD569\uB2C8\uB2E4. \uB098\uB217\uC148\uC740 0\uC744 \uD5A5\uD574 \uC798\uB9AC\uACE0 \uC81C\uC218\uAC00 0\uC774\uBA74 0\uC744 \uBC18\uD658\uD569\uB2C8\uB2E4.",
+        "Value": "\ub450 \uc22b\uc790\uc5d0 \ub300\ud574 A \u00f7 B\ub97c \uacc4\uc0b0\ud558\uace0 \uacb0\uacfc\ub97c \ucd9c\ub825\ud569\ub2c8\ub2e4. \uc18c\uc218\ub3c4 \uc9c0\uc6d0\ud569\ub2c8\ub2e4. \ub450 \uc218\uac00 \ubaa8\ub450 \uc815\uc218\uc774\uba74 0\uc744 \ud5a5\ud574 \uc798\ub9ac\uace0, \uc81c\uc218\uac00 0\uc774\uba74 0\uc744 \ubc18\ud658\ud569\ub2c8\ub2e4.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -36841,7 +36841,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticMultiply",
-        "Value": "\uB450 \uC815\uC218\uC5D0 \uB300\uD574 A \u00D7 B\uB97C \uACC4\uC0B0\uD558\uACE0 \uC815\uC218 \uACB0\uACFC\uB97C \uCD9C\uB825\uD569\uB2C8\uB2E4.",
+        "Value": "\ub450 \uc22b\uc790\uc5d0 \ub300\ud574 A \u00d7 B\ub97c \uacc4\uc0b0\ud558\uace0 \uacb0\uacfc\ub97c \ucd9c\ub825\ud569\ub2c8\ub2e4. \uc18c\uc218\ub3c4 \uc9c0\uc6d0\ud569\ub2c8\ub2e4.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -36849,7 +36849,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticSubtract",
-        "Value": "\uB450 \uC815\uC218\uC5D0 \uB300\uD574 A \u2212 B\uB97C \uACC4\uC0B0\uD558\uACE0 \uC815\uC218 \uACB0\uACFC\uB97C \uCD9C\uB825\uD569\uB2C8\uB2E4.",
+        "Value": "\ub450 \uc22b\uc790\uc5d0 \ub300\ud574 A \u2212 B\ub97c \uacc4\uc0b0\ud558\uace0 \uacb0\uacfc\ub97c \ucd9c\ub825\ud569\ub2c8\ub2e4. \uc18c\uc218\ub3c4 \uc9c0\uc6d0\ud569\ub2c8\ub2e4.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37497,7 +37497,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd___Output__",
-        "Value": "A \u002B B\uC758 \uC815\uC218 \uACB0\uACFC\uC785\uB2C8\uB2E4.",
+        "Value": "A\uc640 B\uc758 \uc5f0\uc0b0 \uacb0\uacfc\uc785\ub2c8\ub2e4.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37505,7 +37505,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_A",
-        "Value": "\uCCAB \uBC88\uC9F8 \uAC00\uC218\uC785\uB2C8\uB2E4. \uAC12 \uC18C\uC2A4\uB97C \uC9C1\uC811 \uC124\uC815\uD558\uAC70\uB098 \uBC14\uC778\uB529\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
+        "Value": "\uc5f0\uc0b0\ud560 \uc22b\uc790 A. \uac12 \uc18c\uc2a4\ub97c \uc9c1\uc811 \uc124\uc815\ud558\uac70\ub098 \ubc14\uc778\ub529\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37513,7 +37513,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_B",
-        "Value": "\uB450 \uBC88\uC9F8 \uAC00\uC218\uC785\uB2C8\uB2E4. \uAC12 \uC18C\uC2A4\uB97C \uC9C1\uC811 \uC124\uC815\uD558\uAC70\uB098 \uBC14\uC778\uB529\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
+        "Value": "\uc5f0\uc0b0\ud560 \uc22b\uc790 B. \uac12 \uc18c\uc2a4\ub97c \uc9c1\uc811 \uc124\uc815\ud558\uac70\ub098 \ubc14\uc778\ub529\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37521,7 +37521,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide___Output__",
-        "Value": "A \u00F7 B\uC758 \uC815\uC218 \uACB0\uACFC\uC785\uB2C8\uB2E4. \uBD84\uC218 \uBD80\uBD84\uC740 0\uC744 \uD5A5\uD574 \uC798\uB9BD\uB2C8\uB2E4. \uC81C\uC218\uAC00 0\uC774\uBA74 0\uC744 \uBC18\uD658\uD569\uB2C8\uB2E4.",
+        "Value": "A\uc640 B\uc758 \uc5f0\uc0b0 \uacb0\uacfc\uc785\ub2c8\ub2e4.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37529,7 +37529,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_A",
-        "Value": "\uBC30\uB2F9. \uAC12 \uC18C\uC2A4\uB97C \uC9C1\uC811 \uC124\uC815\uD558\uAC70\uB098 \uBC14\uC778\uB529\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
+        "Value": "\uc5f0\uc0b0\ud560 \uc22b\uc790 A. \uac12 \uc18c\uc2a4\ub97c \uc9c1\uc811 \uc124\uc815\ud558\uac70\ub098 \ubc14\uc778\ub529\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37537,7 +37537,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_B",
-        "Value": "\uC81C\uC218. 0\uC774\uBA74 \uACB0\uACFC\uB294 0\uC785\uB2C8\uB2E4. \uAC12 \uC18C\uC2A4\uB97C \uC9C1\uC811 \uC124\uC815\uD558\uAC70\uB098 \uBC14\uC778\uB529\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
+        "Value": "\uc5f0\uc0b0\ud560 \uc22b\uc790 B. \uac12 \uc18c\uc2a4\ub97c \uc9c1\uc811 \uc124\uc815\ud558\uac70\ub098 \ubc14\uc778\ub529\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37545,7 +37545,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply___Output__",
-        "Value": "A \u00D7 B\uC758 \uC815\uC218 \uACB0\uACFC\uC785\uB2C8\uB2E4.",
+        "Value": "A\uc640 B\uc758 \uc5f0\uc0b0 \uacb0\uacfc\uc785\ub2c8\ub2e4.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37553,7 +37553,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_A",
-        "Value": "\uCCAB \uBC88\uC9F8 \uC694\uC18C. \uAC12 \uC18C\uC2A4\uB97C \uC9C1\uC811 \uC124\uC815\uD558\uAC70\uB098 \uBC14\uC778\uB529\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
+        "Value": "\uc5f0\uc0b0\ud560 \uc22b\uc790 A. \uac12 \uc18c\uc2a4\ub97c \uc9c1\uc811 \uc124\uc815\ud558\uac70\ub098 \ubc14\uc778\ub529\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37561,7 +37561,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_B",
-        "Value": "\uB450 \uBC88\uC9F8 \uC694\uC778. \uAC12 \uC18C\uC2A4\uB97C \uC9C1\uC811 \uC124\uC815\uD558\uAC70\uB098 \uBC14\uC778\uB529\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
+        "Value": "\uc5f0\uc0b0\ud560 \uc22b\uc790 B. \uac12 \uc18c\uc2a4\ub97c \uc9c1\uc811 \uc124\uc815\ud558\uac70\ub098 \ubc14\uc778\ub529\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37569,7 +37569,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract___Output__",
-        "Value": "A \u2212 B\uC758 \uC815\uC218 \uACB0\uACFC\uC785\uB2C8\uB2E4.",
+        "Value": "A\uc640 B\uc758 \uc5f0\uc0b0 \uacb0\uacfc\uc785\ub2c8\ub2e4.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37577,7 +37577,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_A",
-        "Value": "\uB9C8\uC774\uB108\uC2A4. \uAC12 \uC18C\uC2A4\uB97C \uC9C1\uC811 \uC124\uC815\uD558\uAC70\uB098 \uBC14\uC778\uB529\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
+        "Value": "\uc5f0\uc0b0\ud560 \uc22b\uc790 A. \uac12 \uc18c\uc2a4\ub97c \uc9c1\uc811 \uc124\uc815\ud558\uac70\ub098 \ubc14\uc778\ub529\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -37585,7 +37585,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_B",
-        "Value": "\uBE7C\uAE30. \uAC12 \uC18C\uC2A4\uB97C \uC9C1\uC811 \uC124\uC815\uD558\uAC70\uB098 \uBC14\uC778\uB529\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
+        "Value": "\uc5f0\uc0b0\ud560 \uc22b\uc790 B. \uac12 \uc18c\uc2a4\ub97c \uc9c1\uc811 \uc124\uc815\ud558\uac70\ub098 \ubc14\uc778\ub529\ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -38601,7 +38601,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticAdd",
-        "Value": "\uC815\uC218 \uB367\uC148",
+        "Value": "\ub367\uc148",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -38609,7 +38609,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticDivide",
-        "Value": "\uC815\uC218 \uB098\uB217\uC148",
+        "Value": "\ub098\ub217\uc148",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -38617,7 +38617,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticMultiply",
-        "Value": "\uC815\uC218 \uACF1\uC148",
+        "Value": "\uacf1\uc148",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -38625,7 +38625,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticSubtract",
-        "Value": "\uC815\uC218 \uBE7C\uAE30",
+        "Value": "\ube84\uc148",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -39193,7 +39193,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_A",
-        "Value": "\uC815\uC218 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -39201,7 +39201,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_B",
-        "Value": "\uC815\uC218 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -39217,7 +39217,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_A",
-        "Value": "\uC815\uC218 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -39225,7 +39225,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_B",
-        "Value": "\uC815\uC218 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -39241,7 +39241,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_A",
-        "Value": "\uC815\uC218 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -39249,7 +39249,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_B",
-        "Value": "\uC815\uC218 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -39265,7 +39265,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_A",
-        "Value": "\uC815\uC218 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -39273,7 +39273,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_B",
-        "Value": "\uC815\uC218 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -44989,7 +44989,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticAdd",
-        "Value": "Calculez A \u002B B pour deux entiers et affichez le r\u00E9sultat entier.",
+        "Value": "Calculez A + B pour deux nombres et affichez le r\u00e9sultat ; les valeurs d\u00e9cimales sont prises en charge.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -44997,7 +44997,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticDivide",
-        "Value": "Calculez A \u00F7 B pour deux entiers et affichez le r\u00E9sultat entier. La division est tronqu\u00E9e vers z\u00E9ro et renvoie 0 lorsque le diviseur est 0.",
+        "Value": "Calculez A \u00f7 B pour deux nombres et affichez le r\u00e9sultat ; les valeurs d\u00e9cimales sont prises en charge. La division de deux nombres entiers est tronqu\u00e9e vers z\u00e9ro et renvoie 0 lorsque le diviseur est 0.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45005,7 +45005,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticMultiply",
-        "Value": "Calculez A \u00D7 B pour deux entiers et affichez le r\u00E9sultat entier.",
+        "Value": "Calculez A \u00d7 B pour deux nombres et affichez le r\u00e9sultat ; les valeurs d\u00e9cimales sont prises en charge.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45013,7 +45013,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticSubtract",
-        "Value": "Calculez A - B pour deux entiers et affichez le r\u00E9sultat entier.",
+        "Value": "Calculez A \u2212 B pour deux nombres et affichez le r\u00e9sultat ; les valeurs d\u00e9cimales sont prises en charge.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45661,7 +45661,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd___Output__",
-        "Value": "Le r\u00E9sultat entier de A \u002B B.",
+        "Value": "Le r\u00e9sultat de A et B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45669,7 +45669,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_A",
-        "Value": "Le premier ajout. Les sources de valeur peuvent \u00EAtre d\u00E9finies ou li\u00E9es directement.",
+        "Value": "Le nombre A. Les sources de valeur peuvent \u00eatre d\u00e9finies ou li\u00e9es directement.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45677,7 +45677,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_B",
-        "Value": "Le deuxi\u00E8me ajout. Les sources de valeur peuvent \u00EAtre d\u00E9finies ou li\u00E9es directement.",
+        "Value": "Le nombre B. Les sources de valeur peuvent \u00eatre d\u00e9finies ou li\u00e9es directement.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45685,7 +45685,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide___Output__",
-        "Value": "Le r\u00E9sultat entier de A \u00F7 B. La partie fractionnaire est tronqu\u00E9e vers z\u00E9ro ; renvoie 0 si le diviseur est 0.",
+        "Value": "Le r\u00e9sultat de A et B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45693,7 +45693,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_A",
-        "Value": "dividende. Les sources de valeur peuvent \u00EAtre d\u00E9finies ou li\u00E9es directement.",
+        "Value": "Le nombre A. Les sources de valeur peuvent \u00eatre d\u00e9finies ou li\u00e9es directement.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45701,7 +45701,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_B",
-        "Value": "diviseur. Si 0, le r\u00E9sultat est 0. Les sources de valeurs peuvent \u00EAtre d\u00E9finies ou li\u00E9es directement.",
+        "Value": "Le nombre B. Les sources de valeur peuvent \u00eatre d\u00e9finies ou li\u00e9es directement.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45709,7 +45709,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply___Output__",
-        "Value": "Le r\u00E9sultat entier de A \u00D7 B.",
+        "Value": "Le r\u00e9sultat de A et B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45717,7 +45717,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_A",
-        "Value": "Le premier facteur. Les sources de valeur peuvent \u00EAtre d\u00E9finies ou li\u00E9es directement.",
+        "Value": "Le nombre A. Les sources de valeur peuvent \u00eatre d\u00e9finies ou li\u00e9es directement.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45725,7 +45725,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_B",
-        "Value": "deuxi\u00E8me facteur. Les sources de valeur peuvent \u00EAtre d\u00E9finies ou li\u00E9es directement.",
+        "Value": "Le nombre B. Les sources de valeur peuvent \u00eatre d\u00e9finies ou li\u00e9es directement.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45733,7 +45733,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract___Output__",
-        "Value": "Le r\u00E9sultat entier de A \u2212 B.",
+        "Value": "Le r\u00e9sultat de A et B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45741,7 +45741,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_A",
-        "Value": "Fin du menu. Les sources de valeur peuvent \u00EAtre d\u00E9finies ou li\u00E9es directement.",
+        "Value": "Le nombre A. Les sources de valeur peuvent \u00eatre d\u00e9finies ou li\u00e9es directement.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45749,7 +45749,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_B",
-        "Value": "soustraction. Les sources de valeur peuvent \u00EAtre d\u00E9finies ou li\u00E9es directement.",
+        "Value": "Le nombre B. Les sources de valeur peuvent \u00eatre d\u00e9finies ou li\u00e9es directement.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -46765,7 +46765,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticAdd",
-        "Value": "Addition d\u2019entiers",
+        "Value": "Addition",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -46773,7 +46773,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticDivide",
-        "Value": "Division d\u2019entiers",
+        "Value": "Division",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -46781,7 +46781,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticMultiply",
-        "Value": "Multiplication d\u2019entiers",
+        "Value": "Multiplication",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -46789,7 +46789,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticSubtract",
-        "Value": "Soustraction d\u2019entiers",
+        "Value": "Soustraction",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -47357,7 +47357,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_A",
-        "Value": "Entier A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -47365,7 +47365,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_B",
-        "Value": "Entier B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -47381,7 +47381,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_A",
-        "Value": "Entier A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -47389,7 +47389,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_B",
-        "Value": "Entier B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -47405,7 +47405,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_A",
-        "Value": "Entier A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -47413,7 +47413,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_B",
-        "Value": "Entier B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -47429,7 +47429,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_A",
-        "Value": "Entier A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -47437,7 +47437,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_B",
-        "Value": "Entier B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53163,7 +53163,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticAdd",
-        "Value": "\u0627\u062D\u0633\u0628 A \u002B B \u0644\u0639\u062F\u062F\u064A\u0646 \u0635\u062D\u064A\u062D\u064A\u0646 \u0648\u0623\u062E\u0631\u062C \u0646\u062A\u064A\u062C\u0629 \u0627\u0644\u0639\u062F\u062F \u0627\u0644\u0635\u062D\u064A\u062D.",
+        "Value": "\u0627\u062d\u0633\u0628 A + B \u0644\u0639\u062f\u062f\u064a\u0646 \u0648\u0623\u062e\u0631\u062c \u0627\u0644\u0646\u062a\u064a\u062c\u0629\u061b \u0627\u0644\u0642\u064a\u0645 \u0627\u0644\u0639\u0634\u0631\u064a\u0629 \u0645\u062f\u0639\u0648\u0645\u0629.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53171,7 +53171,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticDivide",
-        "Value": "\u0627\u062D\u0633\u0628 A \u00F7 B \u0644\u0639\u062F\u062F\u064A\u0646 \u0635\u062D\u064A\u062D\u064A\u0646 \u0648\u0623\u062E\u0631\u062C \u0646\u062A\u064A\u062C\u0629 \u0627\u0644\u0639\u062F\u062F \u0627\u0644\u0635\u062D\u064A\u062D. \u064A\u062A\u0645 \u0627\u0642\u062A\u0637\u0627\u0639 \u0627\u0644\u0642\u0633\u0645\u0629 \u0646\u062D\u0648 \u0627\u0644\u0635\u0641\u0631 \u0648\u0625\u0631\u062C\u0627\u0639 0 \u0639\u0646\u062F\u0645\u0627 \u064A\u0643\u0648\u0646 \u0627\u0644\u0645\u0642\u0633\u0648\u0645 \u0639\u0644\u064A\u0647 0.",
+        "Value": "\u0627\u062d\u0633\u0628 A \u00f7 B \u0644\u0639\u062f\u062f\u064a\u0646 \u0648\u0623\u062e\u0631\u062c \u0627\u0644\u0646\u062a\u064a\u062c\u0629\u061b \u0627\u0644\u0642\u064a\u0645 \u0627\u0644\u0639\u0634\u0631\u064a\u0629 \u0645\u062f\u0639\u0648\u0645\u0629. \u062a\u064f\u0642\u062a\u0637\u0639 \u0627\u0644\u0642\u0633\u0645\u0629 \u0646\u062d\u0648 \u0627\u0644\u0635\u0641\u0631 \u0639\u0646\u062f\u0645\u0627 \u064a\u0643\u0648\u0646 \u0627\u0644\u0639\u062f\u062f\u0627\u0646 \u0635\u062d\u064a\u062d\u064a\u0646\u060c \u0648\u062a\u064f\u0639\u064a\u062f 0 \u0639\u0646\u062f\u0645\u0627 \u064a\u0643\u0648\u0646 \u0627\u0644\u0645\u0642\u0633\u0648\u0645 \u0639\u0644\u064a\u0647 0.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53179,7 +53179,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticMultiply",
-        "Value": "\u0627\u062D\u0633\u0628 A \u00D7 B \u0644\u0639\u062F\u062F\u064A\u0646 \u0635\u062D\u064A\u062D\u064A\u0646 \u0648\u0623\u062E\u0631\u062C \u0646\u062A\u064A\u062C\u0629 \u0627\u0644\u0639\u062F\u062F \u0627\u0644\u0635\u062D\u064A\u062D.",
+        "Value": "\u0627\u062d\u0633\u0628 A \u00d7 B \u0644\u0639\u062f\u062f\u064a\u0646 \u0648\u0623\u062e\u0631\u062c \u0627\u0644\u0646\u062a\u064a\u062c\u0629\u061b \u0627\u0644\u0642\u064a\u0645 \u0627\u0644\u0639\u0634\u0631\u064a\u0629 \u0645\u062f\u0639\u0648\u0645\u0629.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53187,7 +53187,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticSubtract",
-        "Value": "\u0627\u062D\u0633\u0628 A \u2212 B \u0644\u0639\u062F\u062F\u064A\u0646 \u0635\u062D\u064A\u062D\u064A\u0646 \u0648\u0623\u062E\u0631\u062C \u0646\u062A\u064A\u062C\u0629 \u0627\u0644\u0639\u062F\u062F \u0627\u0644\u0635\u062D\u064A\u062D.",
+        "Value": "\u0627\u062d\u0633\u0628 A \u2212 B \u0644\u0639\u062f\u062f\u064a\u0646 \u0648\u0623\u062e\u0631\u062c \u0627\u0644\u0646\u062a\u064a\u062c\u0629\u061b \u0627\u0644\u0642\u064a\u0645 \u0627\u0644\u0639\u0634\u0631\u064a\u0629 \u0645\u062f\u0639\u0648\u0645\u0629.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53835,7 +53835,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd___Output__",
-        "Value": "\u0627\u0644\u0646\u062A\u064A\u062C\u0629 \u0627\u0644\u0635\u062D\u064A\u062D\u0629 \u0644\u0640 A \u002B B.",
+        "Value": "\u0646\u062a\u064a\u062c\u0629 A \u0648 B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53843,7 +53843,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_A",
-        "Value": "\u0627\u0644\u0627\u0636\u0627\u0641\u0629 \u0627\u0644\u0627\u0648\u0644\u0649 . \u064A\u0645\u0643\u0646 \u062A\u0639\u064A\u064A\u0646 \u0645\u0635\u0627\u062F\u0631 \u0627\u0644\u0642\u064A\u0645\u0629 \u0623\u0648 \u0631\u0628\u0637\u0647\u0627 \u0645\u0628\u0627\u0634\u0631\u0629.",
+        "Value": "\u0627\u0644\u0642\u064a\u0645\u0629 \u0627\u0644\u0639\u062f\u062f\u064a\u0629 A. \u064a\u0645\u0643\u0646 \u062a\u0639\u064a\u064a\u0646 \u0645\u0635\u0627\u062f\u0631 \u0627\u0644\u0642\u064a\u0645\u0629 \u0623\u0648 \u0631\u0628\u0637\u0647\u0627 \u0645\u0628\u0627\u0634\u0631\u0629.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53851,7 +53851,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_B",
-        "Value": "\u0627\u0644\u0627\u0636\u0627\u0641\u0629 \u0627\u0644\u062B\u0627\u0646\u064A\u0629 . \u064A\u0645\u0643\u0646 \u062A\u0639\u064A\u064A\u0646 \u0645\u0635\u0627\u062F\u0631 \u0627\u0644\u0642\u064A\u0645\u0629 \u0623\u0648 \u0631\u0628\u0637\u0647\u0627 \u0645\u0628\u0627\u0634\u0631\u0629.",
+        "Value": "\u0627\u0644\u0642\u064a\u0645\u0629 \u0627\u0644\u0639\u062f\u062f\u064a\u0629 B. \u064a\u0645\u0643\u0646 \u062a\u0639\u064a\u064a\u0646 \u0645\u0635\u0627\u062f\u0631 \u0627\u0644\u0642\u064a\u0645\u0629 \u0623\u0648 \u0631\u0628\u0637\u0647\u0627 \u0645\u0628\u0627\u0634\u0631\u0629.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53859,7 +53859,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide___Output__",
-        "Value": "\u0627\u0644\u0646\u062A\u064A\u062C\u0629 \u0627\u0644\u0635\u062D\u064A\u062D\u0629 \u0644\u0640 A \u00F7 B. \u064A\u062A\u0645 \u0627\u0642\u062A\u0637\u0627\u0639 \u0627\u0644\u062C\u0632\u0621 \u0627\u0644\u0643\u0633\u0631\u064A \u0646\u062D\u0648 \u0627\u0644\u0635\u0641\u0631\u061B \u0625\u0631\u062C\u0627\u0639 0 \u0625\u0630\u0627 \u0643\u0627\u0646 \u0627\u0644\u0645\u0642\u0633\u0648\u0645 \u0639\u0644\u064A\u0647 0.",
+        "Value": "\u0646\u062a\u064a\u062c\u0629 A \u0648 B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53867,7 +53867,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_A",
-        "Value": "\u0623\u0631\u0628\u0627\u062D. \u064A\u0645\u0643\u0646 \u062A\u0639\u064A\u064A\u0646 \u0645\u0635\u0627\u062F\u0631 \u0627\u0644\u0642\u064A\u0645\u0629 \u0623\u0648 \u0631\u0628\u0637\u0647\u0627 \u0645\u0628\u0627\u0634\u0631\u0629.",
+        "Value": "\u0627\u0644\u0642\u064a\u0645\u0629 \u0627\u0644\u0639\u062f\u062f\u064a\u0629 A. \u064a\u0645\u0643\u0646 \u062a\u0639\u064a\u064a\u0646 \u0645\u0635\u0627\u062f\u0631 \u0627\u0644\u0642\u064a\u0645\u0629 \u0623\u0648 \u0631\u0628\u0637\u0647\u0627 \u0645\u0628\u0627\u0634\u0631\u0629.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53875,7 +53875,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_B",
-        "Value": "\u0627\u0644\u0645\u0642\u0633\u0648\u0645 \u0639\u0644\u064A\u0647. \u0625\u0630\u0627 \u0643\u0627\u0646\u062A 0\u060C \u062A\u0643\u0648\u0646 \u0627\u0644\u0646\u062A\u064A\u062C\u0629 0. \u064A\u0645\u0643\u0646 \u062A\u0639\u064A\u064A\u0646 \u0645\u0635\u0627\u062F\u0631 \u0627\u0644\u0642\u064A\u0645\u0629 \u0623\u0648 \u0631\u0628\u0637\u0647\u0627 \u0645\u0628\u0627\u0634\u0631\u0629.",
+        "Value": "\u0627\u0644\u0642\u064a\u0645\u0629 \u0627\u0644\u0639\u062f\u062f\u064a\u0629 B. \u064a\u0645\u0643\u0646 \u062a\u0639\u064a\u064a\u0646 \u0645\u0635\u0627\u062f\u0631 \u0627\u0644\u0642\u064a\u0645\u0629 \u0623\u0648 \u0631\u0628\u0637\u0647\u0627 \u0645\u0628\u0627\u0634\u0631\u0629.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53883,7 +53883,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply___Output__",
-        "Value": "\u0627\u0644\u0646\u062A\u064A\u062C\u0629 \u0627\u0644\u0635\u062D\u064A\u062D\u0629 A \u00D7 B.",
+        "Value": "\u0646\u062a\u064a\u062c\u0629 A \u0648 B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53891,7 +53891,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_A",
-        "Value": "\u0627\u0644\u0639\u0627\u0645\u0644 \u0627\u0644\u0623\u0648\u0644. \u064A\u0645\u0643\u0646 \u062A\u0639\u064A\u064A\u0646 \u0645\u0635\u0627\u062F\u0631 \u0627\u0644\u0642\u064A\u0645\u0629 \u0623\u0648 \u0631\u0628\u0637\u0647\u0627 \u0645\u0628\u0627\u0634\u0631\u0629.",
+        "Value": "\u0627\u0644\u0642\u064a\u0645\u0629 \u0627\u0644\u0639\u062f\u062f\u064a\u0629 A. \u064a\u0645\u0643\u0646 \u062a\u0639\u064a\u064a\u0646 \u0645\u0635\u0627\u062f\u0631 \u0627\u0644\u0642\u064a\u0645\u0629 \u0623\u0648 \u0631\u0628\u0637\u0647\u0627 \u0645\u0628\u0627\u0634\u0631\u0629.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53899,7 +53899,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_B",
-        "Value": "\u0627\u0644\u0639\u0627\u0645\u0644 \u0627\u0644\u062B\u0627\u0646\u064A. \u064A\u0645\u0643\u0646 \u062A\u0639\u064A\u064A\u0646 \u0645\u0635\u0627\u062F\u0631 \u0627\u0644\u0642\u064A\u0645\u0629 \u0623\u0648 \u0631\u0628\u0637\u0647\u0627 \u0645\u0628\u0627\u0634\u0631\u0629.",
+        "Value": "\u0627\u0644\u0642\u064a\u0645\u0629 \u0627\u0644\u0639\u062f\u062f\u064a\u0629 B. \u064a\u0645\u0643\u0646 \u062a\u0639\u064a\u064a\u0646 \u0645\u0635\u0627\u062f\u0631 \u0627\u0644\u0642\u064a\u0645\u0629 \u0623\u0648 \u0631\u0628\u0637\u0647\u0627 \u0645\u0628\u0627\u0634\u0631\u0629.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53907,7 +53907,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract___Output__",
-        "Value": "\u0627\u0644\u0646\u062A\u064A\u062C\u0629 \u0627\u0644\u0635\u062D\u064A\u062D\u0629 \u0644\u0640 A - B.",
+        "Value": "\u0646\u062a\u064a\u062c\u0629 A \u0648 B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53915,7 +53915,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_A",
-        "Value": "\u0645\u064A\u0646\u0648\u064A\u0646\u062F. \u064A\u0645\u0643\u0646 \u062A\u0639\u064A\u064A\u0646 \u0645\u0635\u0627\u062F\u0631 \u0627\u0644\u0642\u064A\u0645\u0629 \u0623\u0648 \u0631\u0628\u0637\u0647\u0627 \u0645\u0628\u0627\u0634\u0631\u0629.",
+        "Value": "\u0627\u0644\u0642\u064a\u0645\u0629 \u0627\u0644\u0639\u062f\u062f\u064a\u0629 A. \u064a\u0645\u0643\u0646 \u062a\u0639\u064a\u064a\u0646 \u0645\u0635\u0627\u062f\u0631 \u0627\u0644\u0642\u064a\u0645\u0629 \u0623\u0648 \u0631\u0628\u0637\u0647\u0627 \u0645\u0628\u0627\u0634\u0631\u0629.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53923,7 +53923,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_B",
-        "Value": "\u0627\u0644\u0637\u0631\u062D. \u064A\u0645\u0643\u0646 \u062A\u0639\u064A\u064A\u0646 \u0645\u0635\u0627\u062F\u0631 \u0627\u0644\u0642\u064A\u0645\u0629 \u0623\u0648 \u0631\u0628\u0637\u0647\u0627 \u0645\u0628\u0627\u0634\u0631\u0629.",
+        "Value": "\u0627\u0644\u0642\u064a\u0645\u0629 \u0627\u0644\u0639\u062f\u062f\u064a\u0629 B. \u064a\u0645\u0643\u0646 \u062a\u0639\u064a\u064a\u0646 \u0645\u0635\u0627\u062f\u0631 \u0627\u0644\u0642\u064a\u0645\u0629 \u0623\u0648 \u0631\u0628\u0637\u0647\u0627 \u0645\u0628\u0627\u0634\u0631\u0629.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -54939,7 +54939,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticAdd",
-        "Value": "\u0625\u0636\u0627\u0641\u0629 \u0639\u062F\u062F \u0635\u062D\u064A\u062D",
+        "Value": "\u062c\u0645\u0639",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -54947,7 +54947,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticDivide",
-        "Value": "\u062A\u0642\u0633\u064A\u0645 \u0639\u062F\u062F \u0635\u062D\u064A\u062D",
+        "Value": "\u0642\u0633\u0645\u0629",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -54955,7 +54955,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticMultiply",
-        "Value": "\u0636\u0631\u0628 \u0627\u0644\u0623\u0639\u062F\u0627\u062F \u0627\u0644\u0635\u062D\u064A\u062D\u0629",
+        "Value": "\u0636\u0631\u0628",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -54963,7 +54963,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticSubtract",
-        "Value": "\u0637\u0631\u062D \u0639\u062F\u062F \u0635\u062D\u064A\u062D",
+        "Value": "\u0637\u0631\u062d",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -55531,7 +55531,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_A",
-        "Value": "\u0639\u062F\u062F \u0635\u062D\u064A\u062D A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -55539,7 +55539,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_B",
-        "Value": "\u0639\u062F\u062F \u0635\u062D\u064A\u062D B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -55555,7 +55555,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_A",
-        "Value": "\u0639\u062F\u062F \u0635\u062D\u064A\u062D A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -55563,7 +55563,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_B",
-        "Value": "\u0639\u062F\u062F \u0635\u062D\u064A\u062D B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -55579,7 +55579,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_A",
-        "Value": "\u0639\u062F\u062F \u0635\u062D\u064A\u062D A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -55587,7 +55587,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_B",
-        "Value": "\u0639\u062F\u062F \u0635\u062D\u064A\u062D B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -55603,7 +55603,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_A",
-        "Value": "\u0639\u062F\u062F \u0635\u062D\u064A\u062D A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -55611,7 +55611,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_B",
-        "Value": "\u0639\u062F\u062F \u0635\u062D\u064A\u062D B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -61324,7 +61324,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticAdd",
-        "Value": "Berechnen Sie A \u002B B f\u00FCr zwei ganze Zahlen und geben Sie das ganzzahlige Ergebnis aus.",
+        "Value": "Berechnen Sie A + B f\u00fcr zwei Zahlen und geben Sie das Ergebnis aus; Dezimalwerte werden unterst\u00fctzt.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -61332,7 +61332,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticDivide",
-        "Value": "Berechnen Sie A \u00F7 B f\u00FCr zwei ganze Zahlen und geben Sie das ganzzahlige Ergebnis aus. Die Division wird in Richtung Null gek\u00FCrzt und gibt 0 zur\u00FCck, wenn der Divisor 0 ist.",
+        "Value": "Berechnen Sie A \u00f7 B f\u00fcr zwei Zahlen und geben Sie das Ergebnis aus; Dezimalwerte werden unterst\u00fctzt. Bei zwei ganzen Zahlen wird die Division in Richtung Null gek\u00fcrzt; bei Divisor 0 wird 0 zur\u00fcckgegeben.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -61340,7 +61340,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticMultiply",
-        "Value": "Berechnen Sie A \u00D7 B f\u00FCr zwei ganze Zahlen und geben Sie das ganzzahlige Ergebnis aus.",
+        "Value": "Berechnen Sie A \u00d7 B f\u00fcr zwei Zahlen und geben Sie das Ergebnis aus; Dezimalwerte werden unterst\u00fctzt.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -61348,7 +61348,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticSubtract",
-        "Value": "Berechnen Sie A \u2212 B f\u00FCr zwei ganze Zahlen und geben Sie das ganzzahlige Ergebnis aus.",
+        "Value": "Berechnen Sie A \u2212 B f\u00fcr zwei Zahlen und geben Sie das Ergebnis aus; Dezimalwerte werden unterst\u00fctzt.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -61996,7 +61996,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd___Output__",
-        "Value": "Das ganzzahlige Ergebnis von A \u002B B.",
+        "Value": "Das Ergebnis von A und B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -62004,7 +62004,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_A",
-        "Value": "Der erste Nachtrag. Wertquellen k\u00F6nnen direkt gesetzt oder gebunden werden.",
+        "Value": "Der numerische Wert A. Wertquellen k\u00f6nnen direkt gesetzt oder gebunden werden.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -62012,7 +62012,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_B",
-        "Value": "Der zweite Nachtrag. Wertquellen k\u00F6nnen direkt gesetzt oder gebunden werden.",
+        "Value": "Der numerische Wert B. Wertquellen k\u00f6nnen direkt gesetzt oder gebunden werden.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -62020,7 +62020,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide___Output__",
-        "Value": "Das ganzzahlige Ergebnis von A \u00F7 B. Der Bruchteil wird in Richtung Null abgeschnitten; gibt 0 zur\u00FCck, wenn der Divisor 0 ist.",
+        "Value": "Das Ergebnis von A und B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -62028,7 +62028,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_A",
-        "Value": "Dividende. Wertquellen k\u00F6nnen direkt gesetzt oder gebunden werden.",
+        "Value": "Der numerische Wert A. Wertquellen k\u00f6nnen direkt gesetzt oder gebunden werden.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -62036,7 +62036,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_B",
-        "Value": "Teiler. Wenn 0, ist das Ergebnis 0. Wertquellen k\u00F6nnen direkt festgelegt oder gebunden werden.",
+        "Value": "Der numerische Wert B. Wertquellen k\u00f6nnen direkt gesetzt oder gebunden werden.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -62044,7 +62044,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply___Output__",
-        "Value": "Das ganzzahlige Ergebnis von A \u00D7 B.",
+        "Value": "Das Ergebnis von A und B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -62052,7 +62052,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_A",
-        "Value": "Der erste Faktor. Wertquellen k\u00F6nnen direkt gesetzt oder gebunden werden.",
+        "Value": "Der numerische Wert A. Wertquellen k\u00f6nnen direkt gesetzt oder gebunden werden.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -62060,7 +62060,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_B",
-        "Value": "zweiter Faktor. Wertquellen k\u00F6nnen direkt gesetzt oder gebunden werden.",
+        "Value": "Der numerische Wert B. Wertquellen k\u00f6nnen direkt gesetzt oder gebunden werden.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -62068,7 +62068,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract___Output__",
-        "Value": "Das ganzzahlige Ergebnis von A \u2212 B.",
+        "Value": "Das Ergebnis von A und B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -62076,7 +62076,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_A",
-        "Value": "Minuend. Wertquellen k\u00F6nnen direkt gesetzt oder gebunden werden.",
+        "Value": "Der numerische Wert A. Wertquellen k\u00f6nnen direkt gesetzt oder gebunden werden.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -62084,7 +62084,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_B",
-        "Value": "Subtraktion. Wertquellen k\u00F6nnen direkt gesetzt oder gebunden werden.",
+        "Value": "Der numerische Wert B. Wertquellen k\u00f6nnen direkt gesetzt oder gebunden werden.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -63100,7 +63100,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticAdd",
-        "Value": "Ganzzahlige Addition",
+        "Value": "Addition",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -63108,7 +63108,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticDivide",
-        "Value": "Ganzzahlige Division",
+        "Value": "Division",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -63116,7 +63116,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticMultiply",
-        "Value": "Ganzzahlige Multiplikation",
+        "Value": "Multiplikation",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -63124,7 +63124,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticSubtract",
-        "Value": "Ganzzahlige Subtraktion",
+        "Value": "Subtraktion",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -63692,7 +63692,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_A",
-        "Value": "Ganzzahl A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -63700,7 +63700,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_B",
-        "Value": "Ganzzahl B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -63716,7 +63716,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_A",
-        "Value": "Ganzzahl A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -63724,7 +63724,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_B",
-        "Value": "Ganzzahl B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -63740,7 +63740,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_A",
-        "Value": "Ganzzahl A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -63748,7 +63748,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_B",
-        "Value": "Ganzzahl B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -63764,7 +63764,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_A",
-        "Value": "Ganzzahl A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -63772,7 +63772,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_B",
-        "Value": "Ganzzahl B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -69488,7 +69488,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticAdd",
-        "Value": "Calcule A \u002B B para dos n\u00FAmeros enteros y genere el resultado entero.",
+        "Value": "Calcule A + B para dos n\u00fameros y genere el resultado; se admiten valores decimales.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -69496,7 +69496,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticDivide",
-        "Value": "Calcule A \u00F7 B para dos n\u00FAmeros enteros y genere el resultado entero. La divisi\u00F3n se trunca hacia cero y devuelve 0 cuando el divisor es 0.",
+        "Value": "Calcule A \u00f7 B para dos n\u00fameros y genere el resultado; se admiten valores decimales. La divisi\u00f3n de dos n\u00fameros enteros se trunca hacia cero y devuelve 0 cuando el divisor es 0.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -69504,7 +69504,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticMultiply",
-        "Value": "Calcule A \u00D7 B para dos n\u00FAmeros enteros y genere el resultado entero.",
+        "Value": "Calcule A \u00d7 B para dos n\u00fameros y genere el resultado; se admiten valores decimales.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -69512,7 +69512,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticSubtract",
-        "Value": "Calcule A \u2212 B para dos n\u00FAmeros enteros y genere el resultado entero.",
+        "Value": "Calcule A \u2212 B para dos n\u00fameros y genere el resultado; se admiten valores decimales.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -70160,7 +70160,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd___Output__",
-        "Value": "El resultado entero de A \u002B B.",
+        "Value": "El resultado de A y B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -70168,7 +70168,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_A",
-        "Value": "El primer sumando. Las fuentes de valor se pueden establecer o vincular directamente.",
+        "Value": "El valor num\u00e9rico A. Las fuentes de valor se pueden establecer o vincular directamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -70176,7 +70176,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_B",
-        "Value": "El segundo sumando. Las fuentes de valor se pueden establecer o vincular directamente.",
+        "Value": "El valor num\u00e9rico B. Las fuentes de valor se pueden establecer o vincular directamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -70184,7 +70184,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide___Output__",
-        "Value": "El resultado entero de A \u00F7 B. La parte fraccionaria se trunca hacia cero; devuelve 0 si el divisor es 0.",
+        "Value": "El resultado de A y B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -70192,7 +70192,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_A",
-        "Value": "dividendo. Las fuentes de valor se pueden establecer o vincular directamente.",
+        "Value": "El valor num\u00e9rico A. Las fuentes de valor se pueden establecer o vincular directamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -70200,7 +70200,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_B",
-        "Value": "divisor. Si es 0, el resultado es 0. Las fuentes de valores se pueden establecer o vincular directamente.",
+        "Value": "El valor num\u00e9rico B. Las fuentes de valor se pueden establecer o vincular directamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -70208,7 +70208,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply___Output__",
-        "Value": "El resultado entero de A \u00D7 B.",
+        "Value": "El resultado de A y B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -70216,7 +70216,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_A",
-        "Value": "El primer factor. Las fuentes de valor se pueden establecer o vincular directamente.",
+        "Value": "El valor num\u00e9rico A. Las fuentes de valor se pueden establecer o vincular directamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -70224,7 +70224,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_B",
-        "Value": "segundo factor. Las fuentes de valor se pueden establecer o vincular directamente.",
+        "Value": "El valor num\u00e9rico B. Las fuentes de valor se pueden establecer o vincular directamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -70232,7 +70232,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract___Output__",
-        "Value": "El resultado entero de A \u2212 B.",
+        "Value": "El resultado de A y B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -70240,7 +70240,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_A",
-        "Value": "Minuendo. Las fuentes de valor se pueden establecer o vincular directamente.",
+        "Value": "El valor num\u00e9rico A. Las fuentes de valor se pueden establecer o vincular directamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -70248,7 +70248,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_B",
-        "Value": "resta. Las fuentes de valor se pueden establecer o vincular directamente.",
+        "Value": "El valor num\u00e9rico B. Las fuentes de valor se pueden establecer o vincular directamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -71264,7 +71264,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticAdd",
-        "Value": "Suma de enteros",
+        "Value": "Suma",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -71272,7 +71272,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticDivide",
-        "Value": "Divisi\u00F3n entera",
+        "Value": "Divisi\u00f3n",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -71280,7 +71280,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticMultiply",
-        "Value": "multiplicaci\u00F3n de enteros",
+        "Value": "Multiplicaci\u00f3n",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -71288,7 +71288,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticSubtract",
-        "Value": "Resta de n\u00FAmeros enteros",
+        "Value": "Resta",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -71856,7 +71856,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_A",
-        "Value": "Entero A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -71864,7 +71864,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_B",
-        "Value": "Entero B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -71880,7 +71880,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_A",
-        "Value": "Entero A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -71888,7 +71888,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_B",
-        "Value": "Entero B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -71904,7 +71904,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_A",
-        "Value": "Entero A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -71912,7 +71912,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_B",
-        "Value": "Entero B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -71928,7 +71928,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_A",
-        "Value": "Entero A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -71936,7 +71936,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_B",
-        "Value": "Entero B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -77658,7 +77658,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticAdd",
-        "Value": "Calcola A \u002B B per due numeri interi e genera il risultato intero.",
+        "Value": "Calcola A + B per due numeri e genera il risultato; sono supportati i valori decimali.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -77666,7 +77666,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticDivide",
-        "Value": "Calcola A \u00F7 B per due numeri interi e genera il risultato intero. La divisione viene troncata verso lo zero e restituisce 0 quando il divisore \u00E8 0.",
+        "Value": "Calcola A \u00f7 B per due numeri e genera il risultato; sono supportati i valori decimali. La divisione tra due numeri interi viene troncata verso lo zero e restituisce 0 quando il divisore \u00e8 0.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -77674,7 +77674,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticMultiply",
-        "Value": "Calcola A \u00D7 B per due numeri interi e genera il risultato intero.",
+        "Value": "Calcola A \u00d7 B per due numeri e genera il risultato; sono supportati i valori decimali.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -77682,7 +77682,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticSubtract",
-        "Value": "Calcola A \u2212 B per due numeri interi e genera il risultato intero.",
+        "Value": "Calcola A \u2212 B per due numeri e genera il risultato; sono supportati i valori decimali.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -78330,7 +78330,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd___Output__",
-        "Value": "Il risultato intero di A \u002B B.",
+        "Value": "Il risultato di A e B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -78338,7 +78338,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_A",
-        "Value": "Il primo additivo. Le origini dei valori possono essere impostate o associate direttamente.",
+        "Value": "Il valore numerico A. Le origini dei valori possono essere impostate o associate direttamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -78346,7 +78346,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_B",
-        "Value": "Il secondo additivo. Le origini dei valori possono essere impostate o associate direttamente.",
+        "Value": "Il valore numerico B. Le origini dei valori possono essere impostate o associate direttamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -78354,7 +78354,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide___Output__",
-        "Value": "Il risultato intero di A \u00F7 B. La parte frazionaria viene troncata verso lo zero; restituisce 0 se il divisore \u00E8 0.",
+        "Value": "Il risultato di A e B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -78362,7 +78362,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_A",
-        "Value": "dividendo. Le origini dei valori possono essere impostate o associate direttamente.",
+        "Value": "Il valore numerico A. Le origini dei valori possono essere impostate o associate direttamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -78370,7 +78370,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_B",
-        "Value": "divisore. Se 0, il risultato \u00E8 0. Le origini dei valori possono essere impostate o associate direttamente.",
+        "Value": "Il valore numerico B. Le origini dei valori possono essere impostate o associate direttamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -78378,7 +78378,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply___Output__",
-        "Value": "Il risultato intero di A \u00D7 B.",
+        "Value": "Il risultato di A e B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -78386,7 +78386,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_A",
-        "Value": "Il primo fattore. Le origini dei valori possono essere impostate o associate direttamente.",
+        "Value": "Il valore numerico A. Le origini dei valori possono essere impostate o associate direttamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -78394,7 +78394,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_B",
-        "Value": "secondo fattore. Le origini dei valori possono essere impostate o associate direttamente.",
+        "Value": "Il valore numerico B. Le origini dei valori possono essere impostate o associate direttamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -78402,7 +78402,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract___Output__",
-        "Value": "Il risultato intero di A \u2212 B.",
+        "Value": "Il risultato di A e B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -78410,7 +78410,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_A",
-        "Value": "Minuendo. Le origini dei valori possono essere impostate o associate direttamente.",
+        "Value": "Il valore numerico A. Le origini dei valori possono essere impostate o associate direttamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -78418,7 +78418,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_B",
-        "Value": "sottrazione. Le origini dei valori possono essere impostate o associate direttamente.",
+        "Value": "Il valore numerico B. Le origini dei valori possono essere impostate o associate direttamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -79434,7 +79434,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticAdd",
-        "Value": "Addizione di numeri interi",
+        "Value": "Addizione",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -79442,7 +79442,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticDivide",
-        "Value": "Divisione intera",
+        "Value": "Divisione",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -79450,7 +79450,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticMultiply",
-        "Value": "Moltiplicazione di numeri interi",
+        "Value": "Moltiplicazione",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -79458,7 +79458,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticSubtract",
-        "Value": "Sottrazione di numeri interi",
+        "Value": "Sottrazione",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -80026,7 +80026,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_A",
-        "Value": "Intero A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -80034,7 +80034,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_B",
-        "Value": "Intero B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -80050,7 +80050,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_A",
-        "Value": "Intero A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -80058,7 +80058,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_B",
-        "Value": "Intero B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -80074,7 +80074,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_A",
-        "Value": "Intero A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -80082,7 +80082,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_B",
-        "Value": "Intero B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -80098,7 +80098,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_A",
-        "Value": "Intero A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -80106,7 +80106,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_B",
-        "Value": "Intero B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -85823,7 +85823,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticAdd",
-        "Value": "Oblicz A \u002B B dla dw\u00F3ch liczb ca\u0142kowitych i wyprowad\u017A wynik w postaci ca\u0142kowitej.",
+        "Value": "Oblicz A + B dla dw\u00f3ch liczb i wyprowad\u017a wynik; warto\u015bci u\u0142amkowe s\u0105 obs\u0142ugiwane.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -85831,7 +85831,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticDivide",
-        "Value": "Oblicz A \u00F7 B dla dw\u00F3ch liczb ca\u0142kowitych i wyprowad\u017A wynik w postaci ca\u0142kowitej. Dzielenie jest obcinane w kierunku zera i zwraca 0, gdy dzielnik wynosi 0.",
+        "Value": "Oblicz A \u00f7 B dla dw\u00f3ch liczb i wyprowad\u017a wynik; warto\u015bci u\u0142amkowe s\u0105 obs\u0142ugiwane. Dzielenie dw\u00f3ch liczb ca\u0142kowitych jest obcinane w kierunku zera i zwraca 0, gdy dzielnik wynosi 0.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -85839,7 +85839,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticMultiply",
-        "Value": "Oblicz A \u00D7 B dla dw\u00F3ch liczb ca\u0142kowitych i wyprowad\u017A wynik w postaci ca\u0142kowitej.",
+        "Value": "Oblicz A \u00d7 B dla dw\u00f3ch liczb i wyprowad\u017a wynik; warto\u015bci u\u0142amkowe s\u0105 obs\u0142ugiwane.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -85847,7 +85847,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticSubtract",
-        "Value": "Oblicz A \u2212 B dla dw\u00F3ch liczb ca\u0142kowitych i wyprowad\u017A wynik w postaci ca\u0142kowitej.",
+        "Value": "Oblicz A \u2212 B dla dw\u00f3ch liczb i wyprowad\u017a wynik; warto\u015bci u\u0142amkowe s\u0105 obs\u0142ugiwane.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -86495,7 +86495,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd___Output__",
-        "Value": "Wynik ca\u0142kowity A \u002B B.",
+        "Value": "Wynik A i B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -86503,7 +86503,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_A",
-        "Value": "Pierwszy dodatek. \u0179r\u00F3d\u0142a warto\u015Bci mo\u017Cna ustawi\u0107 lub powi\u0105za\u0107 bezpo\u015Brednio.",
+        "Value": "Warto\u015b\u0107 liczbowa A. \u0179r\u00f3d\u0142a warto\u015bci mo\u017cna ustawi\u0107 lub powi\u0105za\u0107 bezpo\u015brednio.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -86511,7 +86511,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_B",
-        "Value": "Drugi dodatek. \u0179r\u00F3d\u0142a warto\u015Bci mo\u017Cna ustawi\u0107 lub powi\u0105za\u0107 bezpo\u015Brednio.",
+        "Value": "Warto\u015b\u0107 liczbowa B. \u0179r\u00f3d\u0142a warto\u015bci mo\u017cna ustawi\u0107 lub powi\u0105za\u0107 bezpo\u015brednio.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -86519,7 +86519,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide___Output__",
-        "Value": "Wynik ca\u0142kowity A \u00F7 B. Cz\u0119\u015B\u0107 u\u0142amkowa jest obcinana do zera; zwraca 0, je\u015Bli dzielnik wynosi 0.",
+        "Value": "Wynik A i B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -86527,7 +86527,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_A",
-        "Value": "dywidenda. \u0179r\u00F3d\u0142a warto\u015Bci mo\u017Cna ustawi\u0107 lub powi\u0105za\u0107 bezpo\u015Brednio.",
+        "Value": "Warto\u015b\u0107 liczbowa A. \u0179r\u00f3d\u0142a warto\u015bci mo\u017cna ustawi\u0107 lub powi\u0105za\u0107 bezpo\u015brednio.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -86535,7 +86535,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_B",
-        "Value": "dzielnik. Je\u015Bli 0, wynikiem jest 0. \u0179r\u00F3d\u0142a warto\u015Bci mo\u017Cna ustawi\u0107 lub powi\u0105za\u0107 bezpo\u015Brednio.",
+        "Value": "Warto\u015b\u0107 liczbowa B. \u0179r\u00f3d\u0142a warto\u015bci mo\u017cna ustawi\u0107 lub powi\u0105za\u0107 bezpo\u015brednio.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -86543,7 +86543,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply___Output__",
-        "Value": "Wynik ca\u0142kowity A \u00D7 B.",
+        "Value": "Wynik A i B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -86551,7 +86551,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_A",
-        "Value": "Pierwszy czynnik. \u0179r\u00F3d\u0142a warto\u015Bci mo\u017Cna ustawi\u0107 lub powi\u0105za\u0107 bezpo\u015Brednio.",
+        "Value": "Warto\u015b\u0107 liczbowa A. \u0179r\u00f3d\u0142a warto\u015bci mo\u017cna ustawi\u0107 lub powi\u0105za\u0107 bezpo\u015brednio.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -86559,7 +86559,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_B",
-        "Value": "drugi czynnik. \u0179r\u00F3d\u0142a warto\u015Bci mo\u017Cna ustawi\u0107 lub powi\u0105za\u0107 bezpo\u015Brednio.",
+        "Value": "Warto\u015b\u0107 liczbowa B. \u0179r\u00f3d\u0142a warto\u015bci mo\u017cna ustawi\u0107 lub powi\u0105za\u0107 bezpo\u015brednio.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -86567,7 +86567,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract___Output__",
-        "Value": "Wynik ca\u0142kowity A \u2212 B.",
+        "Value": "Wynik A i B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -86575,7 +86575,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_A",
-        "Value": "Minuenda. \u0179r\u00F3d\u0142a warto\u015Bci mo\u017Cna ustawi\u0107 lub powi\u0105za\u0107 bezpo\u015Brednio.",
+        "Value": "Warto\u015b\u0107 liczbowa A. \u0179r\u00f3d\u0142a warto\u015bci mo\u017cna ustawi\u0107 lub powi\u0105za\u0107 bezpo\u015brednio.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -86583,7 +86583,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_B",
-        "Value": "odejmowanie. \u0179r\u00F3d\u0142a warto\u015Bci mo\u017Cna ustawi\u0107 lub powi\u0105za\u0107 bezpo\u015Brednio.",
+        "Value": "Warto\u015b\u0107 liczbowa B. \u0179r\u00f3d\u0142a warto\u015bci mo\u017cna ustawi\u0107 lub powi\u0105za\u0107 bezpo\u015brednio.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -87599,7 +87599,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticAdd",
-        "Value": "Dodawanie liczb ca\u0142kowitych",
+        "Value": "Dodawanie",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -87607,7 +87607,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticDivide",
-        "Value": "Dzielenie ca\u0142kowite",
+        "Value": "Dzielenie",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -87615,7 +87615,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticMultiply",
-        "Value": "Mno\u017Cenie liczb ca\u0142kowitych",
+        "Value": "Mno\u017cenie",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -87623,7 +87623,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticSubtract",
-        "Value": "Odejmowanie liczb ca\u0142kowitych",
+        "Value": "Odejmowanie",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -88191,7 +88191,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_A",
-        "Value": "Liczba ca\u0142kowita A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -88199,7 +88199,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_B",
-        "Value": "Liczba ca\u0142kowita B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -88215,7 +88215,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_A",
-        "Value": "Liczba ca\u0142kowita A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -88223,7 +88223,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_B",
-        "Value": "Liczba ca\u0142kowita B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -88239,7 +88239,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_A",
-        "Value": "Liczba ca\u0142kowita A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -88247,7 +88247,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_B",
-        "Value": "Liczba ca\u0142kowita B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -88263,7 +88263,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_A",
-        "Value": "Liczba ca\u0142kowita A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -88271,7 +88271,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_B",
-        "Value": "Liczba ca\u0142kowita B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -93985,7 +93985,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticAdd",
-        "Value": "Calcule A \u002B B para dois n\u00FAmeros inteiros e produza o resultado inteiro.",
+        "Value": "Calcule A + B para dois n\u00fameros e produza o resultado; valores fracion\u00e1rios s\u00e3o suportados.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -93993,7 +93993,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticDivide",
-        "Value": "Calcule A \u00F7 B para dois n\u00FAmeros inteiros e produza o resultado inteiro. A divis\u00E3o \u00E9 truncada para zero e retorna 0 quando o divisor \u00E9 0.",
+        "Value": "Calcule A \u00f7 B para dois n\u00fameros e produza o resultado; valores fracion\u00e1rios s\u00e3o suportados. A divis\u00e3o de dois n\u00fameros inteiros \u00e9 truncada para zero e retorna 0 quando o divisor \u00e9 0.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -94001,7 +94001,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticMultiply",
-        "Value": "Calcule A \u00D7 B para dois n\u00FAmeros inteiros e produza o resultado inteiro.",
+        "Value": "Calcule A \u00d7 B para dois n\u00fameros e produza o resultado; valores fracion\u00e1rios s\u00e3o suportados.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -94009,7 +94009,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticSubtract",
-        "Value": "Calcule A - B para dois n\u00FAmeros inteiros e produza o resultado inteiro.",
+        "Value": "Calcule A \u2212 B para dois n\u00fameros e produza o resultado; valores fracion\u00e1rios s\u00e3o suportados.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -94657,7 +94657,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd___Output__",
-        "Value": "O resultado inteiro de A \u002B B.",
+        "Value": "O resultado de A e B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -94665,7 +94665,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_A",
-        "Value": "O primeiro adendo. As fontes de valor podem ser definidas ou vinculadas diretamente.",
+        "Value": "O valor num\u00e9rico A. As fontes de valor podem ser definidas ou vinculadas diretamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -94673,7 +94673,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_B",
-        "Value": "O segundo adendo. As fontes de valor podem ser definidas ou vinculadas diretamente.",
+        "Value": "O valor num\u00e9rico B. As fontes de valor podem ser definidas ou vinculadas diretamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -94681,7 +94681,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide___Output__",
-        "Value": "O resultado inteiro de A \u00F7 B. A parte fracion\u00E1ria \u00E9 truncada para zero; retorna 0 se o divisor for 0.",
+        "Value": "O resultado de A e B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -94689,7 +94689,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_A",
-        "Value": "dividendo. As fontes de valor podem ser definidas ou vinculadas diretamente.",
+        "Value": "O valor num\u00e9rico A. As fontes de valor podem ser definidas ou vinculadas diretamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -94697,7 +94697,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_B",
-        "Value": "divisor. Se for 0, o resultado ser\u00E1 0. As fontes de valor podem ser definidas ou vinculadas diretamente.",
+        "Value": "O valor num\u00e9rico B. As fontes de valor podem ser definidas ou vinculadas diretamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -94705,7 +94705,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply___Output__",
-        "Value": "O resultado inteiro de A \u00D7 B.",
+        "Value": "O resultado de A e B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -94713,7 +94713,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_A",
-        "Value": "O primeiro fator. As fontes de valor podem ser definidas ou vinculadas diretamente.",
+        "Value": "O valor num\u00e9rico A. As fontes de valor podem ser definidas ou vinculadas diretamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -94721,7 +94721,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_B",
-        "Value": "segundo fator. As fontes de valor podem ser definidas ou vinculadas diretamente.",
+        "Value": "O valor num\u00e9rico B. As fontes de valor podem ser definidas ou vinculadas diretamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -94729,7 +94729,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract___Output__",
-        "Value": "O resultado inteiro de A \u2212 B.",
+        "Value": "O resultado de A e B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -94737,7 +94737,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_A",
-        "Value": "Minuendo. As fontes de valor podem ser definidas ou vinculadas diretamente.",
+        "Value": "O valor num\u00e9rico A. As fontes de valor podem ser definidas ou vinculadas diretamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -94745,7 +94745,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_B",
-        "Value": "subtra\u00E7\u00E3o. As fontes de valor podem ser definidas ou vinculadas diretamente.",
+        "Value": "O valor num\u00e9rico B. As fontes de valor podem ser definidas ou vinculadas diretamente.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -95761,7 +95761,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticAdd",
-        "Value": "Adi\u00E7\u00E3o de inteiro",
+        "Value": "Adi\u00e7\u00e3o",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -95769,7 +95769,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticDivide",
-        "Value": "Divis\u00E3o inteira",
+        "Value": "Divis\u00e3o",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -95777,7 +95777,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticMultiply",
-        "Value": "Multiplica\u00E7\u00E3o inteira",
+        "Value": "Multiplica\u00e7\u00e3o",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -95785,7 +95785,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticSubtract",
-        "Value": "Subtra\u00E7\u00E3o inteira",
+        "Value": "Subtra\u00e7\u00e3o",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -96353,7 +96353,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_A",
-        "Value": "N\u00FAmero inteiro A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -96361,7 +96361,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_B",
-        "Value": "N\u00FAmero inteiro B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -96377,7 +96377,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_A",
-        "Value": "N\u00FAmero inteiro A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -96385,7 +96385,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_B",
-        "Value": "N\u00FAmero inteiro B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -96401,7 +96401,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_A",
-        "Value": "N\u00FAmero inteiro A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -96409,7 +96409,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_B",
-        "Value": "N\u00FAmero inteiro B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -96425,7 +96425,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_A",
-        "Value": "N\u00FAmero inteiro A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -96433,7 +96433,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_B",
-        "Value": "N\u00FAmero inteiro B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -102157,7 +102157,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticAdd",
-        "Value": "\u0412\u044B\u0447\u0438\u0441\u043B\u0438\u0442\u0435 A \u002B B \u0434\u043B\u044F \u0434\u0432\u0443\u0445 \u0446\u0435\u043B\u044B\u0445 \u0447\u0438\u0441\u0435\u043B \u0438 \u0432\u044B\u0432\u0435\u0434\u0438\u0442\u0435 \u0446\u0435\u043B\u043E\u0447\u0438\u0441\u043B\u0435\u043D\u043D\u044B\u0439 \u0440\u0435\u0437\u0443\u043B\u044C\u0442\u0430\u0442.",
+        "Value": "\u0412\u044b\u0447\u0438\u0441\u043b\u0438\u0442\u0435 A + B \u0434\u043b\u044f \u0434\u0432\u0443\u0445 \u0447\u0438\u0441\u0435\u043b \u0438 \u0432\u044b\u0432\u0435\u0434\u0438\u0442\u0435 \u0440\u0435\u0437\u0443\u043b\u044c\u0442\u0430\u0442; \u0434\u0440\u043e\u0431\u043d\u044b\u0435 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u044f \u043f\u043e\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u044e\u0442\u0441\u044f.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -102165,7 +102165,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticDivide",
-        "Value": "\u0412\u044B\u0447\u0438\u0441\u043B\u0438\u0442\u0435 A \u00F7 B \u0434\u043B\u044F \u0434\u0432\u0443\u0445 \u0446\u0435\u043B\u044B\u0445 \u0447\u0438\u0441\u0435\u043B \u0438 \u0432\u044B\u0432\u0435\u0434\u0438\u0442\u0435 \u0446\u0435\u043B\u043E\u0447\u0438\u0441\u043B\u0435\u043D\u043D\u044B\u0439 \u0440\u0435\u0437\u0443\u043B\u044C\u0442\u0430\u0442. \u0414\u0435\u043B\u0435\u043D\u0438\u0435 \u0443\u0441\u0435\u043A\u0430\u0435\u0442\u0441\u044F \u0434\u043E \u043D\u0443\u043B\u044F \u0438 \u0432\u043E\u0437\u0432\u0440\u0430\u0449\u0430\u0435\u0442 0, \u043A\u043E\u0433\u0434\u0430 \u0434\u0435\u043B\u0438\u0442\u0435\u043B\u044C \u0440\u0430\u0432\u0435\u043D 0.",
+        "Value": "\u0412\u044b\u0447\u0438\u0441\u043b\u0438\u0442\u0435 A \u00f7 B \u0434\u043b\u044f \u0434\u0432\u0443\u0445 \u0447\u0438\u0441\u0435\u043b \u0438 \u0432\u044b\u0432\u0435\u0434\u0438\u0442\u0435 \u0440\u0435\u0437\u0443\u043b\u044c\u0442\u0430\u0442; \u0434\u0440\u043e\u0431\u043d\u044b\u0435 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u044f \u043f\u043e\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u044e\u0442\u0441\u044f. \u0414\u0435\u043b\u0435\u043d\u0438\u0435 \u0434\u0432\u0443\u0445 \u0446\u0435\u043b\u044b\u0445 \u0447\u0438\u0441\u0435\u043b \u0443\u0441\u0435\u043a\u0430\u0435\u0442\u0441\u044f \u0434\u043e \u043d\u0443\u043b\u044f \u0438 \u0432\u043e\u0437\u0432\u0440\u0430\u0449\u0430\u0435\u0442 0, \u043a\u043e\u0433\u0434\u0430 \u0434\u0435\u043b\u0438\u0442\u0435\u043b\u044c \u0440\u0430\u0432\u0435\u043d 0.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -102173,7 +102173,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticMultiply",
-        "Value": "\u0412\u044B\u0447\u0438\u0441\u043B\u0438\u0442\u0435 A \u00D7 B \u0434\u043B\u044F \u0434\u0432\u0443\u0445 \u0446\u0435\u043B\u044B\u0445 \u0447\u0438\u0441\u0435\u043B \u0438 \u0432\u044B\u0432\u0435\u0434\u0438\u0442\u0435 \u0446\u0435\u043B\u043E\u0447\u0438\u0441\u043B\u0435\u043D\u043D\u044B\u0439 \u0440\u0435\u0437\u0443\u043B\u044C\u0442\u0430\u0442.",
+        "Value": "\u0412\u044b\u0447\u0438\u0441\u043b\u0438\u0442\u0435 A \u00d7 B \u0434\u043b\u044f \u0434\u0432\u0443\u0445 \u0447\u0438\u0441\u0435\u043b \u0438 \u0432\u044b\u0432\u0435\u0434\u0438\u0442\u0435 \u0440\u0435\u0437\u0443\u043b\u044c\u0442\u0430\u0442; \u0434\u0440\u043e\u0431\u043d\u044b\u0435 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u044f \u043f\u043e\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u044e\u0442\u0441\u044f.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -102181,7 +102181,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticSubtract",
-        "Value": "\u0412\u044B\u0447\u0438\u0441\u043B\u0438\u0442\u0435 A \u2212 B \u0434\u043B\u044F \u0434\u0432\u0443\u0445 \u0446\u0435\u043B\u044B\u0445 \u0447\u0438\u0441\u0435\u043B \u0438 \u0432\u044B\u0432\u0435\u0434\u0438\u0442\u0435 \u0446\u0435\u043B\u043E\u0447\u0438\u0441\u043B\u0435\u043D\u043D\u044B\u0439 \u0440\u0435\u0437\u0443\u043B\u044C\u0442\u0430\u0442.",
+        "Value": "\u0412\u044b\u0447\u0438\u0441\u043b\u0438\u0442\u0435 A \u2212 B \u0434\u043b\u044f \u0434\u0432\u0443\u0445 \u0447\u0438\u0441\u0435\u043b \u0438 \u0432\u044b\u0432\u0435\u0434\u0438\u0442\u0435 \u0440\u0435\u0437\u0443\u043b\u044c\u0442\u0430\u0442; \u0434\u0440\u043e\u0431\u043d\u044b\u0435 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u044f \u043f\u043e\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u044e\u0442\u0441\u044f.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -102829,7 +102829,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd___Output__",
-        "Value": "\u0426\u0435\u043B\u043E\u0447\u0438\u0441\u043B\u0435\u043D\u043D\u044B\u0439 \u0440\u0435\u0437\u0443\u043B\u044C\u0442\u0430\u0442 A \u002B B.",
+        "Value": "\u0420\u0435\u0437\u0443\u043b\u044c\u0442\u0430\u0442 A \u0438 B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -102837,7 +102837,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_A",
-        "Value": "\u041F\u0435\u0440\u0432\u043E\u0435 \u0434\u043E\u043F\u043E\u043B\u043D\u0435\u043D\u0438\u0435. \u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0439 \u043C\u043E\u0436\u043D\u043E \u0443\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u044C \u0438\u043B\u0438 \u043F\u0440\u0438\u0432\u044F\u0437\u0430\u0442\u044C \u043D\u0430\u043F\u0440\u044F\u043C\u0443\u044E.",
+        "Value": "\u0427\u0438\u0441\u043b\u043e\u0432\u043e\u0435 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 A. \u0418\u0441\u0442\u043e\u0447\u043d\u0438\u043a\u0438 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0439 \u043c\u043e\u0436\u043d\u043e \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0438\u043b\u0438 \u043f\u0440\u0438\u0432\u044f\u0437\u0430\u0442\u044c \u043d\u0430\u043f\u0440\u044f\u043c\u0443\u044e.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -102845,7 +102845,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_B",
-        "Value": "\u0412\u0442\u043E\u0440\u043E\u0435 \u0434\u043E\u043F\u043E\u043B\u043D\u0435\u043D\u0438\u0435. \u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0439 \u043C\u043E\u0436\u043D\u043E \u0443\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u044C \u0438\u043B\u0438 \u043F\u0440\u0438\u0432\u044F\u0437\u0430\u0442\u044C \u043D\u0430\u043F\u0440\u044F\u043C\u0443\u044E.",
+        "Value": "\u0427\u0438\u0441\u043b\u043e\u0432\u043e\u0435 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 B. \u0418\u0441\u0442\u043e\u0447\u043d\u0438\u043a\u0438 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0439 \u043c\u043e\u0436\u043d\u043e \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0438\u043b\u0438 \u043f\u0440\u0438\u0432\u044f\u0437\u0430\u0442\u044c \u043d\u0430\u043f\u0440\u044f\u043c\u0443\u044e.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -102853,7 +102853,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide___Output__",
-        "Value": "\u0426\u0435\u043B\u043E\u0447\u0438\u0441\u043B\u0435\u043D\u043D\u044B\u0439 \u0440\u0435\u0437\u0443\u043B\u044C\u0442\u0430\u0442 A \u00F7 B. \u0414\u0440\u043E\u0431\u043D\u0430\u044F \u0447\u0430\u0441\u0442\u044C \u0443\u0441\u0435\u043A\u0430\u0435\u0442\u0441\u044F \u0432 \u0441\u0442\u043E\u0440\u043E\u043D\u0443 \u043D\u0443\u043B\u044F; \u0432\u043E\u0437\u0432\u0440\u0430\u0449\u0430\u0435\u0442 0, \u0435\u0441\u043B\u0438 \u0434\u0435\u043B\u0438\u0442\u0435\u043B\u044C \u0440\u0430\u0432\u0435\u043D 0.",
+        "Value": "\u0420\u0435\u0437\u0443\u043b\u044c\u0442\u0430\u0442 A \u0438 B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -102861,7 +102861,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_A",
-        "Value": "\u0434\u0438\u0432\u0438\u0434\u0435\u043D\u0434\u044B. \u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0439 \u043C\u043E\u0436\u043D\u043E \u0443\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u044C \u0438\u043B\u0438 \u043F\u0440\u0438\u0432\u044F\u0437\u0430\u0442\u044C \u043D\u0430\u043F\u0440\u044F\u043C\u0443\u044E.",
+        "Value": "\u0427\u0438\u0441\u043b\u043e\u0432\u043e\u0435 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 A. \u0418\u0441\u0442\u043e\u0447\u043d\u0438\u043a\u0438 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0439 \u043c\u043e\u0436\u043d\u043e \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0438\u043b\u0438 \u043f\u0440\u0438\u0432\u044f\u0437\u0430\u0442\u044c \u043d\u0430\u043f\u0440\u044f\u043c\u0443\u044e.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -102869,7 +102869,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_B",
-        "Value": "\u0434\u0435\u043B\u0438\u0442\u0435\u043B\u044C. \u0415\u0441\u043B\u0438 0, \u0440\u0435\u0437\u0443\u043B\u044C\u0442\u0430\u0442 \u0440\u0430\u0432\u0435\u043D 0. \u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0439 \u043C\u043E\u0436\u043D\u043E \u0437\u0430\u0434\u0430\u0442\u044C \u0438\u043B\u0438 \u043F\u0440\u0438\u0432\u044F\u0437\u0430\u0442\u044C \u043D\u0430\u043F\u0440\u044F\u043C\u0443\u044E.",
+        "Value": "\u0427\u0438\u0441\u043b\u043e\u0432\u043e\u0435 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 B. \u0418\u0441\u0442\u043e\u0447\u043d\u0438\u043a\u0438 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0439 \u043c\u043e\u0436\u043d\u043e \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0438\u043b\u0438 \u043f\u0440\u0438\u0432\u044f\u0437\u0430\u0442\u044c \u043d\u0430\u043f\u0440\u044f\u043c\u0443\u044e.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -102877,7 +102877,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply___Output__",
-        "Value": "\u0426\u0435\u043B\u043E\u0447\u0438\u0441\u043B\u0435\u043D\u043D\u044B\u0439 \u0440\u0435\u0437\u0443\u043B\u044C\u0442\u0430\u0442 A \u00D7 B.",
+        "Value": "\u0420\u0435\u0437\u0443\u043b\u044c\u0442\u0430\u0442 A \u0438 B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -102885,7 +102885,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_A",
-        "Value": "\u041F\u0435\u0440\u0432\u044B\u0439 \u0444\u0430\u043A\u0442\u043E\u0440. \u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0439 \u043C\u043E\u0436\u043D\u043E \u0443\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u044C \u0438\u043B\u0438 \u043F\u0440\u0438\u0432\u044F\u0437\u0430\u0442\u044C \u043D\u0430\u043F\u0440\u044F\u043C\u0443\u044E.",
+        "Value": "\u0427\u0438\u0441\u043b\u043e\u0432\u043e\u0435 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 A. \u0418\u0441\u0442\u043e\u0447\u043d\u0438\u043a\u0438 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0439 \u043c\u043e\u0436\u043d\u043e \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0438\u043b\u0438 \u043f\u0440\u0438\u0432\u044f\u0437\u0430\u0442\u044c \u043d\u0430\u043f\u0440\u044f\u043c\u0443\u044e.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -102893,7 +102893,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_B",
-        "Value": "\u0432\u0442\u043E\u0440\u043E\u0439 \u0444\u0430\u043A\u0442\u043E\u0440. \u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0439 \u043C\u043E\u0436\u043D\u043E \u0443\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u044C \u0438\u043B\u0438 \u043F\u0440\u0438\u0432\u044F\u0437\u0430\u0442\u044C \u043D\u0430\u043F\u0440\u044F\u043C\u0443\u044E.",
+        "Value": "\u0427\u0438\u0441\u043b\u043e\u0432\u043e\u0435 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 B. \u0418\u0441\u0442\u043e\u0447\u043d\u0438\u043a\u0438 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0439 \u043c\u043e\u0436\u043d\u043e \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0438\u043b\u0438 \u043f\u0440\u0438\u0432\u044f\u0437\u0430\u0442\u044c \u043d\u0430\u043f\u0440\u044f\u043c\u0443\u044e.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -102901,7 +102901,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract___Output__",
-        "Value": "\u0426\u0435\u043B\u043E\u0447\u0438\u0441\u043B\u0435\u043D\u043D\u044B\u0439 \u0440\u0435\u0437\u0443\u043B\u044C\u0442\u0430\u0442 A \u2014 B.",
+        "Value": "\u0420\u0435\u0437\u0443\u043b\u044c\u0442\u0430\u0442 A \u0438 B.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -102909,7 +102909,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_A",
-        "Value": "\u041C\u0438\u043D\u0443\u0435\u043D\u0434. \u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0439 \u043C\u043E\u0436\u043D\u043E \u0443\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u044C \u0438\u043B\u0438 \u043F\u0440\u0438\u0432\u044F\u0437\u0430\u0442\u044C \u043D\u0430\u043F\u0440\u044F\u043C\u0443\u044E.",
+        "Value": "\u0427\u0438\u0441\u043b\u043e\u0432\u043e\u0435 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 A. \u0418\u0441\u0442\u043e\u0447\u043d\u0438\u043a\u0438 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0439 \u043c\u043e\u0436\u043d\u043e \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0438\u043b\u0438 \u043f\u0440\u0438\u0432\u044f\u0437\u0430\u0442\u044c \u043d\u0430\u043f\u0440\u044f\u043c\u0443\u044e.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -102917,7 +102917,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_B",
-        "Value": "\u0432\u044B\u0447\u0438\u0442\u0430\u043D\u0438\u0435. \u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0439 \u043C\u043E\u0436\u043D\u043E \u0443\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u044C \u0438\u043B\u0438 \u043F\u0440\u0438\u0432\u044F\u0437\u0430\u0442\u044C \u043D\u0430\u043F\u0440\u044F\u043C\u0443\u044E.",
+        "Value": "\u0427\u0438\u0441\u043b\u043e\u0432\u043e\u0435 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 B. \u0418\u0441\u0442\u043e\u0447\u043d\u0438\u043a\u0438 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0439 \u043c\u043e\u0436\u043d\u043e \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0438\u043b\u0438 \u043f\u0440\u0438\u0432\u044f\u0437\u0430\u0442\u044c \u043d\u0430\u043f\u0440\u044f\u043c\u0443\u044e.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -103933,7 +103933,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticAdd",
-        "Value": "\u0426\u0435\u043B\u043E\u0447\u0438\u0441\u043B\u0435\u043D\u043D\u043E\u0435 \u0441\u043B\u043E\u0436\u0435\u043D\u0438\u0435",
+        "Value": "\u0421\u043b\u043e\u0436\u0435\u043d\u0438\u0435",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -103941,7 +103941,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticDivide",
-        "Value": "\u0426\u0435\u043B\u043E\u0447\u0438\u0441\u043B\u0435\u043D\u043D\u043E\u0435 \u0434\u0435\u043B\u0435\u043D\u0438\u0435",
+        "Value": "\u0414\u0435\u043b\u0435\u043d\u0438\u0435",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -103949,7 +103949,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticMultiply",
-        "Value": "\u0426\u0435\u043B\u043E\u0447\u0438\u0441\u043B\u0435\u043D\u043D\u043E\u0435 \u0443\u043C\u043D\u043E\u0436\u0435\u043D\u0438\u0435",
+        "Value": "\u0423\u043c\u043d\u043e\u0436\u0435\u043d\u0438\u0435",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -103957,7 +103957,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticSubtract",
-        "Value": "\u0426\u0435\u043B\u043E\u0447\u0438\u0441\u043B\u0435\u043D\u043D\u043E\u0435 \u0432\u044B\u0447\u0438\u0442\u0430\u043D\u0438\u0435",
+        "Value": "\u0412\u044b\u0447\u0438\u0442\u0430\u043d\u0438\u0435",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -104525,7 +104525,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_A",
-        "Value": "\u0426\u0435\u043B\u043E\u0435 \u0447\u0438\u0441\u043B\u043E A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -104533,7 +104533,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_B",
-        "Value": "\u0426\u0435\u043B\u043E\u0435 \u0447\u0438\u0441\u043B\u043E B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -104549,7 +104549,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_A",
-        "Value": "\u0426\u0435\u043B\u043E\u0435 \u0447\u0438\u0441\u043B\u043E A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -104557,7 +104557,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_B",
-        "Value": "\u0426\u0435\u043B\u043E\u0435 \u0447\u0438\u0441\u043B\u043E B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -104573,7 +104573,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_A",
-        "Value": "\u0426\u0435\u043B\u043E\u0435 \u0447\u0438\u0441\u043B\u043E A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -104581,7 +104581,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_B",
-        "Value": "\u0426\u0435\u043B\u043E\u0435 \u0447\u0438\u0441\u043B\u043E B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -104597,7 +104597,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_A",
-        "Value": "\u0426\u0435\u043B\u043E\u0435 \u0447\u0438\u0441\u043B\u043E A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -104605,7 +104605,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_B",
-        "Value": "\u0426\u0435\u043B\u043E\u0435 \u0447\u0438\u0441\u043B\u043E B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -110319,7 +110319,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticAdd",
-        "Value": "\u0130ki tam say\u0131 i\u00E7in A \u002B B hesaplar ve tam say\u0131 sonucu verir.",
+        "Value": "\u0130ki say\u0131 i\u00e7in A + B hesaplar ve sonucu verir; ondal\u0131k de\u011ferler desteklenir.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -110327,7 +110327,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticDivide",
-        "Value": "\u0130ki tam say\u0131 i\u00E7in A \u00F7 B hesaplar ve tam say\u0131 sonucu verir. B\u00F6lme s\u0131f\u0131ra do\u011Fru kesilir; b\u00F6len 0 ise 0 d\u00F6nd\u00FCr\u00FCr.",
+        "Value": "\u0130ki say\u0131 i\u00e7in A \u00f7 B hesaplar ve sonucu verir; ondal\u0131k de\u011ferler desteklenir. \u0130ki say\u0131 da tam say\u0131ysa b\u00f6lme s\u0131f\u0131ra do\u011fru kesilir ve b\u00f6len 0 ise 0 d\u00f6nd\u00fcr\u00fcl\u00fcr.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -110335,7 +110335,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticMultiply",
-        "Value": "\u0130ki tam say\u0131 i\u00E7in A \u00D7 B hesaplar ve tam say\u0131 sonucu verir.",
+        "Value": "\u0130ki say\u0131 i\u00e7in A \u00d7 B hesaplar ve sonucu verir; ondal\u0131k de\u011ferler desteklenir.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -110343,7 +110343,7 @@
       },
       {
         "Id": "Description_Effect_IntArithmeticSubtract",
-        "Value": "\u0130ki tam say\u0131 i\u00E7in A \u2212 B hesaplar ve tam say\u0131 sonucu verir.",
+        "Value": "\u0130ki say\u0131 i\u00e7in A \u2212 B hesaplar ve sonucu verir; ondal\u0131k de\u011ferler desteklenir.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -110991,7 +110991,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd___Output__",
-        "Value": "A \u002B B\u0027nin tamsay\u0131 sonucu.",
+        "Value": "A ve B'nin sonucu.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -110999,7 +110999,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_A",
-        "Value": "\u0130lk eklenti. De\u011Fer kaynaklar\u0131 do\u011Frudan ayarlanabilir veya ba\u011Flanabilir.",
+        "Value": "Say\u0131sal de\u011fer A. De\u011fer kaynaklar\u0131 do\u011frudan ayarlanabilir veya ba\u011flanabilir.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -111007,7 +111007,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticAdd_B",
-        "Value": "\u0130kinci eklenti. De\u011Fer kaynaklar\u0131 do\u011Frudan ayarlanabilir veya ba\u011Flanabilir.",
+        "Value": "Say\u0131sal de\u011fer B. De\u011fer kaynaklar\u0131 do\u011frudan ayarlanabilir veya ba\u011flanabilir.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -111015,7 +111015,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide___Output__",
-        "Value": "A \u00F7 B\u0027nin tamsay\u0131 sonucu. Kesirli k\u0131s\u0131m s\u0131f\u0131ra do\u011Fru kesilir; B\u00F6len 0 ise 0 de\u011Ferini d\u00F6nd\u00FCr\u00FCr.",
+        "Value": "A ve B'nin sonucu.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -111023,7 +111023,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_A",
-        "Value": "temett\u00FC. De\u011Fer kaynaklar\u0131 do\u011Frudan ayarlanabilir veya ba\u011Flanabilir.",
+        "Value": "Say\u0131sal de\u011fer A. De\u011fer kaynaklar\u0131 do\u011frudan ayarlanabilir veya ba\u011flanabilir.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -111031,7 +111031,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticDivide_B",
-        "Value": "b\u00F6len. 0 ise sonu\u00E7 0 olur. De\u011Fer kaynaklar\u0131 do\u011Frudan ayarlanabilir veya ba\u011Flanabilir.",
+        "Value": "Say\u0131sal de\u011fer B. De\u011fer kaynaklar\u0131 do\u011frudan ayarlanabilir veya ba\u011flanabilir.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -111039,7 +111039,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply___Output__",
-        "Value": "A \u00D7 B\u0027nin tamsay\u0131 sonucu.",
+        "Value": "A ve B'nin sonucu.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -111047,7 +111047,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_A",
-        "Value": "\u0130lk fakt\u00F6r. De\u011Fer kaynaklar\u0131 do\u011Frudan ayarlanabilir veya ba\u011Flanabilir.",
+        "Value": "Say\u0131sal de\u011fer A. De\u011fer kaynaklar\u0131 do\u011frudan ayarlanabilir veya ba\u011flanabilir.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -111055,7 +111055,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticMultiply_B",
-        "Value": "ikinci fakt\u00F6r. De\u011Fer kaynaklar\u0131 do\u011Frudan ayarlanabilir veya ba\u011Flanabilir.",
+        "Value": "Say\u0131sal de\u011fer B. De\u011fer kaynaklar\u0131 do\u011frudan ayarlanabilir veya ba\u011flanabilir.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -111063,7 +111063,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract___Output__",
-        "Value": "A \u2013 B\u0027nin tamsay\u0131 sonucu.",
+        "Value": "A ve B'nin sonucu.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -111071,7 +111071,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_A",
-        "Value": "Eksi. De\u011Fer kaynaklar\u0131 do\u011Frudan ayarlanabilir veya ba\u011Flanabilir.",
+        "Value": "Say\u0131sal de\u011fer A. De\u011fer kaynaklar\u0131 do\u011frudan ayarlanabilir veya ba\u011flanabilir.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -111079,7 +111079,7 @@
       },
       {
         "Id": "Description_Field_IntArithmeticSubtract_B",
-        "Value": "\u00E7\u0131karma. De\u011Fer kaynaklar\u0131 do\u011Frudan ayarlanabilir veya ba\u011Flanabilir.",
+        "Value": "Say\u0131sal de\u011fer B. De\u011fer kaynaklar\u0131 do\u011frudan ayarlanabilir veya ba\u011flanabilir.",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -112095,7 +112095,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticAdd",
-        "Value": "Tamsay\u0131 toplama",
+        "Value": "Toplama",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -112103,7 +112103,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticDivide",
-        "Value": "Tam say\u0131 b\u00F6l\u00FCm\u00FC",
+        "Value": "B\u00f6lme",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -112111,7 +112111,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticMultiply",
-        "Value": "Tamsay\u0131 \u00E7arp\u0131m\u0131",
+        "Value": "\u00c7arpma",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -112119,7 +112119,7 @@
       },
       {
         "Id": "DisplayName_Effect_IntArithmeticSubtract",
-        "Value": "Tamsay\u0131 \u00E7\u0131karma",
+        "Value": "\u00c7\u0131karma",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -112687,7 +112687,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_A",
-        "Value": "Tamsay\u0131 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -112695,7 +112695,7 @@
       },
       {
         "Id": "Effect_IntArithmeticAdd_B",
-        "Value": "Tamsay\u0131 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -112711,7 +112711,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_A",
-        "Value": "Tamsay\u0131 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -112719,7 +112719,7 @@
       },
       {
         "Id": "Effect_IntArithmeticDivide_B",
-        "Value": "Tamsay\u0131 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -112735,7 +112735,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_A",
-        "Value": "Tamsay\u0131 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -112743,7 +112743,7 @@
       },
       {
         "Id": "Effect_IntArithmeticMultiply_B",
-        "Value": "Tamsay\u0131 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -112759,7 +112759,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_A",
-        "Value": "Tamsay\u0131 A",
+        "Value": "A",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -112767,7 +112767,7 @@
       },
       {
         "Id": "Effect_IntArithmeticSubtract_B",
-        "Value": "Tamsay\u0131 B",
+        "Value": "B",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],

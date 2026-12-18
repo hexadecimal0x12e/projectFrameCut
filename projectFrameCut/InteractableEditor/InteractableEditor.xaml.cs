@@ -1,4 +1,4 @@
-﻿using projectFrameCut.Services;
+using projectFrameCut.Services;
 using projectFrameCut.Render.Text;
 using projectFrameCut.Render.RenderAPIBase.Text;
 using projectFrameCut.ApplicationAPIBase.Interaction;
@@ -188,8 +188,8 @@ namespace projectFrameCut.InteractableEditor
         private double _androidViewportStartTranslationX;
         private double _androidViewportStartTranslationY;
         private Point _androidViewportStartFocalPoint;
-        private double _viewportPanStartX;
-        private double _viewportPanStartY;
+        private double _viewportPanLastX;
+        private double _viewportPanLastY;
         private double _overviewPanStartX;
         private double _overviewPanStartY;
 #if WINDOWS
@@ -1120,6 +1120,7 @@ namespace projectFrameCut.InteractableEditor
             BindingContext = this;
             InitializeComponent();
             InitializeOutputPickerAutoHide();
+            UpdatePreviewControlAvailability();
             Unloaded += (_, _) => StopHdrDisplayMonitor();
             CheckerboardBackgroundView.Drawable = new CheckerboardDrawable();
             ThicknessEntry.Text = DefaultReferenceLineThickness.ToString("F1");
@@ -1197,7 +1198,7 @@ namespace projectFrameCut.InteractableEditor
                     break;
                 case GestureStatus.Running:
                     ApplyZoom(
-                        Math.Clamp(_pinchStartScale * e.Scale, MinZoomScale, MaxZoomScale),
+                        Math.Clamp(ZoomScale * e.Scale, MinZoomScale, MaxZoomScale),
                         e.ScaleOrigin.X * _canvasWidth,
                         e.ScaleOrigin.Y * _canvasHeight);
                     break;
@@ -1211,24 +1212,23 @@ namespace projectFrameCut.InteractableEditor
 
         private void OnViewportPanUpdated(object? sender, PanUpdatedEventArgs e)
         {
-            if (ZoomScale <= MinZoomScale || _isViewportPinching) return;
-
             switch (e.StatusType)
             {
                 case GestureStatus.Started:
                     _isViewportPanning = true;
-                    _viewportPanStartX = ZoomContent.TranslationX;
-                    _viewportPanStartY = ZoomContent.TranslationY;
+                    _viewportPanLastX = 0d;
+                    _viewportPanLastY = 0d;
                     CancelElementInteractionForViewportGesture();
                     break;
                 case GestureStatus.Running:
-                    ZoomContent.TranslationX = _viewportPanStartX + e.TotalX;
-                    ZoomContent.TranslationY = _viewportPanStartY + e.TotalY;
-                    ClampViewportTranslation();
-                    UpdateOverviewViewport();
+                    if (!_isViewportPanning) return;
+                    PanViewportBy(e.TotalX - _viewportPanLastX, e.TotalY - _viewportPanLastY);
+                    _viewportPanLastX = e.TotalX;
+                    _viewportPanLastY = e.TotalY;
                     break;
                 case GestureStatus.Completed:
                 case GestureStatus.Canceled:
+                    if (!_isViewportPanning) return;
                     _isViewportPanning = false;
                     ClampViewportTranslation();
                     UpdateOverviewViewport();
@@ -1317,15 +1317,12 @@ namespace projectFrameCut.InteractableEditor
                 var delta = point.Properties.MouseWheelDelta / 120d * 48d;
                 if (point.Properties.IsHorizontalMouseWheel)
                 {
-                    ZoomContent.TranslationX += delta;
+                    PanViewportBy(delta, 0d);
                 }
                 else
                 {
-                    ZoomContent.TranslationY -= delta;
+                    PanViewportBy(0d, -delta);
                 }
-
-                ClampViewportTranslation();
-                UpdateOverviewViewport();
                 e.Handled = true;
                 return;
             }
@@ -1485,6 +1482,15 @@ namespace projectFrameCut.InteractableEditor
                 0d);
         }
 
+        private void PanViewportBy(double deltaX, double deltaY)
+        {
+            if (ZoomScale <= MinZoomScale) return;
+            ZoomContent.TranslationX += deltaX;
+            ZoomContent.TranslationY += deltaY;
+            ClampViewportTranslation();
+            UpdateOverviewViewport();
+        }
+
         private Point GetViewportCenterNormalized()
         {
             if (_canvasWidth <= 0d || _canvasHeight <= 0d) return new Point(0.5d, 0.5d);
@@ -1606,9 +1612,17 @@ namespace projectFrameCut.InteractableEditor
                 _isPointerOverFullScreenControls = false;
                 CancelHideFullScreenControlsDebounce();
             }
-
+            UpdatePreviewControlAvailability();
             Dispatcher.Dispatch(() => UpdateBottomControlsVisibility(GetRenderRect()));
             return this;
+        }
+
+        private void UpdatePreviewControlAvailability()
+        {
+            VolumeControlButton.IsVisible = _previewVolumeChanged is not null;
+            FullScreenButton.IsVisible = _fullScreenPreviewCallback is not null;
+            FullScreenControlsHost.IsVisible = VolumeControlButton.IsVisible || FullScreenButton.IsVisible;
+            if (!VolumeControlButton.IsVisible) CloseVolumePanel();
         }
 
         public InteractableEditor ConfigureOverviewImageSource(Func<Task<ImageSource?>>? provider)
@@ -3512,9 +3526,13 @@ namespace projectFrameCut.InteractableEditor
 
             if (argumentClip is null)
             {
-                w = Math.Clamp(w, MinSize, _videoWidth);
-                h = Math.Clamp(h, MinSize, _videoHeight);
-                if (!AllowClipOutOfBounds)
+                bool isGeneric = _genericElements.TryGetValue(clip.Id, out var genericElement);
+                double minWidth = isGeneric ? 1 : MinSize;
+                double minHeight = isGeneric ? 1 : MinSize;
+                bool allowOutOfBounds = isGeneric && genericElement!.Capabilities.AllowOutOfBounds || !isGeneric && AllowClipOutOfBounds;
+                w = Math.Clamp(w, minWidth, allowOutOfBounds ? double.PositiveInfinity : _videoWidth);
+                h = Math.Clamp(h, minHeight, allowOutOfBounds ? double.PositiveInfinity : _videoHeight);
+                if (!allowOutOfBounds)
                 {
                     x = Math.Clamp(x, 0, _videoWidth - w);
                     y = Math.Clamp(y, 0, _videoHeight - h);
@@ -4727,6 +4745,7 @@ namespace projectFrameCut.InteractableEditor
         public void ConfigurePreviewVolume(float volume, Func<float, Task> changed)
         {
             _previewVolumeChanged = changed;
+            UpdatePreviewControlAvailability();
             _previewVolume = Math.Clamp(volume, 0f, 1f);
             _updatingPreviewVolumeSlider = true;
             try { PreviewVolumeSlider.Value = _previewVolume; }
@@ -4735,6 +4754,7 @@ namespace projectFrameCut.InteractableEditor
 
         private void VolumeControlButton_Clicked(object? sender, EventArgs e)
         {
+            if (_previewVolumeChanged is null) return;
             if (_isVolumePanelOpen)
             {
                 CloseVolumePanel();
@@ -5132,10 +5152,11 @@ namespace projectFrameCut.InteractableEditor
         {
             if (_currentClip == null) return;
 
-            // Clamp in video coordinate space.
-            w = Math.Clamp(w, MinSize, _videoWidth);
-            h = Math.Clamp(h, MinSize, _videoHeight);
-            if (!AllowClipOutOfBounds)
+            bool isGeneric = _genericElements.TryGetValue(_currentClip.Id, out var genericElement);
+            bool allowOutOfBounds = isGeneric && genericElement!.Capabilities.AllowOutOfBounds || !isGeneric && AllowClipOutOfBounds;
+            w = Math.Clamp(w, isGeneric ? 1 : MinSize, allowOutOfBounds ? double.PositiveInfinity : _videoWidth);
+            h = Math.Clamp(h, isGeneric ? 1 : MinSize, allowOutOfBounds ? double.PositiveInfinity : _videoHeight);
+            if (!allowOutOfBounds)
             {
                 x = Math.Clamp(x, 0, _videoWidth - w);
                 y = Math.Clamp(y, 0, _videoHeight - h);
