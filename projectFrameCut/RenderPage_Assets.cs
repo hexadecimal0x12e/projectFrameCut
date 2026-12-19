@@ -31,7 +31,8 @@ public partial class RenderPage
         {
             SessionId = sessionId, ProjectRoot = remote.LocalRenderRoot ?? remote.ProjectRoot,
             CacheRoot = remote.LocalRenderRoot ?? string.Empty, EditingSessionId = revision.SessionId,
-            EditingRevision = revision.Revision
+            EditingRevision = revision.Revision,
+            AllowedExternalSources = remote.GetExternalSourceApprovals(),
         }, ct);
     }
 

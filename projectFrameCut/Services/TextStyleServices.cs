@@ -12,6 +12,9 @@ using static LocalizedResources.SimpleLocalizerBaseGeneratedHelper_PropertyPanel
 using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders;
 using System.Security.Cryptography;
+#if WINDOWS || LINUX
+using projectFrameCut.Render.HwAccelEngine;
+#endif
 
 namespace projectFrameCut.Services;
 
@@ -68,6 +71,10 @@ public static class TextStyleServices
         };
         var pixelMode = IPicture.PicturePixelMode.Float16Picture;
         clip.ReInit(pixelMode);
+#if WINDOWS || LINUX
+        // 样式预览在同进程渲染，外置后端模式下仅在此期间临时启用本地加速。
+        using var localAcceleration = AcceleratorsManager.BeginTemporaryLocalAcceleration();
+#endif
         using var picture = projectFrameCut.Render.RPCProtocol.ClipPreviewRenderer.Render(clip, [clip],
             Math.Max(1, (int)(w * scale)), Math.Max(1, (int)(h * scale)), w, h, clip.Duration / 2,
             CancellationToken.None, pixelMode, initializeClips: false);

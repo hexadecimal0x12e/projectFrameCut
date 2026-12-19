@@ -160,11 +160,15 @@ public partial class DraftSettingPage
             Tag = "multiOutput",
             LazyContentFactory = BuildMultiOutputTab
         });
-        tabView.TabItems.Add(new TabbedViewItem
+        if (parent.IsRemoteProject)
         {
-            Header = Localized.MainSettingsPage_Tab_Misc,
-            Content = BuildAdvancedTab()
-        });
+            tabView.TabItems.Add(new TabbedViewItem
+            {
+                Header = Localized.DraftSettingPage_Tab_Remote,
+                Tag = "remote",
+                LazyContentFactory = BuildRemoteTab
+            });
+        }
 
         tabView.OnTabSwitched += (s, e) =>
         {
@@ -213,6 +217,187 @@ public partial class DraftSettingPage
 
     #endregion
 
+    #region remote
+
+    private View BuildRemoteTab()
+    {
+        var session = parent.RemoteSession;
+        if (session is null)
+            return new Label { Text = Localized.DraftSettingPage_Remote_Status_Disconnected, Margin = 10 };
+
+        var connection = session.Connection;
+        var serverName = session.ServerName ?? connection?.Name ?? Localized.DraftPage_RemoteHttpRpc_RemoteProject;
+        var status = new Label
+        {
+            Text = Localized.DraftSettingPage_Remote_Status_Checking,
+            FontSize = 16,
+            FontAttributes = FontAttributes.Bold,
+            TextColor = Colors.Gray
+        };
+        var address = new Label { FontSize = 12, LineBreakMode = LineBreakMode.WordWrap };
+        var serverId = new Label { FontSize = 12, LineBreakMode = LineBreakMode.WordWrap };
+        var lastChecked = new Label { FontSize = 12, TextColor = Colors.Gray };
+        var error = new Label
+        {
+            FontSize = 12,
+            TextColor = Colors.OrangeRed,
+            LineBreakMode = LineBreakMode.WordWrap,
+            IsVisible = false
+        };
+        var refresh = new Button
+        {
+            Text = Localized.DraftSettingPage_Remote_Refresh,
+            HorizontalOptions = LayoutOptions.Start
+        };
+        var card = new Border
+        {
+            Padding = 14,
+            Stroke = Colors.Gray,
+            StrokeThickness = 1,
+            StrokeShape = new RoundRectangle { CornerRadius = 10 },
+            Content = new VerticalStackLayout
+            {
+                Spacing = 6,
+                Children =
+                {
+                    new Label
+                    {
+                        Text = serverName,
+                        FontSize = 20,
+                        FontAttributes = FontAttributes.Bold,
+                        LineBreakMode = LineBreakMode.WordWrap
+                    },
+                    new Label
+                    {
+                        Text = session.IsLocalDaemon
+                            ? Localized.DraftSettingPage_Remote_LocalDaemon
+                            : Localized.DraftSettingPage_Remote_RemoteServer,
+                        TextColor = Colors.Gray
+                    },
+                    new BoxView { HeightRequest = 1, Color = Colors.Gray, Opacity = 0.35, Margin = new Thickness(0, 4) },
+                    status,
+                    address,
+                    serverId,
+                    lastChecked,
+                    error
+                }
+            }
+        };
+        var root = new ScrollView
+        {
+            Content = new VerticalStackLayout { Padding = 10, Spacing = 12, Children = { card, refresh } }
+        };
+        int checking = 0;
+        bool? connected = null;
+        CancellationTokenSource? monitor = null;
+
+        UpdateConnectionInfo();
+        refresh.Clicked += async (_, _) =>
+        {
+            refresh.IsEnabled = false;
+            try { await CheckAsync(CancellationToken.None, true); }
+            finally { refresh.IsEnabled = true; }
+        };
+        root.Loaded += (_, _) => UpdateMonitor();
+        root.Unloaded += (_, _) => StopMonitor();
+        root.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(VisualElement.IsVisible)) UpdateMonitor();
+        };
+        return root;
+
+        void UpdateMonitor()
+        {
+            if (!root.IsVisible)
+            {
+                StopMonitor();
+                return;
+            }
+            if (monitor is not null) return;
+            monitor = new();
+            _ = MonitorAsync(monitor.Token);
+        }
+
+        void StopMonitor()
+        {
+            monitor?.Cancel();
+            monitor?.Dispose();
+            monitor = null;
+        }
+
+        void UpdateConnectionInfo()
+        {
+            var current = session.Connection;
+            if (current is RemoteServerConnection http)
+            {
+                address.Text = Localized.DraftSettingPage_Remote_Address(
+                    (http.ActiveAddress ?? http.Addresses.FirstOrDefault())?.AbsoluteUri ?? "-");
+            }
+            else if (current is DaemonServerConnection daemon)
+            {
+                address.Text = $"Daemon PID {daemon.Descriptor.ProcessId} | {(daemon.Descriptor.IsUnixSocket ? $"Socket {daemon.Descriptor.SocketPath}" : @$"Named pipe \\.\pipe\{daemon.Descriptor.PipeName}")}";
+            }
+            var id = session.ServerId ?? current?.Manifest?.ServerId;
+            serverId.Text = Localized.DraftSettingPage_Remote_ServerId(id?.ToString("D") ?? "-");
+        }
+
+        async Task CheckAsync(CancellationToken ct, bool showChecking)
+        {
+            if (Interlocked.Exchange(ref checking, 1) != 0) return;
+            try
+            {
+                if (showChecking)
+                {
+                    status.Text = Localized.DraftSettingPage_Remote_Status_Checking;
+                    status.TextColor = Colors.Gray;
+                    error.IsVisible = false;
+                }
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(8));
+                Stopwatch latency = Stopwatch.StartNew();
+                await session.Editing.GetRevisionAsync(timeout.Token);
+                latency.Stop();
+                connected = true;
+                status.Text = Localized.DraftSettingPage_Remote_Status_Connected;
+                status.TextColor = Colors.Green;
+                error.IsVisible = false;
+                lastChecked.Text = Localized.DraftSettingPage_Remote_LastChecked(DateTime.Now.ToString("T"), latency.Elapsed.TotalMilliseconds);
+                UpdateConnectionInfo();
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                if (connected != false) Logger.Log(ex, "Check remote server connection", this);
+                connected = false;
+                status.Text = Localized.DraftSettingPage_Remote_Status_Disconnected;
+                status.TextColor = Colors.OrangeRed;
+                error.Text = ex.Message;
+                error.IsVisible = true;
+                lastChecked.Text = Localized.DraftSettingPage_Remote_LastChecked(DateTime.Now.ToString("T"), 0);
+                UpdateConnectionInfo();
+            }
+            finally
+            {
+                Interlocked.Exchange(ref checking, 0);
+            }
+        }
+
+        async Task MonitorAsync(CancellationToken ct)
+        {
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    await CheckAsync(ct, connected is null);
+                    await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        }
+    }
+
+    #endregion
+
     #region external sources
 
     private async Task<View> BuildExternalSourcesTabAsync()
@@ -245,10 +430,16 @@ public partial class DraftSettingPage
                         foreach (var entry in index.Assets.Where(a => !sources.Sources.Any(x => x.ImportId == a.ImportId)))
                             sources.Sources.Add(new()
                             {
-                                ImportId = entry.ImportId, ManifestSha256 = entry.ManifestSha256, ManifestId = entry.Manifest.Id,
-                                Name = entry.Manifest.Name, Author = entry.Manifest.Author, Version = entry.Manifest.Version,
-                                Description = entry.Manifest.Description ?? "", Sources = entry.Sources,
-                                AudioSources = entry.AudioSources, MaskSources = entry.MaskSources,
+                                ImportId = entry.ImportId,
+                                ManifestSha256 = entry.ManifestSha256,
+                                ManifestId = entry.Manifest.Id,
+                                Name = entry.Manifest.Name,
+                                Author = entry.Manifest.Author,
+                                Version = entry.Manifest.Version,
+                                Description = entry.Manifest.Description ?? "",
+                                Sources = entry.Sources,
+                                AudioSources = entry.AudioSources,
+                                MaskSources = entry.MaskSources,
                             });
                         if (sources.Sources.Count == 0) rows.Add(new Label { Text = Localized.DraftSettingPage_ExternalSources_Empty });
                         foreach (var source in sources.Sources.OrderBy(x => x.Name))
@@ -265,6 +456,56 @@ public partial class DraftSettingPage
                     catch (Exception ex)
                     {
                         Logger.Log(ex, "List project external sources", this);
+                        rows.Add(new Label { Text = ex.Message });
+                    }
+                }
+
+                if (!IsStandaloneJsonMode && parent.EditingClient is { } resourceEditing
+                    && (parent.IsRemoteProject || ProjectExternalSourceService.AllowAssemblySources))
+                {
+                    rows.Add(new Label { Text = $"{Localized.AppShell_ResourcesTab} · Assembly", FontSize = 18, FontAttributes = FontAttributes.Bold });
+                    try
+                    {
+                        await ProjectResourceMigration.EnsureAsync(parent);
+                        var resourceClient = new ProjectResourceClient(resourceEditing);
+                        var librarySources = new List<(string Scope, ProjectResourceRecord Record)>();
+                        foreach (var library in await resourceClient.ListLibrariesAsync())
+                        {
+                            var offset = 0;
+                            while (true)
+                            {
+                                var page = await resourceClient.QueryAsync(new()
+                                {
+                                    Scope = library.Scope,
+                                    Kind = ProjectResourceKinds.AssemblySource,
+                                    Offset = offset,
+                                    Limit = 200
+                                });
+                                librarySources.AddRange(page.Items.Select(record => (library.Scope, record)));
+                                if (!page.HasMore) break;
+                                offset += page.Items.Count;
+                            }
+                        }
+                        if (librarySources.Count == 0) rows.Add(new Label { Text = Localized.DraftSettingPage_ExternalSources_Empty });
+                        foreach (var (scope, record) in librarySources.OrderBy(x => x.Record.Name, StringComparer.CurrentCultureIgnoreCase))
+                        {
+                            var info = new VerticalStackLayout { Spacing = 6 };
+                            info.Add(new Label { Text = record.Name, FontSize = 16, FontAttributes = FontAttributes.Bold });
+                            info.Add(new Label
+                            {
+                                Text = $"{(scope == "project" ? "项目资源库" : "全局资源库")} · {record.Kind}\n{record.Description}",
+                                FontSize = 12
+                            });
+                            var add = new Button { Text = Localized.ProjectExternalSource_Add, IsEnabled = !parent.IsReadonly };
+                            add.Clicked += async (_, _) => await RunAsync(async () =>
+                                await ProjectExternalSourceService.ImportLibrarySourceAsync(parent, resourceClient, scope, record));
+                            info.Add(add);
+                            rows.Add(new Border { Padding = 12, StrokeShape = new RoundRectangle { CornerRadius = 8 }, Content = info });
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Log(ex, "List library external sources", this);
                         rows.Add(new Label { Text = ex.Message });
                     }
                 }
@@ -314,7 +555,7 @@ public partial class DraftSettingPage
                 await action();
                 if (!IsStandaloneJsonMode)
                 {
-                    if (!parent.IsRemoteProject) await parent.AddClipView.RefreshExternalSourcesAsync();
+                    await parent.AddClipView.RefreshExternalSourcesAsync();
                     await parent.RefreshPreviewFromCurrentProviderAsync();
                 }
             }
@@ -342,7 +583,9 @@ public partial class DraftSettingPage
             var selection = catalog.Sources.Where(s => s.Loaded && s.ImportId != source.ImportId)
                 .Select(s => new ProjectExternalSourceApproval { ImportId = s.ImportId, ManifestSha256 = s.ManifestSha256 }).ToList();
             if (loaded) selection.Add(new() { ImportId = source.ImportId, ManifestSha256 = source.ManifestSha256 });
-            await client.SetProjectExternalSourcesAsync(new() { ProjectRoot = parent.WorkingPath, AllowedSources = selection });
+            var updated = await client.SetProjectExternalSourcesAsync(new() { ProjectRoot = parent.WorkingPath, AllowedSources = selection });
+            parent.SetRemoteExternalSourceApprovals(updated.Sources.Where(s => s.Loaded)
+                .Select(s => new ProjectExternalSourceApproval { ImportId = s.ImportId, ManifestSha256 = s.ManifestSha256 }));
         }
 
         async Task RemoveSourceAsync(ProjectExternalSourceStatus source)
@@ -377,9 +620,12 @@ public partial class DraftSettingPage
             var info = new VerticalStackLayout { Spacing = 6 };
             info.Add(new Label { Text = name, FontSize = 16, FontAttributes = FontAttributes.Bold });
             info.Add(new Label { Text = description, FontSize = 12 });
-            info.Add(new Label { Text = string.IsNullOrWhiteSpace(error)
+            info.Add(new Label
+            {
+                Text = string.IsNullOrWhiteSpace(error)
                 ? loaded ? Localized.ProjectExternalSource_Loaded : Localized.ProjectExternalSource_NotLoaded
-                : $"{Localized.ProjectExternalSource_Failed}: {error}" });
+                : $"{Localized.ProjectExternalSource_Failed}: {error}"
+            });
             if (sources.Any()) info.Add(new Label { Text = string.Join("\n", sources), FontSize = 12 });
             var buttons = new HorizontalStackLayout { Spacing = 8 };
             var loadButton = new Button { Text = Localized.DraftSettingPage_ExternalSources_Load, IsEnabled = canLoad && (!loaded || !string.IsNullOrWhiteSpace(error)) };
@@ -721,8 +967,11 @@ public partial class DraftSettingPage
                 var image = new ImageButton
                 {
                     Source = ImageSource.FromStream(() => new MemoryStream(cover.Content, writable: false)),
-                    Aspect = Aspect.AspectFit, HeightRequest = 240, Padding = 0,
-                    AutomationId = "ProjectCover", IsEnabled = !parent.IsReadonly
+                    Aspect = Aspect.AspectFit,
+                    HeightRequest = 240,
+                    Padding = 0,
+                    AutomationId = "ProjectCover",
+                    IsEnabled = !parent.IsReadonly
                 };
                 image.Clicked += async (_, _) => await PickAsync();
                 panel.Content = image;
@@ -1317,7 +1566,8 @@ public partial class DraftSettingPage
             }
             await MaintenanceClient.MaintainProjectAsync(new()
             {
-                Operation = ProjectMaintenanceOperation.DeleteSnapshots, SnapshotIds = snapshotIdsToDelete
+                Operation = ProjectMaintenanceOperation.DeleteSnapshots,
+                SnapshotIds = snapshotIdsToDelete
             });
             await ShowInfoAsync(Localized._Done);
             tabView.SelectedItem.Content = BuildHistoryGraphTab();
@@ -1397,7 +1647,8 @@ public partial class DraftSettingPage
             }
             await MaintenanceClient.MaintainProjectAsync(new()
             {
-                Operation = ProjectMaintenanceOperation.DeleteSnapshots, SnapshotIds = pastSnapshotIds
+                Operation = ProjectMaintenanceOperation.DeleteSnapshots,
+                SnapshotIds = pastSnapshotIds
             });
             await ShowInfoAsync(Localized._Done);
             tabView.SelectedItem.Content = BuildHistoryGraphTab();
@@ -1444,7 +1695,9 @@ public partial class DraftSettingPage
         {
             await MaintenanceClient.MaintainProjectAsync(new()
             {
-                Operation = ProjectMaintenanceOperation.RestoreSnapshot, Id = snapshotId, Reason = Localized.DraftSettingPage_Tab_History,
+                Operation = ProjectMaintenanceOperation.RestoreSnapshot,
+                Id = snapshotId,
+                Reason = Localized.DraftSettingPage_Tab_History,
             });
             await ShowInfoAsync(Localized._Done);
             tabView.SelectedItem.Content = BuildHistoryGraphTab();
@@ -1453,7 +1706,7 @@ public partial class DraftSettingPage
     }
 
     internal List<SaveSlotHistoryItem> ReadSaveSlotHistory()
-            {
+    {
         try
         {
             return HistoryGraphDataBuilder.SlotHistory(IsStandaloneJsonMode
@@ -2206,7 +2459,9 @@ public partial class DraftSettingPage
                 if (IsStandaloneJsonMode)
                     await MaintenanceClient.MaintainProjectAsync(new()
                     {
-                        Operation = ProjectMaintenanceOperation.RelinkAsset, Path = file.Path, ReplacementPath = selected.FullPath,
+                        Operation = ProjectMaintenanceOperation.RelinkAsset,
+                        Path = file.Path,
+                        ReplacementPath = selected.FullPath,
                         Reason = Localized.DraftSettingPage_AssetFiles_Relink,
                     });
                 else if (parent.IsRemoteProject)
@@ -2317,19 +2572,19 @@ public partial class DraftSettingPage
                     [e.Id == "sdrClipBrightness" ? "SdrClipBrightness" : e.Id] = brightness
                 });
             case "relativeResolution" when e.Value is string resolution:
-            {
-                string?[] parts;
-                if (resolution == Localized.DraftPage_PrevResultion_Custom)
                 {
-                    var page = GetHostPage();
-                    var width = await page.DisplayPromptAsync(Localized._Info, Localized.DraftPage_PrevResultion_Custom_InputWidth, initialValue: "1920");
-                    var height = await page.DisplayPromptAsync(Localized._Info, Localized.DraftPage_PrevResultion_Custom_InputHeight, initialValue: "1080");
-                    parts = [width, height];
+                    string?[] parts;
+                    if (resolution == Localized.DraftPage_PrevResultion_Custom)
+                    {
+                        var page = GetHostPage();
+                        var width = await page.DisplayPromptAsync(Localized._Info, Localized.DraftPage_PrevResultion_Custom_InputWidth, initialValue: "1920");
+                        var height = await page.DisplayPromptAsync(Localized._Info, Localized.DraftPage_PrevResultion_Custom_InputHeight, initialValue: "1080");
+                        parts = [width, height];
+                    }
+                    else parts = resolution.Split('x');
+                    if (parts.Length != 2 || !int.TryParse(parts[0], out int w) || !int.TryParse(parts[1], out int h)) return null;
+                    return JsonSerializer.SerializeToElement(new { WidthPixels = w, HeightPixels = h });
                 }
-                else parts = resolution.Split('x');
-                if (parts.Length != 2 || !int.TryParse(parts[0], out int w) || !int.TryParse(parts[1], out int h)) return null;
-                return JsonSerializer.SerializeToElement(new { WidthPixels = w, HeightPixels = h });
-            }
             case "SaveCustomOption" when sender is PropertyPanelBuilder panel:
                 return JsonSerializer.SerializeToElement(new
                 {
@@ -2367,9 +2622,11 @@ public partial class DraftSettingPage
     {
         await MaintenanceClient.MaintainProjectAsync(new()
         {
-            Operation = ProjectMaintenanceOperation.SaveWorkspace, ExpectedRevision = _workspaceRevision,
+            Operation = ProjectMaintenanceOperation.SaveWorkspace,
+            ExpectedRevision = _workspaceRevision,
             Json = JsonSerializer.Serialize(draft, DraftPage.DraftJSONOption),
-            AssetsJson = JsonSerializer.Serialize(assets, DraftPage.DraftJSONOption), Reason = changeReason
+            AssetsJson = JsonSerializer.Serialize(assets, DraftPage.DraftJSONOption),
+            Reason = changeReason
         });
     }
 

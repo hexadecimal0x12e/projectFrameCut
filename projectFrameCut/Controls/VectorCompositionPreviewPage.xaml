@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="projectFrameCut.VectorCompositionPreviewPage">
+    <ScrollView>
+        <VerticalStackLayout Padding="16" Spacing="12">
+
+            <!-- 资源信息 -->
+            <VerticalStackLayout Spacing="2">
+                <Label x:Name="ResourceNameLabel" FontAttributes="Bold" FontSize="20" LineBreakMode="WordWrap"/>
+                <Label x:Name="ResourceDescriptionLabel" FontSize="12" Opacity="0.7"
+                       LineBreakMode="WordWrap" IsVisible="False"/>
+                <Label x:Name="ResourceMetaLabel" FontSize="11" Opacity="0.6" LineBreakMode="WordWrap"/>
+            </VerticalStackLayout>
+
+            <!-- 预览画面 -->
+            <Border x:Name="PreviewHost" StrokeThickness="1" StrokeShape="RoundRectangle 8" Padding="12"
+                    BackgroundColor="#101216" MinimumHeightRequest="220">
+                <Grid>
+                    <Image x:Name="PreviewImage" Aspect="AspectFit" IsVisible="False" MaximumHeightRequest="420"/>
+                    <ActivityIndicator x:Name="PreviewBusy" IsRunning="False" IsVisible="False"
+                                       HorizontalOptions="Center" VerticalOptions="Center"/>
+                    <Label x:Name="PreviewHint" Text="正在生成预览…" FontSize="12"
+                           HorizontalOptions="Center" VerticalOptions="Center"
+                           HorizontalTextAlignment="Center" LineBreakMode="WordWrap"/>
+                </Grid>
+            </Border>
+
+            <!-- 预览选项 -->
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <Label Text="预览选项" FontAttributes="Bold" VerticalOptions="Center"/>
+                <Button Grid.Column="1" Text="重新渲染" Clicked="OnRefreshClicked"/>
+            </Grid>
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                <Label Text="背景" FontAttributes="Bold" VerticalOptions="Center"/>
+                <Picker x:Name="BackgroundPicker" Grid.Column="1" SelectedIndexChanged="OnBackgroundChanged">
+                    <Picker.Items>
+                        <x:String>深色</x:String>
+                        <x:String>浅色</x:String>
+                        <x:String>中灰</x:String>
+                    </Picker.Items>
+                </Picker>
+            </Grid>
+            <Label Text="矢量组合按资源内容渲染，切换背景可查看不同颜色的图形。" FontSize="11" Opacity="0.6"/>
+
+            <Label x:Name="ErrorLabel" TextColor="OrangeRed" FontSize="12" IsVisible="False" LineBreakMode="WordWrap"/>
+        </VerticalStackLayout>
+    </ScrollView>
+</ContentPage>

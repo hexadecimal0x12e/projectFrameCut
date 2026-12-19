@@ -1309,6 +1309,7 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
         {
             var entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.Ordinal);
             ZipArchiveEntry? manifestEntry = null;
+            ZipArchiveEntry? markerEntry = null;
             long expanded = 0;
             foreach (var entry in archive!.Entries)
             {
@@ -1319,12 +1320,15 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
                 if (entry.Length < 0 || entry.Length > MaxExpandedBytes || (expanded += entry.Length) > MaxExpandedBytes)
                     throw new InvalidDataException("The resource package expands beyond the size limit.");
                 if (name == ProjectResourcePackageManifest.FileName) manifestEntry = entry;
+                else if (name == ProjectResourceManifest.FileName) markerEntry = entry;
                 else if (!name.StartsWith("files/", StringComparison.Ordinal))
                     throw new InvalidDataException($"The resource package contains an unexpected entry: {name}");
-                if (entries.Count > MaxFiles) throw new InvalidDataException("The resource package contains too many files.");
+                if (entries.Count > MaxFiles + 2) throw new InvalidDataException("The resource package contains too many files.");
             }
             if (manifestEntry is null || manifestEntry.Length <= 0 || manifestEntry.Length > 1024 * 1024)
                 throw new InvalidDataException("The resource package has no valid manifest.");
+            if (markerEntry is null || markerEntry.Length <= 0 || markerEntry.Length > 1024 * 1024)
+                throw new InvalidDataException("The resource package has no valid resource.pjfc marker.");
             ProjectResourcePackageManifest manifest;
             await using (var stream = manifestEntry.Open())
             {
@@ -1337,6 +1341,17 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
                 throw new InvalidDataException("The resource package manifest has an invalid kind or schema.");
             if (manifest.Files is null || manifest.Files.Count == 0 || manifest.Files.Count > MaxFiles)
                 throw new InvalidDataException("The resource package has no payload files.");
+            ProjectResourceManifest marker;
+            await using (var stream = markerEntry.Open())
+            {
+                marker = await JsonSerializer.DeserializeAsync<ProjectResourceManifest>(stream, ProjectResourceJson.Options, ct).ConfigureAwait(false)
+                    ?? throw new InvalidDataException("The resource.pjfc marker is empty.");
+            }
+            ValidateManifest(marker);
+            if (!string.Equals(marker.Kind, manifest.Kind, StringComparison.OrdinalIgnoreCase)
+                || marker.PayloadSchema != manifest.PayloadSchema || marker.Name != manifest.Name
+                || marker.Description != manifest.Description || marker.Files.Count != manifest.Files.Count)
+                throw new InvalidDataException("The resource.pjfc marker does not match the package manifest.");
             var declared = new HashSet<string>(StringComparer.Ordinal);
             var files = new List<ProjectResourcePackageFile>(manifest.Files.Count);
             foreach (var file in manifest.Files)
@@ -1344,16 +1359,23 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
                 if (!declared.Add(file.Path) || !entries.TryGetValue(file.Path, out var entry) || file.Length != entry.Length
                     || file.Sha256.Length != 64)
                     throw new InvalidDataException($"The resource package file declaration does not match: {file.Path}");
+                var relativePath = file.Path.StartsWith("files/", StringComparison.Ordinal)
+                    ? file.Path["files/".Length..] : file.Path;
+                var markerFile = marker.Files.FirstOrDefault(item => item.Path == relativePath);
+                if (markerFile is null || markerFile.Length != file.Length
+                    || !string.Equals(markerFile.Sha256, file.Sha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"The resource.pjfc marker does not match: {file.Path}");
                 var hash = await HashEntryAsync(entry, ct).ConfigureAwait(false);
                 if (!string.Equals(hash, file.Sha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException($"The resource package file hash does not match: {file.Path}");
                 files.Add(new()
                 {
-                    Path = file.Path.StartsWith("files/", StringComparison.Ordinal) ? file.Path["files/".Length..] : file.Path,
+                    Path = relativePath,
                     Length = entry.Length, Sha256 = hash.ToLowerInvariant()
                 });
             }
-            if (declared.Count != entries.Count - 1 || entries.Keys.Any(name => name != ProjectResourcePackageManifest.FileName && !declared.Contains(name)))
+            if (declared.Count != entries.Count - 2 || entries.Keys.Any(name =>
+                name != ProjectResourcePackageManifest.FileName && name != ProjectResourceManifest.FileName && !declared.Contains(name)))
                 throw new InvalidDataException("The resource package contains files missing from its manifest.");
             return new() { PayloadSchema = manifest.PayloadSchema, Files = files };
         }

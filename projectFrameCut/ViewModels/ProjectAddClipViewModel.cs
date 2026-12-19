@@ -512,7 +512,37 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
         }
         int version = ++_rpcLoadVersion;
         List<NonFileSourceItemViewModel> sources = new();
-        if (ProjectExternalSourceService.AllowAssemblySources)
+        if (_draftPage.IsRemoteProject && _draftPage.EditingClient is { } remoteEditing && _draftPage.RenderClient is { } remoteRender)
+        {
+            try
+            {
+                var response = await remoteEditing.MaintainProjectAsync(new()
+                {
+                    Operation = ProjectMaintenanceOperation.ListExternalSources
+                });
+                var index = JsonSerializer.Deserialize<ProjectExternalSourceIndex>(response.Json, DraftPage.DraftJSONOption)
+                    ?? throw new InvalidDataException("The remote server returned an empty external source index.");
+                var catalog = await remoteRender.ListProjectExternalSourcesAsync(new() { ProjectRoot = _draftPage.WorkingPath });
+                if (!_draftPage.HasRemoteExternalSourceSelection)
+                    _draftPage.SetRemoteExternalSourceApprovals(catalog.Sources.Where(x => x.Loaded)
+                        .Select(x => new ProjectExternalSourceApproval { ImportId = x.ImportId, ManifestSha256 = x.ManifestSha256 }));
+                foreach (var asset in index.Assets)
+                {
+                    var status = catalog.Sources.FirstOrDefault(x => x.ImportId == asset.ImportId);
+                    if (status?.Loaded != true) continue;
+                    if (asset.Sources.Count == 0 && asset.AudioSources.Count == 0 && asset.MaskSources.Count == 0)
+                        sources.Add(new(this, new ExternalVideoSourceDescriptor { Name = asset.Manifest.Name }, asset, status));
+                    else
+                    {
+                        foreach (var source in status?.Sources ?? asset.Sources) sources.Add(new(this, source, asset, status));
+                        foreach (var source in status?.AudioSources ?? asset.AudioSources) sources.Add(new(this, source, asset, status));
+                        foreach (var source in status?.MaskSources ?? asset.MaskSources) sources.Add(new(this, source, asset, status));
+                    }
+                }
+            }
+            catch (Exception ex) { Log(ex, "Load remote project external sources", this); }
+        }
+        else if (ProjectExternalSourceService.AllowAssemblySources)
         {
             try
             {
@@ -520,6 +550,7 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
                 foreach (var asset in projectFrameCut.Render.PluginIsolation.ProjectExternalSourceDatabase.Read(_draftPage.WorkingPath).Assets)
                 {
                     var status = catalog.Sources.FirstOrDefault(x => x.ImportId == asset.ImportId);
+                    if (status?.Loaded != true) continue;
                     if (asset.Sources.Count == 0 && asset.AudioSources.Count == 0 && asset.MaskSources.Count == 0)
                         sources.Add(new(this, new ExternalVideoSourceDescriptor { Name = asset.Manifest.Name }, asset, status));
                     else
@@ -542,30 +573,6 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
                     sources.Add(new(this, type, plugin.PluginID, plugin.Name, audio: true));
             }
             catch (Exception ex) { Log(ex, $"Load virtual sources of plugin {plugin.PluginID}", this); }
-        }
-        if (ProjectExternalSourceService.AllowAssemblySources && _draftPage.EditingClient is { } editing)
-        {
-            try
-            {
-                await ProjectResourceMigration.EnsureAsync(_draftPage);
-                var resourceClient = new ProjectResourceClient(editing);
-                foreach (var library in await resourceClient.ListLibrariesAsync())
-                {
-                    var offset = 0;
-                    while (true)
-                    {
-                        var page = await resourceClient.QueryAsync(new()
-                        {
-                            Scope = library.Scope, Kind = ProjectResourceKinds.AssemblySource, Offset = offset, Limit = 200
-                        });
-                        foreach (var record in page.Items)
-                            sources.Add(new(this, resourceClient, library.Scope, record));
-                        if (!page.HasMore) break;
-                        offset += page.Items.Count;
-                    }
-                }
-            }
-            catch (Exception ex) { Log(ex, "Load assembly sources from resource libraries", this); }
         }
         if (ProjectExternalSourceService.AllowRpcSources && RenderRpcBootstrap.TryGetClient(out var client) && client is not null)
         {
@@ -646,11 +653,10 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
         if (item is null || !item.CanAdd) return;
         try
         {
-            if (item.ResourceRecord is { } record)
-            {
-                await AddLibraryAssemblySourceAsync(item, record);
-                return;
-            }
+            if (_draftPage.IsRemoteProject && item.ProjectAsset is not null && !item.ProjectSourceLoaded)
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(item.ProjectSourceError)
+                    ? "This Assembly source has not been authorized and loaded by the server."
+                    : item.ProjectSourceError);
             if (item.IsVirtual)
             {
                 AddVirtualSourceClip(item);
@@ -749,46 +755,6 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
             }, name: item.Name);
         }
         ClipAdded?.Invoke(this, EventArgs.Empty);
-    }
-
-    private async Task AddLibraryAssemblySourceAsync(NonFileSourceItemViewModel item, ProjectResourceRecord record)
-    {
-        var client = item.ResourceClient ?? throw new InvalidOperationException("Resource library client is unavailable.");
-        var package = ProjectResourceClient.ReadPackage(
-            await client.DownloadPackageAsync(item.ResourceScope, record.Id, record.ContentHash));
-        var root = Path.Combine(MauiProgram.CachePath, "ExternalSourceLibrary", Guid.NewGuid().ToString("N"));
-        try
-        {
-            Directory.CreateDirectory(root);
-            foreach (var (relative, content) in package.Files)
-            {
-                var path = relative.Replace('\\', '/');
-                if (path.StartsWith('/') || path.Split('/').Any(x => x is "" or "." or ".."))
-                    throw new InvalidDataException($"资源包包含无效路径：{relative}");
-                var full = Path.GetFullPath(Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar)));
-                var prefix = Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar;
-                if (!full.StartsWith(prefix, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                    throw new InvalidDataException($"资源包包含无效路径：{relative}");
-                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-                await File.WriteAllBytesAsync(full, content);
-            }
-            var validated = await projectFrameCut.Render.PluginIsolation.ProjectExternalSourceDatabase.ValidateAsync(root);
-            if (projectFrameCut.Render.PluginIsolation.ProjectExternalSourceDatabase.Read(_draftPage.WorkingPath).Assets
-                .Any(x => x.Manifest.Id == validated.Manifest.Id))
-            {
-                await _draftPage.DisplayAlertAsync(record.Name, Localized.ProjectExternalSource_Duplicate, Localized._OK);
-                return;
-            }
-            await ProjectExternalSourceService.ImportAsync(_draftPage, root);
-            await _draftPage.Save(true);
-            Log($"Imported library assembly source '{record.Name}' ({validated.Manifest.Id}).");
-            await LoadRpcVideoSources();
-        }
-        finally
-        {
-            try { if (Directory.Exists(root)) Directory.Delete(root, true); }
-            catch (Exception ex) { Log(ex, $"Clean library assembly source staging directory {root}."); }
-        }
     }
 
     public async Task AddTemplate(TemplateItemViewModel? templateViewModel)
@@ -1686,20 +1652,19 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
         catch { return false; }
     });
 
-    private static bool IsNonFileSourceAllowed(NonFileSourceItemViewModel item, ExternalSourceSettings externalSources) => item.Kind switch
+    private bool IsNonFileSourceAllowed(NonFileSourceItemViewModel item, ExternalSourceSettings externalSources) => item.Kind switch
     {
         NonFileSourceKind.Rpc => externalSources.AllowRpcSources,
         NonFileSourceKind.VirtualVideo or NonFileSourceKind.VirtualAudio => true,
-        _ => externalSources.AllowAssemblySources
+        _ => _draftPage.IsRemoteProject || externalSources.AllowAssemblySources
     };
 
     private static bool MatchesNonFileSourceKind(NonFileSourceItemViewModel item, int filter) => filter switch
     {
         1 => item.Kind == NonFileSourceKind.Rpc,
         2 => item.Kind == NonFileSourceKind.Assembly,
-        3 => item.Kind == NonFileSourceKind.LibraryAssembly,
-        4 => item.Kind == NonFileSourceKind.VirtualVideo,
-        5 => item.Kind == NonFileSourceKind.VirtualAudio,
+        3 => item.Kind == NonFileSourceKind.VirtualVideo,
+        4 => item.Kind == NonFileSourceKind.VirtualAudio,
         _ => true
     };
 
@@ -1794,8 +1759,7 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
             localFiltered = localFiltered.OrderByDescending(a => a.OriginalAsset?.CreatedAt ?? DateTime.MinValue).ToList();
             sharedFiltered = sharedFiltered.OrderByDescending(a => a.OriginalAsset?.CreatedAt ?? DateTime.MinValue).ToList();
             reuseableFiltered = reuseableFiltered.OrderByDescending(a => a.OriginalAsset?.CreatedAt ?? DateTime.MinValue).ToList();
-            rpcFiltered = rpcFiltered.OrderByDescending(x => x.ProjectAsset?.CreatedAt
-                ?? x.ResourceRecord?.ModifiedAtUtc.UtcDateTime ?? DateTime.MinValue).ToList();
+            rpcFiltered = rpcFiltered.OrderByDescending(x => x.ProjectAsset?.CreatedAt ?? DateTime.MinValue).ToList();
         }
         else if (state.Order == 1)
         {
@@ -1829,7 +1793,7 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
             FilteredLocalAssets.Add(new AddSourceCardViewModel("LocalAssets", Localized.AssetPage_AddAAsset));
             if (!BrowsingExternalAssetSource)
                 FilteredSharedAssets.Add(new AddSourceCardViewModel("SharedAssets", Localized.AssetPage_AddAAsset));
-            if (externalSources.AllowAssemblySources)
+            if (_draftPage.IsRemoteProject || externalSources.AllowAssemblySources)
                 FilteredRpcVideoSources.Add(new AddSourceCardViewModel("RpcSources", Localized.ProjectExternalSource_Add));
             OnPropertyChanged(nameof(HasNoExternalSources));
             foreach (var asset in reuseableFiltered) FilteredReuseableAssets.Add(asset);
@@ -2278,7 +2242,6 @@ public enum NonFileSourceKind
 {
     Rpc,
     Assembly,
-    LibraryAssembly,
     VirtualVideo,
     VirtualAudio
 }
@@ -2286,7 +2249,6 @@ public enum NonFileSourceKind
 public sealed class NonFileSourceItemViewModel
 {
     private readonly bool canAdd;
-    private readonly string? resourceInfo;
 
     public NonFileSourceItemViewModel(ProjectAddClipViewModel parent, ExternalMaskSourceDescriptor source,
         ProjectExternalSourceAsset? projectAsset = null, ProjectExternalSourceStatus? status = null)
@@ -2317,9 +2279,13 @@ public sealed class NonFileSourceItemViewModel
         Status = projectAsset is null ? string.Empty : !string.IsNullOrWhiteSpace(status?.Error)
             ? $"{Localized.ProjectExternalSource_Failed}: {status.Error}"
             : status?.Loaded == true ? Localized.ProjectExternalSource_Loaded : Localized.ProjectExternalSource_NotLoaded;
+        ProjectSourceLoaded = status?.Loaded == true;
+        ProjectSourceError = status?.Error ?? string.Empty;
         DecoderName = source.DecoderName;
         canAdd = !string.IsNullOrWhiteSpace(source.SourceId)
-            && (projectAsset is null ? ProjectExternalSourceService.AllowRpcSources : ProjectExternalSourceService.AllowAssemblySources);
+            && (projectAsset is null
+                ? ProjectExternalSourceService.AllowRpcSources
+                : parent._draftPage.IsRemoteProject || ProjectExternalSourceService.AllowAssemblySources);
         AddCommand = new Command(async () => await parent.AddRpcVideoSource(this));
     }
 
@@ -2337,21 +2303,6 @@ public sealed class NonFileSourceItemViewModel
         AddCommand = new Command(async () => await parent.AddRpcVideoSource(this));
     }
 
-    public NonFileSourceItemViewModel(ProjectAddClipViewModel parent, ProjectResourceClient client, string scope, ProjectResourceRecord record)
-    {
-        Kind = NonFileSourceKind.LibraryAssembly;
-        ResourceClient = client;
-        ResourceScope = scope;
-        ResourceRecord = record;
-        Name = record.Name;
-        ClientName = "Assembly 源（资源库）";
-        Status = scope == "project" ? "项目资源库" : "全局资源库";
-        resourceInfo = string.IsNullOrWhiteSpace(record.Description) ? ClientName : record.Description;
-        DecoderName = record.Kind;
-        canAdd = ProjectExternalSourceService.AllowAssemblySources && !parent.IsReadonly && !parent._draftPage.IsRemoteProject;
-        AddCommand = new Command(async () => await parent.AddRpcVideoSource(this));
-    }
-
     public NonFileSourceKind Kind { get; }
     public ExternalVideoSourceDescriptor? Source { get; }
     public ExternalAudioSourceDescriptor? AudioSource { get; }
@@ -2360,11 +2311,10 @@ public sealed class NonFileSourceItemViewModel
     public bool IsVirtual => Kind is NonFileSourceKind.VirtualVideo or NonFileSourceKind.VirtualAudio;
     public string? VirtualSourceType { get; }
     public string? VirtualSourcePlugin { get; }
-    public ProjectResourceClient? ResourceClient { get; }
-    public string ResourceScope { get; } = "";
-    public ProjectResourceRecord? ResourceRecord { get; }
     public bool IsMediaSource => MaskSource is null;
     public ProjectExternalSourceAsset? ProjectAsset { get; }
+    public bool ProjectSourceLoaded { get; }
+    public string ProjectSourceError { get; } = string.Empty;
     public bool CanAdd => canAdd;
     public string Status { get; }
     public string Name { get; }
@@ -2379,7 +2329,7 @@ public sealed class NonFileSourceItemViewModel
         : AudioSource is not null ? $"{AudioSource.ChannelCount} ch · {AudioSource.SamplePerSecond} Hz"
         : Source is null ? "" : $"{(Source.HasKnownResultBitsPerPixel ? $"{Source.ResultBitsPerPixel}-bit" : "Variable bit depth")} RGB{(Source.SupportsAlpha ? "A" : "")}{(Source.SupportsHdr ? " (HDR)" : "")}";
     public string SourceInfoDisplay => Source is null
-        ? (IsVirtual ? $"{Capabilities} ({Status})" : resourceInfo ?? ClientName)
+        ? (IsVirtual ? $"{Capabilities} ({Status})" : ClientName)
         : MaskSource is not null ? Localized.Mask_Title
         : AudioSource is not null ? $"{Capabilities} ({Duration})" : $"{Resolution} {FrameRate} ({Duration})";
     public Command AddCommand { get; }

@@ -261,7 +261,6 @@
                             <l:Localized Key="DraftPage_AssetPanel_AssetType_All"/>
                             <l:Localized Key="DraftPage_AssetPanel_AssetType_ExternalRPC"/>
                             <l:Localized Key="DraftPage_AssetPanel_AssetType_Assembly"/>
-                            <l:Localized Key="DraftPage_AssetPanel_AssetType_AssemblyInResources"/>
                             <l:Localized Key="DraftPage_AssetPanel_AssetType_VirtualVideo"/>
                             <l:Localized Key="DraftPage_AssetPanel_AssetType_VirtualAudio"/>
                         </Picker.Items>

@@ -129,6 +129,8 @@ public sealed partial class IntegratedApiServer : IAsyncDisposable
                 await _headlessService.InitializeAsync(options.ProjectRoot, cancellationToken,
                     projectFrameCut.Render.PluginIsolation.ProjectExternalSourceDatabase.ParseApprovals(options.ProjectRoot, options.AllowExternalSources),
                     _startupLock, borrowEditingLock: options.EditingDispatcher is not null).ConfigureAwait(false);
+            if (_headlessService is not null && options.ExternalSourceAuthorizer is { } externalSourceAuthorizer)
+                _headlessService.ExternalSourceAuthorizer = externalSourceAuthorizer;
 
             bool ssl = string.Equals(options.ListenUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
             var settings = new WebserverSettings(options.ListenUri.Host, options.ListenUri.Port, ssl);

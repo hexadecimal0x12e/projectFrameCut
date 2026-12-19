@@ -1,6 +1,5 @@
 using projectFrameCut.Editing;
 using projectFrameCut.Render.RenderAPIBase.Project;
-using projectFrameCut.Render.Sources;
 using projectFrameCut.Shared;
 
 namespace projectFrameCut.Render.RPCProtocol;
@@ -36,7 +35,7 @@ public sealed partial class RenderBackendService
 
         string Missing(string value) => Path.Combine(root, ".unavailable-media", ComputeTextHash(value));
 
-        string? Resolve(string? value) => string.IsNullOrWhiteSpace(value) || EmptyVideoSource.IsPath(value) ? value
+        string? Resolve(string? value) => string.IsNullOrWhiteSpace(value) || value[0] == '#' ? value
             : media.Paths.GetValueOrDefault(value) ?? Missing(value);
 
         string ResolveSnapshot(string path)

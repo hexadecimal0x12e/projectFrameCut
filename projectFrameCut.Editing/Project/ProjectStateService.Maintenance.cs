@@ -42,8 +42,53 @@ internal sealed partial class ProjectStateService
             case ProjectMaintenanceOperation.CancelUpload:
                 _projectAssetUploads.Remove(request.Id, owner);
                 return new();
+            case ProjectMaintenanceOperation.ImportExternalSource:
+                RequireWritable();
+                return await ImportExternalSourceAsync(request.Id, owner, root, ct).ConfigureAwait(false);
             default:
                 throw new ArgumentException("The operation is unavailable while the project is open in the editor.");
+        }
+    }
+
+    private async Task<ProjectMaintenanceResponse> ImportExternalSourceAsync(Guid uploadId, string owner, string projectRoot, CancellationToken ct)
+    {
+        string upload = _projectAssetUploads.CompletedPath(uploadId, owner);
+        string staging = Path.Combine(Path.GetDirectoryName(upload)!, $"extract-{Guid.NewGuid():N}");
+        try
+        {
+            var package = ProjectResourceClient.ReadPackage(await File.ReadAllBytesAsync(upload, ct).ConfigureAwait(false));
+            if (package.Manifest.Kind != ProjectResourceKinds.AssemblySource)
+                throw new InvalidDataException("The uploaded resource is not an Assembly source package.");
+
+            Directory.CreateDirectory(staging);
+            foreach (var (relative, content) in package.Files)
+            {
+                var path = relative.Replace('\\', '/');
+                if (Path.IsPathRooted(path) || path.Split('/').Any(x => x is "" or "." or ".."))
+                    throw new InvalidDataException($"The package contains an invalid path: {relative}");
+                var full = Path.GetFullPath(Path.Combine(staging, path.Replace('/', Path.DirectorySeparatorChar)));
+                var prefix = Path.TrimEndingDirectorySeparator(staging) + Path.DirectorySeparatorChar;
+                if (!full.StartsWith(prefix, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    throw new InvalidDataException($"The package contains an invalid path: {relative}");
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                await File.WriteAllBytesAsync(full, content, ct).ConfigureAwait(false);
+            }
+
+            var (manifest, _) = await ProjectExternalSourceDatabase.ValidateAsync(staging, cancellationToken: ct).ConfigureAwait(false);
+            if (ProjectExternalSourceDatabase.Read(projectRoot).Assets.Any(x => x.Manifest.Id == manifest.Id))
+                throw new InvalidOperationException($"Assembly source '{manifest.Name}' is already in the project.");
+
+            var asset = await ProjectExternalSourceDatabase.ImportAsync(projectRoot, staging, cancellationToken: ct).ConfigureAwait(false);
+            return new() { Json = ProjectPersistenceService.Encode(asset) };
+        }
+        finally
+        {
+            if (Directory.Exists(staging))
+            {
+                try { Directory.Delete(staging, true); }
+                catch (Exception ex) { Logger.Log(ex, $"Clean external source staging directory '{staging}'."); }
+            }
+            _projectAssetUploads.Remove(uploadId, owner);
         }
     }
 

@@ -9,6 +9,7 @@ namespace projectFrameCut.IntegratedAPIServer;
 public sealed class IntegratedApiServerOptions
 {
     public string? AllowExternalSources { get; set; }
+    public ProjectExternalSourceAuthorizer? ExternalSourceAuthorizer { get; init; }
     public required Uri ListenUri { get; init; }
 
     public string? RpcToken { get; init; }

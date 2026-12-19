@@ -449,7 +449,7 @@ public partial class DraftPage
                         {
                             c.SourcePath = path;
                             c.ClipType = ClipElementUI.DetermineClipMode(path);
-                            if (c.ClipType is ClipMode.VideoClip or ClipMode.AudioClip) c.UpdateSourceDuration();
+                            if (c.ClipType is ClipMode.VideoClip or ClipMode.AudioClip) c.UpdateSourceDuration(ProjectInfo.TargetFrameRate);
                             if (c.ClipType == ClipMode.VideoClip) EnsureGeneratedSoundTrack(c);
                         }
                     }
@@ -1311,7 +1311,9 @@ public partial class DraftPage
         {
             var dto = NewGuiBatchClip(batch, a, asset.ClipType, asset.Name);
             dto.FilePath = path;
-            dto.SourceDuration = asset.Duration;
+            dto.SourceDuration = asset.ClipType == ClipMode.VideoClip && !asset.isInfiniteLength
+                ? asset.GetLengthInFrames(batch.Project.TargetFrameRate)
+                : asset.Duration;
             dto.IsInfiniteLength = asset.isInfiniteLength;
             dto.FrameTime = asset.SecondPerFrame > 0 ? asset.SecondPerFrame : dto.FrameTime;
             if (!asset.isInfiniteLength)

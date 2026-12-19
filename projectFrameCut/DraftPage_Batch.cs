@@ -566,7 +566,9 @@ public partial class DraftPage
                     {
                         clip.FilePath = a.Has("AssetId") ? "$" + asset.AssetId : asset.Path;
                         clip.IsInfiniteLength = asset.isInfiniteLength;
-                        clip.SourceDuration = asset.Duration;
+                        clip.SourceDuration = asset.ClipType == ClipMode.VideoClip && !asset.isInfiniteLength
+                            ? asset.GetLengthInFrames(batch.Project.TargetFrameRate)
+                            : asset.Duration;
                         clip.FrameTime = asset.SecondPerFrame > 0 ? asset.SecondPerFrame : clip.FrameTime;
                         if (a.Has("AssetId") && !a.Has("DurationFrames")) clip.Duration = asset.isInfiniteLength
                             ? SettingsManager.GetSettingAs<uint>("Edit_DefaultInfLengthClipLength", 300, 300)

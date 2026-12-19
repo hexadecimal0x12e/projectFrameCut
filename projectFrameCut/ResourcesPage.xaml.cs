@@ -3,6 +3,7 @@ using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Services;
 using projectFrameCut.Template;
 using projectFrameCut.ViewModels;
+using System.Text;
 using Path = System.IO.Path;
 
 namespace projectFrameCut;
@@ -170,6 +171,7 @@ public partial class ResourcesPage : ContentPage
     {
         ProjectResourceKinds.Template => OpenTemplateResourceAsync(item),
         ProjectResourceKinds.TextStyle => ShowTextStylePreviewAsync(item),
+        ProjectResourceKinds.VectorComposition => ShowVectorCompositionPreviewAsync(item),
         ProjectResourceKinds.EffectGroup => ShowEffectGroupGraphAsync(item),
         _ => ShowResourceDetailsAsync(item)
     };
@@ -219,6 +221,16 @@ public partial class ResourcesPage : ContentPage
         var preset = TextStyleStore.Parse(style);
         await Navigation.PushAsync(new TextStylePreviewPage(
             preset, item.Name, item.Record.Description,
+            $"大小 {item.SizeDisplay} · 修改 {item.ModifiedDisplay}"));
+    }
+
+    private async Task ShowVectorCompositionPreviewAsync(ProjectResourceItemViewModel item)
+    {
+        var package = await DownloadResourceAsync(item);
+        if (!package.Files.TryGetValue(ProjectResourceKinds.VectorCompositionPayload, out var content))
+            throw new InvalidDataException("矢量组合资源缺少内容。");
+        await Navigation.PushAsync(new VectorCompositionPreviewPage(
+            Encoding.UTF8.GetString(content), item.Name, item.Record.Description,
             $"大小 {item.SizeDisplay} · 修改 {item.ModifiedDisplay}"));
     }
 
@@ -341,7 +353,7 @@ public partial class ResourcesPage : ContentPage
     private static readonly (string Kind, string Label, string PayloadPath, string Description)[] JsonImportKinds =
     [
         (ProjectResourceKinds.TextStyle, "文本样式", ProjectResourceKinds.TextStylePayload, "导入的文本样式"),
-        (ProjectResourceKinds.VectorComposition, "矢量组合", "vector.json", "导入的矢量组合")
+        (ProjectResourceKinds.VectorComposition, "矢量组合", ProjectResourceKinds.VectorCompositionPayload, "导入的矢量组合")
     ];
 
     private async Task<string?> AskJsonKindAsync()

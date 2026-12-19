@@ -169,7 +169,8 @@ namespace projectFrameCut
 
             InitializeCliLocalization(args);
 #if !HEADLESS
-            InitializeCliRuntimeEnvironment(args);
+            // AppContainer workers use explicit session/plugin roots and cannot access the GUI's ApplicationData.
+            if (!args.Contains("--appContainer")) InitializeCliRuntimeEnvironment(args);
 #endif
 
             switch (args[0].ToLowerInvariant())
@@ -547,15 +548,22 @@ namespace projectFrameCut
                 if (GetOption(args, "sessionTimeoutSeconds", required: false) is { } timeout
                     && (!int.TryParse(timeout, out timeoutSeconds) || timeoutSeconds <= 0))
                     throw new ArgumentException("--sessionTimeoutSeconds must be a positive integer.");
-                var allowed = GetOption(args, "allowExternalSources", required: false);
+                var allowed = GetOption(args, "allowExternalSources", required: false) ?? "all";
                 var ffmpegRoot = GetOption(args, "ffmpegRoot", required: false);
                 var projectCacheRoot = GetOption(args, "projectCacheRoot", required: false);
+                int? hostProcessId = null;
+                if (GetOption(args, "hostPid", required: false) is { } hostPid)
+                {
+                    if (!int.TryParse(hostPid, out var parsedHostPid) || parsedHostPid <= 0)
+                        throw new ArgumentException("--hostPid must be a positive process ID.");
+                    hostProcessId = parsedHostPid;
+                }
                 if (projectCacheRoot is not null)
                     ProjectCachePaths.Configure(projectCacheRoot, MauiProgram.DataPath, overrideRoot: true);
                 var userDataRoot = MauiProgram.DataPath;
                 SettingsManager.InitializeReadOnly(MauiProgram.BasicDataPath);
                 return LocalDaemonHost.RunAsync(userDataRoot, Path.Combine(userDataRoot, "My Drafts"), MauiProgram.BasicDataPath,
-                    timeoutSeconds, allowed, ffmpegRoot, cancellation.Token).GetAwaiter().GetResult();
+                    timeoutSeconds, allowed, ffmpegRoot, hostProcessId, cancellation.Token).GetAwaiter().GetResult();
             }
             catch (OperationCanceledException) { return SuccessExitCode; }
             catch (Exception ex)
@@ -684,6 +692,7 @@ Configure auto-run behavior through the OS's Setting.
                 RpcToken = token,
                 ProjectRoot = projectRoot,
                 AllowExternalSources = allowExternalSources,
+                ExternalSourceAuthorizer = ProjectExternalSourceSystemAuthorization.AuthorizeAsync,
                 DataRoot = dataRoot,
                 GlobalAssetsDatabasePath = Path.Combine(dataRoot, "My Assets", ".database", "database.json"),
                 WarningSink = warning => Console.Error.WriteLine($"Warning: {warning}"),
@@ -829,7 +838,8 @@ Configure auto-run behavior through the OS's Setting.
                 };
 #endif
                 return RunRpcServerAsync(pipe, token, parentPid, dataRoot, httpListenUri, httpToken, httpProjectRoot,
-                    previewAcceleratorDeviceName, editing, args.Contains("--privateRender"), cancellation.Token).GetAwaiter().GetResult();
+                    previewAcceleratorDeviceName, editing, args.Contains("--privateRender"),
+                    args.Contains("--confirmExternalSources", StringComparer.OrdinalIgnoreCase), cancellation.Token).GetAwaiter().GetResult();
             }
             catch (OperationCanceledException)
             {
@@ -853,6 +863,7 @@ Configure auto-run behavior through the OS's Setting.
             string? previewAcceleratorDeviceName,
             EditingPipeEndpoint? editing,
             bool privateRender,
+            bool confirmExternalSources,
             CancellationToken cancellationToken)
         {
 #if HEADLESS
@@ -883,6 +894,7 @@ Configure auto-run behavior through the OS's Setting.
                     Path.Combine(dataRoot, "My Assets", ".database", "database.json"));
                 if (!string.IsNullOrWhiteSpace(httpProjectRoot))
                     await headlessService.InitializeAsync(httpProjectRoot, cancellationToken).ConfigureAwait(false);
+                service.ExternalSourceAuthorizer = ProjectExternalSourceSystemAuthorization.AuthorizeAsync;
                 await using var headlessHttpHost = httpListenUri is null
                     ? null
                     : await StartHttpRpcServerAsync(service, httpListenUri, httpToken!, httpProjectRoot, dataRoot, cancellationToken, headlessService, editing).ConfigureAwait(false);
@@ -900,6 +912,8 @@ Configure auto-run behavior through the OS's Setting.
                 return SuccessExitCode;
             }
 #endif
+            if (confirmExternalSources || httpListenUri is not null || string.IsNullOrWhiteSpace(parentPid))
+                service.ExternalSourceAuthorizer = ProjectExternalSourceSystemAuthorization.AuthorizeAsync;
             await using var httpHost = httpListenUri is null
                 ? null
                 : await StartHttpRpcServerAsync(service, httpListenUri, httpToken!, httpProjectRoot, dataRoot, cancellationToken, editingEndpoint: editing).ConfigureAwait(false);

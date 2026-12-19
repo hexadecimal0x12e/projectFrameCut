@@ -12,7 +12,8 @@ public enum ProjectMaintenanceOperation
 {
     ReadMetadata, ReadWorkspace, ReadHistory, ReadStatistics, ListAssetFiles, ReadCover, ApplySettings,
     UpdateVersionMetadata, ResetProperties, RebuildHistory, ClearHistory, DeleteSnapshots, RestoreSnapshot,
-    SaveWorkspace, RelinkAsset, ListExternalSources, RemoveExternalSource, BeginUpload, AppendUpload, CancelUpload
+    SaveWorkspace, RelinkAsset, ListExternalSources, RemoveExternalSource, BeginUpload, AppendUpload, CancelUpload,
+    ImportExternalSource
 }
 
 [ProtoContract]

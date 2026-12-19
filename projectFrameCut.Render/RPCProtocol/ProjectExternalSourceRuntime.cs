@@ -58,6 +58,8 @@ public static class ProjectExternalSourceRuntime
 // Each decoder captures its host to keep source instances scoped to the project backend.
 public sealed class ProjectExternalSourceHost : IAsyncDisposable
 {
+    public ProjectExternalSourceAuthorizer? Authorizer { get; set; }
+
     public async Task<IAsyncDisposable> OpenAsync(string root, List<ProjectExternalSourceApproval> approvals, CancellationToken cancellationToken = default)
     {
         try { await SetAsync(new() { ProjectRoot = root, AllowedSources = approvals }, cancellationToken).ConfigureAwait(false); }
@@ -95,6 +97,16 @@ public sealed class ProjectExternalSourceHost : IAsyncDisposable
                 throw new NotSupportedException("A render process cannot host external sources from multiple projects.");
             var allowed = ProjectExternalSourceRuntime.IsAllowed() ? request.AllowedSources.ToDictionary(x => x.ImportId) : [];
             if (allowed.Keys.Except(index.Assets.Select(x => x.ImportId)).Any()) throw new ArgumentException("Unknown project external source ImportId.");
+            var pending = index.Assets.Where(asset =>
+                allowed.TryGetValue(asset.ImportId, out var approval)
+                && string.Equals(approval.ManifestSha256, asset.ManifestSha256, StringComparison.OrdinalIgnoreCase)
+                && (!Entries.TryGetValue(asset.ImportId, out var existing)
+                    || !string.Equals(existing.Asset.ManifestSha256, asset.ManifestSha256, StringComparison.OrdinalIgnoreCase)
+                    || !existing.Client.IsAvailable
+                    || existing.Client.FrameError is not null)).ToList();
+            if (pending.Count > 0 && Authorizer is { } authorize
+                && !await authorize(root, pending, cancellationToken).ConfigureAwait(false))
+                throw new UnauthorizedAccessException("The user declined to load the requested project external sources.");
             activeRoot = root;
             foreach (var id in Entries.Keys.ToArray())
                 if (!allowed.TryGetValue(id, out var approval) || !string.Equals(approval.ManifestSha256, Entries[id].Asset.ManifestSha256, StringComparison.OrdinalIgnoreCase))

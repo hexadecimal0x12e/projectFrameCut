@@ -100,7 +100,7 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
                 $"--projectRoot={_root}", $"--dataRoot={_appDataRoot}", $"--userDataRoot={_userDataRoot}", "--readOnlyRenderPipe"
             };
             if (_allowLocalFiles) editingArgs.Add("--allowLocalFiles");
-            editingProcess = StartProcess("editing_server", "Editing", _projectName, gui, reader, _ffmpegRoot, [.. editingArgs]);
+            editingProcess = StartProcess("editing", "editing_server", "Editing", _projectName, gui, reader, _ffmpegRoot, [.. editingArgs]);
             var transport = new NamedPipeRenderClientTransport(gui.PipeName, gui.Token, "managed-editing");
             editingClient = new(transport, "managed-editing");
             var open = new OpenEditingProjectRequest { ProjectRoot = resume && _canonicalRoot.Length > 0 ? _canonicalRoot : _root };
@@ -122,7 +122,7 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
             if (!_startRenderer)
                 return new(editingProcess, editingClient, null, null, opened.State.ProjectRoot, uploadDirectory, opened.State.Version.SessionId);
 
-            renderProcess = StartProcess("managed_render_server", "Rendering", _projectName, renderer, reader, _ffmpegRoot,
+            renderProcess = StartProcess("render", "managed_render_server", "Rendering", _projectName, renderer, reader, _ffmpegRoot,
                 $"--projectRoot={opened.State.ProjectRoot}", $"--dataRoot={_appDataRoot}", $"--userDataRoot={_userDataRoot}",
                 $"--allowExternalSources={_allowed}", $"--projectCacheDirectory={cacheRoot}");
             CLIProgram.WriteServerStatus($"[Headless] Started Rendering worker (PID {renderProcess.Process.Id}) for '{_root}'. Waiting for RPC readiness.");
@@ -251,16 +251,20 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
         }
     }
 
-    private static WorkerProcess StartProcess(string command, string role, string projectName, EditingPipeEndpoint primary, EditingPipeEndpoint reader,
-        string? ffmpegRoot, params string[] args)
+    private static WorkerProcess StartProcess(string worker, string command, string role, string projectName, EditingPipeEndpoint primary,
+        EditingPipeEndpoint reader, string? ffmpegRoot, params string[] args)
     {
-        var executable = CliProcessLauncher.GetExecutableCandidates().FirstOrDefault()
+        var executable = CliProcessLauncher.GetExecutableCandidates(worker).FirstOrDefault()
             ?? throw new InvalidOperationException("Cannot locate the headless executable.");
         var info = CliProcessLauncher.CreateStartInfo(executable, noConsole: true);
         info.ArgumentList.Add(command);
         info.ArgumentList.Add($"--guiPipe={primary.PipeName}");
         info.ArgumentList.Add($"--renderPipe={reader.PipeName}");
         info.ArgumentList.Add($"--parentPid={Environment.ProcessId}");
+#if WINDOWS
+        info.ArgumentList.Add("--forceRouteToCLI");
+        info.ArgumentList.Add("--workerMode");
+#endif
         if (RedirectWorkerLog)
         {
             info.RedirectStandardOutput = true;
@@ -341,10 +345,11 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
 #endif
         await using var state = new EditingStateClient(EditingClient.Connect(reader, "managed-render-state"));
         await using var backend = new RenderBackendService(editing: state);
+        backend.ExternalSourceAuthorizer = ProjectExternalSourceSystemAuthorization.AuthorizeAsync;
         using var startup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         await backend.VerifyEditingProjectAsync(root, startup.Token).ConfigureAwait(false);
-        var approvals = ProjectExternalSourceDatabase.ParseApprovals(root, Option("allowExternalSources"));
-        await new NamedPipeRpcServer(new RenderWorkerDispatcher(backend, root, approvals, cacheRoot), (ex, message) => Logger.Log(ex, message))
+        var allowedExternalSources = Option("allowExternalSources");
+        await new NamedPipeRpcServer(new RenderWorkerDispatcher(backend, root, allowedExternalSources, cacheRoot), (ex, message) => Logger.Log(ex, message))
             .ListenAsync(pipeName, token, Option("parentPid"), stopOnDisconnect: true).ConfigureAwait(false);
         return 0;
     }
@@ -450,11 +455,32 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
             => owner.SendRenderingAsync(request, cancellationToken);
     }
 
-    private sealed class RenderWorkerDispatcher(RenderBackendService backend, string root,
-        IReadOnlyList<ProjectExternalSourceApproval> approvals, string cacheRoot) : IRpcDispatcher
+    private sealed class RenderWorkerDispatcher : IRpcDispatcher
     {
-        private List<ProjectExternalSourceApproval> _activeApprovals = [.. approvals];
+        private readonly RenderBackendService _backend;
+        private readonly string _root;
+        private readonly string _cacheRoot;
+        private readonly bool _allowAllExternalSources;
+        private readonly List<ProjectExternalSourceApproval> _fixedApprovals;
+        private List<ProjectExternalSourceApproval> _activeApprovals;
         private readonly SemaphoreSlim _projectGate = new(1, 1);
+
+        public RenderWorkerDispatcher(RenderBackendService backend, string root, string allowExternalSources, string cacheRoot)
+        {
+            _backend = backend;
+            _root = root;
+            _cacheRoot = cacheRoot;
+            _allowAllExternalSources = string.Equals(allowExternalSources, "all", StringComparison.OrdinalIgnoreCase);
+            _fixedApprovals = _allowAllExternalSources ? [] : ProjectExternalSourceDatabase.ParseApprovals(root, allowExternalSources);
+            _activeApprovals = [];
+        }
+
+        private static List<ProjectExternalSourceApproval> CurrentProjectApprovals(string root) =>
+            ProjectExternalSourceDatabase.Read(root).Assets.Select(static asset => new ProjectExternalSourceApproval
+            {
+                ImportId = asset.ImportId,
+                ManifestSha256 = asset.ManifestSha256,
+            }).ToList();
 
         public async ValueTask<RenderResponseEnvelope> DispatchAsync(RenderRequestEnvelope request, CancellationToken cancellationToken = default)
         {
@@ -465,7 +491,7 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
                 if (request.OperationCode == (int)ProjectManagementOperation.ReadArtifactChunk)
                 {
                     var args = RenderRpcSerializer.Deserialize<ProjectArtifactChunkRequest>(request.Payload);
-                    var part = backend.ReadArtifactChunk(args.Artifact, args.Offset, args.Count);
+                    var part = _backend.ReadArtifactChunk(args.Artifact, args.Offset, args.Count);
                     return Reply(request, new ProjectArtifactChunk
                     { Length = part.Length, Content = part.Content, ContentType = IntegratedApiServer.ArtifactContentType(part.Path) });
                 }
@@ -473,24 +499,25 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
                 {
                     case RenderOperation.OpenProject:
                         var open = RenderRpcSerializer.Deserialize<OpenProjectRequest>(request.Payload);
-                        open.ProjectRoot = root;
+                        open.ProjectRoot = _root;
                         open.UseSuppliedState = false;
-                        open.CacheRoot = cacheRoot;
+                        open.CacheRoot = _cacheRoot;
                         open.ProxyRoot = open.CacheNamespace = "";
                         open.AllowedExternalSources = [.. _activeApprovals];
                         request.Payload = RenderRpcSerializer.Serialize(open);
                         break;
                     case RenderOperation.ListProjectExternalSources:
-                        request.Payload = RenderRpcSerializer.Serialize(new ProjectExternalSourceCatalogRequest { ProjectRoot = root });
+                        request.Payload = RenderRpcSerializer.Serialize(new ProjectExternalSourceCatalogRequest { ProjectRoot = _root });
                         break;
                     case RenderOperation.SetProjectExternalSources:
                         var selection = RenderRpcSerializer.Deserialize<SetProjectExternalSourcesRequest>(request.Payload);
-                        if (selection.AllowedSources.Any(source => !approvals.Any(allowed => allowed.ImportId == source.ImportId
+                        var allowed = _allowAllExternalSources ? CurrentProjectApprovals(_root) : _fixedApprovals;
+                        if (selection.AllowedSources.Any(source => !allowed.Any(allowed => allowed.ImportId == source.ImportId
                                 && string.Equals(allowed.ManifestSha256, source.ManifestSha256, StringComparison.OrdinalIgnoreCase))))
                             return Error(request, RenderErrorCode.Unauthorized, "The server has not approved this external source.");
-                        selection.ProjectRoot = root;
+                        selection.ProjectRoot = _root;
                         request.Payload = RenderRpcSerializer.Serialize(selection);
-                        var selected = await backend.DispatchAsync(request, cancellationToken).ConfigureAwait(false);
+                        var selected = await _backend.DispatchAsync(request, cancellationToken).ConfigureAwait(false);
                         if (selected.Error is null) _activeApprovals = selection.AllowedSources;
                         return selected;
                     case RenderOperation.StartDynamicPreview:
@@ -500,7 +527,7 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
                         break;
                     case RenderOperation.RenderProject:
                         var render = RenderRpcSerializer.Deserialize<RenderProjectRequest>(request.Payload);
-                        render.ProjectRoot = root;
+                        render.ProjectRoot = _root;
                         render.OutputPath = "";
                         render.Background = false;
                         render.OutputFileName = Path.GetFileName(render.OutputFileName);
@@ -518,7 +545,7 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
                     default:
                         return Error(request, RenderErrorCode.Unsupported, "This operation is unavailable in project sessions.");
                 }
-                return await backend.DispatchAsync(request, cancellationToken).ConfigureAwait(false);
+                return await _backend.DispatchAsync(request, cancellationToken).ConfigureAwait(false);
             }
             catch (FileNotFoundException ex) { return Error(request, RenderErrorCode.ArtifactNotFound, ex.Message); }
             catch (KeyNotFoundException ex) { return Error(request, RenderErrorCode.SessionNotFound, ex.Message); }

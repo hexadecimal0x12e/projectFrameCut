@@ -33,6 +33,11 @@ public sealed class ProjectExternalSourceProcessPlatform(IReadOnlyList<string> e
                         $"--pluginId={context.PluginId}", $"--pluginRoot={context.PluginRoot}", $"--sessionRoot={context.SessionRoot}",
                         $"--parentPid={Environment.ProcessId}", $"--instancePackageName={context.InstancePackageName}", $"--externalSourceHash={context.ExternalSourceManifestHash}" })
                         info.ArgumentList.Add(argument);
+                    if (OperatingSystem.IsWindows())
+                    {
+                        info.ArgumentList.Add("--forceRouteToCLI");
+                        info.ArgumentList.Add("--workerMode");
+                    }
                     process = Process.Start(info) ?? throw new InvalidOperationException("Unable to start external source worker.");
                     process.OutputDataReceived += (_, e) => { if (e.Data is not null) Log($"[ExternalSource:{context.PluginId}] {e.Data}"); };
                     process.ErrorDataReceived += (_, e) => { if (e.Data is not null) Log($"[ExternalSource:{context.PluginId}] {e.Data}", "error"); };

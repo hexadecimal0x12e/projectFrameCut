@@ -992,7 +992,10 @@ public partial class RenderPage : ContentPage
         }
         try
         {
-            await ProjectExternalSourceService.SelectAsync(this, _workingPath);
+            if (RemoteSession is { } remote)
+                await ProjectExternalSourceService.SelectRemoteAsync(this, remote, _workingPath, _cts.Token);
+            else
+                await ProjectExternalSourceService.SelectAsync(this, _workingPath);
             await InitializeRenderTargetsAsync();
             if (_launchOptions?.OutputPath is string outputPath && !_launchRenderStarted)
             {

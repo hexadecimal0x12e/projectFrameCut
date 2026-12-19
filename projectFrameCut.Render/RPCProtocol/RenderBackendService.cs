@@ -81,7 +81,11 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
     private readonly SemaphoreSlim _projectLifecycleGate = new(1, 1);
     private int _disposed;
     private readonly ConcurrentDictionary<string, ProjectExternalSourceHost> _externalSources = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-    private ProjectExternalSourceHost GetSourceHost(string root) => _externalSources.GetOrAdd(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), _ => new());
+    public ProjectExternalSourceAuthorizer? ExternalSourceAuthorizer { get; set; }
+    private ProjectExternalSourceHost GetSourceHost(string root) => _externalSources.GetOrAdd(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)),
+        _ => new() { Authorizer = ConfirmExternalSourcesAsync });
+    private ValueTask<bool> ConfirmExternalSourcesAsync(string projectRoot, IReadOnlyList<ProjectExternalSourceAsset> sources, CancellationToken cancellationToken) =>
+        ExternalSourceAuthorizer is { } authorize ? authorize(projectRoot, sources, cancellationToken) : ValueTask.FromResult(true);
     private readonly JsonSerializerOptions _jsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -136,6 +140,10 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         catch (OperationCanceledException)
         {
             return Failure(request, RenderErrorCode.Canceled, "Render request was canceled.");
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Failure(request, RenderErrorCode.Unauthorized, ex);
         }
         catch (KeyNotFoundException ex)
         {

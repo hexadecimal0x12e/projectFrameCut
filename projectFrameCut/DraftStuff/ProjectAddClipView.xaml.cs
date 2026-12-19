@@ -99,7 +99,7 @@ public partial class ProjectAddClipView : ContentView
 
     private void UpdateExternalSourceAvailability()
     {
-        var allowed = Services.ProjectExternalSourceService.AllowRpcSources || Services.ProjectExternalSourceService.AllowAssemblySources
+        var allowed = _page.IsRemoteProject || Services.ProjectExternalSourceService.AllowRpcSources || Services.ProjectExternalSourceService.AllowAssemblySources
             || ProjectAddClipViewModel.HasVirtualSources;
         if (allowed == MainTabView.TabItems.Contains(RpcSourcesTab)) return;
         var selected = MainTabView.SelectedItem;
@@ -227,7 +227,7 @@ public partial class ProjectAddClipView : ContentView
 
     private bool CanAddAsset(string sourceType) => !_isAddingAsset && (!_page.IsReadonly || sourceType == "SharedAssets")
         && (sourceType != "SharedAssets" || !_viewModel.BrowsingExternalAssetSource)
-        && (sourceType != "RpcSources" || Services.ProjectExternalSourceService.AllowAssemblySources);
+        && (sourceType != "RpcSources" || _page.IsRemoteProject || Services.ProjectExternalSourceService.AllowAssemblySources);
 
     private async Task AddAssetPathAsync(string path, string sourceType, bool copyToProject)
     {

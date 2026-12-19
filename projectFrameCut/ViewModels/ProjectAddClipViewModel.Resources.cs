@@ -40,7 +40,7 @@ public sealed class CatalogResourceItemViewModel
             {
                 ProjectResourceKinds.EffectGroup => "请在效果绑定面板中选择目标片段后应用",
                 ProjectResourceKinds.VectorComposition => "请从图形编辑入口添加",
-                ProjectResourceKinds.AssemblySource => "请从外置源入口连接或添加",
+                ProjectResourceKinds.AssemblySource => "请在项目设置的“外置源”中添加",
                 _ => "当前版本不能直接添加这种资源"
             };
         }

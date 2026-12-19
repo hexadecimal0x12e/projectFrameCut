@@ -5,7 +5,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../projectFrameCut.Render.Contracts/projectFrameCut.Render.Contracts.csproj" />
+    <ProjectReference Include="../../projectFrameCut.Render.Contracts/projectFrameCut.Render.Contracts.csproj">
+      <Private>false</Private>
+    </ProjectReference>
 		<Using Remove="projectFrameCut.Drawing.Base.IPicture"/>
 		<Using Remove="projectFrameCut.Drawing.Base.PictureExtensions"/>
 		<Using Remove="projectFrameCut.Shared.Logger"/>

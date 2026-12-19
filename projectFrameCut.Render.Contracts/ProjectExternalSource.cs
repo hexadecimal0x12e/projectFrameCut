@@ -35,6 +35,11 @@ public sealed class ProjectExternalSourceIndex
     public List<ProjectExternalSourceAsset> Assets { get; set; } = [];
 }
 
+public delegate ValueTask<bool> ProjectExternalSourceAuthorizer(
+    string projectRoot,
+    IReadOnlyList<ProjectExternalSourceAsset> sources,
+    CancellationToken cancellationToken);
+
 [ProtoContract]
 public sealed class ProjectExternalSourceApproval
 {

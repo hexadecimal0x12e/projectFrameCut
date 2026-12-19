@@ -95,7 +95,7 @@ public static class ProjectResourceKindDisplay
     public static string Description(string kind) => kind switch
     {
         projectFrameCut.Editing.ProjectResourceKinds.Template => "双击用模板创建项目",
-        projectFrameCut.Editing.ProjectResourceKinds.VectorComposition => "矢量图形组合",
+        projectFrameCut.Editing.ProjectResourceKinds.VectorComposition => "双击打开矢量组合预览",
         projectFrameCut.Editing.ProjectResourceKinds.EffectGroup => "双击查看效果绑定连接",
         projectFrameCut.Editing.ProjectResourceKinds.TextStyle => "双击打开可交互的文本预览",
         projectFrameCut.Editing.ProjectResourceKinds.AssemblySource => "外置程序集源（仅查看信息）",
@@ -107,6 +107,7 @@ public static class ProjectResourceKindDisplay
         projectFrameCut.Editing.ProjectResourceKinds.Template => "双击创建项目",
         projectFrameCut.Editing.ProjectResourceKinds.EffectGroup => "双击查看连接",
         projectFrameCut.Editing.ProjectResourceKinds.TextStyle => "双击自定义预览文本",
+        projectFrameCut.Editing.ProjectResourceKinds.VectorComposition => "双击预览矢量组合",
         _ => "双击查看详情"
     };
 }

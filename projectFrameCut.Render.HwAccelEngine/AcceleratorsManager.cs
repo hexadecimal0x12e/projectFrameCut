@@ -50,8 +50,10 @@ namespace projectFrameCut.Render.HwAccelEngine
         private static volatile bool isDefaultInitialized;
         private static volatile bool areRenderingAcceleratorsInitialized;
         private static volatile bool useExternalBackend;
+        private static int temporaryLocalScopes;
         private static bool isMultiAccelEnabled;
         private static AcceleratorsStore? configurationOverride;
+        private static bool IsExternalBackendActive => useExternalBackend && Volatile.Read(ref temporaryLocalScopes) == 0;
         public static bool UseExternalBackend
         {
             get => useExternalBackend;
@@ -62,9 +64,37 @@ namespace projectFrameCut.Render.HwAccelEngine
                     if (useExternalBackend == value)
                         return;
                     useExternalBackend = value;
-                    if (value)
+                    if (value && temporaryLocalScopes == 0)
                         DisposeOwnedResources();
                     Logger.Log(value ? "[AcceleratorsManager] Local ILGPU initialization disabled; compute is handled by the RPC Worker." : "[AcceleratorsManager] RPC Worker is unavailable; local ILGPU initialization is enabled.");
+                }
+            }
+        }
+
+        public static IDisposable? BeginTemporaryLocalAcceleration()
+        {
+            lock (InitializationLock)
+            {
+                if (!useExternalBackend)
+                    return null;
+                temporaryLocalScopes++;
+            }
+            return new TemporaryLocalAccelerationScope();
+        }
+
+        private sealed class TemporaryLocalAccelerationScope : IDisposable
+        {
+            private bool disposed;
+            public void Dispose()
+            {
+                lock (InitializationLock)
+                {
+                    if (disposed)
+                        return;
+                    disposed = true;
+                    temporaryLocalScopes--;
+                    if (temporaryLocalScopes == 0 && useExternalBackend)
+                        DisposeOwnedResources();
                 }
             }
         }
@@ -198,11 +228,11 @@ namespace projectFrameCut.Render.HwAccelEngine
 
         private static void EnsureInitialized(bool forRendering = false)
         {
-            if (useExternalBackend || (forRendering ? areRenderingAcceleratorsInitialized : isDefaultInitialized))
+            if (IsExternalBackendActive || (forRendering ? areRenderingAcceleratorsInitialized : isDefaultInitialized))
                 return;
             lock (InitializationLock)
             {
-                if (!useExternalBackend && !(forRendering ? areRenderingAcceleratorsInitialized : isDefaultInitialized))
+                if (!IsExternalBackendActive && !(forRendering ? areRenderingAcceleratorsInitialized : isDefaultInitialized))
                     InitializeCore(forRendering);
             }
         }
@@ -216,7 +246,7 @@ namespace projectFrameCut.Render.HwAccelEngine
             lock (InitializationLock)
             {
                 DisposeOwnedResources();
-                if (!useExternalBackend)
+                if (!IsExternalBackendActive)
                     InitializeCore(IsRendering);
             }
         }

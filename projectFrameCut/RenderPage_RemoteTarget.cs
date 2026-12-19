@@ -125,9 +125,14 @@ public partial class RenderPage
         Log(local
             ? $"Switching the remote project to local rendering (project {projectId})."
             : $"Switching the remote project back to server rendering (project {projectId}).");
+        var approvals = session.GetExternalSourceApprovals();
+        var selectionInitialized = session.HasExternalSourceSelection;
         RemoteSession = null;
         await session.CloseAsync();
-        RemoteSession = await RemoteProjectSession.OpenManagedAsync(connection, projectId, ct, splitRendering: local);
+        var replacement = await RemoteProjectSession.OpenManagedAsync(connection, projectId, ct, splitRendering: local);
+        replacement.SetExternalSourceApprovals(approvals);
+        replacement.SetExternalSourceSelectionInitialized(selectionInitialized);
+        RemoteSession = replacement;
     }
 
     /// <summary>Packages the project and renders it on the selected server.</summary>

@@ -33,6 +33,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
     private string _token = Convert.ToHexString(Guid.NewGuid().ToByteArray());
     private string? _projectRoot;
     private bool _independentWorker;
+    private bool _confirmExternalSources;
     private Process? _process;
     private Task? _workerExitTask;
     private IRenderTransport? _transport;
@@ -146,12 +147,13 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
     /// The name of the project. This is used to identify the project in the UI.
     /// </param>
     public void Start(string? projectRoot = null, bool independentWorker = false, string? projectName = null, CancellationToken cancellationToken = default,
-        bool useEditing = false, IRpcDispatcher? editingRelay = null)
+        bool useEditing = false, IRpcDispatcher? editingRelay = null, bool confirmExternalSources = false)
     {
         if (_client is not null) return;
         cancellationToken.ThrowIfCancellationRequested();
         _projectRoot = string.IsNullOrWhiteSpace(projectRoot) ? null : Path.GetFullPath(projectRoot);
         _independentWorker = independentWorker;
+        _confirmExternalSources = confirmExternalSources;
         UsesEditing = useEditing;
         var editing = useEditing
             ? EditingRpcBootstrap.ForProject(_projectRoot) ?? throw new InvalidOperationException("No Editing RPC session is open for this render worker's project.")
@@ -163,6 +165,8 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
             var client = editingRelay is null ? editing?.CreateRenderClient() : new EditingClient(new DirectRenderTransport(editingRelay), _clientId);
             _directHost = new RenderServiceHost(_clientId, previewAudioSinkFactory: PreviewAudioSinkFactory.Instance,
                 editing: client is null ? null : new EditingStateClient(client));
+            if (confirmExternalSources && _directHost.Service is RenderBackendService directBackend)
+                directBackend.ExternalSourceAuthorizer = ProjectExternalSourceSystemAuthorization.AuthorizeAsync;
             _client = _directHost.Client;
             return;
         }
@@ -226,6 +230,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
             startInfo.ArgumentList.Add($"--pipe={_pipeName}");
             startInfo.ArgumentList.Add($"--token={_token}");
             if (editingRelay is not null) startInfo.ArgumentList.Add("--privateRender");
+            if (_confirmExternalSources) startInfo.ArgumentList.Add("--confirmExternalSources");
             if (editingEndpoint is not null)
             {
                 startInfo.ArgumentList.Add($"--editingPipe={editingEndpoint.PipeName}");

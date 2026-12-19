@@ -30,6 +30,9 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
     private RemoteServerConnection? _http;
     private string _route = string.Empty;
     private string _sessionToken = string.Empty;
+    private readonly object _externalSourceApprovalGate = new();
+    private List<ProjectExternalSourceApproval> _externalSourceApprovals = [];
+    private bool _externalSourceSelectionInitialized;
 
     private RemoteProjectSession(
         EditingClient editing,
@@ -64,6 +67,36 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
     internal string? ServerName { get; private set; }
     internal IProjectServerConnection? Connection { get; private set; }
     internal string? ProjectId { get; private set; }
+
+    internal List<ProjectExternalSourceApproval> GetExternalSourceApprovals()
+    {
+        lock (_externalSourceApprovalGate)
+            return _externalSourceApprovals.Select(static source => new ProjectExternalSourceApproval
+            {
+                ImportId = source.ImportId,
+                ManifestSha256 = source.ManifestSha256,
+            }).ToList();
+    }
+
+    internal void SetExternalSourceApprovals(IEnumerable<ProjectExternalSourceApproval> approvals)
+    {
+        var selected = approvals.Select(static source => new ProjectExternalSourceApproval
+        {
+            ImportId = source.ImportId,
+            ManifestSha256 = source.ManifestSha256,
+        }).ToList();
+        lock (_externalSourceApprovalGate) _externalSourceApprovals = selected;
+    }
+
+    internal bool HasExternalSourceSelection
+    {
+        get { lock (_externalSourceApprovalGate) return _externalSourceSelectionInitialized; }
+    }
+
+    internal void SetExternalSourceSelectionInitialized(bool initialized)
+    {
+        lock (_externalSourceApprovalGate) _externalSourceSelectionInitialized = initialized;
+    }
 
     public static async Task<RemoteProjectSession> OpenManagedAsync(IProjectServerConnection server, string projectId, CancellationToken ct,
         bool splitRendering = false, string? localPath = null)
@@ -254,6 +287,9 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
             session.ProjectAssetEndpoint = new(server, $"sessions/{session.State.Version.SessionId:D}/assets",
                 projectId: projectId == Guid.Empty ? session.ProjectRoot : projectId.ToString("D"),
                 legacyCacheKeys: [$"{baseUri}/project-assets/{session.ProjectRoot}"]);
+            session.Connection = server;
+            session.ServerName = server.Name;
+            session._serverId = server.Manifest?.ServerId;
             return session;
         }
         catch
@@ -347,7 +383,8 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
         var renderer = new RenderServerProcessManager("projectFrameCut-split-render");
         try
         {
-            await Task.Run(() => renderer.Start(root, projectName: name, cancellationToken: ct, editingRelay: relay), ct).ConfigureAwait(false);
+            await Task.Run(() => renderer.Start(root, projectName: name, cancellationToken: ct, editingRelay: relay,
+                confirmExternalSources: true), ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             return renderer;
         }

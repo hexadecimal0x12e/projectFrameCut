@@ -12,6 +12,7 @@ public enum DaemonOperation
     ProjectManagement = 4001,
     SessionRpc = 4002,
     Shutdown = 4003,
+    SetHostProcess = 4004,
 }
 
 public enum DaemonSessionChannel
@@ -35,6 +36,12 @@ public sealed class DaemonSessionRequest
     [ProtoMember(2)] public string Token { get; set; } = "";
     [ProtoMember(3)] public int Channel { get; set; }
     [ProtoMember(4)] public byte[] Envelope { get; set; } = [];
+}
+
+[ProtoContract]
+public sealed class DaemonHostProcessRequest
+{
+    [ProtoMember(1)] public int ProcessId { get; set; }
 }
 
 [ProtoContract]

@@ -21,6 +21,7 @@ using Application = Microsoft.Maui.Controls.Application;
 
 using projectFrameCut.Render;
 using projectFrameCut.Render.ClipsAndTracks;
+using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Shared;
@@ -613,6 +614,17 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     internal EditingClient? EditingClient => ProjectEditing;
     internal projectFrameCut.Render.Contracts.IRenderClient? RenderClient => previewer.RpcClient;
+
+    internal List<ProjectExternalSourceApproval> GetRenderExternalSourceApprovals()
+    {
+        if (!IsRemoteProject) return ProjectExternalSourceService.GetApprovals(WorkingPath);
+        return _remoteProjectSession?.GetExternalSourceApprovals() ?? [];
+    }
+
+    internal void SetRemoteExternalSourceApprovals(IEnumerable<ProjectExternalSourceApproval> approvals)
+    {
+        _remoteProjectSession?.SetExternalSourceApprovals(approvals);
+    }
 
     internal void InitializeEditingVersion(EditingRevision version, string? reason = null)
     {

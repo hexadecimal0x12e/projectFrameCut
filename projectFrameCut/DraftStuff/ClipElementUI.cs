@@ -227,7 +227,7 @@ namespace projectFrameCut.DraftStuff
             return lengthInFrame > 0 ? (float)TimelineDuration / lengthInFrame : 1f;
         }
 
-        public void UpdateSourceDuration()
+        public void UpdateSourceDuration(uint targetFrameRate = 0)
         {
             if (ClipType == ClipMode.ProjectReferenceClip) return;
             if (ClipType != ClipMode.VideoClip && ClipType != ClipMode.AudioClip && ClipType != ClipMode.ExtendClip)
@@ -240,7 +240,16 @@ namespace projectFrameCut.DraftStuff
             try
             {
                 using var src = PluginManager.CreateVideoSource(SourcePath, 8);
-                maxFrameCount = (uint)src.TotalFrames;
+                uint frames = (uint)Math.Max(0, src.TotalFrames);
+                // 帧语义 v2 的 maxFrameCount 使用工程帧，需要把源的原始帧率换算到工程帧率。
+                if (ClipType == ClipMode.VideoClip && targetFrameRate > 0 && sourceSecondPerFrame > 0 && frames > 0)
+                {
+                    double timelineFrames = frames * (double)sourceSecondPerFrame * targetFrameRate;
+                    maxFrameCount = timelineFrames >= uint.MaxValue
+                        ? uint.MaxValue
+                        : (uint)Math.Max(1d, Math.Round(timelineFrames, MidpointRounding.AwayFromZero));
+                }
+                else maxFrameCount = frames;
 
             }
             catch (Exception ex)

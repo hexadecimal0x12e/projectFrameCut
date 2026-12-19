@@ -934,7 +934,7 @@ public partial class HomePage : ContentPage
         {
             await OpenRemoteProjectAsync(title, null, async ct =>
             {
-                var server = await LocalDaemon.EnsureStartedAsync(ct);
+                var server = await LocalDaemon.EnsureStartedAsync(ct, GetDaemonCrashRestartHostProcessId());
                 return await RemoteProjectSession.OpenManagedAsync(server, projectId ?? "", ct,
                     splitRendering: true, localPath: projectId is null ? path : null);
             }, managed: true, lastOpenedServer: "local", loadingText: loadingText, launchEnvironment: launchEnvironment);
@@ -944,9 +944,14 @@ public partial class HomePage : ContentPage
 
     private async Task WarmDaemonAsync()
     {
-        try { await LocalDaemon.EnsureStartedAsync(); }
+        try { await LocalDaemon.EnsureStartedAsync(hostProcessId: GetDaemonCrashRestartHostProcessId()); }
         catch (Exception ex) { Log(ex, "Start local daemon", this); }
     }
+
+    private static int GetDaemonCrashRestartHostProcessId() =>
+        SettingsManager.IsBoolSettingTrue("General_NoRebootAfterCrash") || Debugger.IsAttached
+            ? 0
+            : Environment.ProcessId;
 
     private async Task GoDraft(string draftSourcePath, string title, bool isReadonly = false, bool throwOnException = false, bool? skipAskForRecover = null, bool? overrideLayoutOption = null, Func<DraftPage, Task>? configure = null, string? loadingText = null, DraftPage.DraftLaunchEnvironment? launchEnvironment = null)
     {

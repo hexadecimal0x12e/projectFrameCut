@@ -417,6 +417,9 @@
 		<MauiXaml Update="Controls\TextStylePreviewPage.xaml">
 		  <Generator>MSBuild:Compile</Generator>
 		</MauiXaml>
+		<MauiXaml Update="Controls\VectorCompositionPreviewPage.xaml">
+		  <Generator>MSBuild:Compile</Generator>
+		</MauiXaml>
 		<MauiXaml Update="Setting\SettingPages\AboutSettingPage.xaml">
 			<Generator>MSBuild:Compile</Generator>
 		</MauiXaml>
@@ -470,6 +473,9 @@
 		</Compile>
 		<Compile Update="Controls\TextStylePreviewPage.xaml.cs">
 			<DependentUpon>TextStylePreviewPage.xaml</DependentUpon>
+		</Compile>
+		<Compile Update="Controls\VectorCompositionPreviewPage.xaml.cs">
+			<DependentUpon>VectorCompositionPreviewPage.xaml</DependentUpon>
 		</Compile>
 	</ItemGroup>
 

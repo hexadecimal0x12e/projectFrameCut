@@ -401,6 +401,8 @@ public partial class DraftPage : ContentPage, IDraftPage
     public Guid CurrentSnapshotID { get; set; } = Guid.Empty;
     public bool IsReadonly { get; set; } = false;
     public bool IsRemoteProject => _remoteProjectSession is not null;
+    internal RemoteProjectSession? RemoteSession => _remoteProjectSession;
+    internal bool HasRemoteExternalSourceSelection => _remoteProjectSession?.HasExternalSourceSelection == true;
     /// <summary>The local daemon shares this machine's filesystem, so local assets can be referenced as well as copied.</summary>
     internal bool CanReferenceLocalAssets => !IsRemoteProject || _remoteProjectSession?.IsLocalDaemon == true;
     internal bool IsSplitRendering => _remoteProjectSession?.LocalRenderRoot is not null;
@@ -561,6 +563,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             previewer.UseLocalRenderCache = IsSplitRendering;
             if (IsSplitRendering) previewer.FindCachedSource = remoteSession.FindCachedSource;
         }
+        previewer.AllowedExternalSourcesProvider = GetRenderExternalSourceApprovals;
         BindingContext = this;
         ProjectInfo = info;
         ProjectInfo.NormallyExited = false;
@@ -1252,10 +1255,17 @@ public partial class DraftPage : ContentPage, IDraftPage
         }
         try
         {
-            if (!IsRemoteProject) await ProjectExternalSourceService.SelectAsync(this, WorkingPath);
+            bool hasExternalSources = false;
+            if (RemoteSession is { } remote)
+                hasExternalSources = await ProjectExternalSourceService.SelectRemoteAsync(this, remote, WorkingPath);
+            else
+            {
+                await ProjectExternalSourceService.SelectAsync(this, WorkingPath);
+                hasExternalSources = ProjectExternalSourceService.GetApprovals(WorkingPath).Count > 0;
+            }
             if (!AlreadyDisappeared)
             {
-                if (!IsRemoteProject && ProjectExternalSourceService.GetApprovals(WorkingPath).Count > 0)
+                if (hasExternalSources)
                 {
                     Log("Reinitializing preview after loading project external sources.");
                     await DraftChangedAsync(this, new ClipUpdateEventArgs { NoSave = true });
@@ -1807,7 +1817,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 }
             }
 
-            elem.UpdateSourceDuration();
+            elem.UpdateSourceDuration(ProjectInfo.TargetFrameRate);
         }
         catch (Exception ex)
         {

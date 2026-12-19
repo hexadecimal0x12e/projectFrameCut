@@ -216,7 +216,7 @@ public partial class DraftPage
                 AssetId = a.Key, Path = a.Value.Path ?? string.Empty
             }).Where(a => !string.IsNullOrWhiteSpace(a.Path)).ToList()
         };
-        request.AllowedExternalSources = ProjectExternalSourceService.GetApprovals(request.ProjectRoot);
+        request.AllowedExternalSources = GetRenderExternalSourceApprovals();
         var client = previewer.RpcClient ?? RenderRpcBootstrap.Client;
         var resolver = previewer.ArtifactResolver;
         var localRoot = previewer.ProjectRoot;

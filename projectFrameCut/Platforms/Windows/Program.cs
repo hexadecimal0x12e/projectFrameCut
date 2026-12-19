@@ -208,7 +208,14 @@ namespace projectFrameCut.WinUI
                     }
                     else
                     {
-                        return CLIProgram.CLIMain(args);
+                        // CLI failures must not fall through into GUI startup (e.g. AppContainer workers).
+                        try { return CLIProgram.CLIMain(args); }
+                        catch (Exception ex)
+                        {
+                            Console.Error.WriteLine(ex);
+                            projectFrameCut.Shared.Logger.Log(ex, "Run CLI mode");
+                            return 1;
+                        }
                     }
 
                 }

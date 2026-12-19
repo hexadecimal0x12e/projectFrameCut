@@ -47,6 +47,7 @@ namespace projectFrameCut.LivePreview
         public string? ProxyRoot;
         public string ProjectJson { get; set; } = string.Empty;
         public IRenderClient? RpcClient { get; set; }
+        public Func<List<ProjectExternalSourceApproval>>? AllowedExternalSourcesProvider { get; set; }
         public Func<RenderArtifact, CancellationToken, Task<string>>? ArtifactResolver { get; set; }
         public string? RenderProjectRoot { get; set; }
         public string? LocalProjectRoot { get; set; }
@@ -463,7 +464,8 @@ namespace projectFrameCut.LivePreview
                 SessionId = RenderSessionId,
                 ProjectRoot = RenderProjectRoot ?? ProjectRoot,
                 CacheRoot = RpcClient is null || UseLocalRenderCache ? ProjectCachePaths.GetRoot(ProjectRoot) : string.Empty,
-                AllowedExternalSources = ProjectExternalSourceService.GetApprovals(RenderProjectRoot ?? ProjectRoot),
+                AllowedExternalSources = AllowedExternalSourcesProvider?.Invoke()
+                    ?? ProjectExternalSourceService.GetApprovals(RenderProjectRoot ?? ProjectRoot),
                 EditingSessionId = editing?.SessionId ?? Guid.Empty,
                 EditingRevision = editing?.Revision ?? 0,
                 DisableProjectPlugins = DisableProjectPlugins,

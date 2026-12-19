@@ -75,7 +75,7 @@ public partial class DraftPage
                 DisableProjectPlugins = !LoadProjectPlugins,
                 ProjectRoot = WorkingPath,
                 CacheRoot = ProjectCachePaths.GetRoot(WorkingPath),
-                AllowedExternalSources = ProjectExternalSourceService.GetApprovals(WorkingPath),
+                AllowedExternalSources = GetRenderExternalSourceApprovals(),
                 ProjectJson = JsonSerializer.Serialize(ProjectInfo, DraftJSONOption),
                 TimelineJson = JsonSerializer.Serialize(draft, DraftJSONOption),
                 ProjectWidth = Math.Max(1, ProjectInfo.RelativeWidth),

@@ -16,6 +16,7 @@ public static class ProjectResourceKinds
     public const string TemplateListing = "template.json";
     public const string TemplateArchiveDirectory = "template.pjfct";
     public const string TextStylePayload = "text-style.json";
+    public const string VectorCompositionPayload = "vector.json";
     public const string EffectGroupPayload = "effect-group.pjfcEBG";
 
     /// <summary>Fixed library layout: every kind owns one category folder at the library root.</summary>

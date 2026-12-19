@@ -18,6 +18,8 @@ internal sealed class DaemonServerConnection(DaemonDescriptor descriptor) : IPro
     public IEnumerable<Uri> Addresses => [];
     public bool IsLocalDaemon => true;
 
+    public DaemonDescriptor Descriptor => descriptor;
+
     public IRenderTransport Connect(string route, string clientId, string? token = null) =>
         new DaemonRouteTransport(descriptor, route, token);
 }
@@ -39,12 +41,16 @@ internal static class LocalDaemon
         false;
 #endif
 
-    internal static async Task<DaemonServerConnection> EnsureStartedAsync(CancellationToken ct = default)
+    internal static async Task<DaemonServerConnection> EnsureStartedAsync(CancellationToken ct = default, int? hostProcessId = null)
     {
         await Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_connection is not null && await PingAsync(_connection, ct).ConfigureAwait(false)) return _connection;
+            if (_connection is not null && await PingAsync(_connection, ct).ConfigureAwait(false))
+            {
+                if (hostProcessId.HasValue) await RegisterHostProcessAsync(_connection, hostProcessId.Value, ct).ConfigureAwait(false);
+                return _connection;
+            }
             _connection = null;
             var root = MauiProgram.BasicDataPath;
             var descriptor = await DaemonDescriptor.ReadAsync(root, ct).ConfigureAwait(false);
@@ -60,13 +66,14 @@ internal static class LocalDaemon
                 if (await PingAsync(existing, ct, 2).ConfigureAwait(false))
                 {
                     _connection = existing;
+                    if (hostProcessId.HasValue) await RegisterHostProcessAsync(existing, hostProcessId.Value, ct).ConfigureAwait(false);
                     return existing;
                 }
                 await Task.Delay(100, ct).ConfigureAwait(false);
                 descriptor = await DaemonDescriptor.ReadAsync(root, ct).ConfigureAwait(false);
             }
 
-            await Task.Run(Spawn, ct).ConfigureAwait(false);
+            await Task.Run(() => Spawn(hostProcessId), ct).ConfigureAwait(false);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(20));
             while (true)
@@ -79,6 +86,7 @@ internal static class LocalDaemon
                     if (await PingAsync(connection, timeout.Token).ConfigureAwait(false))
                     {
                         _connection = connection;
+                        if (hostProcessId.HasValue) await RegisterHostProcessAsync(connection, hostProcessId.Value, timeout.Token).ConfigureAwait(false);
                         return connection;
                     }
                 }
@@ -98,7 +106,27 @@ internal static class LocalDaemon
         catch (ArgumentException) { return false; }
     }
 
-    private static void Spawn()
+    private static async Task RegisterHostProcessAsync(DaemonServerConnection connection, int processId, CancellationToken ct)
+    {
+        await using var transport = connection.Connect("projects", $"daemon-host-{Guid.NewGuid():N}");
+        var request = new RenderRequestEnvelope
+        {
+            RequestId = Guid.NewGuid(),
+            ClientId = "daemon-host",
+            OperationCode = (int)DaemonOperation.SetHostProcess,
+            Payload = RenderRpcSerializer.Serialize(new DaemonHostProcessRequest { ProcessId = processId }),
+        };
+        var response = await transport.SendAsync(request, ct).ConfigureAwait(false);
+        if (response.RequestId != request.RequestId) throw new IOException("Daemon host registration response request ID mismatch.");
+        if (response.Error is { Code: RenderErrorCode.Unsupported })
+        {
+            Logger.Log("The running local daemon does not support host process monitoring; restart the daemon to enable crash recovery.", "warning");
+            return;
+        }
+        if (response.Error is { } error) throw new RenderRpcException(error);
+    }
+
+    private static void Spawn(int? hostProcessId)
     {
 #if WINDOWS
         if (WinUI.App.IsPackaged())
@@ -107,6 +135,7 @@ internal static class LocalDaemon
             {
                 var manager = (IApplicationActivationManager)new ApplicationActivationManager();
                 var arguments = $"daemon --dataRoot=\"{MauiProgram.BasicDataPath}\" --userDataRoot=\"{MauiProgram.DataPath}\"";
+                if (hostProcessId is > 0) arguments += $" --hostPid={hostProcessId.Value}";
                 int result = manager.ActivateApplication($"{WinUI.App.GetPackageFamilyName()}!Daemon", arguments, 0, out _);
                 if (result < 0) System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(result);
                 Logger.Log("Activated the local daemon through its application identity.");
@@ -127,6 +156,7 @@ internal static class LocalDaemon
         info.ArgumentList.Add("daemon");
         info.ArgumentList.Add($"--dataRoot={MauiProgram.BasicDataPath}");
         info.ArgumentList.Add($"--userDataRoot={MauiProgram.DataPath}");
+        if (hostProcessId is > 0) info.ArgumentList.Add($"--hostPid={hostProcessId.Value}");
 #if WINDOWS
         info.ArgumentList.Add("--forceRouteToCLI");
 #endif

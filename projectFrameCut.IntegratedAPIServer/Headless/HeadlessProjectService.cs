@@ -51,6 +51,11 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
 
     /// <summary>Whether the shared render backend resolves state from an editing backend.</summary>
     public bool HasEditingState => _renderService.HasEditing;
+    public ProjectExternalSourceAuthorizer? ExternalSourceAuthorizer
+    {
+        get => _renderService.ExternalSourceAuthorizer;
+        set => _renderService.ExternalSourceAuthorizer = value;
+    }
 
     /// <summary>
     /// Attaches an editing state source to the shared render backend so that
