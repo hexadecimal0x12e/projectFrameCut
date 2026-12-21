@@ -9,6 +9,12 @@ namespace projectFrameCut.Render.RenderAPIBase.Sources
         public bool IsDeterministic { get; }
 
         /// <summary>
+        /// Whether the content returned for the same target index is invariant across frames.
+        /// Per-frame sample decoders should keep the default <see langword="false"/>.
+        /// </summary>
+        public bool IsFrameIndependent => false;
+
+        /// <summary>
         /// Initialize the audio source. This method should prepare the audio source for frame extraction.
         /// </summary>
         /// <remarks>

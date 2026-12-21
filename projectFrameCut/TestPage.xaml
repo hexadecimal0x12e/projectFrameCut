@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:v="clr-namespace:projectFrameCut.ApplicationAPIBase.Views.MultiWindowView;assembly=projectFrameCut.ApplicationAPIBase"
              xmlns:p="clr-namespace:projectFrameCut.ApplicationAPIBase.Views.Pickers;assembly=projectFrameCut.ApplicationAPIBase"
+             xmlns:editor="clr-namespace:projectFrameCut.InteractableEditor"
              x:Class="projectFrameCut.TestPage"
              Title="TestPage">
     <ContentPage.MenuBarItems>
@@ -146,8 +147,23 @@
                 </VerticalStackLayout>
             </Border>
 
-            
-            
+            <Border StrokeThickness="4">
+                <VerticalStackLayout Padding="8" Spacing="6">
+                    <Label Text="InteractableEditor update benchmark" FontAttributes="Bold" />
+                    <Grid ColumnDefinitions="Auto,100,*" ColumnSpacing="8">
+                        <Label Text="Elements" VerticalOptions="Center" />
+                        <Entry x:Name="InteractableBenchmarkCountEntry" Grid.Column="1" Text="80" Keyboard="Numeric" />
+                        <Label Grid.Column="2" Text="1-5000, 30 seconds" VerticalOptions="Center" />
+                    </Grid>
+                    <Label x:Name="InteractableBenchmarkResultLabel" Text="Ready." LineBreakMode="WordWrap" />
+                    <Label Text="InteractableEditor" />
+                    <Button x:Name="BenchmarkFullEditorButton" Text="Start InteractableEditor" Clicked="BenchmarkFullEditorButton_Clicked" />
+                    <editor:InteractableEditor x:Name="BenchmarkInteractableEditor" HeightRequest="500" ShowBottomControls="False" />
+                    <Label Text="LightweightInteractableEditor" />
+                    <Button x:Name="BenchmarkLightweightEditorButton" Text="Start LightweightInteractableEditor" Clicked="BenchmarkLightweightEditorButton_Clicked" />
+                    <editor:LightweightInteractableEditor x:Name="BenchmarkLightweightInteractableEditor" HeightRequest="500" />
+                </VerticalStackLayout>
+            </Border>
 
             <Border StrokeThickness="4">
                 <VerticalStackLayout>

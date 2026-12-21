@@ -30,7 +30,9 @@ internal static class DynamicPreviewSettings
 
     public const string DiskCacheSettingKey = "Edit_PreviewDiskCache";
     public const string BufferSecondsSettingKey = "Edit_DynamicPreviewBufferSeconds";
+    public const string RealtimeModeSettingKey = "Edit_PreviewRealtimeMode";
     public static int BufferSeconds => Math.Max(1, SettingsManager.GetSettingAs(BufferSecondsSettingKey, 5, 5));
+    public static bool RealtimeMode => SettingsManager.IsBoolSettingTrue(RealtimeModeSettingKey);
     public static string DiskCacheMode
     {
         get

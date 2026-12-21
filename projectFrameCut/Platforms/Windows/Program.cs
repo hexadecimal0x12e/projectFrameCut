@@ -82,6 +82,7 @@ namespace projectFrameCut.WinUI
         public static int Main(string[] args)
         {
             System.Threading.Thread.CurrentThread.Name = "App Main thread";
+            var noCrashHandler = args.Contains("--noCrashHandler", StringComparer.OrdinalIgnoreCase);
             Debug.WriteLine($"projectFrameCut {Assembly.GetExecutingAssembly().GetName().Version}");
             Debug.WriteLine($"Copyright (c) hexadecimal0x12e 2025-2026.");
             try
@@ -283,6 +284,7 @@ namespace projectFrameCut.WinUI
                 {
                     args = ParseProtocolArgs(args);
                 }
+                noCrashHandler = args.Contains("--noCrashHandler", StringComparer.OrdinalIgnoreCase);
                 if (!args.Any(c => c.StartsWith("--noSplash")))
                 {
                     var splash = new Thread(projectFrameCut.Helper.HelperProgram.SplashMain);
@@ -302,10 +304,11 @@ namespace projectFrameCut.WinUI
                 }
 
                 MauiProgram.CmdlineArgs = args;
+                MauiProgram.NoCrashHandler = noCrashHandler;
             }
             catch
             {
-
+                if (noCrashHandler) throw;
             }
             try
             {
@@ -349,6 +352,7 @@ namespace projectFrameCut.WinUI
             }
             catch (Exception ex)
             {
+                if (MauiProgram.NoCrashHandler) throw;
                 _ = MessageBox(IntPtr.Zero,
                     $"Oh no! projectFrameCut have to stop now because a unrecoverable {ex.GetType().Name} exception happens.\r\nFor more information, please see the crash report popped up later.\r\n\r\n({ex})",
                     "Fatal error",
@@ -490,6 +494,9 @@ namespace projectFrameCut.WinUI
         [DoesNotReturn]
         public static void Crash(Exception ex)
         {
+            if (MauiProgram.NoCrashHandler)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex).Throw();
+
             MauiProgram.LogWriter?.Flush();
 
             try
@@ -593,6 +600,11 @@ Environment:
 
             try
             {
+                if (projectFrameCut.Services.LocalDaemon.IsCrashRestartTargetActive)
+                {
+                    Helper.CrashHandler.StopHandler();
+                    Environment.Exit(ex.HResult);
+                }
                 if (!Helper.CrashHandler.Handler?.HasExited ?? false) //let handler handle it
                 {
                     Environment.Exit(ex.HResult);

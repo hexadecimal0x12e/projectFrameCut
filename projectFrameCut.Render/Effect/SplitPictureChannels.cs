@@ -14,6 +14,7 @@ public sealed class SplitPictureChannelsEffectProvider : EffectProviderBase, IMu
     public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.Render];
 
     public override bool IsDeterministic => true;
+    public override bool IsFrameIndependent => true;
 
     private static readonly string[] ChannelIds = ["R", "G", "B", "A", "Brightness"];
 
@@ -53,6 +54,7 @@ public class SplitPictureChannelsEffect<TPicture> : IMultipleOutputEffect<TPictu
     public IEffect WithPictureType<T>() where T : IPicture => new SplitPictureChannelsEffect<T>();
 
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
 
     public string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public string TypeName => "SplitPictureChannels";

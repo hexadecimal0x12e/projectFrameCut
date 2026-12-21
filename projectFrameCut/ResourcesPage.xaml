@@ -6,27 +6,24 @@
              x:DataType="viewmodels:ProjectResourceBrowserViewModel"
              xmlns:l="clr-namespace:LocalizedResources"
              Title="{l:Localized Key=ResourcesPage_Title}">
-    <Grid RowDefinitions="Auto,Auto,*" Padding="12" RowSpacing="8">
+    <Grid RowDefinitions="Auto,Auto,*" Padding="16" RowSpacing="12">
 
-        <!-- 工具栏：资源库与维护操作 -->
-        <Grid Grid.Row="0" ColumnDefinitions="Auto,220,Auto,Auto,Auto,Auto,*" ColumnSpacing="8">
-            <Label Text="资源设备" VerticalOptions="Center"/>
-            <Picker x:Name="LibraryPicker" Grid.Column="1"
+        <FlexLayout Grid.Row="0" Direction="Row" Wrap="Wrap" AlignItems="Center">
+            <Label Text="资源库" VerticalOptions="Center" Margin="0,0,8,6"/>
+            <Picker x:Name="LibraryPicker" WidthRequest="220" Margin="0,0,8,6"
                     ItemsSource="{Binding Libraries}"
                     ItemDisplayBinding="{Binding DisplayName}"
-                    Title="选择资源库"
                     SelectedIndexChanged="OnLibraryChanged"/>
-            <Button Grid.Column="2" Text="刷新" Clicked="OnRefreshClicked"/>
-            <Button Grid.Column="3" Text="扫描资源库" Clicked="OnScanClicked" IsEnabled="{Binding CanWrite}"/>
-            <Button Grid.Column="4" Text="添加目录…" Clicked="OnAddDirectoryClicked" IsEnabled="{Binding CanWrite}"/>
-            <Button Grid.Column="5" Text="导入资源…" Clicked="OnImportClicked" IsEnabled="{Binding CanWrite}"/>
-            <Label Grid.Column="6" Text="{Binding WriteHint}" VerticalOptions="Center" TextColor="OrangeRed"/>
-        </Grid>
+            <Button Text="刷新" Clicked="OnRefreshClicked" Margin="0,0,6,6"/>
+            <Button Text="扫描资源库" Clicked="OnScanClicked" IsEnabled="{Binding CanWrite}" Margin="0,0,6,6"/>
+            <Button Text="添加目录…" Clicked="OnAddDirectoryClicked" IsEnabled="{Binding CanWrite}" Margin="0,0,6,6"/>
+            <Button Text="导入资源…" Clicked="OnImportClicked" IsEnabled="{Binding CanWrite}" Margin="0,0,6,6"/>
+            <Label Text="{Binding WriteHint}" VerticalOptions="Center" TextColor="OrangeRed" Margin="0,0,0,6"/>
+        </FlexLayout>
 
-        <!-- 导航栏：位置、搜索、排序与列表样式 -->
-        <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto,150,Auto" ColumnSpacing="8">
-            <Button Grid.Column="0" Text="← 返回" Clicked="OnBackClicked" IsVisible="{Binding IsFolderLevel}"/>
-            <HorizontalStackLayout Grid.Column="1" Spacing="6" VerticalOptions="Center">
+        <FlexLayout Grid.Row="1" Direction="Row" Wrap="Wrap" AlignItems="Center">
+            <Button Text="← 返回" Clicked="OnBackClicked" IsVisible="{Binding IsFolderLevel}" Margin="0,0,8,6"/>
+            <HorizontalStackLayout Spacing="6" VerticalOptions="Center" Margin="0,0,8,6">
                 <Button Text="资源库" Padding="4,0" BackgroundColor="Transparent"
                         TextColor="{AppThemeBinding Light=#2F6FED, Dark=#7AA7FF}"
                         Clicked="OnRootClicked" IsEnabled="{Binding IsFolderLevel}"/>
@@ -34,11 +31,11 @@
                 <Label Text="{Binding CurrentFolder.DisplayName}" FontAttributes="Bold"
                        VerticalOptions="Center" IsVisible="{Binding IsFolderLevel}"/>
             </HorizontalStackLayout>
-            <SearchBar Grid.Column="3" WidthRequest="220" Placeholder="搜索名称和说明"
+            <SearchBar WidthRequest="220" Placeholder="搜索名称和说明" Margin="0,0,8,6"
                        Text="{Binding SearchText, Mode=TwoWay}"
                        SearchButtonPressed="OnSearchPressed"
                        IsVisible="{Binding IsFolderLevel}"/>
-            <Picker Grid.Column="4" x:Name="SortPicker" SelectedIndex="0"
+            <Picker x:Name="SortPicker" WidthRequest="150" SelectedIndex="0" Margin="0,0,8,6"
                     SelectedIndexChanged="OnFilterChanged" IsVisible="{Binding IsFolderLevel}">
                 <Picker.Items>
                     <x:String>按名称</x:String>
@@ -46,15 +43,15 @@
                     <x:String>按大小</x:String>
                 </Picker.Items>
             </Picker>
-            <HorizontalStackLayout Grid.Column="5" Spacing="4" IsVisible="{Binding IsFolderLevel}">
+            <HorizontalStackLayout Spacing="4" IsVisible="{Binding IsFolderLevel}" Margin="0,0,0,6">
                 <Button Text="图标" Clicked="OnTileViewClicked" IsEnabled="{Binding IsDetailView}"/>
                 <Button Text="详情" Clicked="OnDetailViewClicked" IsEnabled="{Binding IsTileView}"/>
             </HorizontalStackLayout>
-        </Grid>
+        </FlexLayout>
 
         <!-- 第一层：大类文件夹 -->
         <Grid Grid.Row="2" RowDefinitions="Auto,*" RowSpacing="6" IsVisible="{Binding IsRootLevel}">
-            <Label Text="选择一个大类文件夹，再双击其中的资源执行对应操作。" FontSize="12" Opacity="0.75"/>
+            <Label Text="选择一个分类以浏览其中的资源。" FontSize="12" Opacity="0.75"/>
             <CollectionView Grid.Row="1" x:Name="FolderList"
                             ItemsSource="{Binding Folders}"
                             SelectionMode="Single"
@@ -81,7 +78,7 @@
         </Grid>
 
         <!-- 第二层：大类下的资源 -->
-        <Grid Grid.Row="2" IsVisible="{Binding IsFolderLevel}" ColumnDefinitions="*,300" ColumnSpacing="12">
+        <Grid Grid.Row="2" IsVisible="{Binding IsFolderLevel}" ColumnDefinitions="2*,*" ColumnSpacing="12">
             <Grid RowDefinitions="Auto,*" RowSpacing="6">
                 <Label Text="{Binding Status}" FontSize="12" Opacity="0.75" LineBreakMode="TailTruncation"/>
 
@@ -92,7 +89,7 @@
                                 SelectionChanged="OnResourceSelectionChanged"
                                 IsVisible="{Binding IsTileView}">
                     <CollectionView.ItemsLayout>
-                        <GridItemsLayout Orientation="Vertical" Span="4" HorizontalItemSpacing="8" VerticalItemSpacing="8"/>
+                        <GridItemsLayout Orientation="Vertical" Span="{OnIdiom Phone=2, Tablet=3, Desktop=4}" HorizontalItemSpacing="8" VerticalItemSpacing="8"/>
                     </CollectionView.ItemsLayout>
                     <CollectionView.ItemTemplate>
                         <DataTemplate x:DataType="viewmodels:ProjectResourceItemViewModel">
@@ -163,14 +160,14 @@
                         <Label Text="{Binding SizeDisplay}"/>
                         <Label Text="{Binding ModifiedDisplay}" FontSize="12"/>
                         <Label Text="{Binding ContentHash}" FontSize="11" Opacity="0.6"/>
-                        <Button Text="打开所选资源" Clicked="OnOpenResourceClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
                         <Grid ColumnDefinitions="*,*" ColumnSpacing="6" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="6">
-                            <Button Text="重命名" Clicked="OnRenameResourceClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
-                            <Button Grid.Column="1" Text="复制一份" Clicked="OnDuplicateClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
-                            <Button Grid.Row="1" Grid.Column="1" Text="更新内容…" Clicked="OnUpdateContentClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
-                            <Button Grid.Row="1" Text="复制/移动到其他库…" Clicked="OnTransferClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
-                            <Button Grid.Row="2" Grid.Column="1" Text="导出…" Clicked="OnExportClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
-                            <Button Grid.Row="3" Text="删除资源" Clicked="OnDeleteResourceClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
+                            <Button Grid.ColumnSpan="2" Text="打开所选资源" Clicked="OnOpenResourceClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
+                            <Button Grid.Row="1" Text="重命名" Clicked="OnRenameResourceClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
+                            <Button Grid.Row="1" Grid.Column="1" Text="复制一份" Clicked="OnDuplicateClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
+                            <Button Grid.Row="2" Text="更新内容…" Clicked="OnUpdateContentClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
+                            <Button Grid.Row="2" Grid.Column="1" Text="复制/移动到其他库…" Clicked="OnTransferClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
+                            <Button Grid.Row="3" Text="导出…" Clicked="OnExportClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
+                            <Button Grid.Row="3" Grid.Column="1" Text="删除资源" Clicked="OnDeleteResourceClicked" IsEnabled="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasSelection}"/>
                         </Grid>
                     </VerticalStackLayout>
                 </ScrollView>

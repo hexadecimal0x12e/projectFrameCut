@@ -12,6 +12,7 @@ public sealed class ClipArgumentProvider : IEffectProvider
         set { if (value != EffectStage.Parameters) throw new ArgumentOutOfRangeException(nameof(value)); }
     }
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
 
     public const string ProviderTypeName = "ClipArguments";
     public const string LegacyProviderTypeName = "TextArguments";

@@ -403,11 +403,50 @@ public partial class DraftSettingPage
     private async Task<View> BuildExternalSourcesTabAsync()
     {
         var rows = new VerticalStackLayout { Spacing = 12, Padding = 10 };
+        var search = new SearchBar { Placeholder = Localized.DraftPage_AddClipView_Search };
         var refresh = new Button { Text = Localized.DraftSettingPage_ExternalSources_Refresh };
-        var panel = new Grid { RowSpacing = 8, RowDefinitions = [new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Star }] };
-        panel.Add(refresh, 0, 0);
-        panel.Add(new ScrollView { Content = rows }, 0, 1);
+        var panel = new Grid { RowSpacing = 8, RowDefinitions = [new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Star }] };
+        panel.Add(search, 0, 0);
+        panel.Add(refresh, 0, 1);
+        panel.Add(new ScrollView { Content = rows }, 0, 2);
+        var searchableRows = new List<(View View, string Text, Label? Section)>();
+        var sections = new List<Label>();
+        var emptyMessages = new List<View>();
         var refreshing = false;
+
+        void Filter(string? query)
+        {
+            var hasQuery = !string.IsNullOrWhiteSpace(query);
+            var visibleSections = new HashSet<Label>();
+            foreach (var row in searchableRows)
+            {
+                row.View.IsVisible = !hasQuery || row.Text.Contains(query!.Trim(), StringComparison.CurrentCultureIgnoreCase);
+                if (row.View.IsVisible && row.Section is not null) visibleSections.Add(row.Section);
+            }
+            foreach (var section in sections) section.IsVisible = !hasQuery || visibleSections.Contains(section);
+            foreach (var message in emptyMessages) message.IsVisible = !hasQuery;
+        }
+
+        Label AddSection(string text)
+        {
+            var section = new Label { Text = text, FontSize = 18, FontAttributes = FontAttributes.Bold };
+            sections.Add(section);
+            rows.Add(section);
+            return section;
+        }
+
+        void AddEmptyMessage(string text)
+        {
+            var message = new Label { Text = text };
+            emptyMessages.Add(message);
+            rows.Add(message);
+        }
+
+        void AddSearchableRow(View view, string text, Label? section)
+        {
+            searchableRows.Add((view, text, section));
+            rows.Add(view);
+        }
 
         async Task RefreshAsync()
         {
@@ -415,15 +454,20 @@ public partial class DraftSettingPage
             refreshing = true;
             refresh.IsEnabled = false;
             rows.Clear();
+            searchableRows.Clear();
+            sections.Clear();
+            emptyMessages.Clear();
             try
             {
                 if (IsStandaloneJsonMode) rows.Add(new Label { Text = Localized.DraftSettingPage_ExternalSources_OpenProject });
+                var installedManifestIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 if (!IsStandaloneJsonMode && parent.IsRemoteProject || ProjectExternalSourceService.AllowAssemblySources)
                 {
-                    rows.Add(new Label { Text = Localized.DraftSettingPage_ExternalSources_Assembly, FontSize = 18, FontAttributes = FontAttributes.Bold });
+                    var section = AddSection(Localized.DraftSettingPage_ExternalSources_Assembly);
                     try
                     {
                         var index = ReadResult<ProjectExternalSourceIndex>((await MaintainAsync(ProjectMaintenanceOperation.ListExternalSources)).Json);
+                        installedManifestIds.UnionWith(index.Assets.Select(x => x.Manifest.Id));
                         var client = IsStandaloneJsonMode ? null : parent.RenderClient;
                         if (!IsStandaloneJsonMode && !parent.IsRemoteProject && client is null) RenderRpcBootstrap.TryGetClient(out client);
                         var sources = client is null ? new ProjectExternalSourceCatalog() : await client.ListProjectExternalSourcesAsync(new() { ProjectRoot = parent.WorkingPath });
@@ -441,7 +485,7 @@ public partial class DraftSettingPage
                                 AudioSources = entry.AudioSources,
                                 MaskSources = entry.MaskSources,
                             });
-                        if (sources.Sources.Count == 0) rows.Add(new Label { Text = Localized.DraftSettingPage_ExternalSources_Empty });
+                        if (sources.Sources.Count == 0) AddEmptyMessage(Localized.DraftSettingPage_ExternalSources_Empty);
                         foreach (var source in sources.Sources.OrderBy(x => x.Name))
                         {
                             AddCard(source.Name, $"{source.Author} · {source.Version}\n{source.ManifestId}\n{source.Description}",
@@ -450,7 +494,7 @@ public partial class DraftSettingPage
                                 () => SetSourceLoadedAsync(source, true),
                                 () => SetSourceLoadedAsync(source, false),
                                 () => RemoveSourceAsync(source),
-                                Localized.DraftSettingPage_ExternalSources_RemoveAssembly);
+                                Localized.DraftSettingPage_ExternalSources_RemoveAssembly, section);
                         }
                     }
                     catch (Exception ex)
@@ -463,7 +507,7 @@ public partial class DraftSettingPage
                 if (!IsStandaloneJsonMode && parent.EditingClient is { } resourceEditing
                     && (parent.IsRemoteProject || ProjectExternalSourceService.AllowAssemblySources))
                 {
-                    rows.Add(new Label { Text = $"{Localized.AppShell_ResourcesTab} · Assembly", FontSize = 18, FontAttributes = FontAttributes.Bold });
+                    var section = AddSection($"{Localized.AppShell_ResourcesTab} · Assembly");
                     try
                     {
                         await ProjectResourceMigration.EnsureAsync(parent);
@@ -486,8 +530,20 @@ public partial class DraftSettingPage
                                 offset += page.Items.Count;
                             }
                         }
-                        if (librarySources.Count == 0) rows.Add(new Label { Text = Localized.DraftSettingPage_ExternalSources_Empty });
-                        foreach (var (scope, record) in librarySources.OrderBy(x => x.Record.Name, StringComparer.CurrentCultureIgnoreCase))
+                        var availableSources = new List<(string Scope, ProjectResourceRecord Record)>();
+                        foreach (var (scope, record) in librarySources)
+                        {
+                            var package = ProjectResourceClient.ReadPackage(
+                                await resourceClient.DownloadPackageAsync(scope, record.Id, record.ContentHash));
+                            if (!package.Files.TryGetValue(ProjectExternalSourceDatabase.ManifestFileName, out var manifestBytes))
+                                throw new InvalidDataException($"Assembly source '{record.Name}' has no manifest.");
+                            var manifest = JsonSerializer.Deserialize<ProjectExternalSourceManifest>(
+                                manifestBytes, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+                                ?? throw new InvalidDataException($"Assembly source '{record.Name}' has an empty manifest.");
+                            if (!installedManifestIds.Contains(manifest.Id)) availableSources.Add((scope, record));
+                        }
+                        if (availableSources.Count == 0) AddEmptyMessage(Localized.DraftSettingPage_ExternalSources_Empty);
+                        foreach (var (scope, record) in availableSources.OrderBy(x => x.Record.Name, StringComparer.CurrentCultureIgnoreCase))
                         {
                             var info = new VerticalStackLayout { Spacing = 6 };
                             info.Add(new Label { Text = record.Name, FontSize = 16, FontAttributes = FontAttributes.Bold });
@@ -500,7 +556,8 @@ public partial class DraftSettingPage
                             add.Clicked += async (_, _) => await RunAsync(async () =>
                                 await ProjectExternalSourceService.ImportLibrarySourceAsync(parent, resourceClient, scope, record));
                             info.Add(add);
-                            rows.Add(new Border { Padding = 12, StrokeShape = new RoundRectangle { CornerRadius = 8 }, Content = info });
+                            AddSearchableRow(new Border { Padding = 12, StrokeShape = new RoundRectangle { CornerRadius = 8 }, Content = info },
+                                $"{record.Name}\n{scope}\n{record.Kind}\n{record.Description}", section);
                         }
                     }
                     catch (Exception ex)
@@ -512,7 +569,7 @@ public partial class DraftSettingPage
 
                 if (!IsStandaloneJsonMode && parent.IsRemoteProject || ProjectExternalSourceService.AllowRpcSources)
                 {
-                    rows.Add(new Label { Text = Localized.DraftSettingPage_ExternalSources_Rpc, FontSize = 18, FontAttributes = FontAttributes.Bold });
+                    var section = AddSection(Localized.DraftSettingPage_ExternalSources_Rpc);
                     var client = IsStandaloneJsonMode ? null : parent.RenderClient;
                     if (!IsStandaloneJsonMode && !parent.IsRemoteProject && client is null) RenderRpcBootstrap.TryGetClient(out client);
                     if (client is not null)
@@ -520,7 +577,7 @@ public partial class DraftSettingPage
                         try
                         {
                             var clients = await client.ListExternalVideoSourceClientsAsync();
-                            if (clients.Clients.Count == 0) rows.Add(new Label { Text = Localized.DraftSettingPage_ExternalSources_Empty });
+                            if (clients.Clients.Count == 0) AddEmptyMessage(Localized.DraftSettingPage_ExternalSources_Empty);
                             foreach (var rpc in clients.Clients.OrderBy(x => x.ClientName))
                                 AddCard(rpc.ClientName, rpc.ClientId.ToString(),
                                     rpc.Sources.Select(x => x.Name).Concat(rpc.AudioSources.Select(x => x.Name)).Concat(rpc.MaskSources.Select(x => x.Name)),
@@ -528,7 +585,7 @@ public partial class DraftSettingPage
                                     () => ManageRpcClientAsync(client, rpc.ClientId, ExternalVideoSourceClientAction.Load),
                                     () => ManageRpcClientAsync(client, rpc.ClientId, ExternalVideoSourceClientAction.Unload),
                                     () => ManageRpcClientAsync(client, rpc.ClientId, ExternalVideoSourceClientAction.Remove),
-                                    Localized.DraftSettingPage_ExternalSources_RemoveRpc);
+                                    Localized.DraftSettingPage_ExternalSources_RemoveRpc, section);
                         }
                         catch (Exception ex)
                         {
@@ -536,8 +593,9 @@ public partial class DraftSettingPage
                             rows.Add(new Label { Text = ex.Message });
                         }
                     }
-                    else rows.Add(new Label { Text = Localized.DraftSettingPage_ExternalSources_Empty });
+                    else AddEmptyMessage(Localized.DraftSettingPage_ExternalSources_Empty);
                 }
+                Filter(search.Text);
             }
             finally
             {
@@ -615,8 +673,9 @@ public partial class DraftSettingPage
         }
 
         void AddCard(string name, string description, IEnumerable<string> sources, bool loaded, string error,
-            bool canLoad, bool canRemove, Func<Task> load, Func<Task> unload, Func<Task> remove, string removePrompt)
+            bool canLoad, bool canRemove, Func<Task> load, Func<Task> unload, Func<Task> remove, string removePrompt, Label section)
         {
+            var sourceNames = sources.ToArray();
             var info = new VerticalStackLayout { Spacing = 6 };
             info.Add(new Label { Text = name, FontSize = 16, FontAttributes = FontAttributes.Bold });
             info.Add(new Label { Text = description, FontSize = 12 });
@@ -626,7 +685,7 @@ public partial class DraftSettingPage
                 ? loaded ? Localized.ProjectExternalSource_Loaded : Localized.ProjectExternalSource_NotLoaded
                 : $"{Localized.ProjectExternalSource_Failed}: {error}"
             });
-            if (sources.Any()) info.Add(new Label { Text = string.Join("\n", sources), FontSize = 12 });
+            if (sourceNames.Length > 0) info.Add(new Label { Text = string.Join("\n", sourceNames), FontSize = 12 });
             var buttons = new HorizontalStackLayout { Spacing = 8 };
             var loadButton = new Button { Text = Localized.DraftSettingPage_ExternalSources_Load, IsEnabled = canLoad && (!loaded || !string.IsNullOrWhiteSpace(error)) };
             var unloadButton = new Button { Text = Localized.DraftSettingPage_ExternalSources_Unload, IsEnabled = canLoad && (loaded || !string.IsNullOrWhiteSpace(error)) };
@@ -641,9 +700,11 @@ public partial class DraftSettingPage
             buttons.Add(unloadButton);
             buttons.Add(removeButton);
             info.Add(buttons);
-            rows.Add(new Border { Padding = 12, StrokeShape = new RoundRectangle { CornerRadius = 8 }, Content = info });
+            AddSearchableRow(new Border { Padding = 12, StrokeShape = new RoundRectangle { CornerRadius = 8 }, Content = info },
+                $"{name}\n{description}\n{error}\n{string.Join("\n", sourceNames)}", section);
         }
 
+        search.TextChanged += (_, e) => Filter(e.NewTextValue);
         refresh.Clicked += async (_, _) => await RefreshAsync();
         await RefreshAsync();
         return panel;

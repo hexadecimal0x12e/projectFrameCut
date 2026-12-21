@@ -19,6 +19,12 @@ namespace projectFrameCut.Render.RenderAPIBase.Sources
         public bool IsDeterministic { get; }
 
         /// <summary>
+        /// Whether the content returned for the same target frame index is invariant across frames.
+        /// Frame-by-frame decoders and live sources should keep the default <see langword="false"/>.
+        /// </summary>
+        public bool IsFrameIndependent => false;
+
+        /// <summary>
         /// Get the type name of this decoder. Should be the same as the class name.
         /// </summary>
         public new string TypeName { get; }

@@ -68,13 +68,14 @@ namespace projectFrameCut
             catch { }
 
 #if WINDOWS
-            AppDomain.CurrentDomain.UnhandledException += (s, e) =>
-            {
+            if (!MauiProgram.NoCrashHandler)
+                AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+                {
 #pragma warning disable CS0618
-                Program.Crash(e.ExceptionObject as Exception ?? new ExecutionEngineException($"projectFrameCut can't gather more information about this exception."));
+                    Program.Crash(e.ExceptionObject as Exception ?? new ExecutionEngineException($"projectFrameCut can't gather more information about this exception."));
 #pragma warning restore CS0618
 
-            };
+                };
 #endif
 
 

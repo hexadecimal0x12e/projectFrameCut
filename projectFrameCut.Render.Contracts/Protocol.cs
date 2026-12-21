@@ -573,6 +573,7 @@ public sealed class StartDynamicPreviewRequest
     [ProtoMember(24)] public int PreviewBufferSeconds { get; set; } = 5;
     [ProtoMember(25)] public bool DisableGpuBufferPoolLimit { get; set; }
     [ProtoMember(26)] public long GpuBufferPoolMaxBytes { get; set; }
+    [ProtoMember(27)] public bool RealtimeMode { get; set; }
 
 }
 

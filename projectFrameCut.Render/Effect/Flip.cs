@@ -16,6 +16,7 @@ namespace projectFrameCut.Render.Effect
         public IEffect WithPictureType<T>() where T : IPicture => new FlipEffect<T>();
 
         public bool IsDeterministic => true;
+        public bool IsFrameIndependent => true;
 
         public bool Enabled { get; set; } = true;
         public int Index { get; set; }
@@ -80,6 +81,7 @@ namespace projectFrameCut.Render.Effect
         public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.Render];
 
         public override bool IsDeterministic => true;
+        public override bool IsFrameIndependent => true;
 
         public FlipEffectProvider()
         {

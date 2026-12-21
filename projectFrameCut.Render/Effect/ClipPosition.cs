@@ -7,6 +7,7 @@ namespace projectFrameCut.Render.Effect;
 public class ClipPositionEffect : IClipPositionProvider
 {
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
     public bool Enabled { get; set; } = true;
     public int Index { get; set; }
     public string Name { get; set; } = "ClipPosition";
@@ -38,6 +39,7 @@ public class ClipPositionProvider : EffectProviderBase
 {
     public ClipPositionProvider() => Name = "ClipPosition";
     public override bool IsDeterministic => true;
+    public override bool IsFrameIndependent => true;
     public override string TypeName => "ClipPosition";
     public override string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public override EffectType TypeOfEffect => EffectType.ClipPositionProvider;
@@ -59,6 +61,7 @@ public class ClipPositionProvider : EffectProviderBase
 public sealed class SplitClipPositionEffect : IMultipleOutputEffect
 {
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
     public bool Enabled { get; set; } = true;
     public int Index { get; set; }
     public string Name { get; set; } = "Split Clip Position";
@@ -98,6 +101,7 @@ public sealed class SplitClipPositionProvider : EffectProviderBase, IMultipleOut
 {
     public SplitClipPositionProvider() => Name = "Split Clip Position";
     public override bool IsDeterministic => true;
+    public override bool IsFrameIndependent => true;
     public override string TypeName => "SplitClipPosition";
     public override string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public override EffectType TypeOfEffect => EffectType.NormalEffect;

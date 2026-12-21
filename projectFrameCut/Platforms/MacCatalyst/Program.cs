@@ -77,17 +77,19 @@ namespace projectFrameCut.Platforms.MacCatalyst
         static void Main(string[] args)
         {
             System.Threading.Thread.CurrentThread.Name = "App Main thread";
+            MauiProgram.NoCrashHandler = args.Contains("--noCrashHandler", StringComparer.OrdinalIgnoreCase);
 
             // Global unhandled exception handler for any CLR-level crashes.
-            AppDomain.CurrentDomain.UnhandledException += (s, e) =>
-            {
-                if (e.ExceptionObject is Exception ex)
+            if (!MauiProgram.NoCrashHandler)
+                AppDomain.CurrentDomain.UnhandledException += (s, e) =>
                 {
-                    try { Log("FATAL: AppDomain unhandled exception", "Fatal"); }
-                    catch { }
-                    Crash(ex);
-                }
-            };
+                    if (e.ExceptionObject is Exception ex)
+                    {
+                        try { Log("FATAL: AppDomain unhandled exception", "Fatal"); }
+                        catch { }
+                        Crash(ex);
+                    }
+                };
 
             // Catch exceptions that escape the UIKit main loop.
             // On iOS, the hardened sandbox can cause POSIX syscalls
@@ -101,6 +103,7 @@ namespace projectFrameCut.Platforms.MacCatalyst
             }
             catch (Exception ex)
             {
+                if (MauiProgram.NoCrashHandler) throw;
                 Log("FATAL: Unhandled exception in Main", "Fatal");
                 Crash(ex);
                 throw;
@@ -113,6 +116,9 @@ namespace projectFrameCut.Platforms.MacCatalyst
         /// </summary>
         internal static void Crash(Exception ex)
         {
+            if (MauiProgram.NoCrashHandler)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex).Throw();
+
             MauiProgram.LogWriter?.Flush();
 
             try

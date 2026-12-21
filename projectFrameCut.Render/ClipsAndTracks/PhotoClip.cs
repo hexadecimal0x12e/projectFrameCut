@@ -35,6 +35,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public ClipMode ClipType => ClipMode.PhotoClip;
         public string FromPlugin => projectFrameCut.Render.Plugin.InternalPluginBase.InternalPluginBaseID;
         public bool IsVector => false;
+        public bool IsFrameIndependent => true;
 
         public string BindedSoundTrack { get; init; } = "";
 

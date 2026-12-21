@@ -588,6 +588,8 @@ namespace projectFrameCut.Render.ClipsAndTracks
 
     public class ImmutableContentTextClip : TextClip, IImmutableVectorContentClip
     {
+        public bool IsFrameIndependent => true;
+
         public VectorPicture GetVectorPicture(int requiredWidth, int requiredHeight)
             => base.GetVectorPictureRelativeToStartPointOfSource(0U, requiredWidth, requiredHeight);
     }

@@ -54,6 +54,15 @@ namespace projectFrameCut.Render.Rendering
         public VideoBuilder? builder;
         public IRenderComposer? Composer { get; set; }
         public bool ComposeInTimelineOrder { get; set; } = true;
+        /// <summary>
+        /// Schedules frames one at a time in timeline order: a frame's clip workers complete and its results
+        /// are submitted to the composer in order before the next frame is scheduled.
+        /// </summary>
+        public bool RealtimeMode { get; set; }
+        /// <summary>
+        /// Target frame submission rate for <see cref="RealtimeMode"/>; nonpositive values fall back to <see cref="FrameRate"/>.
+        /// </summary>
+        public double TargetFps { get => field > 0 ? field : FrameRate; set; }
 
         /// <summary>Base directory for relative render-output marker paths.</summary>
         public string? RenderOutputBaseDirectory { get; set; }
@@ -85,6 +94,12 @@ namespace projectFrameCut.Render.Rendering
 
         public bool EnableEffectAutoRetry { get; set; } = true;
         public bool ProcessEffectFromCanvas { get; set; } = true;
+
+        /// <summary>
+        /// 是否启用不可变内容缓存：源内容帧无关且所有启用的 Effect / Provider 均为帧无关且确定性的 clip，
+        /// 会缓存其处理完成的画面并在后续帧直接复用。
+        /// </summary>
+        public bool EnableImmutableContentCache { get; set; } = true;
 
         public bool ReuseDynamicPreviewCache { get; set; } = false;
         public bool EnableDeferredComposition { get; set; }
@@ -326,6 +341,12 @@ namespace projectFrameCut.Render.Rendering
                 if (AutoSetupRenderContext) IRenderContext.Current = this;
                 gpuSession.EnableBufferPoolLimit = EnableGpuBufferPoolLimit;
                 gpuSession.BufferPoolMaxBytes = GpuBufferPoolMaxBytes;
+                if (RealtimeMode)
+                {
+                    if (!double.IsFinite(TargetFps) || TargetFps <= 0)
+                        throw new ArgumentOutOfRangeException(nameof(TargetFps));
+                    ComposeInTimelineOrder = true;
+                }
                 Composer ??= EnableDeferredComposition ? new DeferredRenderComposer()
                     : new RenderComposer(builder) { ComposeInTimelineOrder = ComposeInTimelineOrder };
                 EnableDeferredComposition = Composer is DeferredRenderComposer;
@@ -459,6 +480,8 @@ namespace projectFrameCut.Render.Rendering
                         Log("[Render] Detailed frame timings enabled. Frame total runs from scheduling through output; worker sums include overlapping work. Timings include GPU completion.");
                 }
 
+                if (LogRenderSummary && RealtimeMode)
+                    Log($"[Render] Real-time mode: ordered frame submission, target {TargetFps:0.##} FPS.");
                 if (LogRenderSummary) Log($"[Render] Effect implementations: {EffectHelper.GetImplementationSummary(Clips)}.");
                 ResetProgress();
                 Composer!.FramePrepared += OnFramePrepared;
@@ -1079,9 +1102,13 @@ namespace projectFrameCut.Render.Rendering
         {
             CompleteClipJobs(StartFrame);
             var lastLog = Stopwatch.StartNew();
+            bool realtime = RealtimeMode;
+            long realtimeDeadline = Stopwatch.GetTimestamp();
+            long realtimePeriodTicks = realtime ? Math.Max(1, (long)Math.Round(Stopwatch.Frequency / TargetFps)) : 0;
             for (ulong i = StartFrame, end = (ulong)StartFrame + Duration; i < end; i++)
             {
                 token.ThrowIfCancellationRequested();
+                if (realtime) WaitForRealtimeDeadline(realtimeDeadline, token);
                 if (serialRendering) Monitor.Enter(serialGate);
                 using var serial = serialRendering ? new RenderInputLease(() => Monitor.Exit(serialGate)) : null;
                 uint frame = (uint)i;
@@ -1133,15 +1160,28 @@ namespace projectFrameCut.Render.Rendering
                         Composer.Submit(frame, marker.Id, null);
                     Interlocked.Add(ref waitTicks, Stopwatch.GetElapsedTime(started).Ticks);
                     if (!serialRendering) QueueClipJobs(entries.ToArray(), token);
-                    int remaining = entries.Count;
-                    foreach (var entry in entries)
+                    if (realtime)
                     {
-                        Subscribe(entry, content =>
+                        // Wait for the frame's clip workers and submit strictly in timeline/clip order.
+                        foreach (var entry in entries)
                         {
-                            if (Interlocked.Decrement(ref remaining) == 0) RecordPreparation();
+                            var content = serialRendering ? ReadContent(entry) : WaitContent(entry, token);
                             Composer.Submit(frame, entry.Request.Clip.Id, content);
-                        });
-                        if (serialRendering) ReadContent(entry);
+                        }
+                        if (entries.Count > 0) RecordPreparation();
+                    }
+                    else
+                    {
+                        int remaining = entries.Count;
+                        foreach (var entry in entries)
+                        {
+                            Subscribe(entry, content =>
+                            {
+                                if (Interlocked.Decrement(ref remaining) == 0) RecordPreparation();
+                                Composer.Submit(frame, entry.Request.Clip.Id, content);
+                            });
+                            if (serialRendering) ReadContent(entry);
+                        }
                     }
                     CompleteClipJobs(i + 1);
                     CompleteThreadFrame(frame);
@@ -1150,6 +1190,7 @@ namespace projectFrameCut.Render.Rendering
                 {
                     if (!registered) output.Dispose();
                 }
+                if (realtime) realtimeDeadline = Math.Max(realtimeDeadline + realtimePeriodTicks, Stopwatch.GetTimestamp());
                 if (LogStaticsData && lastLog.Elapsed.TotalSeconds >= 10)
                 {
                     Log(GetRendererStatusInfo(), "STAT");
@@ -1297,11 +1338,42 @@ namespace projectFrameCut.Render.Rendering
             {
                 if (entry.Ready != 0) return content;
                 entry.Ready = 1;
+                Monitor.PulseAll(entry);
                 subscribers = entry.Subscribers.ToArray();
                 entry.Subscribers.Clear();
             }
             foreach (var submit in subscribers) submit(content);
             return content;
+        }
+
+        private static RenderClipContent? WaitContent(CachedClipFrame entry, CancellationToken token)
+        {
+            lock (entry)
+            {
+                while (entry.Ready == 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    Monitor.Wait(entry, 50);
+                }
+                return entry.Content.Value;
+            }
+        }
+
+        private static void WaitForRealtimeDeadline(long deadline, CancellationToken token)
+        {
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                long remaining = deadline - Stopwatch.GetTimestamp();
+                if (remaining <= 0) return;
+                double remainingMs = remaining * 1000d / Stopwatch.Frequency;
+                if (remainingMs > 1d)
+                {
+                    token.WaitHandle.WaitOne((int)Math.Min(Math.Ceiling(remainingMs - 0.5d), 50d));
+                    continue;
+                }
+                Thread.SpinWait(64);
+            }
         }
 
         private void ReleaseFrame(CachedClipFrame entry)
@@ -1422,11 +1494,10 @@ namespace projectFrameCut.Render.Rendering
             string? contentKey = null;
             // Graphs and endpoints keep their own node snapshots; layout is always evaluated for the current clip.
             if (clip is not MaskClip && !ClipValuePassThrough.HasEndpoints(clip)
-                && !(clip.EffectsInstances ?? []).Any(e => e.Enabled && (DynamicEffectBindings.IsGraphEffect(e)
-                    || e is IClipPositionProvider or IContinuousClipPositionProvider))
+                && !(clip.EffectsInstances ?? []).Any(e => e.Enabled && DynamicEffectBindings.IsGraphEffect(e))
                 && !TransformProcessing.HasActiveTransform(clip, Clips, frameIndex))
             {
-                var identity = FrameHashHelper.GetClipHash(Clips, clip, frameIndex, HashOptions, token);
+                var identity = FrameHashHelper.GetClipHash(Clips, clip, frameIndex, HashOptions, token, EnableImmutableContentCache);
                 if (identity.CanReuse)
                 {
                     contentKey = "clip/" + FrameHashHelper.HashValue(new

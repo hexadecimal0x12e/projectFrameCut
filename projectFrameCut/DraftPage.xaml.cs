@@ -10085,8 +10085,21 @@ public partial class DraftPage : ContentPage, IDraftPage
             {
                 if (_remoteProjectSession is { } remote)
                 {
+#if WINDOWS || LINUX
+                    LocalDaemon.SetCrashRestartTargetActive(false);
+#endif
                     try { await remote.CloseAsync(); }
                     catch (Exception ex) { Log(ex, "Close remote project", this); }
+#if WINDOWS || LINUX
+                    if (!remote.IsLocalDaemon && LocalDaemon.IsEnabled)
+                    {
+                        var hostProcessId = MauiProgram.NoCrashHandler || SettingsManager.IsBoolSettingTrue("General_NoRebootAfterCrash") || Debugger.IsAttached
+                            ? 0
+                            : Environment.ProcessId;
+                        try { await LocalDaemon.EnsureStartedAsync(hostProcessId: hostProcessId, projectIdentifier: ""); }
+                        catch (Exception ex) { Log(ex, "Clear remote crash restart target", this); }
+                    }
+#endif
                 }
                 else if (!_remoteSessionDetached)
                 {
@@ -10094,6 +10107,9 @@ public partial class DraftPage : ContentPage, IDraftPage
                     catch (Exception ex) { Log(ex, "Close local project", this); }
                     await ProjectExternalSourceService.CloseAsync(WorkingPath);
                 }
+#if WINDOWS
+                projectFrameCut.Helper.CrashHandler.StopHandler();
+#endif
                 await ProjectPluginService.UnloadProjectPluginsAsync();
 #if WINDOWS
                 try { Platforms.Windows.WindowsPluginIsolationPlatform.ClearCurrentProjectLink(WorkingPath); }

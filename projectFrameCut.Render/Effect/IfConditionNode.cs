@@ -60,6 +60,7 @@ public sealed class IfConditionNodeEffectProvider : EffectProviderBase
 public sealed class IfConditionNodeEffect : IEffect
 {
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
     public bool AcceptsHwAccelPictures => true;
 
     public string TypeName => "IfConditionNode";

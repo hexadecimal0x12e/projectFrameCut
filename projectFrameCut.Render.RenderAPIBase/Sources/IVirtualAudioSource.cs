@@ -11,6 +11,12 @@ namespace projectFrameCut.Render.RenderAPIBase.Sources
     {
         public bool IsDeterministic { get; }
 
+        /// <summary>
+        /// Whether the samples generated for the same index are invariant across frames.
+        /// Per-frame procedural sources should keep the default <see langword="false"/>.
+        /// </summary>
+        public bool IsFrameIndependent => false;
+
         IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields =>
             new Dictionary<string, ClipArgumentFieldDescriptor>();
 

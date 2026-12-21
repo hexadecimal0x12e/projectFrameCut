@@ -35,7 +35,8 @@ namespace projectFrameCut.WinUI
         {
             this.InitializeComponent();
             Instance = this;
-            UnhandledException += App_UnhandledException;
+            if (!MauiProgram.NoCrashHandler)
+                UnhandledException += App_UnhandledException;
         }
 
         public static App? Instance;

@@ -1300,7 +1300,7 @@ Configure auto-run behavior through the OS's Setting.
                 AudioSampleSource? audioSamples = null)
             {
                 var draftClips = clipSession?.Clips ?? DraftImportAndExportHelper.JSONToIClips(timeline, false, bpp);
-                var clips = draftClips.Where(c => c.ClipType != ClipMode.AudioClip).ToArray();
+                var clips = clipSession?.Clips ?? draftClips.Where(c => c.ClipType != ClipMode.AudioClip).ToArray();
                 var audioTracks = clipSession is null ? DraftImportAndExportHelper.JSONToISoundTracks(timeline, false).ToList() : new List<ISoundTrack>();
                 if (clipSession is null)
                     SoundTrackMetadata.AddMissingLegacyTracks(timeline, draftClips, audioTracks, log: message => Log(message, "warn"), initialize: false);
@@ -2676,6 +2676,7 @@ Target:
 
 Application options:
   --noSplash                       Do not display the startup splash screen.
+  --noCrashHandler                 Disable crash handlers and let unhandled exceptions reach the runtime.
 
   --overrideCulture=<culture>      Override the application culture for this run.
                                    <culture> is a BCP-47 tag such as zh-CN, en-US, or ja-JP.

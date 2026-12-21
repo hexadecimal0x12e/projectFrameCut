@@ -58,6 +58,7 @@ public static partial class MauiProgram
     ];
 
     public static string[] CmdlineArgs = Array.Empty<string>();
+    internal static bool NoCrashHandler { get; set; }
 
     public static bool IsStoreMode { get; private set; } = true;
 

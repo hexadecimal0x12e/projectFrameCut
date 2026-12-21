@@ -48,6 +48,7 @@ public sealed class EqualityComparisonNodeEffectProvider : EffectProviderBase
 public sealed class EqualityComparisonNodeEffect : IEffect
 {
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
 
     public string TypeName => "EqualityComparisonNode";
     public string FromPlugin => InternalPluginBase.InternalPluginBaseID;

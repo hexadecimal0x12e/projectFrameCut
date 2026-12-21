@@ -67,6 +67,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
 
         public ClipMode ClipType => ClipMode.VideoClip;
         public string FromPlugin => projectFrameCut.Render.Plugin.InternalPluginBase.InternalPluginBaseID;
+        public bool IsFrameIndependent => Decoder?.IsFrameIndependent == true;
 
         public string BindedSoundTrack { get; init; } = "";
         public int TargetWidth { get; set; }
@@ -701,6 +702,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public ClipMode ClipType => ClipMode.VideoClip;
         public string TypeName => "VirtualSourceVideoClip";
         public string FromPlugin => InternalPluginBase.InternalPluginBaseID;
+        public bool IsFrameIndependent => VirtualSource?.IsFrameIndependent == true;
 
         public string BindedSoundTrack { get; init; } = "";
         public int TargetWidth { get; set; }

@@ -27,6 +27,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public string FromPlugin => projectFrameCut.Render.Plugin.InternalPluginBase.InternalPluginBaseID;
 
         public virtual ClipMode ClipType => ClipMode.VectorCanvasClip;
+        public virtual bool IsFrameIndependent => true;
 
         public required Guid Id { get; init; }
         public required string Name { get; init; }

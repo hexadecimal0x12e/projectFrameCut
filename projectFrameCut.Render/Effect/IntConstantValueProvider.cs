@@ -17,6 +17,7 @@ namespace projectFrameCut.Render.Effect
     public class IntConstantValueProviderEffect : IValueProviderEffect
     {
         public bool IsDeterministic => true;
+        public bool IsFrameIndependent => true;
 
         public bool Enabled { get; set; } = true;
         public int Index { get; set; }

@@ -1144,12 +1144,19 @@ public partial class DraftPage : ContentPage, IDraftPage
         var view = (VisualElement)ActivePreviewEditor;
         var (width, height) = DynamicPreviewProvider.ResolveDimensions(projectWidth, projectHeight, view.Width, view.Height);
         DynamicPreviewCache? cache = null;
+        RealtimePreviewSession? realtime = null;
         IDisposable? uiAffinity = null;
         try
         {
             CancelDynamicPreview();
             DynamicPreviewProvider.CancelClipWarmups();
-            if (UsesLocalRenderBackend)
+            if (UsesLocalRenderBackend && (ClipEditor?.RealtimePreviewMode ?? DynamicPreviewSettings.RealtimeMode))
+            {
+                SetStateBusy();
+                realtime = await previewer.StartRealtimePreviewAsync((uint)startPoint, width, height, projectWidth, projectHeight,
+                    Math.Max(1d, ProjectInfo.TargetFrameRate), ct).ConfigureAwait(false);
+            }
+            else if (UsesLocalRenderBackend)
             {
                 bool buffering = true;
                 var developerMode = SettingsManager.IsBoolSettingTrue("DeveloperMode");
@@ -1203,13 +1210,17 @@ public partial class DraftPage : ContentPage, IDraftPage
             });
             ct.ThrowIfCancellationRequested();
             _lastDynamicPreviewUIUpdate = DateTime.MinValue;
-            await RenderDynamicPreviewFramesAsync(startPoint, cache, width, height, ct, c => cache = c).ConfigureAwait(false);
+            if (realtime is not null)
+                await RenderRealtimePreviewFramesAsync(startPoint, realtime, width, height, projectWidth, projectHeight, ct).ConfigureAwait(false);
+            else
+                await RenderDynamicPreviewFramesAsync(startPoint, cache, width, height, ct, c => cache = c).ConfigureAwait(false);
         }
         finally
         {
             try
             {
-                if (cache is not null) await previewer.StopDynamicPreviewAsync(cache).ConfigureAwait(false);
+                if (realtime is not null) await previewer.StopDynamicPreviewAsync().ConfigureAwait(false);
+                else if (cache is not null) await previewer.StopDynamicPreviewAsync(cache).ConfigureAwait(false);
             }
             finally
             {
@@ -1424,6 +1435,120 @@ public partial class DraftPage : ContentPage, IDraftPage
             SetStateOK(Localized.DraftPage_EverythingFine);
         }
 
+    }
+
+    private async Task RenderRealtimePreviewFramesAsync(int startPoint, RealtimePreviewSession session, int canvasWidth, int canvasHeight,
+        int projectWidth, int projectHeight, CancellationToken ct)
+    {
+#if DIAGHUB_ENABLE_TRACE_SYSTEM
+        using var playbackMark = new UserMarkRange("Preview.RealtimePlayback", $"startFrame={startPoint}");
+#endif
+        var developerMode = SettingsManager.IsBoolSettingTrue("DeveloperMode");
+        var maxFrame = (int)Math.Max(previewer.TotalDuration, ProjectDuration);
+        var totalDisplay = TimeSpan.FromSeconds(ProjectDuration * SecondsPerFrame).ToString("mm\\:ss");
+        Queue<long> appliedFrameTimes = new();
+
+        SetStateBusy(Localized._Processing);
+
+        while (!ct.IsCancellationRequested)
+        {
+            var received = await session.ReceiveFrameAsync(ct).ConfigureAwait(false);
+            if (received is null) break;
+            var targetFrame = received.FrameIndex;
+            if (targetFrame > maxFrame) break;
+
+            var editorForFrame = await Dispatcher.DispatchAsync(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                _currentFrame = targetFrame;
+                PreparePreviewFrameLayout(targetFrame);
+                return ActivePreviewEditor;
+            });
+
+            var preparedPreviews = await DynamicPreviewProvider.PrepareRealtimeFrameAsync(received,
+                canvasWidth, canvasHeight, projectWidth, projectHeight, ct).ConfigureAwait(false);
+            if (preparedPreviews is null) continue;
+
+            var frameForThisUpdate = targetFrame;
+            var previewsForThisFrame = preparedPreviews;
+            await Dispatcher.DispatchAsync([MethodImpl(MethodImplOptions.AggressiveOptimization | MethodImplOptions.AggressiveInlining)] async () =>
+            {
+#if DIAGHUB_ENABLE_TRACE_SYSTEM
+                using var uiMark = new UserMarkRange("Preview.RealtimeUIUpdate", $"frame={frameForThisUpdate}");
+#endif
+                try
+                {
+                    if (ct.IsCancellationRequested) return;
+                    UpdatePlayheadPosition(TimelineScrollView.ScrollX);
+
+                    var timeX = FrameToPixel(frameForThisUpdate);
+                    var scrollX = TimelineScrollView.ScrollX;
+                    var viewportWidth = TimelineScrollView.Width;
+                    if (!IsPreviewForm && viewportWidth > 0)
+                    {
+                        double margin = 50;
+                        if (timeX < scrollX + margin)
+                        {
+                            await TimelineScrollView.ScrollToAsync(Math.Max(0, timeX - margin), 0, false);
+                            UpdatePlayheadPosition(TimelineScrollView.ScrollX);
+                        }
+                        else if (timeX > scrollX + viewportWidth - margin)
+                        {
+                            await TimelineScrollView.ScrollToAsync(timeX - viewportWidth + margin, 0, false);
+                            UpdatePlayheadPosition(TimelineScrollView.ScrollX);
+                        }
+                    }
+
+                    if (ct.IsCancellationRequested || frameForThisUpdate != (uint)_currentFrame
+                        || !ReferenceEquals(editorForFrame, ActivePreviewEditor)) return;
+                    CurrentPlayheadLabel.Text = $"{TimeSpan.FromSeconds(frameForThisUpdate * SecondsPerFrame):mm\\:ss\\.ff} / {totalDisplay}";
+                    ApplyPreparedPreviewFrame(editorForFrame, previewsForThisFrame, frameForThisUpdate);
+
+                    var appliedAt = Stopwatch.GetTimestamp();
+                    appliedFrameTimes.Enqueue(appliedAt);
+                    var cutoff = appliedAt - Stopwatch.Frequency;
+                    while (appliedFrameTimes.Count > 2 && appliedFrameTimes.Peek() < cutoff)
+                        appliedFrameTimes.Dequeue();
+                    double fps = 0;
+                    if (appliedFrameTimes.Count > 1)
+                    {
+                        var elapsed = Stopwatch.GetElapsedTime(appliedFrameTimes.Peek(), appliedAt).TotalSeconds;
+                        fps = (appliedFrameTimes.Count - 1) / Math.Max(0.001, elapsed);
+                    }
+                    var rate = fps <= 0
+                        ? "-- FPS"
+                        : fps < 1.5
+                            ? Localized.DraftPage_LivePreview_SecondPerFrame(1 / fps)
+                            : $"{fps:F1} FPS";
+                    if (developerMode) AlternativeStatusLabel.Text = rate;
+                }
+                catch (Exception ex)
+                {
+                    Log(ex, $"Apply real-time preview frame {frameForThisUpdate}", this);
+                    await PauseLivePreview();
+                    await MainThread.InvokeOnMainThreadAsync(() => SetPlayPauseIconToPlay());
+                    throw;
+                }
+            });
+            await session.AcknowledgeFrameAsync(ct).ConfigureAwait(false);
+        }
+
+        if (!ct.IsCancellationRequested)
+        {
+            if (IsPreviewForm)
+            {
+                await Dispatcher.DispatchAsync(() =>
+                {
+                    if (ct.IsCancellationRequested || !IsPreviewForm) return;
+                    _currentFrame = Math.Max(0, ProjectDuration - 1d);
+                    SyncClipEditorCurrentFrame();
+                    UpdatePlayheadPosition();
+                });
+            }
+            if (ct.IsCancellationRequested) return;
+            await PauseLivePreview();
+            SetStateOK(Localized.DraftPage_EverythingFine);
+        }
     }
 
     private static View CreatePropertiesPlaceholder(string text)

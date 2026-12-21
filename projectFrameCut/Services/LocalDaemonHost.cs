@@ -55,7 +55,7 @@ internal static class LocalDaemonHost
                         userDataRoot, appDataRoot, allowed, ffmpegRoot, token, allowLocalFiles: true),
                     message => Logger.Log(message), exposeLocalAccess: true);
                 await using var dispatcher = new DaemonDispatcher(sessions, descriptor, lifetime.Cancel, projectsRoot, lifetime.Token);
-                if (hostProcessId is > 0) await dispatcher.SetHostProcessAsync(hostProcessId.Value).ConfigureAwait(false);
+                if (hostProcessId is > 0) await dispatcher.SetHostProcessAsync(hostProcessId.Value, null, "", "").ConfigureAwait(false);
                 Logger.Log($"Local daemon {descriptor.ServerId:D} started.");
                 try
                 {
@@ -124,27 +124,23 @@ internal static class LocalDaemonHost
             using var host = System.Diagnostics.Process.GetProcessById(hostProcessId);
             await host.WaitForExitAsync(ct).ConfigureAwait(false);
             var exitCode = host.ExitCode;
+            var restartTarget = dispatcher.RestartTarget;
+            await dispatcher.CloseHostSessionsAsync().ConfigureAwait(false);
             if (exitCode == 0 || exitCode == -1)
             {
                 Logger.Log($"GUI host {hostProcessId} exited with code {exitCode}; skipping crash restart.");
                 return;
             }
 
-            var projectId = dispatcher.RestartProjectId;
-            if (string.IsNullOrWhiteSpace(projectId))
+            var projectIdentifier = restartTarget.Identifier;
+            if (string.IsNullOrWhiteSpace(projectIdentifier))
             {
-                Logger.Log($"GUI host {hostProcessId} exited with code {exitCode}, but no active project ID was recorded.", "warning");
+                Logger.Log($"GUI host {hostProcessId} exited with code {exitCode}, but no restart project identifier was recorded.", "warning");
                 return;
             }
 
-            Logger.Log($"GUI host {hostProcessId} exited with code {exitCode}; restarting local project {projectId}.");
-            if (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = "pjfc:",
-                    Arguments = $"\"local@{projectId}\" --fromCrashHandler --noSplash",
-                    UseShellExecute = true,
-                }) is null)
-                Logger.Log($"Failed to start the projectFrameCut protocol target for project {projectId}.", "error");
+            Logger.Log($"GUI host {hostProcessId} exited with code {exitCode}; restarting project {projectIdentifier}.");
+            RestartClient(projectIdentifier, restartTarget.AppUserModelId, restartTarget.ExecutablePath);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex)
@@ -153,33 +149,116 @@ internal static class LocalDaemonHost
         }
     }
 
+    private static void RestartClient(string projectIdentifier, string appUserModelId, string executablePath)
+    {
+#if WINDOWS
+        if (!string.IsNullOrWhiteSpace(appUserModelId))
+        {
+            int result = LocalDaemon.ActivateApplication(appUserModelId, projectIdentifier);
+            if (result < 0) System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(result);
+            return;
+        }
+#endif
+        if (string.IsNullOrWhiteSpace(executablePath) || !File.Exists(executablePath))
+            throw new InvalidOperationException("Cannot locate the GUI executable for the monitored process.");
+        var info = new System.Diagnostics.ProcessStartInfo(executablePath) { UseShellExecute = false };
+        info.ArgumentList.Add(projectIdentifier);
+        using var process = System.Diagnostics.Process.Start(info)
+            ?? throw new InvalidOperationException("Cannot start the projectFrameCut GUI.");
+        Logger.Log($"Started projectFrameCut process {process.Id} for project {projectIdentifier}.");
+    }
+
     private sealed class DaemonDispatcher(ManagedProjectSessions sessions, DaemonDescriptor descriptor, Action shutdown, string projectsRoot,
         CancellationToken lifetimeToken) : IRpcDispatcher, IAsyncDisposable
     {
         private readonly ProjectManagementService _projectManagement = new(projectsRoot);
         private readonly object _projectGate = new();
         private readonly SemaphoreSlim _hostMonitorGate = new(1, 1);
-        private readonly Dictionary<Guid, string> _sessionProjectIds = [];
+        private readonly SemaphoreSlim _hostSessionGate = new(1, 1);
+        private readonly Dictionary<Guid, (string? ProjectId, string Token)> _hostSessions = [];
         private CancellationTokenSource? _hostMonitorCancellation;
         private Task _hostMonitorTask = Task.CompletedTask;
-        private string? _restartProjectId;
+        private int _hostProcessId;
+        private bool _hostSessionsClosing;
+        private string? _restartProjectIdentifier;
+        private string _appUserModelId = "";
+        private string _executablePath = "";
 
-        public string? RestartProjectId
+        public (string? Identifier, string AppUserModelId, string ExecutablePath) RestartTarget
         {
-            get { lock (_projectGate) return _restartProjectId; }
+            get { lock (_projectGate) return (_restartProjectIdentifier, _appUserModelId, _executablePath); }
         }
 
-        public async Task SetHostProcessAsync(int processId)
+        public async Task CloseHostSessionsAsync()
+        {
+            await _hostSessionGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                KeyValuePair<Guid, (string? ProjectId, string Token)>[] hostSessions;
+                lock (_projectGate)
+                {
+                    _hostSessionsClosing = true;
+                    hostSessions = [.. _hostSessions];
+                    _hostSessions.Clear();
+                    _restartProjectIdentifier = null;
+                }
+
+                foreach (var (sessionId, session) in hostSessions)
+                    await CloseHostSessionAsync(sessionId, session.Token).ConfigureAwait(false);
+            }
+            finally { _hostSessionGate.Release(); }
+        }
+
+        private async Task CloseHostSessionAsync(Guid sessionId, string token)
+        {
+            try
+            {
+                var request = ProjectManagementClient.CreateRequest(ProjectManagementOperation.CloseProjectSession, new ProjectManagementRequest());
+                var response = await sessions.DispatchSessionAsync(sessionId, token, request).ConfigureAwait(false);
+                if (response.Error is { } error)
+                    Logger.Log($"Close daemon project session {sessionId:D} after GUI exit failed: {error.Message}", "warning");
+            }
+            catch (Exception ex)
+            {
+                Logger.Log(ex, $"Close daemon project session {sessionId:D} after GUI exit");
+            }
+        }
+
+        public async Task SetHostProcessAsync(int processId, string? projectIdentifier, string appUserModelId, string executablePath,
+            bool clearProjectIdentifier = false)
         {
             if (processId < 0) throw new ArgumentOutOfRangeException(nameof(processId));
             await _hostMonitorGate.WaitAsync(lifetimeToken).ConfigureAwait(false);
             try
             {
+                var newHostProcess = _hostProcessId != processId;
                 _hostMonitorCancellation?.Cancel();
                 await _hostMonitorTask.ConfigureAwait(false);
                 _hostMonitorCancellation?.Dispose();
                 _hostMonitorCancellation = null;
                 _hostMonitorTask = Task.CompletedTask;
+                lock (_projectGate)
+                {
+                    if (newHostProcess || processId == 0)
+                    {
+                        _hostSessionsClosing = false;
+                        _hostSessions.Clear();
+                        _restartProjectIdentifier = null;
+                    }
+                    if (processId > 0 && clearProjectIdentifier)
+                    {
+                        _hostSessions.Clear();
+                        _restartProjectIdentifier = null;
+                    }
+                    else if (processId > 0 && !string.IsNullOrWhiteSpace(projectIdentifier))
+                    {
+                        _hostSessions.Clear();
+                        _restartProjectIdentifier = projectIdentifier;
+                    }
+                    if (newHostProcess || !string.IsNullOrWhiteSpace(appUserModelId)) _appUserModelId = appUserModelId;
+                    if (newHostProcess || !string.IsNullOrWhiteSpace(executablePath)) _executablePath = executablePath;
+                    _hostProcessId = processId;
+                }
                 if (processId > 0)
                 {
                     _hostMonitorCancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
@@ -203,6 +282,7 @@ internal static class LocalDaemonHost
             {
                 _hostMonitorGate.Release();
                 _hostMonitorGate.Dispose();
+                _hostSessionGate.Dispose();
             }
         }
 
@@ -224,29 +304,45 @@ internal static class LocalDaemonHost
                     case DaemonOperation.ProjectManagement:
                         var project = RenderRpcSerializer.Deserialize<DaemonProjectRequest>(request.Payload);
                         var projectOperation = (ProjectManagementOperation)project.OperationCode;
-                        var projectRequest = projectOperation is ProjectManagementOperation.OpenProjectSession or ProjectManagementOperation.OpenEditingSession
+                        var opensProjectSession = projectOperation is ProjectManagementOperation.OpenProjectSession or ProjectManagementOperation.OpenEditingSession;
+                        var opensManagedSession = opensProjectSession || projectOperation == ProjectManagementOperation.OpenRenderSession;
+                        var projectRequest = opensProjectSession
                             ? RenderRpcSerializer.Deserialize<ProjectManagementRequest>(project.Payload)
                             : null;
-                        var projectId = projectRequest is null ? null : await ResolveProjectIdAsync(projectRequest, cancellationToken).ConfigureAwait(false);
-                        var projectResponse = await sessions.DispatchAsync(new RenderRequestEnvelope
+                        if (opensManagedSession) await _hostSessionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                        try
                         {
-                            RequestId = request.RequestId,
-                            ClientId = request.ClientId,
-                            ConnectionId = request.ConnectionId,
-                            ProtocolVersion = request.ProtocolVersion,
-                            OperationCode = project.OperationCode,
-                            Payload = project.Payload,
-                        }, cancellationToken).ConfigureAwait(false);
-                        if (projectResponse.Error is null && projectId is not null)
-                        {
-                            var opened = RenderRpcSerializer.Deserialize<ManagedProjectSessionInfo>(projectResponse.Payload);
-                            lock (_projectGate)
+                            if (opensManagedSession)
                             {
-                                _sessionProjectIds[opened.SessionId] = projectId;
-                                _restartProjectId = projectId;
+                                lock (_projectGate)
+                                    if (_hostSessionsClosing)
+                                        return Error(request, RenderErrorCode.Canceled, "The GUI host exited before the project session could be opened.");
                             }
+                            var projectId = projectRequest is null ? null : await ResolveProjectIdAsync(projectRequest, cancellationToken).ConfigureAwait(false);
+                            var projectResponse = await sessions.DispatchAsync(new RenderRequestEnvelope
+                            {
+                                RequestId = request.RequestId,
+                                ClientId = request.ClientId,
+                                ConnectionId = request.ConnectionId,
+                                ProtocolVersion = request.ProtocolVersion,
+                                OperationCode = project.OperationCode,
+                                Payload = project.Payload,
+                            }, cancellationToken).ConfigureAwait(false);
+                            if (projectResponse.Error is null && opensManagedSession)
+                            {
+                                var opened = RenderRpcSerializer.Deserialize<ManagedProjectSessionInfo>(projectResponse.Payload);
+                                lock (_projectGate)
+                                {
+                                    _hostSessions[opened.SessionId] = (projectId, opened.Token);
+                                    if (projectId is not null) _restartProjectIdentifier = $"local@{projectId}";
+                                }
+                            }
+                            return Wrap(request, projectResponse);
                         }
-                        return Wrap(request, projectResponse);
+                        finally
+                        {
+                            if (opensManagedSession) _hostSessionGate.Release();
+                        }
                     case DaemonOperation.SessionRpc:
                         var session = RenderRpcSerializer.Deserialize<DaemonSessionRequest>(request.Payload);
                         var inner = RenderRpcSerializer.Deserialize<RenderRequestEnvelope>(session.Envelope);
@@ -260,8 +356,13 @@ internal static class LocalDaemonHost
                             {
                                 lock (_projectGate)
                                 {
-                                    _sessionProjectIds.Remove(session.SessionId);
-                                    _restartProjectId = _sessionProjectIds.Values.FirstOrDefault();
+                                    if (_hostSessions.Remove(session.SessionId, out var closedSession)
+                                        && closedSession.ProjectId is { } closedProjectId
+                                        && _restartProjectIdentifier == $"local@{closedProjectId}")
+                                        _restartProjectIdentifier = _hostSessions.Values
+                                            .Select(s => s.ProjectId)
+                                            .FirstOrDefault(id => !string.IsNullOrWhiteSpace(id)) is { } nextProjectId
+                                            ? $"local@{nextProjectId}" : null;
                                 }
                             }
                             return Wrap(request, response);
@@ -296,7 +397,8 @@ internal static class LocalDaemonHost
                     case DaemonOperation.SetHostProcess:
                         var host = RenderRpcSerializer.Deserialize<DaemonHostProcessRequest>(request.Payload);
                         if (host.ProcessId < 0) return Error(request, RenderErrorCode.InvalidRequest, "Host process ID cannot be negative.");
-                        await SetHostProcessAsync(host.ProcessId).ConfigureAwait(false);
+                        await SetHostProcessAsync(host.ProcessId, host.ProjectIdentifier, host.AppUserModelId, host.ExecutablePath,
+                            host.ClearProjectIdentifier).ConfigureAwait(false);
                         return Reply(request, new EmptyResponse());
                     default:
                         return Error(request, RenderErrorCode.Unsupported, "Unsupported daemon operation.");

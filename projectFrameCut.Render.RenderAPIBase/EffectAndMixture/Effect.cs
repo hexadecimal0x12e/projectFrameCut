@@ -80,6 +80,13 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
         public bool IsDeterministic { get; }
 
         /// <summary>
+        /// Whether the output does not depend on the frame, progress, runtime context, time, or random state.
+        /// Defaults to <see langword="false"/>; implementations must confirm invariance before overriding to <see langword="true"/>.
+        /// </summary>
+        [JsonIgnore]
+        public bool IsFrameIndependent => false;
+
+        /// <summary>
         /// Indicates whether this effect can accept hardware-accelerated pictures (e.g., GPU textures) as input. 
         /// If true, the effect can process hardware-accelerated pictures directly; if false, the effect will require software-rendered pictures (e.g., CPU bitmaps) as input.
         /// </summary>

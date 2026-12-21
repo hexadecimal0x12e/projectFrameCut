@@ -51,14 +51,14 @@ internal sealed class FrameHashAnalysis(IReadOnlyList<IClip> clips, Cancellation
                             || p.IsFinalOutputSource()
                             || !DynamicEffectBindings.IsGraphProvider(p) && !p.Target.HasFlag(EffectTarget.ValueProvider)))
                     .OrderBy(p => p.Stage).ThenBy(p => p.Id).Select(p => DescribeProvider(clip, p, layout)).ToArray(),
-                Effects = Effects(clip).Where(e => e.Enabled && !DynamicEffectBindings.IsGraphEffect(e)
+                Effects = EnumerateEffects(clip).Where(e => e.Enabled && !DynamicEffectBindings.IsGraphEffect(e)
                         && (layout || !IsLayoutEffect(e))
                         && (layout || e.TypeOfEffect != EffectType.MixtureProvider)
                         && !providers.Any(p => p.Id.ToString() == e.BindedEffectProvidingSystemID))
                     .OrderBy(e => e.Index).Select(e => DescribeDeterministicEffect(e)).ToArray(),
                 SavedEffects = (clip.Effects ?? []).Where(e => e.Enabled
                         && !providers.Any(p => p.Id.ToString() == e.BindedEffectGroupID)
-                        && (layout || !Effects(clip).Any(instance => instance.TypeName == e.TypeName && IsLayoutEffect(instance))))
+                        && (layout || !EnumerateEffects(clip).Any(instance => instance.TypeName == e.TypeName && IsLayoutEffect(instance))))
                     .OrderBy(e => e.Index).Select(e => new
                     {
                         e.TypeName, e.FromPlugin, e.ImplementType, e.RelativeWidth, e.RelativeHeight, e.Parameters,
@@ -84,6 +84,7 @@ internal sealed class FrameHashAnalysis(IReadOnlyList<IClip> clips, Cancellation
     private static object DescribeClipState(IClip clip, bool layout)
     {
         var state = ReadProperties(clip, nameof(IClip.Effects), nameof(IClip.EffectProviders));
+        state[nameof(IClip.IsFrameIndependent)] = clip.IsFrameIndependent;
         if (!layout)
             foreach (string key in layoutProperties) state.Remove(key);
         return state;
@@ -97,7 +98,7 @@ internal sealed class FrameHashAnalysis(IReadOnlyList<IClip> clips, Cancellation
             throw new UnhashableInputException();
     }
 
-    private static IEnumerable<IEffect> Effects(IClip clip) => (clip.EffectsInstances ?? []).Where(e => e.Enabled).SelectMany(e => e switch
+    internal static IEnumerable<IEffect> EnumerateEffects(IClip clip) => (clip.EffectsInstances ?? []).Where(e => e.Enabled).SelectMany(e => e switch
     {
         IRenderEffectPipeline graph => graph.NodeEffects,
         FullDynamicVectorPipeline graph => graph.NodeEffects,
@@ -146,7 +147,7 @@ internal sealed class FrameHashAnalysis(IReadOnlyList<IClip> clips, Cancellation
                 endpoint = new { Source = DescribeProvider(source, output, layout), source.StartFrame, source.Duration };
             }
             var inputs = DynamicEffectBindings.InputFields(provider);
-            var effects = Effects(clip).Where(e => e.Enabled && e.BindedEffectProvidingSystemID == provider.Id.ToString()
+            var effects = EnumerateEffects(clip).Where(e => e.Enabled && e.BindedEffectProvidingSystemID == provider.Id.ToString()
                 && (layout || !IsLayoutEffect(e))).OrderBy(e => e.Index).ToArray();
             if (effects.Any(e => e.Parameters.Any(p => IsMutableInput(p.Value) && !inputs.ContainsKey(p.Key))))
                 throw new UnhashableInputException();

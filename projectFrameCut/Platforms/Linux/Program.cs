@@ -56,9 +56,9 @@ public class Program : GtkMauiApplication
             MyLoggerExtensions.LoggingDiagnosticInfo = true;
         }
 
-        if (!args.Any() || args.First() == "gui")
+        if (!args.Any() || args.First() == "gui" || IsProjectIdentifier(args[0]))
         {
-            args = args.Any() ? args.Skip(1).ToArray() : [];
+            args = args.Any() && args.First() == "gui" ? args.Skip(1).ToArray() : args;
             Console.WriteLine($"Launching GUI with parameters: '{string.Join(" ", args)}', press Ctrl+C to exit.");
         }
         else
@@ -69,6 +69,7 @@ public class Program : GtkMauiApplication
         {
             args = ParseProtocolArgs(args);
         }
+        MauiProgram.NoCrashHandler = args.Contains("--noCrashHandler", StringComparer.OrdinalIgnoreCase);
         if (args.Any(c => c.StartsWith("--overrideCulture")))
         {
             var overrideCulture = args.First(c => c.StartsWith("--overrideCulture")).Split('=')[1];
@@ -101,6 +102,7 @@ public class Program : GtkMauiApplication
         }
         catch (Exception ex)
         {
+            if (MauiProgram.NoCrashHandler) throw;
             MauiProgram.Crash(ex);
             return 1;
         }
@@ -109,6 +111,9 @@ public class Program : GtkMauiApplication
     [DoesNotReturn]
     public static void Crash(Exception ex)
     {
+        if (MauiProgram.NoCrashHandler)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex).Throw();
+
         MauiProgram.LogWriter?.Flush();
 
         try
@@ -216,6 +221,16 @@ Environment:
         Console.Error.WriteLine(logMessage);
         Environment.Exit(ex.HResult);
 
+    }
+
+    private static bool IsProjectIdentifier(string value)
+    {
+        var separator = value.IndexOf('@');
+        if (separator <= 0 || separator == value.Length - 1) return false;
+        var server = value[..separator];
+        var project = value[(separator + 1)..];
+        return (server.Equals("local", StringComparison.OrdinalIgnoreCase) || Guid.TryParse(server, out _))
+            && (Guid.TryParse(project, out _) || project.Length == 64 && project.All(Uri.IsHexDigit));
     }
 
     private static string[] ParseProtocolArgs(string[] args)

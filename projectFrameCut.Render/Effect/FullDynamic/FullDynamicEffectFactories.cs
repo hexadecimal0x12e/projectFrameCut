@@ -53,6 +53,7 @@ internal static class FullDynamicEffectFactories
         public string? BindedEffectProvidingSystemID { get => effect.BindedEffectProvidingSystemID; set => effect.BindedEffectProvidingSystemID = value; }
         public Dictionary<string, object> Parameters => effect.Parameters;
         public bool IsDeterministic => effect.IsDeterministic;
+        public bool IsFrameIndependent => effect.IsFrameIndependent;
         public bool IsReorderable => false;
         public IEffect WithParameters(Dictionary<string, object> parameters) => new StaticValueEffect((IValueProviderEffect)effect.WithParameters(parameters));
         public void Initialize() => effect.Initialize();

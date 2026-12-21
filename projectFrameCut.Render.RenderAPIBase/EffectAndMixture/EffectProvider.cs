@@ -19,7 +19,10 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
         /// <summary>Whether this node produces identical outputs for identical complete inputs.</summary>
         public bool IsDeterministic { get; }
 
-        /// <summary>Whether the node requires only its declared input values, with no frame or runtime context.</summary>
+        /// <summary>
+        /// Whether this node's output does not depend on the frame, progress, runtime context, time, or random state.
+        /// Defaults to <see langword="false"/>; implementations must confirm invariance before overriding to <see langword="true"/>.
+        /// </summary>
         public bool IsFrameIndependent => false;
 
         /// <summary>

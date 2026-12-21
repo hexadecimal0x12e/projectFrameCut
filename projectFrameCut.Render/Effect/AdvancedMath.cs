@@ -150,6 +150,7 @@ public sealed class AdvancedMathEffect(int inputCount) : IEffect, IMultipleOutpu
     public string TypeName => "AdvancedMath" + inputCount;
     public string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
     public EffectType TypeOfEffect => EffectType.NormalEffect;
     public EffectImplementType ImplementType => EffectImplementType.NotSpecified;
     public string Id { get; set; } = Guid.NewGuid().ToString();

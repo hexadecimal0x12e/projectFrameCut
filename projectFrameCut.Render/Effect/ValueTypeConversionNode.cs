@@ -64,6 +64,7 @@ public sealed class ValueTypeConversionNodeProvider : EffectProviderBase
 public sealed class ValueTypeConversionNodeEffect : IEffect
 {
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
     public string TypeName => "ValueTypeConversionNode";
     public string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public EffectType TypeOfEffect => EffectType.NormalEffect;

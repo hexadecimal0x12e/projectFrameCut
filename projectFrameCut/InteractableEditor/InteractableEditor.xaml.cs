@@ -192,6 +192,8 @@ namespace projectFrameCut.InteractableEditor
         private double _viewportPanLastY;
         private double _overviewPanStartX;
         private double _overviewPanStartY;
+        private bool _overviewDismissedByDoubleTap;
+        private bool _isPointerOverOverview;
 #if WINDOWS
         private Microsoft.UI.Xaml.UIElement? _windowsZoomTarget;
 #endif
@@ -217,6 +219,18 @@ namespace projectFrameCut.InteractableEditor
         public bool ShowRenderRectOverlay { get; set; } = true;
         public bool EnableSnapping { get; set { if (field == value) return; field = value; OnPropertyChanged(); } } = true;
         public bool LockLayout { get; set { if (field == value) return; field = value; OnPropertyChanged(); } } = false;
+        private bool? _realtimePreviewModeOverride;
+        public bool RealtimePreviewMode
+        {
+            get => _realtimePreviewModeOverride ?? DynamicPreviewSettings.RealtimeMode;
+            set
+            {
+                if (value == RealtimePreviewMode) return;
+                _realtimePreviewModeOverride = value;
+                OnPropertyChanged();
+                LogDiagnostic($"Realtime preview mode override now is {value} (current session only).");
+            }
+        }
         public bool EnableKeyframeRecording { get; set { if (field == value) return; field = value; OnPropertyChanged(); } } = false;
         public bool AllowClipOutOfBounds
         {
@@ -1125,6 +1139,16 @@ namespace projectFrameCut.InteractableEditor
             CheckerboardBackgroundView.Drawable = new CheckerboardDrawable();
             ThicknessEntry.Text = DefaultReferenceLineThickness.ToString("F1");
 
+#if !ANDROID
+            var viewportPinch = new PinchGestureRecognizer();
+            viewportPinch.PinchUpdated += OnViewportPinchUpdated;
+            ViewportRoot.GestureRecognizers.Add(viewportPinch);
+
+            var viewportPan = new PanGestureRecognizer { TouchPoints = 2 };
+            viewportPan.PanUpdated += OnViewportPanUpdated;
+            ViewportRoot.GestureRecognizers.Add(viewportPan);
+#endif
+
             var canvasTap = new TapGestureRecognizer();
             canvasTap.Tapped += OnEditorCanvasTapped;
             EditorCanvas.GestureRecognizers.Add(canvasTap);
@@ -1198,7 +1222,7 @@ namespace projectFrameCut.InteractableEditor
                     break;
                 case GestureStatus.Running:
                     ApplyZoom(
-                        Math.Clamp(ZoomScale * e.Scale, MinZoomScale, MaxZoomScale),
+                        Math.Clamp(_pinchStartScale * e.Scale, MinZoomScale, MaxZoomScale),
                         e.ScaleOrigin.X * _canvasWidth,
                         e.ScaleOrigin.Y * _canvasHeight);
                     break;
@@ -1251,7 +1275,13 @@ namespace projectFrameCut.InteractableEditor
         {
             if (!_isViewportPinching) return;
 
+            var oldScale = ZoomScale;
             var targetScale = Math.Clamp(_pinchStartScale * scale, MinZoomScale, MaxZoomScale);
+            if (targetScale != oldScale)
+            {
+                _overviewDismissedByDoubleTap = false;
+                OverviewHost.Opacity = _isPointerOverOverview ? 1d : 0.5d;
+            }
             var contentX = (_androidViewportStartFocalPoint.X - _androidViewportStartTranslationX) / _pinchStartScale;
             var contentY = (_androidViewportStartFocalPoint.Y - _androidViewportStartTranslationY) / _pinchStartScale;
             _zoomScale = targetScale;
@@ -1267,6 +1297,7 @@ namespace projectFrameCut.InteractableEditor
             {
                 ReleaseOverviewImageSource();
             }
+            UpdateOverviewVisibility();
             UpdateZoomControls();
             UpdateOverviewViewport();
         }
@@ -1373,10 +1404,16 @@ namespace projectFrameCut.InteractableEditor
         private void ApplyZoom(double targetScale, double focalX, double focalY)
         {
             var oldScale = ZoomScale;
+            targetScale = Math.Clamp(targetScale, MinZoomScale, MaxZoomScale);
+            if (targetScale != oldScale)
+            {
+                _overviewDismissedByDoubleTap = false;
+                OverviewHost.Opacity = _isPointerOverOverview ? 1d : 0.5d;
+            }
             var contentX = (focalX - ZoomContent.TranslationX) / oldScale;
             var contentY = (focalY - ZoomContent.TranslationY) / oldScale;
 
-            _zoomScale = Math.Clamp(targetScale, MinZoomScale, MaxZoomScale);
+            _zoomScale = targetScale;
             ZoomContent.Scale = _zoomScale;
             ZoomContent.TranslationX = focalX - contentX * _zoomScale;
             ZoomContent.TranslationY = focalY - contentY * _zoomScale;
@@ -1389,6 +1426,7 @@ namespace projectFrameCut.InteractableEditor
             {
                 ReleaseOverviewImageSource();
             }
+            UpdateOverviewVisibility();
             UpdateZoomControls();
             UpdateOverviewViewport();
         }
@@ -1449,7 +1487,7 @@ namespace projectFrameCut.InteractableEditor
                 await Dispatcher.DispatchAsync(() =>
                 {
                     OverviewImage.Source = source;
-                    OverviewHost.IsVisible = source is not null;
+                    UpdateOverviewVisibility();
                     UpdateOverviewViewport();
                     UpdateBottomControlsVisibility(GetRenderRect());
                 });
@@ -1466,8 +1504,18 @@ namespace projectFrameCut.InteractableEditor
             Interlocked.Increment(ref _overviewImageSourceVersion);
             _overviewImageSourceRequested = false;
             OverviewImage.Source = null;
-            OverviewHost.IsVisible = false;
+            UpdateOverviewVisibility();
             UpdateBottomControlsVisibility(GetRenderRect());
+        }
+
+        private void UpdateOverviewVisibility()
+        {
+            var viewportWidth = ViewportRoot.Width > 0d ? ViewportRoot.Width : _canvasWidth;
+            var overviewWidth = OverviewHost.Width > 0d ? OverviewHost.Width : OverviewHost.WidthRequest;
+            OverviewHost.IsVisible = OverviewImage.Source is not null
+                && ZoomScale > MinZoomScale
+                && !_overviewDismissedByDoubleTap
+                && (viewportWidth <= 0d || overviewWidth <= viewportWidth * 0.5d);
         }
 
         private void ClampViewportTranslation()
@@ -1542,6 +1590,27 @@ namespace projectFrameCut.InteractableEditor
             SetViewportCenter(
                 (point.X - imageRect.X) / imageRect.Width,
                 (point.Y - imageRect.Y) / imageRect.Height);
+        }
+
+        private void OnOverviewDoubleTapped(object? sender, TappedEventArgs e)
+        {
+            _overviewDismissedByDoubleTap = true;
+            _isPointerOverOverview = false;
+            OverviewHost.Opacity = 0.5d;
+            UpdateOverviewVisibility();
+            UpdateBottomControlsVisibility(GetRenderRect());
+        }
+
+        private void OnOverviewPointerEntered(object? sender, PointerEventArgs e)
+        {
+            _isPointerOverOverview = true;
+            OverviewHost.Opacity = 1d;
+        }
+
+        private void OnOverviewPointerExited(object? sender, PointerEventArgs e)
+        {
+            _isPointerOverOverview = false;
+            OverviewHost.Opacity = 0.5d;
         }
 
         private void OnOverviewPanUpdated(object? sender, PanUpdatedEventArgs e)
@@ -1631,7 +1700,7 @@ namespace projectFrameCut.InteractableEditor
             _overviewImageSourceProvider = provider;
             _overviewImageSourceRequested = false;
             OverviewImage.Source = null;
-            OverviewHost.IsVisible = false;
+            UpdateOverviewVisibility();
             if (provider is not null && ZoomScale > MinZoomScale)
             {
                 EnsureOverviewImageSource();
@@ -1861,6 +1930,7 @@ namespace projectFrameCut.InteractableEditor
         {
             base.OnSizeAllocated(width, height);
             UpdateCanvasSize(width, height, true);
+            UpdateOverviewVisibility();
         }
 
         public void UpdateCanvasSize(double width, double height, bool ignorePositionProvider = false)

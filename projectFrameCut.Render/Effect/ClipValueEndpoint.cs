@@ -7,6 +7,7 @@ namespace projectFrameCut.Render.Effect;
 public abstract class ClipValueEndpointProvider : EffectProviderBase, IClipValueEndpointProvider, IEffectProvider
 {
     public override bool IsDeterministic => true;
+    public override bool IsFrameIndependent => true;
 
     public override IReadOnlyList<EffectStage> SupportedStages => EffectStages.Values;
     public abstract bool IsExport { get; }
@@ -62,6 +63,7 @@ public sealed class ClipValueImportProvider : ClipValueEndpointProvider
 public sealed class ClipValueEndpointEffect(string typeName, bool isExport) : IEffect
 {
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
     public bool AcceptsHwAccelPictures => true;
 
     public string TypeName => typeName;

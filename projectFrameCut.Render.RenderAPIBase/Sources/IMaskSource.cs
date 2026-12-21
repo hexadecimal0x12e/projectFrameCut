@@ -6,6 +6,10 @@ namespace projectFrameCut.Render.RenderAPIBase.Sources;
 public interface IMaskSource
 {
     bool IsDeterministic { get; }
+    /// <summary>
+    /// Whether the mask output is invariant across frames. Keep the default <see langword="false"/> unless confirmed.
+    /// </summary>
+    bool IsFrameIndependent => false;
     string TypeName { get; }
     IReadOnlyList<EffectArgumentFieldDescriptor> Fields { get; }
 

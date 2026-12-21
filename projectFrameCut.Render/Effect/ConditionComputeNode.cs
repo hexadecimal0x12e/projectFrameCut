@@ -56,6 +56,7 @@ internal static class EffectBranchState
 public sealed class ConditionComputeNodeEffect : IEffect, IMultipleOutputEffect
 {
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
     public bool AcceptsHwAccelPictures => true;
 
     public string TypeName => "ConditionComputeNode";

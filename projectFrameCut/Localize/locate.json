@@ -13330,6 +13330,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "InteractableEditor_RealtimePreviewMode",
+        "Value": "\u5B9E\u65F6\u6A21\u5F0F\uFF08\u5355\u6B21\u8986\u76D6\uFF09",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "en-US": [
@@ -27179,6 +27187,14 @@
       {
         "Id": "DraftSettingPage_Remote_Refresh",
         "Value": "Check connection",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "InteractableEditor_RealtimePreviewMode",
+        "Value": "Real-time mode (this session only)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -41047,6 +41063,14 @@
       {
         "Id": "DraftSettingPage_Remote_Refresh",
         "Value": "\u6AA2\u67E5\u9023\u7DDA",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "InteractableEditor_RealtimePreviewMode",
+        "Value": "Real-time mode (this session only)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -54925,6 +54949,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "InteractableEditor_RealtimePreviewMode",
+        "Value": "Real-time mode (this session only)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "ko-KR": [
@@ -68785,6 +68817,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "InteractableEditor_RealtimePreviewMode",
+        "Value": "Real-time mode (this session only)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "fr-FR": [
@@ -82638,6 +82678,14 @@
       {
         "Id": "DraftSettingPage_Remote_Refresh",
         "Value": "V\u00E9rifier la connexion",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "InteractableEditor_RealtimePreviewMode",
+        "Value": "Real-time mode (this session only)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -96508,6 +96556,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "InteractableEditor_RealtimePreviewMode",
+        "Value": "Real-time mode (this session only)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "de-DE": [
@@ -110373,6 +110429,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "InteractableEditor_RealtimePreviewMode",
+        "Value": "Real-time mode (this session only)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "es-ES": [
@@ -124231,6 +124295,14 @@
       {
         "Id": "DraftSettingPage_Remote_Refresh",
         "Value": "Comprobar conexi\u00F3n",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "InteractableEditor_RealtimePreviewMode",
+        "Value": "Real-time mode (this session only)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -138101,6 +138173,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "InteractableEditor_RealtimePreviewMode",
+        "Value": "Real-time mode (this session only)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "pl-PL": [
@@ -151957,6 +152037,14 @@
       {
         "Id": "DraftSettingPage_Remote_Refresh",
         "Value": "Sprawd\u017A po\u0142\u0105czenie",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "InteractableEditor_RealtimePreviewMode",
+        "Value": "Real-time mode (this session only)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -165818,6 +165906,14 @@
       {
         "Id": "DraftSettingPage_Remote_Refresh",
         "Value": "Verificar conex\u00E3o",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "InteractableEditor_RealtimePreviewMode",
+        "Value": "Real-time mode (this session only)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -179686,6 +179782,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "InteractableEditor_RealtimePreviewMode",
+        "Value": "Real-time mode (this session only)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "tr-TR": [
@@ -193543,6 +193647,14 @@
       {
         "Id": "DraftSettingPage_Remote_Refresh",
         "Value": "Ba\u011Flant\u0131y\u0131 denetle",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "InteractableEditor_RealtimePreviewMode",
+        "Value": "Real-time mode (this session only)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],

@@ -19,6 +19,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public ClipMode ClipType => ClipMode.PhotoClip;
         public string FromPlugin => projectFrameCut.Render.Plugin.InternalPluginBase.InternalPluginBaseID;
         public bool IsVector => true;
+        public bool IsFrameIndependent => true;
 
         public Guid Id { get; init; }
         public string Name { get; init; }

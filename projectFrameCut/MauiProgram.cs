@@ -700,6 +700,7 @@ namespace projectFrameCut
             }
             catch (Exception ex)
             {
+                if (NoCrashHandler) throw;
                 Debug.WriteLine($"FATAL Error creating MAUI App: {ex.Message}");
 #if ANDROID
                 Android.Util.Log.Wtf("projectFrameCut", $"Oh no! application can't be launched because of a {ex.GetType().Name} exception:{ex.Message}.");

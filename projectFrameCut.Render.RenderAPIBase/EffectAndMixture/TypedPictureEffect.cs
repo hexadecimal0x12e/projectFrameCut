@@ -10,6 +10,7 @@ public abstract class TypedPictureEffect(IEffect inner) : IEffect, IDisposable
     protected IEffect Inner { get; } = inner;
     public bool Owns(IEffect effect) => ReferenceEquals(Inner, effect);
     public bool IsDeterministic => Inner.IsDeterministic;
+    public bool IsFrameIndependent => Inner.IsFrameIndependent;
     public string FromPlugin => Inner.FromPlugin;
     public string TypeName => Inner.TypeName;
     public EffectType TypeOfEffect => Inner.TypeOfEffect;

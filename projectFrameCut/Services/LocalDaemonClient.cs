@@ -26,8 +26,12 @@ internal sealed class DaemonServerConnection(DaemonDescriptor descriptor) : IPro
 
 internal static class LocalDaemon
 {
+    public static bool IsSupportedPlatform => OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
+
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static DaemonServerConnection? _connection;
+    private static int _hostProcessMonitoringActive;
+    private static int _crashRestartTargetActive;
 
     /// <summary>
     /// Set by the --noDaemon command line switch to ignore any running daemon for the current run.
@@ -41,14 +45,21 @@ internal static class LocalDaemon
         false;
 #endif
 
-    internal static async Task<DaemonServerConnection> EnsureStartedAsync(CancellationToken ct = default, int? hostProcessId = null)
+    internal static bool IsCrashRestartTargetActive => Volatile.Read(ref _crashRestartTargetActive) != 0;
+
+    internal static void SetCrashRestartTargetActive(bool active) =>
+        Volatile.Write(ref _crashRestartTargetActive,
+            active && Volatile.Read(ref _hostProcessMonitoringActive) != 0 ? 1 : 0);
+
+    internal static async Task<DaemonServerConnection> EnsureStartedAsync(CancellationToken ct = default, int? hostProcessId = null,
+        string? projectIdentifier = null)
     {
         await Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             if (_connection is not null && await PingAsync(_connection, ct).ConfigureAwait(false))
             {
-                if (hostProcessId.HasValue) await RegisterHostProcessAsync(_connection, hostProcessId.Value, ct).ConfigureAwait(false);
+                if (hostProcessId.HasValue) await RegisterHostProcessAsync(_connection, hostProcessId.Value, projectIdentifier, ct).ConfigureAwait(false);
                 return _connection;
             }
             _connection = null;
@@ -66,7 +77,7 @@ internal static class LocalDaemon
                 if (await PingAsync(existing, ct, 2).ConfigureAwait(false))
                 {
                     _connection = existing;
-                    if (hostProcessId.HasValue) await RegisterHostProcessAsync(existing, hostProcessId.Value, ct).ConfigureAwait(false);
+                    if (hostProcessId.HasValue) await RegisterHostProcessAsync(existing, hostProcessId.Value, projectIdentifier, ct).ConfigureAwait(false);
                     return existing;
                 }
                 await Task.Delay(100, ct).ConfigureAwait(false);
@@ -86,7 +97,7 @@ internal static class LocalDaemon
                     if (await PingAsync(connection, timeout.Token).ConfigureAwait(false))
                     {
                         _connection = connection;
-                        if (hostProcessId.HasValue) await RegisterHostProcessAsync(connection, hostProcessId.Value, timeout.Token).ConfigureAwait(false);
+                        if (hostProcessId.HasValue) await RegisterHostProcessAsync(connection, hostProcessId.Value, projectIdentifier, timeout.Token).ConfigureAwait(false);
                         return connection;
                     }
                 }
@@ -106,24 +117,50 @@ internal static class LocalDaemon
         catch (ArgumentException) { return false; }
     }
 
-    private static async Task RegisterHostProcessAsync(DaemonServerConnection connection, int processId, CancellationToken ct)
+    private static async Task RegisterHostProcessAsync(DaemonServerConnection connection, int processId, string? projectIdentifier, CancellationToken ct)
     {
-        await using var transport = connection.Connect("projects", $"daemon-host-{Guid.NewGuid():N}");
-        var request = new RenderRequestEnvelope
+        try
         {
-            RequestId = Guid.NewGuid(),
-            ClientId = "daemon-host",
-            OperationCode = (int)DaemonOperation.SetHostProcess,
-            Payload = RenderRpcSerializer.Serialize(new DaemonHostProcessRequest { ProcessId = processId }),
-        };
-        var response = await transport.SendAsync(request, ct).ConfigureAwait(false);
-        if (response.RequestId != request.RequestId) throw new IOException("Daemon host registration response request ID mismatch.");
-        if (response.Error is { Code: RenderErrorCode.Unsupported })
-        {
-            Logger.Log("The running local daemon does not support host process monitoring; restart the daemon to enable crash recovery.", "warning");
-            return;
+#if WINDOWS
+            var appUserModelId = WinUI.App.IsPackaged() ? $"{WinUI.App.GetPackageFamilyName()}!App" : "";
+#else
+            const string appUserModelId = "";
+#endif
+            await using var transport = connection.Connect("projects", $"daemon-host-{Guid.NewGuid():N}");
+            var request = new RenderRequestEnvelope
+            {
+                RequestId = Guid.NewGuid(),
+                ClientId = "daemon-host",
+                OperationCode = (int)DaemonOperation.SetHostProcess,
+                Payload = RenderRpcSerializer.Serialize(new DaemonHostProcessRequest
+                {
+                    ProcessId = processId,
+                    ProjectIdentifier = projectIdentifier ?? "",
+                    AppUserModelId = appUserModelId,
+                    ExecutablePath = Environment.ProcessPath ?? "",
+                    ClearProjectIdentifier = projectIdentifier is not null && projectIdentifier.Length == 0,
+                }),
+            };
+            var response = await transport.SendAsync(request, ct).ConfigureAwait(false);
+            if (response.RequestId != request.RequestId) throw new IOException("Daemon host registration response request ID mismatch.");
+            if (response.Error is { Code: RenderErrorCode.Unsupported })
+            {
+                Logger.Log("The running local daemon does not support host process monitoring; restart the daemon to enable crash recovery.", "warning");
+                Volatile.Write(ref _hostProcessMonitoringActive, 0);
+                Volatile.Write(ref _crashRestartTargetActive, 0);
+                return;
+            }
+            if (response.Error is { } error) throw new RenderRpcException(error);
+            Volatile.Write(ref _hostProcessMonitoringActive, processId > 0 ? 1 : 0);
+            if (processId == 0 || projectIdentifier is not null)
+                SetCrashRestartTargetActive(!string.IsNullOrWhiteSpace(projectIdentifier));
         }
-        if (response.Error is { } error) throw new RenderRpcException(error);
+        catch
+        {
+            Volatile.Write(ref _hostProcessMonitoringActive, 0);
+            Volatile.Write(ref _crashRestartTargetActive, 0);
+            throw;
+        }
     }
 
     private static void Spawn(int? hostProcessId)
@@ -133,10 +170,9 @@ internal static class LocalDaemon
         {
             try
             {
-                var manager = (IApplicationActivationManager)new ApplicationActivationManager();
                 var arguments = $"daemon --dataRoot=\"{MauiProgram.BasicDataPath}\" --userDataRoot=\"{MauiProgram.DataPath}\"";
                 if (hostProcessId is > 0) arguments += $" --hostPid={hostProcessId.Value}";
-                int result = manager.ActivateApplication($"{WinUI.App.GetPackageFamilyName()}!Daemon", arguments, 0, out _);
+                int result = ActivateApplication($"{WinUI.App.GetPackageFamilyName()}!Daemon", arguments);
                 if (result < 0) System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(result);
                 Logger.Log("Activated the local daemon through its application identity.");
                 return;
@@ -180,6 +216,12 @@ internal static class LocalDaemon
     [System.Runtime.InteropServices.ComImport]
     [System.Runtime.InteropServices.Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")]
     private class ApplicationActivationManager;
+
+    internal static int ActivateApplication(string appUserModelId, string arguments)
+    {
+        var manager = (IApplicationActivationManager)new ApplicationActivationManager();
+        return manager.ActivateApplication(appUserModelId, arguments, 0, out _);
+    }
 #endif
 
     private static async Task<bool> PingAsync(DaemonServerConnection connection, CancellationToken ct, int timeoutSeconds = 5)

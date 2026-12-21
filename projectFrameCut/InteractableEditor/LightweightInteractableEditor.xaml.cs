@@ -394,6 +394,7 @@ public partial class LightweightInteractableEditor : ContentView, IInteractableE
             if (Host.Content is HdrPreviewView currentHdr && incoming is HdrPreviewView incomingHdr)
             {
                 currentHdr.Frame = incomingHdr.Frame;
+                currentHdr.Rotation = incomingHdr.Rotation;
                 return;
             }
 
@@ -415,6 +416,7 @@ public partial class LightweightInteractableEditor : ContentView, IInteractableE
 
             var next = ReferenceEquals(_activeImage, _imageA) ? _imageB! : _imageA!;
             next.Aspect = incoming.Aspect;
+            next.Rotation = incoming.Rotation;
             next.Source = incoming.Source;
             next.IsVisible = true;
             _activeImage!.IsVisible = false;

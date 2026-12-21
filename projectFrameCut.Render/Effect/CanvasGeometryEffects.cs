@@ -9,6 +9,7 @@ namespace projectFrameCut.Render.Effect;
 public sealed class ResizeEffect : INormalEffect
 {
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
     public bool Enabled { get; set; } = true;
     public int Index { get; set; }
     public string Name { get; set; } = "Resize";
@@ -41,6 +42,7 @@ public sealed class ResizeEffect : INormalEffect
 public sealed class RotateEffect : INormalEffect
 {
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
     public bool Enabled { get; set; } = true;
     public int Index { get; set; }
     public string Name { get; set; } = "Rotate";
@@ -64,6 +66,7 @@ public sealed class RotateEffect : INormalEffect
 public sealed class PlaceEffect : INormalEffect
 {
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
     public bool Enabled { get; set; } = true;
     public int Index { get; set; }
     public string Name { get; set; } = "Place";
@@ -100,6 +103,7 @@ public sealed class ResizeEffectProvider : EffectProviderBase
 {
     public ResizeEffectProvider() { Name = "Resize"; SetField("Width", 1920); SetField("Height", 1080); SetField("PreserveAspectRatio", true); }
     public override bool IsDeterministic => true;
+    public override bool IsFrameIndependent => true;
     public override string TypeName => "Resize";
     public override string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public override EffectType TypeOfEffect => EffectType.NormalEffect;
@@ -114,6 +118,7 @@ public sealed class RotateEffectProvider : EffectProviderBase
 {
     public RotateEffectProvider() { Name = "Rotate"; SetField("Angle", 0f); }
     public override bool IsDeterministic => true;
+    public override bool IsFrameIndependent => true;
     public override string TypeName => "Rotate";
     public override string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public override EffectType TypeOfEffect => EffectType.NormalEffect;
@@ -127,6 +132,7 @@ public sealed class PlaceEffectProvider : EffectProviderBase
 {
     public PlaceEffectProvider() { Name = "Place"; SetField("TargetX", 0); SetField("TargetY", 0); SetField("TargetWidth", 1920); SetField("TargetHeight", 1080); }
     public override bool IsDeterministic => true;
+    public override bool IsFrameIndependent => true;
     public override string TypeName => "Place";
     public override string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public override EffectType TypeOfEffect => EffectType.NormalEffect;

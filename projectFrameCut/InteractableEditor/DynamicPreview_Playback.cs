@@ -78,6 +78,44 @@ namespace projectFrameCut.InteractableEditor
                 finally { ReleaseClipsSnapshot(); }
             }, token).ConfigureAwait(false);
         }
+
+        internal async Task<IReadOnlyList<PreparedPreview>> PrepareRealtimeFrameAsync(RealtimePreviewFrame frame,
+            int canvasWidth, int canvasHeight, int projectWidth, int projectHeight, CancellationToken token)
+        {
+            using var effectScope = effectRuntime.Enter();
+            return await Task.Run<IReadOnlyList<PreparedPreview>>(() =>
+            {
+                var clips = AcquireClipsSnapshot();
+                try
+                {
+                    var requests = ResolveRequests(clips, frame.FrameIndex, projectWidth, projectHeight);
+                    var received = new Dictionary<Guid, RealtimePreviewClipFrame>(frame.Clips.Count);
+                    foreach (var clip in frame.Clips) received[clip.ClipId] = clip;
+                    var prepared = new PreparedPreview[requests.Count];
+                    for (var i = 0; i < requests.Count; i++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var clip = ClipArgumentBinding.InitializeFrame(requests[requests.Count - i - 1].Clip, frame.FrameIndex);
+                        if (received.TryGetValue(clip.Id, out var incoming))
+                        {
+                            var data = incoming.Data;
+                            var source = PreviewFrameMaterializer.FromData(new PreviewFrameSource("", data.Width, data.Height,
+                                data.ScRgb ? PreviewPixelFormat.Rgba16FloatScRgb : PreviewPixelFormat.EncodedImage, false), data);
+                            prepared[i] = CreatePreparedClipPreview(clip, source, incoming.Positioned);
+                        }
+                        else
+                        {
+                            prepared[i] = new PreparedPreview(clip.Id, null,
+                                $"Realtime preview frame is missing for clip '{clip.Name}' at frame {frame.FrameIndex}.", clip);
+                        }
+                    }
+                    SuppressCompositedPreviews(prepared);
+                    ComposeTransparentHdrPreviews(prepared, canvasWidth, canvasHeight, projectWidth, projectHeight, frame.FrameIndex, token);
+                    return prepared;
+                }
+                finally { ReleaseClipsSnapshot(); }
+            }, token).ConfigureAwait(false);
+        }
     }
 }
 
@@ -86,6 +124,7 @@ namespace projectFrameCut.LivePreview
     public partial class LivePreviewer
     {
         private DynamicPreviewCache? _dynamicPreviewCache;
+        private RealtimePreviewSession? _realtimePreview;
         private MemoryPreviewCache? _retainedMemoryPreview;
         private string? _retainedMemoryPreviewKey;
         private readonly ConcurrentDictionary<string, DynamicPreviewFrameStore> _dynamicPreviewFrameStores = new(StringComparer.Ordinal);
@@ -130,6 +169,11 @@ namespace projectFrameCut.LivePreview
             await _dynamicPreviewControlGate.WaitAsync(token).ConfigureAwait(false);
             try
             {
+                if (_realtimePreview is { } realtime)
+                {
+                    _realtimePreview = null;
+                    await realtime.StopAsync().ConfigureAwait(false);
+                }
                 if (_dynamicPreviewCache is not null)
                 {
                     var previous = _dynamicPreviewCache;
@@ -232,6 +276,12 @@ namespace projectFrameCut.LivePreview
             await _dynamicPreviewControlGate.WaitAsync().ConfigureAwait(false);
             try
             {
+                if (_realtimePreview is { } realtime && cache is null)
+                {
+                    _realtimePreview = null;
+                    await realtime.StopAsync().ConfigureAwait(false);
+                    if (!clearCache) return;
+                }
                 if (cache is not null && !ReferenceEquals(_dynamicPreviewCache, cache)) return;
                 cache = _dynamicPreviewCache;
                 _dynamicPreviewCache = null;
@@ -260,6 +310,80 @@ namespace projectFrameCut.LivePreview
                 }
                 _dynamicPreviewControlGate.Release();
             }
+        }
+
+        internal async Task<RealtimePreviewSession> StartRealtimePreviewAsync(uint startFrame, int canvasWidth, int canvasHeight,
+            int projectWidth, int projectHeight, double frameRate, CancellationToken token)
+        {
+            await _dynamicPreviewControlGate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (_realtimePreview is { } previousRealtime)
+                {
+                    _realtimePreview = null;
+                    await previousRealtime.StopAsync().ConfigureAwait(false);
+                }
+                if (_dynamicPreviewCache is not null)
+                {
+                    var previous = _dynamicPreviewCache;
+                    _dynamicPreviewCache = null;
+                    previous.Cancel();
+                    try
+                    {
+                        await previous.Client.StopDynamicPreviewAsync(new()
+                        {
+                            SessionId = previous.Session.SessionId, PlaybackId = previous.Session.PlaybackId,
+                        }).ConfigureAwait(false);
+                    }
+                    finally { await previous.StopAsync().ConfigureAwait(false); }
+                }
+                var client = RpcClient ?? RenderRpcBootstrap.Client;
+                var sessionId = RenderSessionId;
+                var playbackId = Guid.NewGuid();
+                var receiver = new RealtimePreviewSession();
+                try
+                {
+                    var startAudio = HasAudioSources();
+                    if (startAudio)
+                    {
+                        try { await SyncPreviewAudioVolumeAsync(client, sessionId, token, force: true).ConfigureAwait(false); }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                        catch (Exception ex) { Log(ex, "Set realtime preview startup volume", this); }
+                    }
+                    var session = await client.StartDynamicPreviewAsync(new()
+                    {
+                        SessionId = sessionId, PlaybackId = playbackId, StartFrame = startFrame,
+                        CanvasWidth = canvasWidth, CanvasHeight = canvasHeight, ProjectWidth = projectWidth, ProjectHeight = projectHeight,
+                        FrameRate = frameRate, StartAudio = startAudio,
+                        MaxParallelWorkers = RenderSchedulingSettings.MaxParallelWorkers,
+                        AllowWorkerOversubscription = RenderSchedulingSettings.AllowWorkerOversubscription,
+                        RenderAheadFrames = RenderSchedulingSettings.RenderAheadFrames,
+                        EnableThreadAffinity = RenderSchedulingSettings.EnableThreadAffinity,
+                        WorkerCPUCoreIndexs = RenderSchedulingSettings.WorkerCPUCoreIndexs,
+                        EnableMemoryBudget = RenderSchedulingSettings.EnableMemoryBudget,
+                        MaxBufferedBytes = RenderSchedulingSettings.MaxBufferedBytes,
+                        DisableGpuBufferPoolLimit = !RenderSchedulingSettings.EnableGpuBufferPoolLimit,
+                        GpuBufferPoolMaxBytes = RenderSchedulingSettings.GpuBufferPoolMaxBytes,
+                        PreviewPipeName = receiver.PipeName, PreviewPipeToken = receiver.PipeToken,
+                        PreviewClipPoolMaxBytes = 0, PreviewBufferSeconds = 1,
+                        UsePreviewMetadata = false, DisableSourceFrameCache = true,
+                        PreferredPixelFormat = OperatingSystem.IsWindows() && DefaultOutputMode != NativePreviewOutputMode.Disabled
+                            ? PreviewPixelFormat.Rgba16FloatScRgb : PreviewPixelFormat.EncodedImage,
+                        RealtimeMode = true,
+                    }, token).AsTask().ConfigureAwait(false);
+                    receiver.Attach(client, session);
+                    _realtimePreview = receiver;
+                    return receiver;
+                }
+                catch
+                {
+                    try { await client.StopDynamicPreviewAsync(new() { SessionId = sessionId, PlaybackId = playbackId }).ConfigureAwait(false); }
+                    catch (Exception ex) { Log(ex, "Stop canceled realtime preview startup", this); }
+                    await receiver.DisposeAsync().ConfigureAwait(false);
+                    throw;
+                }
+            }
+            finally { _dynamicPreviewControlGate.Release(); }
         }
     }
 
@@ -760,5 +884,90 @@ namespace projectFrameCut.LivePreview
             await receiver.ConfigureAwait(false);
             cancellation.Dispose();
         }
+    }
+
+    internal sealed record RealtimePreviewClipFrame(Guid ClipId, bool Positioned, PreviewFrameData Data);
+
+    internal sealed record RealtimePreviewFrame(uint FrameIndex, IReadOnlyList<RealtimePreviewClipFrame> Clips);
+
+    internal sealed class RealtimePreviewSession : IAsyncDisposable
+    {
+        private readonly NamedPipeServerStream pipe;
+        private readonly CancellationTokenSource cancellation = new();
+        private readonly Task authentication;
+        private readonly List<RealtimePreviewClipFrame> pending = new();
+        private IRenderClient? client;
+        private DynamicPreviewSession? session;
+        private int disposed;
+
+        public string PipeName { get; } = $"projectFrameCut-preview-{Guid.NewGuid():N}";
+        public string PipeToken { get; } = Guid.NewGuid().ToString("N");
+
+        public RealtimePreviewSession()
+        {
+            pipe = MemoryPreviewChannel.CreateServer(PipeName);
+            authentication = Task.Run(() => MemoryPreviewChannel.AuthenticateAsync(pipe, PipeToken, cancellation.Token));
+        }
+
+        public void Attach(IRenderClient renderClient, DynamicPreviewSession playbackSession)
+        {
+            client = renderClient;
+            session = playbackSession;
+        }
+
+        public async Task<RealtimePreviewFrame?> ReceiveFrameAsync(CancellationToken token)
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, cancellation.Token);
+            var ct = linked.Token;
+            await authentication.ConfigureAwait(false);
+            pending.Clear();
+            while (true)
+            {
+                var metadata = await RenderPipeFrame.ReadAsync(pipe, ct).ConfigureAwait(false);
+                if (metadata is null) throw new IOException("The realtime preview channel closed unexpectedly.");
+                if (metadata.Length > 0 && metadata[0] == (byte)'{')
+                {
+                    var (header, data) = await MemoryPreviewChannel.ReceiveAsync(pipe, ct, metadata).ConfigureAwait(false);
+                    pending.Add(new RealtimePreviewClipFrame(header.ClipId, header.Positioned, data));
+                    continue;
+                }
+                long marker;
+                try { marker = JsonSerializer.Deserialize<long>(metadata); }
+                catch (JsonException ex) { throw new InvalidDataException("Invalid realtime preview frame marker.", ex); }
+                if (marker < 0)
+                {
+                    await pipe.WriteAsync(new byte[] { 1 }, ct).ConfigureAwait(false);
+                    return null;
+                }
+                return new RealtimePreviewFrame((uint)(marker - 1), pending.ToArray());
+            }
+        }
+
+        public ValueTask AcknowledgeFrameAsync(CancellationToken token)
+            => pipe.WriteAsync(new byte[] { 1 }, token);
+
+        internal async Task StopAsync()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+            try { cancellation.Cancel(); } catch (ObjectDisposedException) { }
+            try { pipe.Dispose(); } catch { }
+            if (client is not null)
+            {
+                try
+                {
+                    await client.StopDynamicPreviewAsync(new()
+                    {
+                        SessionId = session?.SessionId ?? Guid.Empty,
+                        PlaybackId = session?.PlaybackId ?? Guid.Empty,
+                    }).ConfigureAwait(false);
+                }
+                catch (Exception ex) { Log(ex, "Stop realtime preview producer", this); }
+            }
+            try { await authentication.ConfigureAwait(false); }
+            catch { }
+            cancellation.Dispose();
+        }
+
+        public ValueTask DisposeAsync() => new(StopAsync());
     }
 }

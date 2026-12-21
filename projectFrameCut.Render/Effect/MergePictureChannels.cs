@@ -11,6 +11,7 @@ public sealed class MergePictureChannelsEffectProvider : EffectProviderBase, IMu
     public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.Render];
 
     public override bool IsDeterministic => true;
+    public override bool IsFrameIndependent => true;
 
     public MergePictureChannelsEffectProvider() => Name = "Merge Picture Channels";
 
@@ -57,6 +58,7 @@ public class MergePictureChannelsEffect<TPicture> : IMultipleOutputEffect<TPictu
     public IEffect WithPictureType<T>() where T : IPicture => new MergePictureChannelsEffect<T>();
 
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
 
     public string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public string TypeName => "MergePictureChannels";

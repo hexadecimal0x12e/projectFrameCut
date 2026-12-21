@@ -454,7 +454,7 @@ public partial class HomePage : ContentPage
                                         {
                                             await using var projects = LocalProjectManagement.Connect();
                                             var draft = await projects.SendAsync<ProjectCatalogEntry>(ProjectManagementOperation.ReadProject, new() { LocalPath = p });
-                                            if (LocalDaemon.IsEnabled)
+                                            if (LocalDaemon.IsEnabled && LocalDaemon.IsSupportedPlatform)
                                             {
                                                 await TryOpenLocalViaDaemonAsync(draft.Name, null, p);
                                             }
@@ -509,7 +509,7 @@ public partial class HomePage : ContentPage
                                 }
                                 else
                                 {
-                                    if (LocalDaemon.IsEnabled)
+                                    if (LocalDaemon.IsEnabled && LocalDaemon.IsSupportedPlatform)
                                     {
                                         await TryOpenLocalViaDaemonAsync(Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)), null, path);
                                     }
@@ -581,7 +581,7 @@ public partial class HomePage : ContentPage
                 await GoRender(path, launchOptions: renderOptions);
                 return;
             }
-            if (LocalDaemon.IsEnabled)
+            if (LocalDaemon.IsEnabled && LocalDaemon.IsSupportedPlatform)
             {
                 await TryOpenLocalViaDaemonAsync(draft.Name, null, path, loadingText);
             }
@@ -836,7 +836,7 @@ public partial class HomePage : ContentPage
         if (pvm.RemoteSource is not { } source)
         {
             ApplyRenderLaunchEnvironment(launchEnvironment);
-            if (!isReadonly && !pvm.IsCreateButton && (launchEnvironment?.UseDaemon ?? true))
+            if ((launchEnvironment?.UseDaemon ?? LocalDaemon.IsEnabled) && LocalDaemon.IsSupportedPlatform)
             {
                 await TryOpenLocalViaDaemonAsync(pvm.Name, pvm.ProjectId, pvm._projectPath, launchEnvironment: launchEnvironment);
             }
@@ -877,7 +877,7 @@ public partial class HomePage : ContentPage
                 Children =
                 {
                     new ActivityIndicator { IsRunning = true },
-                    new Label { Text = Localized.LandingPage_TakingToDraft(pvm.Name) }
+                    new Label { Text = Localized.LandingPage_Loading }
                 }
             };
             using var startup = new CancellationTokenSource(TimeSpan.FromSeconds(65));
@@ -929,7 +929,7 @@ public partial class HomePage : ContentPage
     {
         if (!LocalDaemon.IsEnabled) throw new InvalidOperationException("LocalDaemon is disabled");
         if (Interlocked.CompareExchange(ref _openingDaemonProject, 1, 0) != 0) return;
-        LogDiagnostic($"Loading draft {projectId}, {title}, \r\n{Environment.StackTrace}");
+        LogDiagnostic($"Loading draft {projectId} from daemon, {title}, \r\n{Environment.StackTrace}");
         try
         {
             await OpenRemoteProjectAsync(title, null, async ct =>
@@ -949,7 +949,7 @@ public partial class HomePage : ContentPage
     }
 
     private static int GetDaemonCrashRestartHostProcessId() =>
-        SettingsManager.IsBoolSettingTrue("General_NoRebootAfterCrash") || Debugger.IsAttached
+        MauiProgram.NoCrashHandler || SettingsManager.IsBoolSettingTrue("General_NoRebootAfterCrash") || Debugger.IsAttached
             ? 0
             : Environment.ProcessId;
 
@@ -1466,17 +1466,19 @@ public partial class HomePage : ContentPage
 
         if (!cancelled && page != null && project != null)
         {
+            string? recoveryIdentifier = null;
             //Remember the last opened project so it can be resumed with the --continue command line switch.
             try
             {
-                SettingsManager.WriteSetting("General_LastOpenedProject", await GetLocalProjectIdentifierAsync(project, draftSourcePath));
+                recoveryIdentifier = await GetLocalProjectIdentifierAsync(project, draftSourcePath);
+                SettingsManager.WriteSetting("General_LastOpenedProject", recoveryIdentifier);
             }
             catch (Exception ex)
             {
                 Log(ex, "record last opened project", this);
             }
 #if WINDOWS
-            TryEnableCrashAutoRestart(draftSourcePath);
+            if (recoveryIdentifier is not null) TryEnableCrashAutoRestart(recoveryIdentifier);
 #endif
             await Dispatcher.DispatchAsync(async () =>
             {
@@ -1674,14 +1676,15 @@ public partial class HomePage : ContentPage
         await encoder.FlushAsync();
     }
 
-    private void TryEnableCrashAutoRestart(string draftSourcePath)
+    private void TryEnableCrashAutoRestart(string projectIdentifier)
     {
         try
         {
-            if (SettingsManager.IsBoolSettingTrue("General_NoRebootAfterCrash") || Debugger.IsAttached) return;
-            if (string.IsNullOrWhiteSpace(draftSourcePath) || !Directory.Exists(draftSourcePath)) return;
+            if (MauiProgram.NoCrashHandler || SettingsManager.IsBoolSettingTrue("General_NoRebootAfterCrash") || Debugger.IsAttached) return;
+            if (string.IsNullOrWhiteSpace(projectIdentifier)) return;
 
-            projectFrameCut.Helper.CrashHandler.BootHandler(Path.GetFullPath(draftSourcePath));
+            var appUserModelId = WinUI.App.IsPackaged() ? $"{WinUI.App.GetPackageFamilyName()}!App" : "";
+            projectFrameCut.Helper.CrashHandler.BootHandler(projectIdentifier, appUserModelId, Environment.ProcessPath ?? "");
         }
         catch (Exception ex)
         {
@@ -2278,8 +2281,7 @@ public partial class HomePage : ContentPage
         _ => ex.Message
     };
 
-    private async Task OpenManagedRemoteProjectAsync(string title, string serverName,
-        Func<bool, CancellationToken, Task<RemoteProjectSession>> connect, string? lastOpenedServer = null)
+    private async Task OpenManagedRemoteProjectAsync(string title, string? serverName, Func<bool, CancellationToken, Task<RemoteProjectSession>> connect, string? lastOpenedServer = null)
     {
         var remote = Localized.HomePage_RenderMode_Remote;
         var split = Localized.HomePage_RenderMode_Split;
@@ -2288,9 +2290,8 @@ public partial class HomePage : ContentPage
         await OpenRemoteProjectAsync(title, serverName, ct => connect(mode == split, ct), managed: true, lastOpenedServer: lastOpenedServer);
     }
 
-    private async Task OpenRemoteProjectAsync(string title, string? serverName, Func<CancellationToken, Task<RemoteProjectSession>> connect,
-        bool managed = false, string? lastOpenedServer = null, string? loadingText = null,
-        DraftPage.DraftLaunchEnvironment? launchEnvironment = null)
+    private async Task OpenRemoteProjectAsync(string title, string? serverName, Func<CancellationToken, Task<RemoteProjectSession>> connect, bool managed = false,
+        string? lastOpenedServer = null, string? loadingText = null, DraftPage.DraftLaunchEnvironment? launchEnvironment = null)
     {
         if (_openingRemoteProject) return;
         var originalContent = Content;
@@ -2300,7 +2301,10 @@ public partial class HomePage : ContentPage
         {
             cancel.IsEnabled = false;
             cancellation.Cancel();
+            AppShell.instance?.ShowNavView();
         };
+        AppShell.instance?.CollapseNavView();
+        AppShell.instance?.HideNavView();
         Content = new VerticalStackLayout
         {
             HorizontalOptions = LayoutOptions.Center,
@@ -2333,17 +2337,18 @@ public partial class HomePage : ContentPage
             LogDiagnostic($"Remote editing state received for '{title}'.");
             openedProjectId = session.Project.ProjectUniqueId;
             openedProjectName = string.IsNullOrWhiteSpace(session.Project.ProjectName) ? title : session.Project.ProjectName;
+            var crashRestartIdentifier = GetRemoteProjectIdentifier(session, lastOpenedServer);
             page = await DraftPage.CreateFromRemoteSessionAsync(session, ct);
             page.ApplyLaunchEnvironment(launchEnvironment);
             await page.PostInit(ct);
             await page.PrepareRenderBackendAsync(ct);
             ct.ThrowIfCancellationRequested();
 
-            AppShell.instance?.HideNavView();
             Shell.SetTabBarIsVisible(page, false);
             Shell.SetNavBarIsVisible(page, !page.HasMobileTitleBar);
             await Navigation.PushAsync(page);
             lastPage = page;
+            if (session.IsLocalDaemon) LocalDaemon.SetCrashRestartTargetActive(true);
 #if WINDOWS
             if (serverName is null)
             {
@@ -2360,6 +2365,23 @@ public partial class HomePage : ContentPage
                     SettingsManager.WriteSetting("General_LastOpenedProject", $"{lastOpenedServer}@{openedProjectId:D}");
                 }
                 catch (Exception ex) { Log(ex, "record last opened remote project", this); }
+            }
+            if (crashRestartIdentifier is not null)
+            {
+                if (LocalDaemon.IsEnabled)
+                {
+                    try
+                    {
+                        await LocalDaemon.EnsureStartedAsync(ct, GetDaemonCrashRestartHostProcessId(), crashRestartIdentifier);
+                    }
+                    catch (Exception ex) { Log(ex, "Register remote project crash restart target", this); }
+                }
+                else
+                {
+#if WINDOWS
+                    TryEnableCrashAutoRestart(crashRestartIdentifier);
+#endif
+                }
             }
             session = null;
             if (Window is { } window)
@@ -2379,7 +2401,11 @@ public partial class HomePage : ContentPage
         {
             return;
         }
-        catch (Exception ex) when (ex is OperationCanceledException || ex is TaskCanceledException || ex is RemoteServerUnreachableException || ct.IsCancellationRequested)
+        catch (RenderRpcException rex) when (rex.Error.Code == RenderErrorCode.ProjectInUse)
+        {
+            await Dispatcher.DispatchAsync(async () => await DisplayAlertAsync(Localized._Error, Localized.HomePage_ProjectInUse, Localized._OK));
+        }
+        catch (Exception ex) when (ex is OperationCanceledException || ex is TaskCanceledException || ex is RemoteServerUnreachableException || globalLaunchCTS.IsCancellationRequested || ct.IsCancellationRequested)
         {
             var message = $"{(serverName is null ? Localized.HomePage_GoDraft_DraftBroken_EarlyFail : Localized.HomePage_GoDraft_DraftBroken_RemoteTimeout)}{Environment.NewLine}{ex.GetType().Name}: {ex.Message}";
 #if DEBUG
@@ -2409,6 +2435,20 @@ public partial class HomePage : ContentPage
                 catch (Exception ex) { Log(ex, "Close remote project after opening failed", this); }
             }
         }
+    }
+
+    private static string? GetRemoteProjectIdentifier(RemoteProjectSession session, string? serverHint)
+    {
+        if (session.IsLocalDaemon) return null;
+        var serverId = session.ServerId?.ToString("D");
+        if (serverId is null && Guid.TryParse(serverHint, out var parsedServerId))
+            serverId = parsedServerId.ToString("D");
+        var projectId = session.ProjectId;
+        if (string.IsNullOrWhiteSpace(projectId) && session.Project.ProjectUniqueId != Guid.Empty)
+            projectId = session.Project.ProjectUniqueId.ToString("D");
+        return string.IsNullOrWhiteSpace(serverId) || string.IsNullOrWhiteSpace(projectId)
+            ? null
+            : $"{serverId}@{projectId}";
     }
 
 
@@ -2759,7 +2799,7 @@ public partial class HomePage : ContentPage
         _advancedLaunchInitialFormPicker = null;
         _advancedLaunchInitialFormRow = null;
         AdvancedLaunchOptionsHost.Children.Clear();
-        bool canUseDaemon = LocalDaemon.IsEnabled;
+        bool canUseDaemon = LocalDaemon.IsEnabled && LocalDaemon.IsSupportedPlatform;
         bool canUseExternalBackend = OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()
             || RenderRpcBootstrap.SupportsCliRenderProcess;
         AddAdvancedLaunchOption(out _advancedLaunchDaemonSwitch, Localized.HomePage_AdvancedLaunch_UseDaemon,

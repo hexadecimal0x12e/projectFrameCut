@@ -26,6 +26,7 @@ public class VectorComponentClip : VectorCanvasClip
     public const string TransformsKey = "VectorClip.ComponentTransforms";
 
     public override ClipMode ClipType => ClipMode.VectorComponentClip;
+    public override bool IsFrameIndependent => Children.Count == 0;
     [JsonIgnore]
     public List<ClipDraftDTO> Children { get; private set; } = [];
     private readonly List<VectorComponentClip> childInstances = [];

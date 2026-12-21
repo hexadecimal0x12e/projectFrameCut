@@ -7,6 +7,10 @@ namespace projectFrameCut.Render.RenderAPIBase.Sources;
 public interface ITtsSource
 {
     IReadOnlyList<EffectArgumentFieldDescriptor> Fields { get; }
+    /// <summary>
+    /// Whether the synthesized audio is invariant across frames. Keep the default <see langword="false"/> unless confirmed.
+    /// </summary>
+    bool IsFrameIndependent => false;
 
     Task<IAudioSamples<float>> SynthesizeAsync(string text, IReadOnlyDictionary<string, object> arguments,
         CancellationToken cancellationToken = default);

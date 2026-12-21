@@ -23,10 +23,12 @@ namespace projectFrameCut.Helper
                 if (isHandler && args is not null)
                 {
                     Hide();
-                    if (args.Length != 2) Environment.Exit(0);
+                    if (args.Length < 4) Environment.Exit(0);
                     if (!int.TryParse(args[0], out var parentPID)) Environment.Exit(0);
                     var launchTarget = args[1];
                     if (string.IsNullOrWhiteSpace(launchTarget)) Environment.Exit(0);
+                    var appUserModelId = args[2];
+                    var executablePath = args[3];
                     Log($"CrashHandler: parent {parentPID}, launch target {launchTarget}");
                     Process parent = null!;
                     try
@@ -43,7 +45,7 @@ namespace projectFrameCut.Helper
                     {
                         parent.WaitForExit();
                         Log($"CrashHandler: Parent crashed. Try rebooting...");
-                        Process.Start(CrashHandler.CreateRebootStartInfo(launchTarget));
+                        CrashHandler.RestartClient(launchTarget, appUserModelId, executablePath);
                         _ = HelperProgram.MessageBox(Handle, Localized?.CrashForm_AutoRebootSoon() ?? $"projectFrameCut has crashed. Program will be automatically reboot soon. To disable this feature, go Settings-General-No reboot after crash.", "projectFrameCut", 0x00000040);
                         Environment.Exit(0);
                     }

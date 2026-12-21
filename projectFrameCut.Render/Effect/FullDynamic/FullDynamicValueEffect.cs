@@ -20,6 +20,7 @@ internal class FullDynamicValueEffect(IEffect effect, string[]? rawInputs = null
     public Dictionary<string, object> Parameters => Inner.Parameters;
     public EffectImplementType ImplementType => EffectImplementType.FullDynamicValueProvider;
     public bool IsDeterministic => Inner.IsDeterministic;
+    public bool IsFrameIndependent => Inner.IsFrameIndependent;
     public bool IsReorderable => false;
     public bool AcceptsHwAccelPictures => Inner.AcceptsHwAccelPictures;
     public void Initialize() => Inner.Initialize();

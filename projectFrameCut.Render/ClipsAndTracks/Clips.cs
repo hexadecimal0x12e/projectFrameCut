@@ -27,6 +27,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public string? filePath { get; } = null;
         public ClipMode ClipType => ClipMode.SolidColorClip;
         public string FromPlugin => projectFrameCut.Render.Plugin.InternalPluginBase.InternalPluginBaseID;
+        public bool IsFrameIndependent => true;
 
         public EffectAndMixtureJSONStructure[]? Effects { get; init; }
         public EffectProviderJSONStructure[]? EffectProviders { get; init; }

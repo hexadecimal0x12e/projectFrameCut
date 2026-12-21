@@ -59,6 +59,11 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
         /// Indicates whether the effect is deterministic or not. Non-deterministic effects may produce different outputs for the same inputs.
         /// </summary>
         public abstract bool IsDeterministic { get; }
+
+        /// <summary>
+        /// Whether this node's output does not depend on the frame, progress, runtime context, time, or random state.
+        /// Defaults to <see langword="false"/>; implementations must confirm invariance before overriding to <see langword="true"/>.
+        /// </summary>
         public virtual bool IsFrameIndependent => false;
 
         protected EffectProviderBase()

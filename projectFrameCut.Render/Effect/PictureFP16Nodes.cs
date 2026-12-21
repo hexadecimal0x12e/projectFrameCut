@@ -10,6 +10,7 @@ public abstract class CreateFP16PictureProvider : EffectProviderBase
 {
     public override IReadOnlyList<EffectStage> SupportedStages => EffectStages.Values;
     public override bool IsDeterministic => true;
+    public override bool IsFrameIndependent => true;
     public override string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public override EffectType TypeOfEffect => EffectType.NormalEffect;
     public override EffectTarget Target => EffectTarget.Pipeline | EffectTarget.ValueProvider;
@@ -52,6 +53,7 @@ public sealed class CreateHDRPictureFP16Provider : CreateFP16PictureProvider
 public sealed class CreateFP16PictureEffect(string typeName, bool hdr) : IEffect
 {
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
     public string TypeName => typeName;
     public string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public EffectType TypeOfEffect => EffectType.NormalEffect;
@@ -80,6 +82,7 @@ public sealed class ReadPictureFP16PixelProvider : EffectProviderBase, IMultiple
     private static readonly string[] Channels = ["R", "G", "B", "A", "Brightness"];
     public override IReadOnlyList<EffectStage> SupportedStages => EffectStages.Values;
     public override bool IsDeterministic => true;
+    public override bool IsFrameIndependent => true;
     public ReadPictureFP16PixelProvider() => Name = "Read PictureFP16 Pixel";
     public override string TypeName => "ReadPictureFP16Pixel";
     public override string FromPlugin => InternalPluginBase.InternalPluginBaseID;
@@ -100,6 +103,7 @@ public sealed class ReadPictureFP16PixelProvider : EffectProviderBase, IMultiple
 public sealed class ReadPictureFP16PixelEffect : IMultipleOutputEffect
 {
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
     public string TypeName => "ReadPictureFP16Pixel";
     public string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public EffectType TypeOfEffect => EffectType.NormalEffect;
@@ -144,6 +148,7 @@ public sealed class WritePictureFP16PixelProvider : EffectProviderBase
 {
     public override IReadOnlyList<EffectStage> SupportedStages => EffectStages.Values;
     public override bool IsDeterministic => true;
+    public override bool IsFrameIndependent => true;
     public WritePictureFP16PixelProvider() => Name = "Write PictureFP16 Pixel";
     public override string TypeName => "WritePictureFP16Pixel";
     public override string FromPlugin => InternalPluginBase.InternalPluginBaseID;
@@ -171,6 +176,7 @@ public sealed class WritePictureFP16PixelProvider : EffectProviderBase
 public sealed class WritePictureFP16PixelEffect : IEffect
 {
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
     public string TypeName => "WritePictureFP16Pixel";
     public string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public EffectType TypeOfEffect => EffectType.NormalEffect;

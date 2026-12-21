@@ -72,6 +72,13 @@ namespace projectFrameCut.Render.RenderAPIBase.ClipAndTrack
         [JsonIgnore]
         public virtual uint? SourceFrameCount => null;
 
+        /// <summary>
+        /// Whether this clip's own source content (excluding the Effect pipeline) is invariant across frames.
+        /// Effect / provider frame-dependence is analyzed separately by the renderer.
+        /// </summary>
+        [JsonIgnore]
+        public bool IsFrameIndependent => false;
+
         public uint? GetAvailableSourceLength()
         {
             if (SourceFrameCount is not { } count) return null;

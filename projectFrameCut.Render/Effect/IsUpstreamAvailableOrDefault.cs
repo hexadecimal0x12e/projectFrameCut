@@ -48,6 +48,7 @@ public sealed class IsUpstreamAvailableOrDefaultEffectProvider : EffectProviderB
 public sealed class IsUpstreamAvailableOrDefaultEffect : IEffect
 {
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
     public bool AcceptsHwAccelPictures => true;
 
     public string TypeName => "IsUpstreamAvailableOrDefault";

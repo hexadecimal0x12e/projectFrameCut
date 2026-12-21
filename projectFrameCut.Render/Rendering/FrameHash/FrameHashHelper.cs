@@ -69,22 +69,22 @@ public static class FrameHashHelper
         => DescribeClip(clips, clip, false, token).HasValue;
 
     public static FrameHashResult GetClipHash(IReadOnlyList<IClip> clips, IClip clip, uint frame,
-        FrameHashOptions? options = null, CancellationToken token = default)
-        => GetClipHash(clips, clip, frame, options ?? new(), false, token);
+        FrameHashOptions? options = null, CancellationToken token = default, bool enableFrameInvariant = true)
+        => GetClipHash(clips, clip, frame, options ?? new(), false, token, enableFrameInvariant);
 
     internal static FrameHashResult GetClipOutputHash(IReadOnlyList<IClip> clips, IClip clip, uint frame,
         FrameHashOptions options, CancellationToken token = default)
-        => GetClipHash(clips, clip, frame, options, true, token);
+        => GetClipHash(clips, clip, frame, options, true, token, true);
 
     private static FrameHashResult GetClipHash(IReadOnlyList<IClip> clips, IClip clip, uint frame,
-        FrameHashOptions options, bool layout, CancellationToken token)
+        FrameHashOptions options, bool layout, CancellationToken token, bool enableFrameInvariant)
     {
         var configuration = DescribeClip(clips, clip, layout, token);
         if (!configuration.HasValue) return FrameHashResult.Uncacheable();
         return new(HashValue(new
         {
             Schema = layout ? "timeline-content-v2" : "clip-content-v2",
-            Frame = IsFrameInvariant(clip, layout) ? 0u : frame,
+            Frame = enableFrameInvariant && IsFrameInvariant(clip, layout) ? 0u : frame,
             Options = options, Configuration = configuration.Value,
         }), true);
     }
@@ -184,6 +184,7 @@ public static class FrameHashHelper
         state["TypeOfEffect"] = effect.TypeOfEffect;
         state["ImplementType"] = effect.ImplementType;
         state["IsDeterministic"] = effect.IsDeterministic;
+        state["IsFrameIndependent"] = effect.IsFrameIndependent;
         state["Module"] = effect.GetType().Module.ModuleVersionId;
         state.Remove(nameof(IEffect.Id));
         state.Remove(nameof(IEffect.Parameters));
@@ -193,12 +194,8 @@ public static class FrameHashHelper
         return state;
     }
 
-    internal static bool IsFrameInvariant(IClip clip, bool layout = false) => clip is IImmutableContentClip
-        && clip.AlternativeSource is null && clip.SpeedVarianceProviderInstance is null && clip.MixtureInstance is null
-        && !(clip.EffectProvidersInstances ?? []).Any(p => p.Enabled && (layout
-            || p.TypeOfEffect is not (Shared.EffectType.ClipPositionProvider or Shared.EffectType.ContinuousClipPositionProvider)))
-        && !(clip.EffectsInstances ?? []).Any(e => e.Enabled && (layout
-            || e is not (IClipPositionProvider or IContinuousClipPositionProvider)));
+    internal static bool IsFrameInvariant(IClip clip, bool layout = false)
+        => ImmutableContentAnalysis.IsFrameInvariant(clip, layout);
 
     internal static string GetPreviewSourceHash(IClip clip, uint sourceFrame, int width, int height, int pixelMode)
     {

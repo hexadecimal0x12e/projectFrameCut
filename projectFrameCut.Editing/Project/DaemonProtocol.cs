@@ -42,6 +42,10 @@ public sealed class DaemonSessionRequest
 public sealed class DaemonHostProcessRequest
 {
     [ProtoMember(1)] public int ProcessId { get; set; }
+    [ProtoMember(2)] public string ProjectIdentifier { get; set; } = "";
+    [ProtoMember(3)] public string AppUserModelId { get; set; } = "";
+    [ProtoMember(4)] public string ExecutablePath { get; set; } = "";
+    [ProtoMember(5)] public bool ClearProjectIdentifier { get; set; }
 }
 
 [ProtoContract]

@@ -7,8 +7,10 @@ using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Devices;
 using projectFrameCut.ApplicationAPIBase.Helpers;
+using projectFrameCut.ApplicationAPIBase.Interaction;
 using projectFrameCut.ApplicationAPIBase.Views.MultiWindowView;
 using projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders;
+using projectFrameCut.Controls;
 using projectFrameCut.DraftStuff;
 using projectFrameCut.Drawing.Base;
 using projectFrameCut.Drawing.Base.Picture;
@@ -65,10 +67,15 @@ namespace projectFrameCut;
 public partial class TestPage : ContentPage
 {
     private IntegratedApiServer? networkTestServer;
+    private CancellationTokenSource? _interactableBenchmarkCancellation;
+    private static readonly ImageSource BenchmarkPreviewImageSource = ImageSource.FromFile("dotnet_bot.png");
 
     public TestPage()
     {
         InitializeComponent();
+
+        ((IInteractableEditor)BenchmarkInteractableEditor).SetVideoSize(1920, 1080);
+        BenchmarkLightweightInteractableEditor.SetVideoSize(1920, 1080);
 
         Loaded += TestPage_Loaded;
 
@@ -84,6 +91,170 @@ public partial class TestPage : ContentPage
             Log("WARNING: No ILGPU accelerator found on this device. GPU-accelerated operations will fall back to software.");
         }
 #endif
+    }
+
+    private async void BenchmarkFullEditorButton_Clicked(object? sender, EventArgs e)
+        => await RunInteractableBenchmarkAsync(useLightweightEditor: false);
+
+    private async void BenchmarkLightweightEditorButton_Clicked(object? sender, EventArgs e)
+        => await RunInteractableBenchmarkAsync(useLightweightEditor: true);
+
+    private async Task RunInteractableBenchmarkAsync(bool useLightweightEditor)
+    {
+        if (_interactableBenchmarkCancellation is { } running)
+        {
+            running.Cancel();
+            return;
+        }
+
+        if (!int.TryParse(InteractableBenchmarkCountEntry.Text, out var elementCount) || elementCount is < 1 or > 5000)
+        {
+            InteractableBenchmarkResultLabel.Text = "Enter an element count from 1 to 5000.";
+            return;
+        }
+
+        using var cancellation = new CancellationTokenSource();
+        _interactableBenchmarkCancellation = cancellation;
+        var startButton = useLightweightEditor ? BenchmarkLightweightEditorButton : BenchmarkFullEditorButton;
+        var otherButton = useLightweightEditor ? BenchmarkFullEditorButton : BenchmarkLightweightEditorButton;
+        var editor = useLightweightEditor
+            ? (IInteractableEditor)BenchmarkLightweightInteractableEditor
+            : BenchmarkInteractableEditor;
+        var editorName = useLightweightEditor ? "LightweightInteractableEditor" : "InteractableEditor";
+        startButton.Text = $"Stop {editorName}";
+        otherButton.IsEnabled = false;
+        InteractableBenchmarkCountEntry.IsEnabled = false;
+
+        var elements = Enumerable.Range(0, elementCount)
+            .Select(index => new BenchmarkInteractableElement(index, 42))
+            .ToList();
+        var elapsed = Stopwatch.StartNew();
+        var updates = 0;
+        var latencyTotal = 0d;
+        var latencyMax = 0d;
+        var cycleTotal = 0d;
+        var cycleMax = 0d;
+        var previousCycleStart = 0d;
+        var nextReport = TimeSpan.FromSeconds(1);
+
+        try
+        {
+            while (elapsed.Elapsed < TimeSpan.FromSeconds(30) && !cancellation.IsCancellationRequested)
+            {
+                var cycleStart = elapsed.Elapsed.TotalMilliseconds;
+                if (updates > 0)
+                {
+                    var cycle = cycleStart - previousCycleStart;
+                    cycleTotal += cycle;
+                    cycleMax = Math.Max(cycleMax, cycle);
+                }
+
+                for (var index = 0; index < elements.Count; index++)
+                {
+                    var element = elements[index];
+                    element.DisplayName = $"Element {index + 1} - {updates}";
+                    var width = element.Generator.Next(120, 961);
+                    var height = element.Generator.Next(68, 541);
+                    element.LogicalRect = new InteractiveRect(
+                        element.Generator.Next(0, 1920 - width + 1),
+                        element.Generator.Next(0, 1080 - height + 1),
+                        width,
+                        height);
+                    element.Rotation = element.Generator.Next(-180, 181);
+                }
+
+                var updateStart = Stopwatch.GetTimestamp();
+                editor.SetInteractiveElements(elements);
+                editor.SetCurrentFrame((uint)updates);
+                await editor.ApplyPreparedPreviewsAsync(CreateBenchmarkPreviews(elements));
+                var latency = Stopwatch.GetElapsedTime(updateStart).TotalMilliseconds;
+                latencyTotal += latency;
+                latencyMax = Math.Max(latencyMax, latency);
+
+                updates++;
+                previousCycleStart = cycleStart;
+
+                if (elapsed.Elapsed >= nextReport)
+                {
+                    InteractableBenchmarkResultLabel.Text = FormatInteractableBenchmarkResult(
+                        editorName, elapsed, updates, latencyTotal, latencyMax, cycleTotal, cycleMax);
+                    nextReport += TimeSpan.FromSeconds(1);
+                }
+
+                await Task.Delay(16);
+            }
+
+            InteractableBenchmarkResultLabel.Text = FormatInteractableBenchmarkResult(
+                editorName, elapsed, updates, latencyTotal, latencyMax, cycleTotal, cycleMax);
+        }
+        finally
+        {
+            _interactableBenchmarkCancellation = null;
+            startButton.Text = $"Start {editorName}";
+            otherButton.IsEnabled = true;
+            InteractableBenchmarkCountEntry.IsEnabled = true;
+        }
+    }
+
+    private static IReadOnlyList<PreparedPreview> CreateBenchmarkPreviews(IReadOnlyList<BenchmarkInteractableElement> elements)
+    {
+        var previews = new List<PreparedPreview>(elements.Count);
+        foreach (var element in elements)
+        {
+            previews.Add(new PreparedPreview(
+                element.Id,
+                () => new PreviewImage
+                {
+                    Source = BenchmarkPreviewImageSource,
+                    Aspect = Aspect.AspectFit,
+                    Rotation = element.Rotation,
+                    HorizontalOptions = LayoutOptions.Fill,
+                    VerticalOptions = LayoutOptions.Fill
+                },
+                null,
+                null));
+        }
+
+        return previews;
+    }
+
+    private static string FormatInteractableBenchmarkResult(
+        string editorName,
+        Stopwatch elapsed,
+        int updates,
+        double latencyTotal,
+        double latencyMax,
+        double cycleTotal,
+        double cycleMax)
+    {
+        var seconds = elapsed.Elapsed.TotalSeconds;
+        var rate = seconds > 0 ? updates / seconds : 0;
+        var averageCycle = updates > 1 ? cycleTotal / (updates - 1) : 0;
+        return $"{editorName} | Updates: {updates} | rate: {rate:F1}/s\n" +
+               $"Update latency avg/max: {latencyTotal / Math.Max(1, updates):F1}/{latencyMax:F1} ms | " +
+               $"UI cycle avg/max: {averageCycle:F1}/{cycleMax:F1} ms";
+    }
+
+    private sealed class BenchmarkInteractableElement : IInteractableElement
+    {
+        public BenchmarkInteractableElement(int index, int seed)
+        {
+            Id = Guid.NewGuid();
+            Layer = index;
+            Generator = new Random(index * seed);
+            DisplayName = $"Element {index + 1}";
+            LogicalRect = new InteractiveRect((index % 12) * 150, (index / 12 % 10) * 100, 140, 90);
+        }
+
+        public Guid Id { get; }
+        public Random Generator { get; }
+        public string DisplayName { get; set; }
+        public InteractiveRect LogicalRect { get; set; }
+        public double Rotation { get; set; }
+        public InteractiveElementCapabilities Capabilities { get; } = new();
+        public bool IsVisible => true;
+        public int Layer { get; }
+        public bool IsSelected { get; set; }
     }
 
 

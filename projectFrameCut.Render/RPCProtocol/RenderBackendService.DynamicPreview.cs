@@ -40,6 +40,8 @@ public sealed partial class RenderBackendService
             ThrowIfClosing();
             if (request.PreferredPixelFormat is not (PreviewPixelFormat.EncodedImage or PreviewPixelFormat.Rgba16FloatScRgb))
                 throw new ArgumentException("Unsupported dynamic preview pixel format.", nameof(request));
+            if (request.RealtimeMode && request.PreviewPipeName.Length == 0)
+                throw new ArgumentException("Real-time preview requires a preview channel.", nameof(request));
             if (_dynamicPreviews.TryRemove(session.Id, out var previous)) await previous.DisposeAsync().ConfigureAwait(false);
             request.CanvasWidth = Math.Max(1, request.CanvasWidth);
             request.CanvasHeight = Math.Max(1, request.CanvasHeight);
@@ -53,7 +55,7 @@ public sealed partial class RenderBackendService
                 Guard = GetPreviewHashGuard(session, GetVisualClips(session.Clips)),
                 Timeline.ProcessEffectFromCanvas,
                 request.CanvasWidth, request.CanvasHeight, request.ProjectWidth, request.ProjectHeight, request.FrameRate,
-                request.PreviewPipeName.Length, request.PreviewClipPoolMaxBytes, request.PreferredPixelFormat, request.UsePreviewMetadata, request.DisableSourceFrameCache, request.MaxParallelWorkers,
+                request.PreviewPipeName.Length, request.PreviewClipPoolMaxBytes, request.PreferredPixelFormat, request.UsePreviewMetadata, request.DisableSourceFrameCache, request.MaxParallelWorkers, request.RealtimeMode,
                 request.AllowWorkerOversubscription, request.RenderAheadFrames, request.EnableThreadAffinity,
                 request.WorkerCPUCoreIndexs, request.EnableMemoryBudget, request.MaxBufferedBytes,
             });
@@ -252,6 +254,11 @@ public sealed partial class RenderBackendService
             token = startup.Token;
             using var sourceScope = ProjectExternalSourceRuntime.Use(_session.ExternalSources);
             if (MemoryOnly) _previewPipe = await MemoryPreviewChannel.ConnectAsync(_request.PreviewPipeName, _request.PreviewPipeToken, token).ConfigureAwait(false);
+            if (_request.RealtimeMode)
+            {
+                await StartRealtimeAsync(token).ConfigureAwait(false);
+                return;
+            }
             var bufferingStartedAt = Stopwatch.GetTimestamp();
             await ReportBufferingProgressAsync(0, token).ConfigureAwait(false);
             await PrepareClipsAsync(token).ConfigureAwait(false);
@@ -295,6 +302,47 @@ public sealed partial class RenderBackendService
             _clock = await GetClockAsync(token).ConfigureAwait(false);
             _playback.Clock = _clock;
             _run = Task.Run(RunAsync);
+        }
+
+        private async Task StartRealtimeAsync(CancellationToken token)
+        {
+            await PrepareClipsAsync(token).ConfigureAwait(false);
+            if (_request.StartAudio && _owner._previewAudioSinkFactory is not null && HasAudio(_session))
+            {
+                try
+                {
+                    _audio = _session.GetPreviewAudio(_owner._previewAudioSinkFactory);
+                    var state = await _audio.StartAsync(_request.StartFrame, (int)Math.Round(_request.FrameRate), token).ConfigureAwait(false);
+                    _audioGeneration = state.Generation;
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    _audio = null;
+                    Log(ex, "Start realtime preview audio; continuing without audio", this);
+                }
+            }
+            _startedAt = Stopwatch.GetTimestamp();
+            _clock = new DynamicPreviewClock
+            {
+                SessionId = _session.Id, PlaybackId = PlaybackId,
+                Timestamp = _startedAt, Frequency = Stopwatch.Frequency,
+                Frame = _request.StartFrame, IsRunning = true,
+            };
+            _playback.Clock = _clock;
+            _rendering = Task.Run(async () =>
+            {
+                using var sources = ProjectExternalSourceRuntime.Use(_session.ExternalSources);
+                try { await RenderFramesAsync(_operation.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (_operation.Token.IsCancellationRequested) { }
+                catch { Cancel(); throw; }
+                finally
+                {
+                    try { _previewPipe?.Dispose(); }
+                    catch (Exception ex) { Log(ex, $"Close realtime preview channel {PlaybackId}", this); }
+                }
+            });
+            LogDiagnostic($"[DynamicPreview] Started realtime producer {PlaybackId} at frame {_request.StartFrame}, {_request.CanvasWidth}x{_request.CanvasHeight}, target {_request.FrameRate:0.##} FPS.");
         }
 
         private async ValueTask<DynamicPreviewClock> GetClockAsync(CancellationToken token)
@@ -513,11 +561,23 @@ public sealed partial class RenderBackendService
 
         private async Task RenderFramesAsync(CancellationToken token)
         {
-            if (_request.StartFrame >= _session.Duration) return;
+            if (_request.StartFrame >= _session.Duration)
+            {
+                if (_request.RealtimeMode) await FinishRealtimeStreamAsync(token).ConfigureAwait(false);
+                return;
+            }
             var jobs = new List<DynamicPreviewRenderJob>();
             using var composer = new PreviewRenderComposer((frame, content, ct) =>
             {
                 var job = new DynamicPreviewRenderJob(frame, FrameHashContext.Current!, ct);
+                if (_request.RealtimeMode)
+                {
+                    bool positioned = ProjectReferenceRuntime.IsCanvasClip(content.Clip) || PreviewRenderComposer.RequiresBackdrop(content.Clip)
+                        || TransformProcessing.HasActiveTransform(content.Clip, _renderClips, frame);
+                    job.Packaging = new DynamicPreviewPackagingJob(job, content.Clip.Id, null, positioned, false, DynamicEffectGraph.CopyPicture(content.Picture));
+                    jobs.Add(job);
+                    return;
+                }
                 if (!MemoryOnly && _state.Frames.TryGetValue((frame, content.Clip.Id), out var cached)
                     && File.Exists(_owner._artifacts.ResolveProjectPath(_session.ProjectRoot, cached.ProjectRelativePath)))
                 {
@@ -535,6 +595,11 @@ public sealed partial class RenderBackendService
                 jobs.Add(job);
             }, (frame, ct) =>
             {
+                if (_request.RealtimeMode)
+                {
+                    SendRealtimeFrame(frame, jobs, ct);
+                    return;
+                }
                 try
                 {
                     Parallel.ForEach(jobs, new ParallelOptions
@@ -595,18 +660,56 @@ public sealed partial class RenderBackendService
                 EnableGpuBufferPoolLimit = !_request.DisableGpuBufferPoolLimit,
                 GpuBufferPoolMaxBytes = _request.GpuBufferPoolMaxBytes,
                 EnableThreadAffinity = _request.EnableThreadAffinity, WorkerCPUCoreIndexs = _request.WorkerCPUCoreIndexs,
-                ReuseDynamicPreviewCache = !MemoryOnly && !_request.DisableSourceFrameCache,
+                ReuseDynamicPreviewCache = !MemoryOnly && !_request.DisableSourceFrameCache && !_request.RealtimeMode,
                 DynamicPreviewCacheProjectRoot = _session.ProjectRoot,
+                RealtimeMode = _request.RealtimeMode,
+                TargetFps = _request.FrameRate,
             };
             try
             {
                 renderer.PrepareRender(token);
                 await renderer.GoRender(token).ConfigureAwait(false);
+                if (_request.RealtimeMode) await FinishRealtimeStreamAsync(token).ConfigureAwait(false);
             }
             finally
             {
                 foreach (var job in jobs) job.Packaging?.Dispose();
             }
+        }
+
+        private void SendRealtimeFrame(uint frame, List<DynamicPreviewRenderJob> jobs, CancellationToken token)
+        {
+            try
+            {
+                bool scRgb = _request.PreferredPixelFormat == PreviewPixelFormat.Rgba16FloatScRgb;
+                foreach (var job in jobs)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (job.Packaging is not { } packaging || packaging.LegacyPicture is not { } picture) continue;
+                    var data = PreviewFrameData.Create(picture, "", "", scRgb);
+                    MemoryPreviewChannel.SendAsync(_previewPipe!, new(packaging.ClipId, frame, packaging.Positioned, data.Info), data, token)
+                        .GetAwaiter().GetResult();
+                }
+                RenderPipeFrame.WriteAsync(_previewPipe!, JsonSerializer.SerializeToUtf8Bytes((long)frame + 1), token).GetAwaiter().GetResult();
+                var ack = new byte[1];
+                _previewPipe!.ReadExactlyAsync(ack, token).AsTask().GetAwaiter().GetResult();
+            }
+            finally
+            {
+                foreach (var job in jobs) job.Packaging?.Dispose();
+                jobs.Clear();
+            }
+        }
+
+        private async Task FinishRealtimeStreamAsync(CancellationToken token)
+        {
+            try
+            {
+                await RenderPipeFrame.WriteAsync(_previewPipe!, JsonSerializer.SerializeToUtf8Bytes(-1L), token).ConfigureAwait(false);
+                var ack = new byte[1];
+                await _previewPipe!.ReadExactlyAsync(ack, token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }
         }
 
         private DynamicPreviewPackagingJob PrepareClipFrame(IClip clip, DynamicPreviewRenderJob job, IPicture picture)

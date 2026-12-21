@@ -3910,6 +3910,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Edit_PreviewRealtimeMode",
+        "Value": "\u5B9E\u65F6\u9884\u89C8\u6A21\u5F0F\uFF08\u4E0D\u7F13\u51B2\u3001\u4E0D\u7F13\u5B58\uFF09",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "en-US": [
@@ -7950,6 +7958,14 @@
       {
         "Id": "Misc_Remote_UseLocalDaemon",
         "Value": "Use the background daemon to open local projects",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Edit_PreviewRealtimeMode",
+        "Value": "Real-time preview mode (no buffering or caching)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -11995,6 +12011,14 @@
       {
         "Id": "Misc_Remote_UseLocalDaemon",
         "Value": "Use the background daemon to open local projects",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Edit_PreviewRealtimeMode",
+        "Value": "Real-time preview mode (no buffering or caching)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -16048,6 +16072,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Edit_PreviewRealtimeMode",
+        "Value": "Real-time preview mode (no buffering or caching)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "ko-KR": [
@@ -20086,6 +20118,14 @@
       {
         "Id": "Misc_Remote_UseLocalDaemon",
         "Value": "Use the background daemon to open local projects",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Edit_PreviewRealtimeMode",
+        "Value": "Real-time preview mode (no buffering or caching)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -24129,6 +24169,14 @@
       {
         "Id": "Misc_Remote_UseLocalDaemon",
         "Value": "Use the background daemon to open local projects",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Edit_PreviewRealtimeMode",
+        "Value": "Real-time preview mode (no buffering or caching)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -28179,6 +28227,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Edit_PreviewRealtimeMode",
+        "Value": "Real-time preview mode (no buffering or caching)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "de-DE": [
@@ -32217,6 +32273,14 @@
       {
         "Id": "Misc_Remote_UseLocalDaemon",
         "Value": "Use the background daemon to open local projects",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Edit_PreviewRealtimeMode",
+        "Value": "Real-time preview mode (no buffering or caching)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -36266,6 +36330,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Edit_PreviewRealtimeMode",
+        "Value": "Real-time preview mode (no buffering or caching)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "it-IT": [
@@ -40307,6 +40379,14 @@
       {
         "Id": "Misc_Remote_UseLocalDaemon",
         "Value": "Use the background daemon to open local projects",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Edit_PreviewRealtimeMode",
+        "Value": "Real-time preview mode (no buffering or caching)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -44355,6 +44435,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Edit_PreviewRealtimeMode",
+        "Value": "Real-time preview mode (no buffering or caching)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "pt-BR": [
@@ -48395,6 +48483,14 @@
       {
         "Id": "Misc_Remote_UseLocalDaemon",
         "Value": "Use the background daemon to open local projects",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Edit_PreviewRealtimeMode",
+        "Value": "Real-time preview mode (no buffering or caching)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -52447,6 +52543,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Edit_PreviewRealtimeMode",
+        "Value": "Real-time preview mode (no buffering or caching)",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "tr-TR": [
@@ -56489,6 +56593,14 @@
       {
         "Id": "Misc_Remote_UseLocalDaemon",
         "Value": "Use the background daemon to open local projects",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Edit_PreviewRealtimeMode",
+        "Value": "Real-time preview mode (no buffering or caching)",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],

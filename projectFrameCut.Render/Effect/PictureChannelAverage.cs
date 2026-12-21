@@ -11,6 +11,7 @@ public sealed class PictureChannelAverageEffectProvider : EffectProviderBase, IM
     public override IReadOnlyList<EffectStage> SupportedStages => EffectStages.Values;
 
     public override bool IsDeterministic => true;
+    public override bool IsFrameIndependent => true;
 
     public PictureChannelAverageEffectProvider() => Name = "Picture Channel Average";
 
@@ -42,6 +43,7 @@ public class PictureChannelAverageEffect<TPicture> : IMultipleOutputEffect<TPict
     public IEffect WithPictureType<T>() where T : IPicture => new PictureChannelAverageEffect<T>();
 
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
 
     public string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public string TypeName => "PictureChannelAverage";

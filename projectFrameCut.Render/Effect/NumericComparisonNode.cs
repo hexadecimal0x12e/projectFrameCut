@@ -36,6 +36,7 @@ public sealed class NumericComparisonNodeEffectProvider : EffectProviderBase
 public sealed class NumericComparisonNodeEffect : IEffect
 {
     public bool IsDeterministic => true;
+    public bool IsFrameIndependent => true;
 
     public string TypeName => "NumericComparisonNode";
     public string FromPlugin => InternalPluginBase.InternalPluginBaseID;

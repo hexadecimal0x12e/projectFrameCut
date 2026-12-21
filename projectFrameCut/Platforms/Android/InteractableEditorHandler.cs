@@ -25,69 +25,56 @@ internal sealed class InteractableEditorHandler : ContentViewHandler
 
 internal sealed class AndroidViewportContentViewGroup : ContentViewGroup
 {
-    private readonly ScaleGestureDetector _scaleDetector;
-    private bool _intercepting;
-    private bool _isScaling;
-    private double _scale = 1d;
+    private bool _gestureActive;
+    private double _startDistance;
 
-    public AndroidViewportContentViewGroup(Context context) : base(context)
-    {
-        _scaleDetector = new ScaleGestureDetector(context, new ScaleListener(this));
-    }
+    public AndroidViewportContentViewGroup(Context context) : base(context) { }
 
     public InteractableEditor.InteractableEditor? Editor { get; set; }
 
-    public override bool OnInterceptTouchEvent(MotionEvent? e)
+    public override bool DispatchTouchEvent(MotionEvent? e)
     {
-        if (e is null) return base.OnInterceptTouchEvent(null);
-
-        _scaleDetector.OnTouchEvent(e);
-        if (e.ActionMasked == MotionEventActions.PointerDown && e.PointerCount >= 2)
+        if (e is not null && Editor is not null)
         {
-            _intercepting = true;
-        }
-
-        var intercept = _intercepting;
-        if (e.ActionMasked is MotionEventActions.Up or MotionEventActions.Cancel)
-        {
-            _intercepting = false;
-            if (_isScaling)
+            switch (e.ActionMasked)
             {
-                _isScaling = false;
-                Editor?.EndAndroidViewportGesture();
+                case MotionEventActions.PointerDown when !_gestureActive && e.PointerCount >= 2:
+                    _startDistance = GetDistance(e);
+                    if (_startDistance > 0d)
+                    {
+                        _gestureActive = true;
+                        Parent?.RequestDisallowInterceptTouchEvent(true);
+                        Editor.BeginAndroidViewportGesture(GetFocalPoint(e));
+                    }
+                    break;
+                case MotionEventActions.Move when _gestureActive && e.PointerCount >= 2:
+                    Editor.UpdateAndroidViewportGesture(GetDistance(e) / _startDistance, GetFocalPoint(e));
+                    break;
+                case MotionEventActions.PointerUp:
+                case MotionEventActions.Up:
+                case MotionEventActions.Cancel:
+                    if (_gestureActive)
+                    {
+                        _gestureActive = false;
+                        Parent?.RequestDisallowInterceptTouchEvent(false);
+                        Editor.EndAndroidViewportGesture();
+                    }
+                    break;
             }
         }
 
-        return intercept || base.OnInterceptTouchEvent(e);
+        return base.DispatchTouchEvent(e);
     }
 
-    public override bool OnTouchEvent(MotionEvent? e) => _intercepting || _isScaling || base.OnTouchEvent(e);
+    private Point GetFocalPoint(MotionEvent e) => new(
+        Context.FromPixels((e.GetX(0) + e.GetX(1)) / 2f),
+        Context.FromPixels((e.GetY(0) + e.GetY(1)) / 2f));
 
-    private sealed class ScaleListener(AndroidViewportContentViewGroup owner) : ScaleGestureDetector.SimpleOnScaleGestureListener
+    private static double GetDistance(MotionEvent e)
     {
-        public override bool OnScaleBegin(ScaleGestureDetector detector)
-        {
-            if (owner.Editor is null) return false;
-            owner._isScaling = true;
-            owner._scale = 1d;
-            owner.Editor.BeginAndroidViewportGesture(owner.GetPoint(detector.FocusX, detector.FocusY));
-            return true;
-        }
-
-        public override bool OnScale(ScaleGestureDetector detector)
-        {
-            owner._scale *= detector.ScaleFactor;
-            owner.Editor?.UpdateAndroidViewportGesture(owner._scale, owner.GetPoint(detector.FocusX, detector.FocusY));
-            return true;
-        }
-
-        public override void OnScaleEnd(ScaleGestureDetector detector)
-        {
-            owner._isScaling = false;
-            owner.Editor?.EndAndroidViewportGesture();
-        }
+        var dx = e.GetX(0) - e.GetX(1);
+        var dy = e.GetY(0) - e.GetY(1);
+        return Math.Sqrt(dx * dx + dy * dy);
     }
-
-    private Point GetPoint(float x, float y) => new(Context.FromPixels(x), Context.FromPixels(y));
 }
 #endif
