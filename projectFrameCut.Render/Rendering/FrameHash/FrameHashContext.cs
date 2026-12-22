@@ -1,4 +1,5 @@
 using projectFrameCut.Drawing.Base;
+using projectFrameCut.Render.Diagnostics;
 using projectFrameCut.Render.Effect;
 using projectFrameCut.Drawing.Vector;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
@@ -114,34 +115,56 @@ public sealed class FrameHashContext : IDisposable
             CancellationToken = hashes.Token,
         };
         return (T)hashes.ComputeEffect(effect, context, () => compute(),
-            provider: clip.EffectProvidersInstances?.FirstOrDefault(p => p.Id.ToString() == effect.BindedEffectProvidingSystemID),
+            provider: FindBoundProvider(clip, effect.BindedEffectProvidingSystemID),
             effectIndex: effect.Index)!;
+    }
+
+    private static IEffectProvider? FindBoundProvider(RenderAPIBase.ClipAndTrack.IClip clip, string? systemId)
+    {
+        if (string.IsNullOrEmpty(systemId) || clip.EffectProvidersInstances is not { Length: > 0 } providers) return null;
+        if (!Guid.TryParse(systemId, out var id)) return providers.FirstOrDefault(p => p.Id.ToString() == systemId);
+        foreach (var provider in providers)
+            if (provider.Id == id) return provider;
+        return null;
     }
 
     internal object? ComputeEffect(IEffect effect, EffectExecutionContext context, Func<object?> compute,
         bool deterministic = true, IEffectProvider? provider = null, int effectIndex = 0)
     {
-        if (effect is IHwAccelPictureEffect || context.Input is IHwAccelPicture
-            || context.Parameters.Values.Any(p => p is IHwAccelPicture)) return compute();
+        // Picture/audio content can neither be hashed cheaply nor reused as a stable identity, so runtime
+        // content effects bypass hashing and the shared node cache entirely.
+        if (effect is IHwAccelPictureEffect || HasRuntimeContent(context)) return compute();
         deterministic &= effect.IsDeterministic && (provider?.IsDeterministic ?? true);
-        var identity = deterministic ? FrameHashHelper.GetEffectHash(effect, context, provider, effectIndex, Options, Token)
-            : FrameHashResult.Uncacheable();
-        object? Compute()
+        object? Run()
         {
-            if (identity.CanReuse && cache?.TryRead(identity.Hash, out var saved) == true) return saved;
             var result = compute();
             if (Token.IsCancellationRequested)
             {
                 if (!ReferenceEquals(result, context.Input)) ReleaseValue(result);
                 Token.ThrowIfCancellationRequested();
             }
+            return result;
+        }
+        if (deterministic && effect.IsFrameIndependent && provider is { IsFrameIndependent: true })
+        {
+            var identity = FrameHashHelper.GetEffectHash(effect, context, provider, effectIndex, Options, Token);
+            if (identity.CanReuse && cache?.TryRead(identity.Hash, out var saved) == true) return saved;
+            var result = Run();
             if (identity.CanReuse) cache?.Write(identity.Hash, result);
             return result;
         }
-        return identity.CanReuse ? Compute()
-            : Evaluate((effect, context.Input, context.Clip?.Id, context.FrameIndex, context.Progress, context.TargetWidth,
-                context.TargetHeight, context.RelativeWidth, context.RelativeHeight, ClipValueFrameContext.Current?.IsTransformInput),
-                Compute, CopyValue, ReleaseValue);
+        // Frame-dependent results never hit the persistent cache; keep only per-frame memoization.
+        return Evaluate((effect, context.Input, context.Clip?.Id, context.FrameIndex, context.Progress, context.TargetWidth,
+            context.TargetHeight, context.RelativeWidth, context.RelativeHeight, ClipValueFrameContext.Current?.IsTransformInput),
+            Run, CopyValue, ReleaseValue);
+    }
+
+    private static bool HasRuntimeContent(EffectExecutionContext context)
+    {
+        if (context.Input is IPicture or VectorPicture or projectFrameCut.Shared.IAudioSamples<float>) return true;
+        foreach (var value in context.Parameters.Values)
+            if (value is IPicture or VectorPicture or projectFrameCut.Shared.IAudioSamples<float>) return true;
+        return false;
     }
 
     internal object? ReadEndpoint(Guid clip, Guid endpoint)

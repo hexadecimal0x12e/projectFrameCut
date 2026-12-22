@@ -25,6 +25,7 @@ using projectFrameCut.Render.HwAccelEngine.VectorRasterizer;
 using System.ComponentModel;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Editing;
+using CommunityToolkit.Maui.Extensions;
 
 namespace projectFrameCut
 {
@@ -34,7 +35,7 @@ namespace projectFrameCut
 
         public MainSettingsPage()
         {
-            InitializeComponent();
+            InitializeComponent();     
             RemoteSourcesSettingButton.IsVisible = MauiProgram.ShowRemoteSources;
 
             instance = this;
@@ -45,12 +46,6 @@ namespace projectFrameCut
 #endif
             VersionLabel.Text = $"{Localized.AppBrand} v{Assembly.GetExecutingAssembly()?.GetName()?.Version?.ToString() ?? "Unknown"}{channelStr}";
             CopyrightText.Text += DateTime.Now.Year.ToString();
-            if (IsBoolSettingTrue("DeveloperMode"))
-            {
-                TestPageButton.IsVisible = true;
-                AdvancedSettingButton.IsVisible = true;
-            }
-
         }
 
         private async void OnGeneralSettingClicked(object sender, EventArgs e)
@@ -72,6 +67,10 @@ namespace projectFrameCut
         private async void OnRenderSettingClicked(object sender, EventArgs e)
         {
             await NavigateAsync(new RenderSettingPage());
+        }
+        private async void OnRenderDiagnosticClicked(object sender, EventArgs e)
+        {
+            await NavigateAsync(new RenderDiagnosticPage());
         }
         private async void OnMiscSettingClicked(object sender, EventArgs e)
         {
@@ -126,6 +125,12 @@ namespace projectFrameCut
         {
             base.OnAppearing();
             SyncSettingToModules();
+            RenderDiagnosticButton.IsVisible = IsBoolSettingTrue("render_DumpDiagData");
+            if (IsBoolSettingTrue("DeveloperMode"))
+            {
+                TestPageButton.IsVisible = true;
+                AdvancedSettingButton.IsVisible = true;
+            }
         }
 
         public static async Task RebootApp(Page currentPage)
@@ -137,6 +142,22 @@ namespace projectFrameCut
             if (conf)
             {
                 await FlushAndStopAsync();
+                await currentPage.ShowPopupAsync(new VerticalStackLayout
+                {
+                    HorizontalOptions = LayoutOptions.Center,
+                    VerticalOptions = LayoutOptions.Center,
+                    Children =
+                    {
+                        new ActivityIndicator { IsRunning = true },
+                        new Label { Text = Localized.LandingPage_Loading }
+                    }
+                });
+                try
+                {
+                    var timeoutCT = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    await LocalDaemonHost.ShutdownAsync(timeoutCT.Token);
+                }
+                catch { }
                 if (Debugger.IsAttached) //let user to reboot in debugger
                 {
                     Debugger.Break();

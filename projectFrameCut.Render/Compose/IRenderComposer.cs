@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using projectFrameCut.Render.Compose;
+using projectFrameCut.Render.Diagnostics;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.Context;
 

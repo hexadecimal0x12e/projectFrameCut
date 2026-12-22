@@ -22,6 +22,7 @@
                     <Button x:Name="RemoteSourcesSettingButton" Text="{l:SettingLocalized Key=RemoteSources_Title}" FontSize="24" Clicked="OnRemoteSourcesSettingClicked" />
                     <Button x:Name="SecuritySettingButton" Text="{l:Localized Key=MainSettingsPage_Tab_Security}" FontSize="24" Clicked="OnSecuritySettingClicked" />
                     <Button x:Name="MiscSettingButton" Text="{l:Localized Key=MainSettingsPage_Tab_Misc}" FontSize="24" Clicked="OnMiscSettingClicked" />
+                    <Button x:Name="RenderDiagnosticButton" Text="{l:Localized Key=RenderDiagnostic_Title}" FontSize="24" IsVisible="False" Clicked="OnRenderDiagnosticClicked" />
                     <Button x:Name="AboutSettingButton" Text="{l:Localized Key=MainSettingsPage_Tab_About}" FontSize="24" Clicked="OnAboutSettingClicked" />
                     <Button x:Name="AdvancedSettingButton" Text="{l:Localized Key=MainSettingsPage_Tab_Advanced}" IsVisible="False" FontSize="24" Clicked="AdvancedSettingButton_Clicked" />
                     <Button x:Name="TestPageButton" Text="Test" FontSize="24" Clicked="TestPageButton_Clicked" IsVisible="False" />

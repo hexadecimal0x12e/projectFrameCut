@@ -15,6 +15,7 @@ using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Plugins;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.RenderAPIBase.Sources;
+using projectFrameCut.Render.Diagnostics;
 using projectFrameCut.Render.Rendering;
 using projectFrameCut.Render.WindowsRender;
 using projectFrameCut.Render.HwAccelEngine;
@@ -1040,7 +1041,6 @@ namespace projectFrameCut.StandaloneRender
             {
                 var globalAsset = JsonSerializer.Deserialize<ConcurrentDictionary<string, AssetItem>>(File.ReadAllText(assetDbPath))
                     ?? new ConcurrentDictionary<string, AssetItem>();
-                DecoderContextPJFCProject.GlobalAssetGetter = new(() => globalAsset);
                 assets = new(globalAsset);
                 Log($"Read {assets.Count} assets from asset database.");
             }
@@ -1239,9 +1239,13 @@ namespace projectFrameCut.StandaloneRender
                 var clips = clipSession?.Clips ?? JSONToIClips(timeline, assets, bpp);
 
                 switches.TryGetValue("diagReportPath", out var diagReportPath);
-                if (PictureLifecycleTracker.Enabled)
+                string? diagRoot = null;
+                if (!string.IsNullOrWhiteSpace(diagReportPath))
                 {
-                    PictureLifecycleTracker.Clear();
+                    var trimmed = diagReportPath.Trim().Trim('"');
+                    diagRoot = trimmed.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)
+                        ? Path.GetDirectoryName(Path.GetFullPath(trimmed))
+                        : Path.GetFullPath(trimmed);
                 }
 
                 var localBuilder = new VideoBuilder(CreateConfiguredWriter(resultPath, intermediateChunk))
@@ -1280,7 +1284,6 @@ namespace projectFrameCut.StandaloneRender
                     ChunkCount = Math.Max(1, chunkCount),
                     CompletedFramesBeforeChunk = startFrame,
                     TotalProjectFrames = timeline.Duration,
-                    LogProcessStack = !string.IsNullOrWhiteSpace(diagReportPath),
                     LogRenderState = (bool.TryParse(switches.TryGetValue("LogState", out var ls2) ? ls2 : "false", out var lsbool) && lsbool),
                     LogStaticsData = false,
                     DiagnosticRender = diagnosticRender,
@@ -1322,11 +1325,43 @@ namespace projectFrameCut.StandaloneRender
                 renderer = localRenderer;
                 activeChunkBuilders[chunkIndex] = localBuilder;
                 activeChunkRenderers[chunkIndex] = localRenderer;
+                RenderDiagnosticSession? diagnosticSession = null;
+                RenderDiagnosticOutcome diagnosticOutcome = RenderDiagnosticOutcome.Completed;
+                if (!string.IsNullOrWhiteSpace(diagRoot))
+                {
+                    diagnosticSession = RenderDiagnostics.Start(localRenderer, new RenderDiagnosticsOptions
+                    {
+                        ProjectName = project.ProjectName,
+                        OutputPath = resultPath,
+                        CaptureFrameStages = true,
+                        CaptureProcessStacks = true,
+                        CapturePictureLifecycle = true,
+                        CaptureLogs = true,
+                        ApplicationVersion = Assembly.GetExecutingAssembly()?.GetName()?.Version?.ToString(),
+                    });
+                }
+
+                async Task CompleteDiagnosticSessionAsync()
+                {
+                    if (diagnosticSession is null || string.IsNullOrWhiteSpace(diagRoot)) return;
+                    try
+                    {
+                        Log("Export diag data...");
+                        await diagnosticSession.CompleteAsync(diagRoot, diagnosticOutcome);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log(ex, "Save render diagnostics");
+                    }
+                }
+
                 Stopwatch sw1 = new();
                 try
                 {
                     long prepareStarted = logFrameTimings ? Stopwatch.GetTimestamp() : 0;
+                    diagnosticSession?.AddMilestone("PrepareRender_Start");
                     localRenderer.PrepareRender(cts.Token);
+                    diagnosticSession?.AddMilestone("PrepareRender_End");
                     if (logFrameTimings)
                         Log($"[Render diagnostic] Renderer initialization: {Stopwatch.GetElapsedTime(prepareStarted).TotalMilliseconds:F3} ms", "diag");
                     Log("Start render...");
@@ -1351,42 +1386,44 @@ namespace projectFrameCut.StandaloneRender
                     {
                         Log(ex, "Load cover");
                     }
+                    diagnosticSession?.AddMilestone("GoRender_Start");
                     await localRenderer.GoRender(cts.Token, cover);
+                    diagnosticSession?.AddMilestone("GoRender_End");
                     if (localRenderer.Composer is DeferredRenderComposer deferred)
+                    {
                         await deferred.WriteVideoAsync(localBuilder, cts.Token);
+                        diagnosticSession?.AddMilestone("DeferredWriteVideo_End");
+                    }
                     sw1.Stop();
                     Log($"Render done,total elapsed {sw1.Elapsed}, avg elapsed {localRenderer.EachElapsedForPreparing.DefaultIfEmpty().Average(t => t.TotalSeconds)} spf to prepare and {localRenderer.EachElapsed.DefaultIfEmpty().Average(t => t.TotalSeconds)} spf to render");
                 }
                 catch (TaskCanceledException)
                 {
+                    diagnosticOutcome = RenderDiagnosticOutcome.Cancelled("Render was canceled.");
                     Log("Render was canceled.");
                 }
                 catch (Exception ex)
                 {
+                    diagnosticOutcome = RenderDiagnosticOutcome.Failed(ex);
                     Log(ex, "Render error");
                     try { localBuilder.Interrupt(); }
-                    finally { ReleaseLocalResources(); }
+                    finally
+                    {
+                        await CompleteDiagnosticSessionAsync();
+                        ReleaseLocalResources();
+                    }
                     throw;
-                }
-
-                if (!string.IsNullOrWhiteSpace(diagReportPath))
-                {
-                    try
-                    {
-                        Log("Export diag data...");
-                        DiagReportExporter.ExportCsv(diagReportPath!, localRenderer);
-                        await PictureLifecycleTracker.ExportPictureLifecycleTrackerSnapshots(Path.Combine(diagReportPath!, $"PictureLifeCycle-{Guid.NewGuid()}.csv"));
-                    }
-                    catch (Exception ex)
-                    {
-                        Log(ex, "Export diagReportPath CSV");
-                    }
                 }
 
                 if (cts.IsCancellationRequested)
                 {
+                    diagnosticOutcome = RenderDiagnosticOutcome.Cancelled("Render was canceled.");
                     try { localBuilder.Interrupt(); }
-                    finally { ReleaseLocalResources(); }
+                    finally
+                    {
+                        await CompleteDiagnosticSessionAsync();
+                        ReleaseLocalResources();
+                    }
                     cts.Token.ThrowIfCancellationRequested();
                 }
 
@@ -1395,16 +1432,26 @@ namespace projectFrameCut.StandaloneRender
                 try
                 {
                     localBuilder.Writer.Finish();
+                    diagnosticSession?.AddMilestone("WriterFinish_End");
                     localBuilder.Dispose();
                     if (intermediateChunk && localRenderer.EnableDeferredComposition)
                         completedChunkCleanup[chunkIndex] = localRenderer.CleanupCreatedDeferredCache;
+                }
+                catch (Exception ex)
+                {
+                    diagnosticOutcome = RenderDiagnosticOutcome.Failed(ex);
+                    throw;
                 }
                 finally
                 {
                     if (logFrameTimings)
                         Log($"[Render diagnostic] Encoder finish/dispose: {Stopwatch.GetElapsedTime(finishStarted).TotalMilliseconds:F3} ms", "diag");
                     try { if (!localBuilder.Disposed) localBuilder.Interrupt(); }
-                    finally { ReleaseLocalResources(); }
+                    finally
+                    {
+                        await CompleteDiagnosticSessionAsync();
+                        ReleaseLocalResources();
+                    }
                 }
 
                 void ReleaseLocalResources()
@@ -1970,7 +2017,6 @@ namespace projectFrameCut.StandaloneRender
                 builder = builder,
                 Clips = clips,
                 Duration = duration,
-                LogProcessStack = true,
                 LogRenderState = false,
                 LogStaticsData = false,
                 GCOption = GCOption,
@@ -1999,6 +2045,14 @@ namespace projectFrameCut.StandaloneRender
             // ── 执行渲染 ─────────────────────────────────────
             Log("Starting benchmark render...");
             Console.CursorVisible = false;
+            var diagSession = RenderDiagnostics.Start(renderer, new RenderDiagnosticsOptions
+            {
+                ProjectName = "Benchmark",
+                CaptureProcessStacks = true,
+                CaptureFrameStages = false,
+                CaptureLogs = false,
+                CapturePictureLifecycle = false,
+            });
             var sw = Stopwatch.StartNew();
 
             try
@@ -2028,47 +2082,27 @@ namespace projectFrameCut.StandaloneRender
                 Log(ex, "Benchmark render failed");
                 return 1;
             }
+            finally
+            {
+                diagSession.Stop();
+            }
 
             Console.CursorVisible = true;
             Console.WriteLine(); // 换行
 
             // ── 统计 ProcessStack 各步骤耗时 ─────────────────
-            List<List<PictureProcessStack>> stacksSnapshot = renderer.FrameProcessStacks.Select(s => s.Value).ToList();
-
-            static IEnumerable<PictureProcessStack> FlattenStacks(IEnumerable<PictureProcessStack>? steps)
-            {
-                if (steps is null) yield break;
-                foreach (var step in steps)
-                {
-                    if (step is null) continue;
-                    yield return step;
-                    if (step is OverlayedPictureProcessStack overlay)
-                    {
-                        foreach (var s in FlattenStacks(overlay.TopSteps)) yield return s;
-                        foreach (var s in FlattenStacks(overlay.BaseSteps)) yield return s;
-                    }
-                }
-            }
-
-            static string GetStepKey(PictureProcessStack step)
-            {
-                var name = step.OperationDisplayName;
-                if (string.IsNullOrWhiteSpace(name)) name = step.Operator?.Name;
-                return string.IsNullOrWhiteSpace(name) ? "(unknown)" : name;
-            }
-
-            var sumTicksByKey = new Dictionary<string, long>(StringComparer.Ordinal);
+            var sumMsByKey = new Dictionary<string, double>(StringComparer.Ordinal);
             var countByKey = new Dictionary<string, int>(StringComparer.Ordinal);
             var orderedKeys = new List<string>();
 
-            foreach (var frameStack in stacksSnapshot)
+            foreach (var frame in diagSession.GetFramesSnapshot())
             {
-                foreach (var step in FlattenStacks(frameStack))
+                foreach (var step in frame.Steps)
                 {
-                    if (step?.Elapsed is not TimeSpan elapsed) continue;
-                    var key = GetStepKey(step);
+                    if (step.ElapsedMs is not double elapsedMs) continue;
+                    var key = step.StepKey;
                     if (!orderedKeys.Contains(key)) orderedKeys.Add(key);
-                    sumTicksByKey[key] = sumTicksByKey.GetValueOrDefault(key) + elapsed.Ticks;
+                    sumMsByKey[key] = sumMsByKey.GetValueOrDefault(key) + elapsedMs;
                     countByKey[key] = countByKey.GetValueOrDefault(key) + 1;
                 }
             }
@@ -2103,9 +2137,9 @@ namespace projectFrameCut.StandaloneRender
                     var key = orderedKeys[i];
                     var count = countByKey.GetValueOrDefault(key);
                     if (count <= 0) continue;
-                    var avg = TimeSpan.FromTicks(sumTicksByKey.GetValueOrDefault(key) / count);
+                    var avgMs = sumMsByKey.GetValueOrDefault(key) / count;
                     Log($"    Step #{i + 1}: {key}", "stat");
-                    Log($"      Avg: {avg.TotalMilliseconds:F3}ms  (n={count})", "stat");
+                    Log($"      Avg: {avgMs:F3}ms  (n={count})", "stat");
                 }
             }
 

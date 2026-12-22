@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using projectFrameCut.Drawing.Base;
 using projectFrameCut.Render.Rendering;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
@@ -10,9 +11,30 @@ internal sealed class InlineValueGraph(IReadOnlyDictionary<Guid, IEffectProvider
     public bool IsDeterministic => providers.Values.All(p => !p.Enabled || p.IsDeterministic) && Effects.All(e => e.IsDeterministic);
     public EffectFieldTypeResolution Types { get; } = resolvedTypes ?? new(providers);
     private sealed record Node(IEffectProvider Provider, Dictionary<string, IEffectArgumentField> Fields,
-        Dictionary<string, string> Bindings, IEffect[] Effects, bool Enabled);
+        Dictionary<string, string> Bindings, IEffect[] Effects, bool Enabled)
+    {
+        public string IdString { get; init; } = "";
+        public (string Key, IEffectArgumentField Field)[] OrderedFields { get; init; } = [];
+        public Dictionary<string, EffectArgumentFieldType> EffectInputTypes { get; init; } = [];
+        public string MainOutputId { get; init; } = "";
+        public IReadOnlyDictionary<string, object?>? InactiveOutputs { get; init; }
+    }
     private readonly Dictionary<Guid, Node> nodes = new();
+    private readonly ConcurrentDictionary<string, (bool Parsed, Guid ProviderId, string? OutputId)> sourceTargets = new(StringComparer.Ordinal);
     private readonly HashSet<IEffect> initialized = new(ReferenceEqualityComparer.Instance);
+
+    private bool TryParseSource(string source, out Guid providerId, out string? outputId)
+    {
+        if (!sourceTargets.TryGetValue(source, out var target))
+        {
+            target = EffectProviderOutputExtensions.TryParseOutputSourceId(source, out var parsedId, out var parsedOutput)
+                ? (true, parsedId, parsedOutput) : (false, Guid.Empty, null);
+            sourceTargets.TryAdd(source, target);
+        }
+        providerId = target.ProviderId;
+        outputId = target.OutputId;
+        return target.Parsed;
+    }
     private readonly Lock sync = new();
     private int activeCalls;
     private bool disposed;
@@ -43,13 +65,41 @@ internal sealed class InlineValueGraph(IReadOnlyDictionary<Guid, IEffectProvider
                 foreach (var effect in effects.OfType<IDisposable>()) effect.Dispose();
                 throw;
             }
-            node = new(provider, DynamicEffectBindings.InputFields(provider), new(provider.AnchorsBindingState), effects, provider.Enabled);
+            node = CreateNode(provider, effects);
             nodes[id] = node;
             foreach (var dependency in provider.AnchorsBindingState.Where(p => !EffectProviderAnchorExtensions.IsOutputBindingKey(p.Key))
                 .Select(p => EffectProviderOutputExtensions.TryParseOutputSourceId(p.Value, out var id, out _) ? id : Guid.Empty)
                 .Where(providers.ContainsKey).Distinct()) GetEffects(dependency);
         }
         return node.Effects;
+    }
+
+    private Node CreateNode(IEffectProvider provider, IEffect[] effects)
+    {
+        var fields = DynamicEffectBindings.InputFields(provider);
+        var bindings = new Dictionary<string, string>(provider.AnchorsBindingState);
+        var orderedFields = new (string Key, IEffectArgumentField Field)[fields.Count];
+        int index = 0;
+        if (fields.TryGetValue(EffectProviderAnchorExtensions.InputKey, out var inputField))
+            orderedFields[index++] = (EffectProviderAnchorExtensions.InputKey, inputField);
+        foreach (var (key, field) in fields)
+            if (key != EffectProviderAnchorExtensions.InputKey) orderedFields[index++] = (key, field);
+        var inputTypes = new Dictionary<string, EffectArgumentFieldType>(fields.Count);
+        foreach (var key in fields.Keys) inputTypes[key] = Types.GetInputType(provider, key);
+        foreach (var key in fields.Keys)
+            if (bindings.TryGetValue(key, out var binding)) inputTypes[binding] = Types.GetInputType(provider, key);
+        foreach (var binding in bindings.Values)
+            if (!string.IsNullOrEmpty(binding)) TryParseSource(binding, out _, out _);
+        Types.TryGetOutputField(provider, null, out var mainField);
+        return new Node(provider, fields, bindings, effects, provider.Enabled)
+        {
+            IdString = provider.Id.ToString(),
+            OrderedFields = orderedFields,
+            EffectInputTypes = inputTypes,
+            MainOutputId = mainField?.Id ?? "",
+            InactiveOutputs = provider is IMultipleOutputEffectProvider
+                ? provider.GetOutputFields().Keys.ToDictionary(key => key, _ => (object?)EffectBranchState.Inactive) : null,
+        };
     }
 
     public void InitializeEffect(IEffect effect)
@@ -105,7 +155,7 @@ internal sealed class InlineValueGraph(IReadOnlyDictionary<Guid, IEffectProvider
             return parameter;
         if (ValueProviderFrameContext.IsBuiltInSource(source))
             return ValueProviderFrameContext.Get(source);
-        if (!EffectProviderOutputExtensions.TryParseOutputSourceId(source, out var id, out var outputId)
+        if (!TryParseSource(source, out var id, out var outputId)
             || !nodes.TryGetValue(id, out var node) || !Types.TryGetOutputField(node.Provider, outputId, out var output)) return null;
         if (node.Provider is ConditionComputeNodeEffectProvider
             && output.Id != (ReadCondition(node, ConditionComputeNodeEffectProvider.ConditionKey)
@@ -147,7 +197,7 @@ internal sealed class InlineValueGraph(IReadOnlyDictionary<Guid, IEffectProvider
         {
             string? selected = node.Provider is IfConditionNodeEffectProvider
                 ? ReadCondition(node, IfConditionNodeEffectProvider.ConditionKey) ? "TrueValue" : "FalseValue" : null;
-            foreach (var (key, field) in node.Fields.OrderBy(p => p.Key == EffectProviderAnchorExtensions.InputKey ? 0 : 1))
+            foreach (var (key, field) in node.OrderedFields)
             {
                 if (selected is not null && key is "TrueValue" or "FalseValue" && key != selected) continue;
                 if (node.Provider is IsUpstreamAvailableOrDefaultEffectProvider && key == "DefaultValue"
@@ -160,7 +210,8 @@ internal sealed class InlineValueGraph(IReadOnlyDictionary<Guid, IEffectProvider
                 {
                     if (node.Provider is IsUpstreamAvailableOrDefaultEffectProvider && key == EffectProviderAnchorExtensions.InputKey)
                         inputValue = null;
-                    else return node.Provider.GetOutputFields().Keys.ToDictionary(k => k, _ => (object?)EffectBranchState.Inactive);
+                    else return node.InactiveOutputs
+                        ?? node.Provider.GetOutputFields().Keys.ToDictionary(k => k, _ => (object?)EffectBranchState.Inactive);
                 }
                 parameters[key] = node.Provider is AdvancedMathEffectProvider && (key is "A" or "B" or "C")
                     ? inputValue : EffectFieldTypes.ConvertInput(field.FieldType, inputValue, false);
@@ -170,12 +221,11 @@ internal sealed class InlineValueGraph(IReadOnlyDictionary<Guid, IEffectProvider
                 if (binding is not null) values[binding] = parameters[key];
             }
             using var scope = ValueProviderFrameContext.PushValues(values);
-            var inputTypes = node.Fields.Keys.ToDictionary(key => key, key => Types.GetInputType(node.Provider, key));
-            foreach (var field in node.Fields)
-                if (node.Bindings.TryGetValue(field.Key, out var binding)) inputTypes[binding] = Types.GetInputType(node.Provider, field.Key);
+            var inputTypes = node.EffectInputTypes;
             object? value = parameters.GetValueOrDefault(EffectProviderAnchorExtensions.InputKey);
-            foreach (var effect in node.Effects)
+            for (int effectIndex = 0; effectIndex < node.Effects.Length; effectIndex++)
             {
+                var effect = node.Effects[effectIndex];
                 float nodeProgress = progress;
                 if (effect is IContinuousEffect { IsScoped: true } continuous && (frame < continuous.StartPoint || frame >= continuous.EndPoint))
                 {
@@ -194,21 +244,23 @@ internal sealed class InlineValueGraph(IReadOnlyDictionary<Guid, IEffectProvider
                 if (effect is IMultipleOutputEffect multiple)
                 {
                     var outputs = (FrameHashContext.Current is { } hashes
-                        ? hashes.ComputeEffect(effect, context, () => EffectPictureProcessing.Compute(effect, context, values), node.Provider.IsDeterministic, node.Provider, Array.IndexOf(node.Effects, effect))
+                        ? hashes.ComputeEffect(effect, context, () => EffectPictureProcessing.Compute(effect, context, values), node.Provider.IsDeterministic, node.Provider, effectIndex)
                         : EffectPictureProcessing.Compute(effect, context, values)) as IReadOnlyDictionary<string, object?>
                         ?? throw new InvalidOperationException($"Provider {node.Provider.Id} returned no output map.");
-                    foreach (var picture in outputs.Values.OfType<IPicture>()) pictures.Add(picture);
+                    foreach (var output in outputs.Values)
+                        if (output is IPicture picture) pictures.Add(picture);
                     DynamicEffectBindings.ValidateOutputValues(node.Provider, outputs, Types, frame);
                     ValueProviderFrameContext.NodeObserver?.Invoke(effect, outputs);
                     return outputs;
                 }
                 value = FrameHashContext.Current is { } frameHashes
-                    ? frameHashes.ComputeEffect(effect, context, () => EffectPictureProcessing.Compute(effect, context, values), node.Provider.IsDeterministic, node.Provider, Array.IndexOf(node.Effects, effect))
+                    ? frameHashes.ComputeEffect(effect, context, () => EffectPictureProcessing.Compute(effect, context, values), node.Provider.IsDeterministic, node.Provider, effectIndex)
                     : EffectPictureProcessing.Compute(effect, context, values);
                 if (value is IPicture p) pictures.Add(p);
                 ValueProviderFrameContext.NodeObserver?.Invoke(effect, value);
             }
-            var result = new Dictionary<string, object?> { [Types.GetOutputField(node.Provider).Id] = value };
+            var outputId = node.MainOutputId.Length > 0 ? node.MainOutputId : Types.GetOutputField(node.Provider).Id;
+            var result = new Dictionary<string, object?> { [outputId] = value };
             DynamicEffectBindings.ValidateOutputValues(node.Provider, result, Types, frame);
             return result;
         }

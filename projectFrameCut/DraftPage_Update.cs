@@ -482,7 +482,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                     && e.SourceId is Guid graphId && Clips.TryGetValue(graphId, out var changedGraph))
                 {
                     d = await CommitProjectedGraphAsync(graphEditing, d, e, changedGraph, cancellationToken);
-                    await SyncPreviewFromEditingAsync(_editingVersion!, d, cancellationToken);
+                    await SyncPreviewFromEditingAsync(GetEditingVersion()!, d, cancellationToken);
                 }
                 else if (!IsReadonly && !e.NoSave && ProjectEditing is { } editing
                     && (e.SourceId ?? e.ChangedClipID) is Guid placementId
@@ -490,7 +490,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                     && TimelineEditing.ReadPlacement(d, placementId) is { } placement)
                 {
                     d = await CommitProjectedEditAsync(editing, ProjectEditKind.PatchClip, d, e, placement, cancellationToken);
-                    await SyncPreviewFromEditingAsync(_editingVersion!, d, cancellationToken);
+                    await SyncPreviewFromEditingAsync(GetEditingVersion()!, d, cancellationToken);
                 }
                 else if (!IsReadonly && !e.NoSave && ProjectEditing is { } vectorEditing && e.DetailInfo == Localized.VectorContentEditorView_Properties
                     && (e.SourceId ?? e.ChangedClipID) is Guid vectorId && d.Clips.FirstOrDefault(c => c.Id == vectorId) is { } vector
@@ -498,11 +498,11 @@ public partial class DraftPage : ContentPage, IDraftPage
                 {
                     d = await CommitProjectedEditAsync(vectorEditing, ProjectEditKind.SetVectorDefinition, d, e,
                         new { ClipId = vectorId, Components = components.ToString(), UpdateBounds = false }, cancellationToken);
-                    await SyncPreviewFromEditingAsync(_editingVersion!, d, cancellationToken);
+                    await SyncPreviewFromEditingAsync(GetEditingVersion()!, d, cancellationToken);
                 }
                 else await UpdatePreviewDraftAsync(d, cancellationToken, e);
             }
-            else if (!usePreparedRenderProject && _editingVersion is { } version)
+            else if (!usePreparedRenderProject && GetEditingVersion() is { } version)
                 await SyncPreviewFromEditingAsync(version, d, cancellationToken);
             if (committedDraft is null && IsRemoteProject && !IsReadonly && !e.NoSave)
                 ScheduleRemoteSave(e);
@@ -626,10 +626,35 @@ public partial class DraftPage : ContentPage, IDraftPage
         _remoteProjectSession?.SetExternalSourceApprovals(approvals);
     }
 
+    internal EditingRevision? GetEditingVersion()
+    {
+        lock (_editingVersionGate) return _editingVersion;
+    }
+
+    internal LocalEditingMutationScope BeginLocalEditingMutation()
+    {
+        Interlocked.Increment(ref _activeEditingMutations);
+        return new LocalEditingMutationScope(this);
+    }
+
+    internal readonly struct LocalEditingMutationScope(DraftPage owner) : IDisposable
+    {
+        public void Dispose() => Interlocked.Decrement(ref owner._activeEditingMutations);
+    }
+
+    internal void ScheduleHistoryRefreshAfterEdit(EditingClient editing, EditingRevision applied, int delay = 600)
+        => _ = RefreshHistoryAfterSaveAsync(editing, applied, delay);
+
     internal void InitializeEditingVersion(EditingRevision version, string? reason = null)
     {
-        if (_editingVersion is { } current && current.SessionId == version.SessionId && current.Revision > version.Revision) return;
-        _editingVersion = version;
+        lock (_editingVersionGate)
+        {
+            if (_editingVersion is { } current && current.SessionId == version.SessionId
+                && (current.Revision > version.Revision
+                    || (current.ContentRevision > 0 && version.ContentRevision > 0 && current.ContentRevision > version.ContentRevision)))
+                return;
+            _editingVersion = version;
+        }
         _initialEditingChangeReason = reason;
         CurrentSnapshotID = ProjectInfo.LastSnapshotID = version.SnapshotId;
     }
@@ -657,14 +682,18 @@ public partial class DraftPage : ContentPage, IDraftPage
     private async Task<DraftStructureJSON> CommitProjectedEditAsync(EditingClient editing, ProjectEditKind kind, DraftStructureJSON draft,
         ClipUpdateEventArgs change, object parameters, CancellationToken ct)
     {
-        var result = await editing.ExecuteProjectEditAsync(new()
+        ProjectEditResponse result;
+        using (BeginLocalEditingMutation())
         {
-            Kind = kind, Tracks = Tracks.Keys.ToList(), SessionId = _editingVersion?.SessionId ?? Guid.Empty,
-            Basis = CaptureEditingDraft(draft, change, noSave: false),
-            ParametersJson = JsonSerializer.Serialize(parameters, savingOpts)
-        }, ct);
-        InitializeEditingVersion(result.State.Version);
-        _ = RefreshHistoryAfterSaveAsync(editing, result.State.Version, 600);
+            result = await editing.ExecuteProjectEditAsync(new()
+            {
+                Kind = kind, Tracks = Tracks.Keys.ToList(), SessionId = GetEditingVersion()?.SessionId ?? Guid.Empty,
+                Basis = CaptureEditingDraft(draft, change, noSave: false),
+                ParametersJson = JsonSerializer.Serialize(parameters, savingOpts)
+            }, ct);
+            InitializeEditingVersion(result.State.Version);
+        }
+        ScheduleHistoryRefreshAfterEdit(editing, result.State.Version);
         return JsonSerializer.Deserialize<DraftStructureJSON>(result.State.TimelineJson, savingOpts)!;
     }
 
@@ -694,9 +723,13 @@ public partial class DraftPage : ContentPage, IDraftPage
         bool noSave = IsReadonly || (change?.NoSave ?? !autoSave);
         if (!noSave) UpdateProjectSaveMetadata();
         var request = CaptureEditingDraft(draft, change, noSave, autoSave, previewOnly || change is null && !autoSave);
-        var version = await editing.ApplyDraftStateAsync(request, cancellationToken);
-        InitializeEditingVersion(version);
-        if (!noSave) _ = RefreshHistoryAfterSaveAsync(editing, version, autoSave ? 3000 : 600);
+        EditingRevision version;
+        using (BeginLocalEditingMutation())
+        {
+            version = await editing.ApplyDraftStateAsync(request, cancellationToken);
+            InitializeEditingVersion(version);
+        }
+        if (!noSave) ScheduleHistoryRefreshAfterEdit(editing, version, autoSave ? 3000 : 600);
         if (refreshRender) await SyncPreviewFromEditingAsync(version, draft, cancellationToken);
     }
 
@@ -743,15 +776,21 @@ public partial class DraftPage : ContentPage, IDraftPage
         try
         {
             await Task.Delay(delay + 75);
-            if (AlreadyDisappeared || _editingVersion?.SessionId != applied.SessionId) return;
+            if (AlreadyDisappeared || GetEditingVersion()?.SessionId != applied.SessionId) return;
             var version = await editing.GetRevisionAsync();
-            if (AlreadyDisappeared || _editingVersion is not { } current
-                || current.SessionId != version.SessionId || current.Revision > version.Revision) return;
-            var snapshotChanged = CurrentSnapshotID != version.SnapshotId || current.IsDirty != version.IsDirty;
-            if (!snapshotChanged) return;
-            InitializeEditingVersion(version);
-            if (!version.IsDirty) _workspace.GetModule<ProjectModule>().MarkClean();
-            MarkHistoryPanelDirty();
+            await Dispatcher.DispatchAsync(() =>
+            {
+                if (AlreadyDisappeared || Volatile.Read(ref _activeEditingMutations) > 0) return;
+                if (GetEditingVersion() is not { } current
+                    || current.SessionId != version.SessionId || current.Revision > version.Revision
+                    || EditingRevision.HasExternalContentChange(current, version)) return;
+                var snapshotChanged = CurrentSnapshotID != version.SnapshotId || current.IsDirty != version.IsDirty;
+                if (!snapshotChanged && version.Revision == current.Revision) return;
+                InitializeEditingVersion(version);
+                if (!version.IsDirty && !version.Resumed && saveLocker.CurrentCount > 0 && _remoteSaveCancellation is null)
+                    _workspace.GetModule<ProjectModule>().MarkClean();
+                if (snapshotChanged) MarkHistoryPanelDirty();
+            });
         }
         catch (Exception ex)
         {
@@ -1046,8 +1085,12 @@ public partial class DraftPage : ContentPage, IDraftPage
             _workspace.GetModule<AssetModule>().Reset(assets);
 
             var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
-            var version = await editing.SaveProjectAsync(new() { State = state, NoSlot = noSlot });
-            InitializeEditingVersion(version);
+            EditingRevision version;
+            using (BeginLocalEditingMutation())
+            {
+                version = await editing.SaveProjectAsync(new() { State = state, NoSlot = noSlot });
+                InitializeEditingVersion(version);
+            }
             ProjectInfo.NormallyExited = !version.IsDirty;
             ProjectInfo.LastChanged = DateTime.Now;
             ProjectDuration = draft.Duration;
@@ -1099,7 +1142,10 @@ public partial class DraftPage : ContentPage, IDraftPage
     internal async Task DeleteEditingSnapshotsAsync(IEnumerable<Guid> ids)
     {
         var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
-        InitializeEditingVersion(await editing.DeleteSnapshotsAsync(ids));
+        using (BeginLocalEditingMutation())
+        {
+            InitializeEditingVersion(await editing.DeleteSnapshotsAsync(ids));
+        }
         MarkHistoryPanelDirty();
     }
 
@@ -1123,26 +1169,32 @@ public partial class DraftPage : ContentPage, IDraftPage
         try
         {
             if (ProjectEditing is not { } editing) throw new InvalidOperationException("Editing history is unavailable.");
-            var version = operation switch
+            EditingProjectState state;
+            DraftStructureJSON draftJson;
+            List<AssetItem> assets;
+            using (BeginLocalEditingMutation())
             {
-                EditingOperation.Undo => await editing.UndoAsync(cancellationToken),
-                EditingOperation.Redo => await editing.RedoAsync(cancellationToken),
-                _ => await editing.RestoreSnapshotAsync(snapshotId, cancellationToken)
-            };
-            if (!version.Changed)
-            {
-                if (throwOnFailure && operation != EditingOperation.RestoreSnapshot)
-                    throw new InvalidOperationException(operation == EditingOperation.Undo
-                        ? "No earlier project history snapshot is available." : "No later project history snapshot is available.");
-                SetStateOK(Localized.DraftPage_RedoAndUndo_NoMoreSlots);
-                return (await editing.GetProjectHistoryAsync(cancellationToken)).State;
-            }
+                var version = operation switch
+                {
+                    EditingOperation.Undo => await editing.UndoAsync(cancellationToken),
+                    EditingOperation.Redo => await editing.RedoAsync(cancellationToken),
+                    _ => await editing.RestoreSnapshotAsync(snapshotId, cancellationToken)
+                };
+                if (!version.Changed)
+                {
+                    if (throwOnFailure && operation != EditingOperation.RestoreSnapshot)
+                        throw new InvalidOperationException(operation == EditingOperation.Undo
+                            ? "No earlier project history snapshot is available." : "No later project history snapshot is available.");
+                    SetStateOK(Localized.DraftPage_RedoAndUndo_NoMoreSlots);
+                    return (await editing.GetProjectHistoryAsync(cancellationToken)).State;
+                }
 
-            var state = await editing.GetProjectStateAsync(cancellationToken);
-            var draftJson = JsonSerializer.Deserialize<DraftStructureJSON>(state.TimelineJson, savingOpts)!;
-            var assets = JsonSerializer.Deserialize<List<AssetItem>>(state.AssetsJson, savingOpts)!;
-            draftJson.ProjectSettings?.ApplyTo(ProjectInfo);
-            InitializeEditingVersion(state.Version, draftJson.ChangeReason);
+                state = await editing.GetProjectStateAsync(cancellationToken);
+                draftJson = JsonSerializer.Deserialize<DraftStructureJSON>(state.TimelineJson, savingOpts)!;
+                assets = JsonSerializer.Deserialize<List<AssetItem>>(state.AssetsJson, savingOpts)!;
+                draftJson.ProjectSettings?.ApplyTo(ProjectInfo);
+                InitializeEditingVersion(state.Version, draftJson.ChangeReason);
+            }
             previewer.ProjectJson = JsonSerializer.Serialize(ProjectInfo, savingOpts);
             (var clips, _) = DraftImportAndExportHelper.ImportFromJSON(draftJson, ProjectInfo);
             Clips = new ConcurrentDictionary<Guid, ClipElementUI>(clips);
@@ -1212,7 +1264,8 @@ public partial class DraftPage : ContentPage, IDraftPage
             {
                 await Task.Delay(750, cancellationToken).ConfigureAwait(false);
                 if (AlreadyDisappeared || IsRemoteProject) return;
-                if (ProjectEditing is not { } editing || _editingVersion is not { } current) continue;
+                if (Volatile.Read(ref _activeEditingMutations) > 0) continue;
+                if (ProjectEditing is not { } editing || GetEditingVersion() is not { } current) continue;
                 if (IsGuiRpcRequest || _guiBatch is not null || IsGuiBatchOverlayVisible) continue;
                 if (saveLocker.CurrentCount == 0 || _workspace.GetModule<ProjectModule>().IsDirty) continue;
 
@@ -1228,7 +1281,27 @@ public partial class DraftPage : ContentPage, IDraftPage
                     await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
                     continue;
                 }
-                if (latest.SessionId != current.SessionId || latest.Revision <= current.Revision) continue;
+                if (Volatile.Read(ref _activeEditingMutations) > 0) continue;
+                current = GetEditingVersion();
+                if (current is null || latest.SessionId != current.SessionId) continue;
+                if (!EditingRevision.HasExternalContentChange(current, latest))
+                {
+                    if (latest.Revision > current.Revision || current.SnapshotId != latest.SnapshotId || current.IsDirty != latest.IsDirty)
+                    {
+                        await Dispatcher.DispatchAsync(() =>
+                        {
+                            if (AlreadyDisappeared || IsRemoteProject || Volatile.Read(ref _activeEditingMutations) > 0) return;
+                            if (GetEditingVersion() is not { } active || active.SessionId != latest.SessionId
+                                || latest.Revision < active.Revision || EditingRevision.HasExternalContentChange(active, latest)) return;
+                            bool snapshotChanged = CurrentSnapshotID != latest.SnapshotId || active.IsDirty != latest.IsDirty;
+                            InitializeEditingVersion(latest);
+                            if (!latest.IsDirty && !latest.Resumed && active.IsDirty && saveLocker.CurrentCount > 0)
+                                _workspace.GetModule<ProjectModule>().MarkClean();
+                            if (snapshotChanged) MarkHistoryPanelDirty();
+                        });
+                    }
+                    continue;
+                }
                 var state = await editing.GetProjectStateAsync(cancellationToken).ConfigureAwait(false);
                 var draft = JsonSerializer.Deserialize<DraftStructureJSON>(state.TimelineJson, savingOpts)!;
                 var project = JsonSerializer.Deserialize<ProjectJSONStructure>(state.ProjectJson, savingOpts)!;
@@ -1239,7 +1312,9 @@ public partial class DraftPage : ContentPage, IDraftPage
                 {
                     if (AlreadyDisappeared || IsRemoteProject || IsGuiRpcRequest || _guiBatch is not null || IsGuiBatchOverlayVisible) return;
                     if (saveLocker.CurrentCount == 0 || _workspace.GetModule<ProjectModule>().IsDirty) return;
-                    if (_editingVersion is { } applied && applied.SessionId == latest.SessionId && applied.Revision >= latest.Revision) return;
+                    if (Volatile.Read(ref _activeEditingMutations) > 0) return;
+                    if (GetEditingVersion() is { } applied && applied.SessionId == latest.SessionId
+                        && !EditingRevision.HasExternalContentChange(applied, latest)) return;
                     try
                     {
                         ProjectInfo.LastChanged = project.LastChanged;

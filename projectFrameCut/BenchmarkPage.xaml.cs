@@ -9,6 +9,7 @@ using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.HwAccelEngine;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
+using projectFrameCut.Render.Diagnostics;
 using projectFrameCut.Render.Rendering;
 using projectFrameCut.Shared;
 
@@ -339,7 +340,6 @@ public partial class BenchmarkPage : ContentPage
             ProjectRelativeWidth = width,
             ProjectRelativeHeight = height,
             Use16Bit = false,
-            LogProcessStack = true,           // 关键：启用逐步骤耗时记录
             LogRenderState = false,
             LogStaticsData = false,
             GCOption = gcOption,
@@ -370,6 +370,15 @@ public partial class BenchmarkPage : ContentPage
         Log("Starting benchmark render...");
         _benchmarkSw.Restart();
 
+        var diagSession = RenderDiagnostics.Start(_renderer, new RenderDiagnosticsOptions
+        {
+            ProjectName = "Benchmark",
+            CaptureProcessStacks = true,
+            CaptureFrameStages = false,
+            CaptureLogs = false,
+            CapturePictureLifecycle = false,
+        });
+
         try
         {
             await Task.Run(() => _renderer.PrepareRender(ct), ct);
@@ -388,11 +397,15 @@ public partial class BenchmarkPage : ContentPage
             Log($"Render error: {ex.Message}", "error");
             throw;
         }
+        finally
+        {
+            diagSession.Stop();
+        }
 
         // ── 显示结果 ──────────────────────────────────────
         if (!ct.IsCancellationRequested)
         {
-            var resultText = FormatBenchmarkResults(_renderer, _benchmarkSw);
+            var resultText = FormatBenchmarkResults(_renderer, diagSession, _benchmarkSw);
             await Dispatcher.DispatchAsync(() =>
             {
                 ResultsLabel.Text = resultText;
@@ -406,48 +419,21 @@ public partial class BenchmarkPage : ContentPage
     //  统计结果（对应 GoBench lines 1256-1330）
     // ═══════════════════════════════════════════════════════════
 
-    private static string FormatBenchmarkResults(Renderer renderer, Stopwatch sw)
+    private static string FormatBenchmarkResults(Renderer renderer, RenderDiagnosticSession diagSession, Stopwatch sw)
     {
-        // ── 收集 ProcessStacks ──────────────────────────────
-        var stacksSnapshot = renderer.FrameProcessStacks
-            .Select(s => s.Value).ToList();
-
-        // ── 扁平化嵌套步骤（直接复制 GoBench 的递归逻辑） ──
-        static IEnumerable<PictureProcessStack> FlattenStacks(IEnumerable<PictureProcessStack>? steps)
-        {
-            if (steps is null) yield break;
-            foreach (var step in steps)
-            {
-                if (step is null) continue;
-                yield return step;
-                if (step is OverlayedPictureProcessStack overlay)
-                {
-                    foreach (var s in FlattenStacks(overlay.TopSteps)) yield return s;
-                    foreach (var s in FlattenStacks(overlay.BaseSteps)) yield return s;
-                }
-            }
-        }
-
-        static string GetStepKey(PictureProcessStack step)
-        {
-            var name = step.OperationDisplayName;
-            if (string.IsNullOrWhiteSpace(name)) name = step.Operator?.Name;
-            return string.IsNullOrWhiteSpace(name) ? "(unknown)" : name;
-        }
-
         // ── 按操作聚合耗时 ──────────────────────────────────
-        var sumTicksByKey = new Dictionary<string, long>(StringComparer.Ordinal);
+        var sumMsByKey = new Dictionary<string, double>(StringComparer.Ordinal);
         var countByKey = new Dictionary<string, int>(StringComparer.Ordinal);
         var orderedKeys = new List<string>();
 
-        foreach (var frameStack in stacksSnapshot)
+        foreach (var frame in diagSession.GetFramesSnapshot())
         {
-            foreach (var step in FlattenStacks(frameStack))
+            foreach (var step in frame.Steps)
             {
-                if (step?.Elapsed is not TimeSpan elapsed) continue;
-                var key = GetStepKey(step);
+                if (step.ElapsedMs is not double elapsedMs) continue;
+                var key = step.StepKey;
                 if (!orderedKeys.Contains(key)) orderedKeys.Add(key);
-                sumTicksByKey[key] = sumTicksByKey.GetValueOrDefault(key) + elapsed.Ticks;
+                sumMsByKey[key] = sumMsByKey.GetValueOrDefault(key) + elapsedMs;
                 countByKey[key] = countByKey.GetValueOrDefault(key) + 1;
             }
         }
@@ -483,9 +469,9 @@ public partial class BenchmarkPage : ContentPage
                 var key = orderedKeys[i];
                 var count = countByKey.GetValueOrDefault(key);
                 if (count <= 0) continue;
-                var avg = TimeSpan.FromTicks(sumTicksByKey.GetValueOrDefault(key) / count);
+                var avgMs = sumMsByKey.GetValueOrDefault(key) / count;
                 sb.AppendLine($"    Step #{i + 1}: {key}");
-                sb.AppendLine($"      Avg: {avg.TotalMilliseconds:F3}ms  (n={count})");
+                sb.AppendLine($"      Avg: {avgMs:F3}ms  (n={count})");
             }
         }
 

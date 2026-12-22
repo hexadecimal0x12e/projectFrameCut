@@ -73,35 +73,26 @@ internal sealed class FullDynamicEffectExecution : IDisposable
     }
 
     public FullDynamicValue Resolve(string? binding) => Resolve(binding, root);
-    private readonly Dictionary<Guid, HashSet<Guid>> feedbackDependents = [];
-    private HashSet<Guid> FeedbackDependents(FullDynamicEffectNode loop, FullDynamicFeedback feedback)
-    {
-        if (feedbackDependents.TryGetValue(loop.State.Id, out var cached)) return cached;
-        var pending = new Queue<(Guid, string?)>();
-        var dependent = new HashSet<Guid>();
-        pending.Enqueue((loop.State.Id, feedback.BodyOutput));
-        while (pending.TryDequeue(out var source))
-            foreach (var node in pipeline.Nodes.Values)
-                if (node.State.Id != loop.State.Id && node.State.Bindings.Any(p => node.State.Fields.ContainsKey(p.Key)
-                    && EffectProviderOutputExtensions.TryParseOutputSourceId(p.Value, out var id, out var port)
-                    && id == source.Item1 && (source.Item2 is null || source.Item2 == port)) && dependent.Add(node.State.Id))
-                    pending.Enqueue((node.State.Id, null));
-        return feedbackDependents[loop.State.Id] = dependent;
-    }
     public void RunSideEffects() => RunSideEffects(root, null);
     private void RunSideEffects(Scope scope, HashSet<Guid>? included)
     {
-        var excluded = pipeline.Nodes.Values.Select(n => (Node: n, Feedback: n.Computations.OfType<IFullDynamicSchedulingEffect>()
-            .Select(e => e.Feedback).FirstOrDefault(f => f is not null))).Where(p => p.Feedback is not null && (included is null || included.Contains(p.Node.State.Id)))
-            .SelectMany(p => FeedbackDependents(p.Node, p.Feedback!)).ToHashSet();
-        var pending = new Queue<FullDynamicEffectNode>(pipeline.Nodes.Values.Where(n => n.State.Enabled
-            && !excluded.Contains(n.State.Id) && (included is null || included.Contains(n.State.Id))
-            && n.Computations.OfType<IFullDynamicSchedulingEffect>().Any(e => e.HasSideEffects)
-            && (!n.State.Fields.ContainsKey(EffectProviderAnchorExtensions.InputKey)
-                || n.State.Bindings.GetValueOrDefault(EffectProviderAnchorExtensions.InputKey) is { } binding
-                    && binding != IEffectProvider.NoConnectionGUID.ToString())));
-        while (pending.TryDequeue(out var node))
-            Require(Resolve(EffectProviderOutputExtensions.CreateOutputSourceId(node.State.Id, node.State.Outputs.Keys.First()), scope));
+        if (!pipeline.HasSideEffectNodes) return;
+        HashSet<Guid>? excluded = null;
+        foreach (var (loop, dependents) in pipeline.FeedbackDependentsList)
+        {
+            if (included is not null && !included.Contains(loop)) continue;
+            excluded ??= [];
+            excluded.UnionWith(dependents);
+        }
+        var pending = new Queue<FullDynamicSideEffectNode>();
+        foreach (var sideEffect in pipeline.SideEffectNodes)
+        {
+            if (included is not null && !included.Contains(sideEffect.Node.State.Id)) continue;
+            if (excluded is not null && excluded.Contains(sideEffect.Node.State.Id)) continue;
+            pending.Enqueue(sideEffect);
+        }
+        while (pending.TryDequeue(out var sideEffect))
+            Require(Resolve(sideEffect.OutputSourceId, scope));
     }
 
     public object ReadPicture() => source is IPicture or VectorPicture ? source : sourcePicture ??= Track(
@@ -136,14 +127,15 @@ internal sealed class FullDynamicEffectExecution : IDisposable
         if (binding == ValueProviderFrameContext.ClipPositionProviderId) return Value(initialPosition);
         if (binding == ValueProviderFrameContext.ClipAudioProviderId) return Value(ReadAudio());
         if (binding is not null && ValueProviderFrameContext.IsBuiltInSource(binding)) return Value(ValueProviderFrameContext.Get(binding));
-        if (!EffectProviderOutputExtensions.TryParseOutputSourceId(binding, out var id, out var port)) return Value(null);
-        if (!pipeline.Nodes.TryGetValue(id, out var node)
-            && ClipArgumentBinding.TryReadOutput(frame.Clip, frame.FrameIndex, binding!, out var parameter))
-            return Value(parameter);
-        if (!pipeline.Nodes.TryGetValue(id, out node))
+        if (binding is null || !pipeline.TryResolveSource(binding, out var id, out var port)) return Value(null);
+        if (!pipeline.Nodes.TryGetValue(id, out var node))
+        {
+            if (ClipArgumentBinding.TryReadOutput(frame.Clip, frame.FrameIndex, binding!, out var parameter))
+                return Value(parameter);
             return pipeline.ContentSources.Contains(id) ? Value(source)
                 : new(FullDynamicInputState.Failed, null, initialPosition, preserveAspect,
                     new InvalidOperationException($"Source {binding} is unavailable in {pipeline.Stage}."));
+        }
         port ??= node.State.Outputs.Count == 1 ? node.State.Outputs.Keys.Single()
             : throw new InvalidOperationException($"Source {binding} requires an output port.");
         var key = (id, port);
@@ -154,7 +146,7 @@ internal sealed class FullDynamicEffectExecution : IDisposable
         {
             countStep(id);
             FullDynamicValue result;
-            if (node.Computations.OfType<IFullDynamicSchedulingEffect>().Select(e => e.Feedback).FirstOrDefault(f => f is not null) is { } feedback)
+            if (pipeline.Runtime(node).Feedback is { } feedback)
                 result = ExecuteFeedback(node, port, feedback, scope);
             else result = Compute(node, port, scope);
             scope.Outputs[key] = result;
@@ -198,7 +190,7 @@ internal sealed class FullDynamicEffectExecution : IDisposable
                 var body = Compute(node, feedback.BodyOutput, iteration);
                 Require(body);
                 iteration.Overrides[(node.State.Id, feedback.BodyOutput)] = body;
-                RunSideEffects(iteration, FeedbackDependents(node, feedback));
+                RunSideEffects(iteration, pipeline.GetFeedbackDependents(node.State.Id));
                 input = ReadInput(node, feedback.FeedbackInput, iteration);
                 Require(input);
             }
@@ -283,6 +275,7 @@ internal sealed class FullDynamicEffectExecution : IDisposable
                 : Value(null) with { State = FullDynamicInputState.Inactive };
         var invocation = GetInvocation(node, scope);
         var services = new Services(this, node, scope, invocation);
+        var nodeRuntime = pipeline.Runtime(node);
         object? result = null;
         for (int i = 0; i < node.Computations.Length; i++)
         {
@@ -293,15 +286,19 @@ internal sealed class FullDynamicEffectExecution : IDisposable
                 continue;
             }
             var effect = node.Computations[i];
-            var inputTypes = node.State.Fields.Keys.ToDictionary(k => k, k => pipeline.Types.GetInputType(node.Provider, k));
+            var inputTypes = nodeRuntime.InputTypes;
             if (invocation.Inputs.ContainsKey(EffectProviderAnchorExtensions.InputKey) && !inputTypes.ContainsKey(EffectProviderAnchorExtensions.InputKey))
-                inputTypes[EffectProviderAnchorExtensions.InputKey] = pipeline.Types.GetOutputType(node.Provider, port);
+                inputTypes = new Dictionary<string, EffectArgumentFieldType>(inputTypes)
+                {
+                    [EffectProviderAnchorExtensions.InputKey] = pipeline.Types.GetOutputType(node.Provider, port),
+                };
+            var effectFrame = node.Effects[i] is IContinuousEffect && frame.Clip is not null ? FrameFor(node.Effects[i]) : frame;
             var context = new FullDynamicEffectContext
             {
-                InvocationId = invocation.Id, Frame = FrameFor(node.Effects[i]), Services = services, Metadata = node.State.Metadata,
+                InvocationId = invocation.Id, Frame = effectFrame, Services = services, Metadata = node.State.Metadata,
                 InputTypes = inputTypes,
-                OutputTypes = node.State.Outputs.Keys.ToDictionary(k => k, k => pipeline.Types.GetOutputType(node.Provider, k)),
-                OutputContracts = node.State.Outputs.Keys.ToDictionary(k => k, k => pipeline.Types.GetOutputContract(node.Provider, k)),
+                OutputTypes = nodeRuntime.OutputTypes,
+                OutputContracts = nodeRuntime.OutputContracts,
             };
             if (!effect.EvaluateOutputPortType(context).TryGetValue(port, out var type) || type != context.OutputTypes[port])
                 throw new InvalidOperationException($"Effect {node.State.Id}/{port} disagrees with the resolved output type.");
@@ -446,7 +443,7 @@ internal sealed class FullDynamicEffectExecution : IDisposable
             foreach (var current in execution.scopes)
                 foreach (var pair in current.Invocations.ToArray())
                 {
-                    if (execution.pipeline.Nodes[pair.Key].Computations.OfType<IFullDynamicSchedulingEffect>().Any(e => e.HasSideEffects)) continue;
+                    if (execution.pipeline.Runtime(execution.pipeline.Nodes[pair.Key]).HasSideEffects) continue;
                     Release(pair.Value);
                     current.Invocations.Remove(pair.Key);
                     foreach (var key in current.Outputs.Keys.Where(k => k.Item1 == pair.Key).ToArray()) current.Outputs.Remove(key);
@@ -462,9 +459,10 @@ internal sealed class FullDynamicEffectExecution : IDisposable
                 && (picture.Width != invocation.Position.TargetWidth || picture.Height != invocation.Position.TargetHeight))
                 input = execution.Track(EffectPictureProcessing.Resize(picture, invocation.Position.TargetWidth, invocation.Position.TargetHeight, invocation.PreserveAspect));
             var values = new Dictionary<string, object?>();
+            var runtime = execution.pipeline.Runtime(node);
             foreach (var p in parameters)
             {
-                values[$"full://{node.State.Id}/{p.Key}"] = p.Value;
+                values[runtime.FullValueKeys.TryGetValue(p.Key, out var fullKey) ? fullKey : $"full://{node.State.Id}/{p.Key}"] = p.Value;
                 if (node.State.Bindings.TryGetValue(p.Key, out var binding)) values[binding] = p.Value;
             }
             using var valueScope = ValueProviderFrameContext.PushValues(values);
@@ -504,7 +502,8 @@ internal sealed class FullDynamicEffectExecution : IDisposable
                 CancellationToken = context.CancellationToken,
             }, values);
             if (computed is IReadOnlyDictionary<string, object?> outputs)
-                foreach (var output in outputs.Values.OfType<IPicture>()) execution.Track(output);
+                foreach (var output in outputs.Values)
+                    if (output is IPicture outputPicture) execution.Track(outputPicture);
             if (computed is IPicture rendered) execution.Track(rendered);
             if (computed is ClipPositionTuple position && effect is IClipPositionProvider or IContinuousClipPositionProvider)
             {

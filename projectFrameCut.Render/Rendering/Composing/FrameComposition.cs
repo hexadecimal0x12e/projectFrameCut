@@ -1,3 +1,4 @@
+using projectFrameCut.Render.Diagnostics;
 using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.Compose;
 using projectFrameCut.Render.ClipsAndTracks;

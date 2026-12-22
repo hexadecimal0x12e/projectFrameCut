@@ -145,7 +145,12 @@ public partial class DraftPage
         if (_guiBatch is { } batch)
         {
             var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
-            var result = await editing.CancelProjectEditBatchAsync(new() { Id = batch.Id, Owner = batch.Owner });
+            ProjectEditResponse result;
+            using (BeginLocalEditingMutation())
+            {
+                result = await editing.CancelProjectEditBatchAsync(new() { Id = batch.Id, Owner = batch.Owner });
+                InitializeEditingVersion(result.State.Version);
+            }
             if (result.Saved) await PresentGuiBatchAsync(result, new() { DetailInfo = "RPC batch", NoSave = true }, CancellationToken.None);
             _lastGuiBatchId = batch.Id;
             _lastGuiBatchOwner = batch.Owner;
@@ -203,8 +208,12 @@ public partial class DraftPage
                     batchRequest.Tracks = Tracks.Keys.ToList();
                     // Allow a dispatched start to return its batch ID even if the caller is cancelling.
                     batchCts.Token.ThrowIfCancellationRequested();
-                    var started = await editing.StartProjectEditBatchAsync(batchRequest);
-                    InitializeEditingVersion(started.State.Version);
+                    ProjectEditResponse started;
+                    using (BeginLocalEditingMutation())
+                    {
+                        started = await editing.StartProjectEditBatchAsync(batchRequest);
+                        InitializeEditingVersion(started.State.Version);
+                    }
                     _guiBatch = ReadGuiBatch(started, request.BatchId, connectionId);
                     if (batchCts.IsCancellationRequested)
                     {
@@ -258,7 +267,12 @@ public partial class DraftPage
                 batchRequest.AsClipGroup = new GuiEditArgs(parameters.RootElement).Bool("AsClipGroup");
                 var change = CreateGuiProjectChange(request);
                 batchRequest.Change = CaptureEditingChange(change);
-                var completed = await client.CompleteProjectEditBatchAsync(batchRequest, ct);
+                ProjectEditResponse completed;
+                using (BeginLocalEditingMutation())
+                {
+                    completed = await client.CompleteProjectEditBatchAsync(batchRequest, ct);
+                    InitializeEditingVersion(completed.State.Version);
+                }
                 foreach (var item in _guiBatchPages) item.Page.DisableCancellation();
                 if (completed.Saved) await PresentGuiBatchAsync(completed, change, ct);
                 _lastGuiBatchId = batch.Id;
@@ -350,15 +364,21 @@ public partial class DraftPage
         ClipUpdateEventArgs change, CancellationToken ct = default, bool refreshContent = true, Guid uploadId = default)
     {
         var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
-        var result = await editing.ExecuteProjectEditAsync(new()
+        var editingVersion = GetEditingVersion();
+        ProjectEditResponse result;
+        using (BeginLocalEditingMutation())
         {
-            Kind = kind, ParametersJson = parameters, Tracks = Tracks.Keys.ToList(),
-            Change = CaptureEditingChange(change),
-            SessionId = _editingVersion?.SessionId ?? Guid.Empty, UploadId = uploadId,
-            ExpectedRevision = kind is ProjectEditKind.SetSettings or ProjectEditKind.RelinkAsset ? _editingVersion?.Revision ?? 0 : 0
-        }, ct);
+            result = await editing.ExecuteProjectEditAsync(new()
+            {
+                Kind = kind, ParametersJson = parameters, Tracks = Tracks.Keys.ToList(),
+                Change = CaptureEditingChange(change),
+                SessionId = editingVersion?.SessionId ?? Guid.Empty, UploadId = uploadId,
+                ExpectedRevision = kind is ProjectEditKind.SetSettings or ProjectEditKind.RelinkAsset ? editingVersion?.Revision ?? 0 : 0
+            }, ct);
+            InitializeEditingVersion(result.State.Version, change.ToString());
+        }
         await ApplyProjectEditResultAsync(result, change, ct, refreshContent);
-        _ = RefreshHistoryAfterSaveAsync(editing, result.State.Version, 600);
+        ScheduleHistoryRefreshAfterEdit(editing, result.State.Version);
         return result;
     }
 

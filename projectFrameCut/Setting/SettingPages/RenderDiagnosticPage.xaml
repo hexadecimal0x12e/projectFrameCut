@@ -1,0 +1,269 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:l="clr-namespace:LocalizedResources"
+             x:Class="projectFrameCut.Setting.SettingPages.RenderDiagnosticPage"
+             Title="{l:Localized Key=RenderDiagnostic_Title}">
+    <ContentPage.Resources>
+        <Style x:Key="CardStyle" TargetType="Border">
+            <Setter Property="StrokeThickness" Value="1" />
+            <Setter Property="StrokeShape" Value="RoundRectangle 12" />
+            <Setter Property="Padding" Value="12" />
+            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}" />
+        </Style>
+        <Style x:Key="MetricBoxStyle" TargetType="Border">
+            <Setter Property="StrokeThickness" Value="1" />
+            <Setter Property="StrokeShape" Value="RoundRectangle 8" />
+            <Setter Property="Padding" Value="10,8" />
+            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}" />
+        </Style>
+        <Style x:Key="MutedLabelStyle" TargetType="Label">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Gray600}, Dark={StaticResource Gray300}}" />
+        </Style>
+        <Style x:Key="CardTitleStyle" TargetType="Label">
+            <Setter Property="FontSize" Value="18" />
+            <Setter Property="FontAttributes" Value="Bold" />
+        </Style>
+    </ContentPage.Resources>
+
+    <Grid>
+        <ScrollView>
+            <VerticalStackLayout Padding="12" Spacing="12">
+                <!-- 1. Toolbar -->
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <Label Text="{l:Localized Key=RenderDiagnostic_Title}"
+                           FontSize="24"
+                           FontAttributes="Bold"
+                           VerticalOptions="Center" />
+                    <Button Grid.Column="1"
+                            x:Name="RefreshButton"
+                            Text="{l:Localized Key=RenderDiagnostic_Refresh}"
+                            Clicked="OnRefreshClicked" />
+                </Grid>
+
+                <!-- 2. Session Picker -->
+                <Border Style="{StaticResource CardStyle}">
+                    <VerticalStackLayout Spacing="6">
+                        <Label Text="{l:Localized Key=RenderDiagnostic_Session}" FontAttributes="Bold" />
+                        <Picker x:Name="SessionPicker"
+                                SelectedIndexChanged="OnSessionSelectionChanged" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Empty state -->
+                <Border x:Name="EmptyStateCard"
+                        Style="{StaticResource CardStyle}"
+                        IsVisible="False">
+                    <Label Text="{l:Localized Key=RenderDiagnostic_Empty}"
+                           Style="{StaticResource MutedLabelStyle}"
+                           FontSize="14"
+                           HorizontalTextAlignment="Center"
+                           Margin="8,24" />
+                </Border>
+
+                <!-- Detail sections -->
+                <VerticalStackLayout x:Name="DetailsContainer" Spacing="12" IsVisible="False">
+                    <!-- 3. Summary card -->
+                    <Border Style="{StaticResource CardStyle}">
+                        <VerticalStackLayout Spacing="10">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <Label x:Name="SummaryProjectLabel" FontSize="18" FontAttributes="Bold" LineBreakMode="TailTruncation" />
+                                <Border Grid.Column="1"
+                                        x:Name="StatusBadge"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 6"
+                                        Padding="8,3"
+                                        VerticalOptions="Center">
+                                    <Label x:Name="StatusLabel" FontSize="12" FontAttributes="Bold" TextColor="White" />
+                                </Border>
+                            </Grid>
+
+                            <Label x:Name="SummaryErrorLabel"
+                                   TextColor="{AppThemeBinding Light=#B91C1C, Dark=#FCA5A5}"
+                                   FontSize="12"
+                                   IsVisible="False" />
+
+                            <FlexLayout Wrap="Wrap" JustifyContent="Start" AlignItems="Stretch">
+                                <Border Style="{StaticResource MetricBoxStyle}" Margin="0,0,8,8" MinimumWidthRequest="140">
+                                    <VerticalStackLayout Spacing="2">
+                                        <Label Text="{l:Localized Key=RenderDiagnostic_Summary_TotalTime}" Style="{StaticResource MutedLabelStyle}" />
+                                        <Label x:Name="MetricTotalTime" FontSize="18" FontAttributes="Bold" />
+                                    </VerticalStackLayout>
+                                </Border>
+                                <Border Style="{StaticResource MetricBoxStyle}" Margin="0,0,8,8" MinimumWidthRequest="140">
+                                    <VerticalStackLayout Spacing="2">
+                                        <Label Text="{l:Localized Key=RenderDiagnostic_Summary_Frames}" Style="{StaticResource MutedLabelStyle}" />
+                                        <Label x:Name="MetricFrames" FontSize="18" FontAttributes="Bold" />
+                                    </VerticalStackLayout>
+                                </Border>
+                                <Border Style="{StaticResource MetricBoxStyle}" Margin="0,0,8,8" MinimumWidthRequest="140">
+                                    <VerticalStackLayout Spacing="2">
+                                        <Label Text="{l:Localized Key=RenderDiagnostic_Summary_AvgFps}" Style="{StaticResource MutedLabelStyle}" />
+                                        <Label x:Name="MetricAvgFps" FontSize="18" FontAttributes="Bold" />
+                                    </VerticalStackLayout>
+                                </Border>
+                                <Border Style="{StaticResource MetricBoxStyle}" Margin="0,0,8,8" MinimumWidthRequest="140">
+                                    <VerticalStackLayout Spacing="2">
+                                        <Label Text="{l:Localized Key=RenderDiagnostic_Summary_LowFps}" Style="{StaticResource MutedLabelStyle}" />
+                                        <Label x:Name="MetricLowFps" FontSize="18" FontAttributes="Bold" />
+                                    </VerticalStackLayout>
+                                </Border>
+                                <Border Style="{StaticResource MetricBoxStyle}" Margin="0,0,8,8" MinimumWidthRequest="170">
+                                    <VerticalStackLayout Spacing="2">
+                                        <Label Text="{l:Localized Key=RenderDiagnostic_Summary_AvgFrame}" Style="{StaticResource MutedLabelStyle}" />
+                                        <Label x:Name="MetricAvgFrame" FontSize="18" FontAttributes="Bold" />
+                                        <Label x:Name="MetricPercentiles" Style="{StaticResource MutedLabelStyle}" FontSize="11" />
+                                    </VerticalStackLayout>
+                                </Border>
+                                <Border Style="{StaticResource MetricBoxStyle}" Margin="0,0,8,8" MinimumWidthRequest="140">
+                                    <VerticalStackLayout Spacing="2">
+                                        <Label Text="{l:Localized Key=RenderDiagnostic_Summary_AvgPrepare}" Style="{StaticResource MutedLabelStyle}" />
+                                        <Label x:Name="MetricAvgPrepare" FontSize="18" FontAttributes="Bold" />
+                                    </VerticalStackLayout>
+                                </Border>
+                            </FlexLayout>
+
+                            <Label x:Name="SummaryConfigLabel" Style="{StaticResource MutedLabelStyle}" LineBreakMode="WordWrap" />
+                            <Label x:Name="SummaryPipelineLabel" Style="{StaticResource MutedLabelStyle}" FontSize="11" LineBreakMode="WordWrap" />
+                        </VerticalStackLayout>
+                    </Border>
+
+                    <!-- 4. Frame timing chart card -->
+                    <Border Style="{StaticResource CardStyle}">
+                        <VerticalStackLayout Spacing="8">
+                            <Label Text="{l:Localized Key=RenderDiagnostic_Chart_FrameTiming}" Style="{StaticResource CardTitleStyle}" />
+                            <GraphicsView x:Name="FrameTimingChart" HeightRequest="240" />
+                            <HorizontalStackLayout Spacing="16">
+                                <HorizontalStackLayout Spacing="6">
+                                    <BoxView WidthRequest="12" HeightRequest="3" Color="#3B82F6" VerticalOptions="Center" />
+                                    <Label Text="{l:Localized Key=RenderDiagnostic_Series_Total}" Style="{StaticResource MutedLabelStyle}" />
+                                </HorizontalStackLayout>
+                                <HorizontalStackLayout Spacing="6">
+                                    <BoxView WidthRequest="12" HeightRequest="3" Color="#F59E0B" VerticalOptions="Center" />
+                                    <Label Text="{l:Localized Key=RenderDiagnostic_Series_Prepare}" Style="{StaticResource MutedLabelStyle}" />
+                                </HorizontalStackLayout>
+                                <HorizontalStackLayout Spacing="6">
+                                    <BoxView WidthRequest="12" HeightRequest="3" Color="#EF4444" VerticalOptions="Center" />
+                                    <Label Text="{l:Localized Key=RenderDiagnostic_Series_Average}" Style="{StaticResource MutedLabelStyle}" />
+                                </HorizontalStackLayout>
+                            </HorizontalStackLayout>
+                        </VerticalStackLayout>
+                    </Border>
+
+                    <!-- 5. Stage timing card -->
+                    <Border Style="{StaticResource CardStyle}">
+                        <VerticalStackLayout Spacing="10">
+                            <Label Text="{l:Localized Key=RenderDiagnostic_Chart_StageShare}" Style="{StaticResource CardTitleStyle}" />
+                            <Label x:Name="NoStageSummaryLabel"
+                                   Text="{l:Localized Key=RenderDiagnostic_NoStages}"
+                                   Style="{StaticResource MutedLabelStyle}"
+                                   IsVisible="False" />
+                            <Grid x:Name="StageChartsContainer" ColumnDefinitions="220,*" ColumnSpacing="12">
+                                <GraphicsView x:Name="StageShareChart" HeightRequest="220" WidthRequest="220" HorizontalOptions="Center" />
+                                <VerticalStackLayout Grid.Column="1" Spacing="4">
+                                    <Label Text="{l:Localized Key=RenderDiagnostic_Chart_StageRanking}" FontAttributes="Bold" FontSize="14" />
+                                    <GraphicsView x:Name="StageRankingChart" HeightRequest="220" />
+                                </VerticalStackLayout>
+                            </Grid>
+                            <VerticalStackLayout x:Name="StageLegendContainer" Spacing="4" />
+                        </VerticalStackLayout>
+                    </Border>
+
+                    <!-- 6. Scheduling & Resource trends card -->
+                    <Border Style="{StaticResource CardStyle}">
+                        <VerticalStackLayout Spacing="10">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <Label Text="{l:Localized Key=RenderDiagnostic_Chart_Scheduling}" Style="{StaticResource CardTitleStyle}" />
+                                <Label Grid.Column="1" x:Name="PeakWorkersLabel" Style="{StaticResource MutedLabelStyle}" VerticalOptions="Center" />
+                            </Grid>
+                            <Label x:Name="NoSamplesLabel"
+                                   Text="{l:Localized Key=RenderDiagnostic_NoSamples}"
+                                   Style="{StaticResource MutedLabelStyle}"
+                                   IsVisible="False" />
+                            <VerticalStackLayout x:Name="SamplesChartsContainer" Spacing="12">
+                                <GraphicsView x:Name="SchedulingChart" HeightRequest="180" />
+                                <HorizontalStackLayout Spacing="6">
+                                    <BoxView WidthRequest="12" HeightRequest="3" Color="#10B981" VerticalOptions="Center" />
+                                    <Label Text="{l:Localized Key=RenderDiagnostic_Series_Fps}" Style="{StaticResource MutedLabelStyle}" />
+                                </HorizontalStackLayout>
+
+                                <BoxView HeightRequest="1" Color="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}" />
+
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <Label Text="{l:Localized Key=RenderDiagnostic_Chart_Resource}" Style="{StaticResource CardTitleStyle}" />
+                                    <Label Grid.Column="1" x:Name="PeakCacheLabel" Style="{StaticResource MutedLabelStyle}" VerticalOptions="Center" />
+                                </Grid>
+                                <GraphicsView x:Name="ResourceChart" HeightRequest="200" />
+                                <HorizontalStackLayout Spacing="16">
+                                    <HorizontalStackLayout Spacing="6">
+                                        <BoxView WidthRequest="12" HeightRequest="3" Color="#3B82F6" VerticalOptions="Center" />
+                                        <Label Text="{l:Localized Key=RenderDiagnostic_Series_Memory}" Style="{StaticResource MutedLabelStyle}" />
+                                    </HorizontalStackLayout>
+                                    <HorizontalStackLayout Spacing="6">
+                                        <BoxView WidthRequest="12" HeightRequest="3" Color="#F59E0B" VerticalOptions="Center" />
+                                        <Label Text="{l:Localized Key=RenderDiagnostic_Series_GcHeap}" Style="{StaticResource MutedLabelStyle}" />
+                                    </HorizontalStackLayout>
+                                    <HorizontalStackLayout Spacing="6">
+                                        <BoxView WidthRequest="12" HeightRequest="3" Color="#8B5CF6" VerticalOptions="Center" />
+                                        <Label Text="{l:Localized Key=RenderDiagnostic_Series_Buffered}" Style="{StaticResource MutedLabelStyle}" />
+                                    </HorizontalStackLayout>
+                                </HorizontalStackLayout>
+                            </VerticalStackLayout>
+                        </VerticalStackLayout>
+                    </Border>
+
+                    <!-- 7. Frame detail card -->
+                    <Border Style="{StaticResource CardStyle}">
+                        <VerticalStackLayout Spacing="10">
+                            <Label Text="{l:Localized Key=RenderDiagnostic_FrameDetail}" Style="{StaticResource CardTitleStyle}" />
+
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                <Label Text="{l:Localized Key=RenderDiagnostic_FrameSelector}" VerticalOptions="Center" Style="{StaticResource MutedLabelStyle}" />
+                                <Slider Grid.Column="1"
+                                        x:Name="FrameSlider"
+                                        Minimum="0"
+                                        Maximum="0"
+                                        Value="0"
+                                        ValueChanged="OnFrameSliderValueChanged" />
+                                <Label Grid.Column="2"
+                                       x:Name="FrameSliderValueLabel"
+                                       VerticalOptions="Center"
+                                       FontAttributes="Bold"
+                                       MinimumWidthRequest="72"
+                                       HorizontalTextAlignment="End" />
+                            </Grid>
+
+                            <Label x:Name="FrameMetricsLabel" Style="{StaticResource MutedLabelStyle}" LineBreakMode="WordWrap" />
+
+                            <BoxView HeightRequest="1" Color="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}" />
+
+                            <Label Text="{l:Localized Key=RenderDiagnostic_Stages}" FontAttributes="Bold" />
+                            <Label x:Name="NoFrameStagesLabel"
+                                   Text="{l:Localized Key=RenderDiagnostic_NoStages}"
+                                   Style="{StaticResource MutedLabelStyle}"
+                                   IsVisible="False" />
+                            <VerticalStackLayout x:Name="FrameStagesContainer" Spacing="3" />
+
+                            <BoxView HeightRequest="1" Color="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}" />
+
+                            <Label Text="{l:Localized Key=RenderDiagnostic_Steps}" FontAttributes="Bold" />
+                            <Label x:Name="NoFrameStepsLabel"
+                                   Text="{l:Localized Key=RenderDiagnostic_NoSteps}"
+                                   Style="{StaticResource MutedLabelStyle}"
+                                   IsVisible="False" />
+                            <VerticalStackLayout x:Name="FrameStepsContainer" Spacing="4" />
+                        </VerticalStackLayout>
+                    </Border>
+                </VerticalStackLayout>
+            </VerticalStackLayout>
+        </ScrollView>
+
+        <Border x:Name="BusyOverlay"
+                IsVisible="False"
+                BackgroundColor="{AppThemeBinding Light=#CCFFFFFF, Dark=#CC181818}"
+                StrokeThickness="0">
+            <ActivityIndicator IsRunning="True" HorizontalOptions="Center" VerticalOptions="Center" />
+        </Border>
+    </Grid>
+</ContentPage>

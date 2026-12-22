@@ -224,6 +224,8 @@ public partial class UserDataManagePage : ContentPage
 
     private async Task SelectUserDataPathAsync()
     {
+        var timeoutCT = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await LocalDaemonHost.ShutdownAsync(timeoutCT.Token);
 #if WINDOWS
         var picker = new Windows.Storage.Pickers.FolderPicker();
         picker.FileTypeFilter.Add("*");

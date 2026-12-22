@@ -279,22 +279,8 @@ namespace projectFrameCut.Render.Benchmark
             R = (ushort)(0x2E * 257),
             G = (ushort)(0xCC * 257),
             B = (ushort)(0x71 * 257),
+            Rotation = 15f,
             FrameTime = frameTime,
-            Effects =
-            [
-                new EffectAndMixtureJSONStructure
-                {
-                    TypeName = "Rotation",
-                    FromPlugin = PluginId,
-                    Enabled = true,
-                    Index = 1,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "Angle", 15.0f },
-                        { "ExpandCanvas", false },
-                    },
-                },
-            ],
         };
 
         private static SolidColorClip SharpenDemoClip(int width, int height, float frameTime) => new()
@@ -471,7 +457,7 @@ namespace projectFrameCut.Render.Benchmark
         private static SolidColorClip EffectChainClip3(int width, int height, float frameTime) => new()
         {
             Id = Guid.NewGuid(),
-            Name = "Effect Chain: Flip + Rotation + Vignette",
+            Name = "Effect Chain: Flip + Vignette + Native Rotation",
             LayerIndex = 2,
             StartFrame = 210,
             Duration = 90,
@@ -482,6 +468,7 @@ namespace projectFrameCut.Render.Benchmark
             R = (ushort)(0x9B * 257),
             G = (ushort)(0x59 * 257),
             B = (ushort)(0xB6 * 257),
+            Rotation = 8f,
             FrameTime = frameTime,
             Effects =
             [
@@ -499,22 +486,10 @@ namespace projectFrameCut.Render.Benchmark
                 },
                 new EffectAndMixtureJSONStructure
                 {
-                    TypeName = "Rotation",
-                    FromPlugin = PluginId,
-                    Enabled = true,
-                    Index = 2,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "Angle", 8.0f },
-                        { "ExpandCanvas", false },
-                    },
-                },
-                new EffectAndMixtureJSONStructure
-                {
                     TypeName = "Vignette",
                     FromPlugin = PluginId,
                     Enabled = true,
-                    Index = 3,
+                    Index = 2,
                     Parameters = new Dictionary<string, object>
                     {
                         { "Strength", 0.4f },

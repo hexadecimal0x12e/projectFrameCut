@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using FFmpeg.AutoGen;
 using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.Diagnostics;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Plugins;
 using projectFrameCut.Render.RPCProtocol;
@@ -497,6 +498,14 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
                 Add("background", options.Background.ToString());
                 Add("temp_path", options.TempPath.ToString());
                 if (!string.IsNullOrWhiteSpace(options.PreviewPath)) Add("preview_path", options.PreviewPath);
+                if (options.DumpDiagData || !string.IsNullOrWhiteSpace(options.DiagReportPath))
+                {
+                    Add("dumpDiagData", "true");
+                    var diagRoot = string.IsNullOrWhiteSpace(options.DiagReportPath)
+                        ? RenderDiagnostics.GetDefaultRoot(options.UserDataRoot)
+                        : options.DiagReportPath;
+                    Add("diagReportPath", diagRoot);
+                }
                 startInfo.ArgumentList.Add("--consoleLog");
                 if (MyLoggerExtensions.LoggingDiagnosticInfo) startInfo.ArgumentList.Add("--logDiagnostic");
                 ApplyAdditionalBackendOptions(startInfo);
@@ -905,4 +914,6 @@ internal sealed record CliRenderProcessOptions
     public bool UseHwAccelDecoder { get; init; } = true;
     public bool UseHwAccelEncoder { get; init; } = true;
     public bool WriteToVoid { get; init; }
+    public bool DumpDiagData { get; init; }
+    public string? DiagReportPath { get; init; }
 }

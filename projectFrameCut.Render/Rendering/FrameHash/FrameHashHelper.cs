@@ -153,7 +153,9 @@ public static class FrameHashHelper
                 Effect = JsonSerializer.SerializeToElement(DescribeEffect(effect, provider is not null), configurationOptions),
                 Parameters = JsonSerializer.SerializeToElement(context.Parameters.Where(p => !FrameHashAnalysis.IsMutableInput(p.Value))
                     .ToDictionary(p => p.Key, p => p.Value), configurationOptions),
-                context.FrameIndex, context.Progress, context.ClipProgress,
+                // Frame-invariant effects reuse one entry across frames; frame-dependent effects stay frame-keyed.
+                FrameIndex = effect.IsFrameIndependent && provider is { IsFrameIndependent: true } ? 0u : context.FrameIndex,
+                context.Progress, context.ClipProgress,
                 context.TargetWidth, context.TargetHeight, context.RelativeWidth, context.RelativeHeight,
             }), true);
         }

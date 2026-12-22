@@ -1,10 +1,10 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 
-namespace projectFrameCut.Render.Rendering;
+namespace projectFrameCut.Render.Diagnostics;
 
 internal sealed class RenderFrameDiagnostics : IDisposable
 {

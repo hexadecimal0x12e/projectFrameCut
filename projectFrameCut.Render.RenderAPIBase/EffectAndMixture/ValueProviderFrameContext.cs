@@ -136,7 +136,7 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
         public static void BeginFrame(uint frameIndex, float progress)
         {
             currentFrame = frameIndex;
-            _computed = new(ReferenceEqualityComparer.Instance);
+            _computed = null;
             _values = new Dictionary<string, object>(8)
             {
                 [BuiltInFrameProviderId] = (float)frameIndex,
@@ -238,12 +238,50 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
             return new FrameScope(previous, computed, previousToken, previousFrame);
         }
 
+        private readonly record struct ValueChange(string Key, object? Previous, bool Existed);
+
+        /// <summary>
+        /// Temporarily overlays the given bindings on the thread-local value store without copying the whole
+        /// dictionary; the previous values are restored in reverse order when the scope is disposed.
+        /// </summary>
         public static IDisposable PushValues(IReadOnlyDictionary<string, object?> values)
         {
-            var previous = _values;
-            _values = previous is null ? new() : new(previous);
-            foreach (var value in values) Set(value.Key, value.Value);
-            return new FrameScope(previous, _computed, _cancellationToken, currentFrame);
+            if (_values is null)
+            {
+                _values = new Dictionary<string, object>(values.Count);
+                foreach (var value in values)
+                    if (value.Value is not null) _values[value.Key] = value.Value;
+                return new FrameScope(null, _computed, _cancellationToken, currentFrame);
+            }
+            List<ValueChange>? changes = null;
+            foreach (var value in values)
+            {
+                bool hasValue = value.Value is not null;
+                bool existed = _values.TryGetValue(value.Key, out var previous);
+                if (!hasValue && !existed) continue;
+                changes ??= new List<ValueChange>(values.Count);
+                changes.Add(new ValueChange(value.Key, previous, existed));
+                if (hasValue) _values[value.Key] = value.Value!;
+                else _values.Remove(value.Key);
+            }
+            return new ValueScope(changes);
+        }
+
+        private sealed class ValueScope(List<ValueChange>? changes) : IDisposable
+        {
+            private bool disposed;
+            public void Dispose()
+            {
+                if (disposed) return;
+                disposed = true;
+                if (changes is null || _values is null) return;
+                for (int i = changes.Count - 1; i >= 0; i--)
+                {
+                    var change = changes[i];
+                    if (change.Existed) _values[change.Key] = change.Previous!;
+                    else _values.Remove(change.Key);
+                }
+            }
         }
 
         private sealed class FrameScope(Dictionary<string, object>? previous, Dictionary<object, object>? computed, CancellationToken cancellationToken, uint frame) : IDisposable

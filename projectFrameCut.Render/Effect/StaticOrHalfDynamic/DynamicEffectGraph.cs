@@ -29,6 +29,10 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
     private readonly EffectStage stage;
     private readonly HashSet<Guid> contentSources;
     private readonly HashSet<Guid> conditionalNodes;
+    private readonly bool hasEndpointNodes;
+    private readonly DynamicEffectNode[] exportNodes;
+    private readonly Dictionary<string, (bool Parsed, Guid ProviderId, string? OutputId)> sourceTargets;
+    private readonly Dictionary<Guid, int> initialRemaining;
     private readonly Lock sync = new();
     private bool initialized;
     private bool disposed;
@@ -55,11 +59,17 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
         types = resolvedTypes ?? inlineValues?.Types ?? new(providers);
         foreach (var provider in providers.Values) provider.ValidateOutputFields();
         nodes = providers.Values.Where(p => p.Stage == stage && DynamicEffectBindings.IsGraphProvider(p)).ToDictionary(p => p.Id,
-            p => new DynamicEffectNode(p, DynamicEffectBindings.InputFields(p), new(p.AnchorsBindingState), effects.GetValueOrDefault(p.Id) ?? [], p.Enabled));
+            p => CreateNode(p, effects.GetValueOrDefault(p.Id) ?? [], types));
         finalSource = providers.Values.FirstOrDefault(p => p.Stage == stage && DynamicEffectBindings.IsGraphProvider(p)
             && (stage != EffectStage.SpeedVariance || p.Enabled) && p.IsFinalOutputSource())?.GetFinalOutputSourceId();
         contentSources = providers.Values.Where(p => p.Stage is EffectStage.Text or EffectStage.VectorContent && !DynamicEffectBindings.IsGraphProvider(p))
             .Select(p => p.Id).ToHashSet();
+        hasEndpointNodes = nodes.Values.Any(n => n.Provider is IClipValueEndpointProvider);
+        exportNodes = nodes.Values.Where(n => n.Provider is IClipValueEndpointProvider { IsExport: true } && n.Enabled
+            && n.Bindings.GetValueOrDefault(EffectProviderAnchorExtensions.InputKey) is { } exportBinding
+            && exportBinding != IEffectProvider.NoConnectionGUID.ToString()).ToArray();
+        sourceTargets = BuildSourceTargets(nodes, finalSource, renderOutput);
+        initialRemaining = BuildInitialRemaining(nodes, finalSource, renderOutput, stage);
         var checkingSources = new HashSet<Guid>();
         bool NeedsPicture(string? source)
         {
@@ -84,6 +94,93 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
                     if (conditionalNodes.Add(consumer)) pending.Enqueue(consumer);
         }
         inlineValues?.AddOwner();
+    }
+
+    private static DynamicEffectNode CreateNode(IEffectProvider provider, IEffect[] effects, EffectFieldTypeResolution types)
+    {
+        var fields = DynamicEffectBindings.InputFields(provider);
+        var bindings = new Dictionary<string, string>(provider.AnchorsBindingState);
+        var node = new DynamicEffectNode(provider, fields, bindings, effects, provider.Enabled);
+        var inputBindings = new List<(string, string, Guid, string?)>();
+        foreach (var (key, binding) in bindings)
+        {
+            if (EffectProviderAnchorExtensions.IsOutputBindingKey(key)) continue;
+            if (!EffectProviderOutputExtensions.TryParseOutputSourceId(binding, out var providerId, out var outputId)) continue;
+            inputBindings.Add((key, binding, providerId, outputId));
+        }
+        var outputSourceIds = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var key in provider.GetOutputFields().Keys)
+            if (!string.IsNullOrWhiteSpace(key))
+                outputSourceIds[key] = EffectProviderOutputExtensions.CreateOutputSourceId(provider.Id, key);
+        types.TryGetOutputField(provider, null, out var mainField);
+        var evaluatorInputTypes = new Dictionary<string, EffectArgumentFieldType>(StringComparer.Ordinal);
+        foreach (var (key, field) in node.Fields) evaluatorInputTypes[key] = field.FieldType;
+        foreach (var (key, field) in node.Fields)
+            if (bindings.TryGetValue(key, out var binding)) evaluatorInputTypes[binding] = field.FieldType;
+        return node with
+        {
+            IdString = provider.Id.ToString(),
+            InputBindings = [.. inputBindings],
+            OutputSourceIds = outputSourceIds,
+            MainOutputField = mainField,
+            EvaluatorInputTypes = evaluatorInputTypes,
+            InactiveOutputs = provider is IMultipleOutputEffectProvider
+                ? provider.GetOutputFields().Keys.ToDictionary(key => key, _ => (object?)EffectBranchState.Inactive) : null,
+        };
+    }
+
+    private static Dictionary<string, (bool Parsed, Guid ProviderId, string? OutputId)> BuildSourceTargets(
+        IReadOnlyDictionary<Guid, DynamicEffectNode> nodes, string? finalSource, RenderOutputProvider? renderOutput)
+    {
+        var targets = new Dictionary<string, (bool Parsed, Guid ProviderId, string? OutputId)>(StringComparer.Ordinal);
+        void Add(string? source)
+        {
+            if (string.IsNullOrEmpty(source) || targets.ContainsKey(source)) return;
+            targets[source] = EffectProviderOutputExtensions.TryParseOutputSourceId(source, out var providerId, out var outputId)
+                ? (true, providerId, outputId) : (false, Guid.Empty, null);
+        }
+        foreach (var node in nodes.Values)
+        {
+            Add(node.IdString);
+            foreach (var binding in node.Bindings.Values) Add(binding);
+            foreach (var source in node.OutputSourceIds.Values) Add(source);
+        }
+        Add(finalSource);
+        if (renderOutput is not null)
+            foreach (var binding in renderOutput.AnchorsBindingState.Values) Add(binding);
+        return targets;
+    }
+
+    private static Dictionary<Guid, int> BuildInitialRemaining(IReadOnlyDictionary<Guid, DynamicEffectNode> nodes,
+        string? finalSource, RenderOutputProvider? renderOutput, EffectStage stage)
+    {
+        var remaining = new Dictionary<Guid, int>(nodes.Count);
+        foreach (var id in nodes.Keys) remaining[id] = 0;
+        void AddConsumer(string? binding)
+        {
+            if (EffectProviderOutputExtensions.TryParseOutputSourceId(binding, out var id, out _) && remaining.TryGetValue(id, out var count))
+                remaining[id] = count + 1;
+        }
+        foreach (var node in nodes.Values)
+            foreach (var (_, _, providerId, _) in node.InputBindings)
+                if (remaining.TryGetValue(providerId, out var count)) remaining[providerId] = count + 1;
+        AddConsumer(finalSource);
+        if (stage == EffectStage.Render && renderOutput is { Enabled: true })
+            foreach (var binding in renderOutput.AnchorsBindingState.Values) AddConsumer(binding);
+        foreach (var node in nodes.Values)
+            if (node.Provider is IClipValueEndpointProvider { IsExport: true }) remaining[node.Provider.Id]++;
+        return remaining;
+    }
+
+    internal bool TryGetSourceTarget(string? source, out Guid providerId, out string? outputId)
+    {
+        if (source is not null && sourceTargets.TryGetValue(source, out var target))
+        {
+            providerId = target.ProviderId;
+            outputId = target.OutputId;
+            return target.Parsed;
+        }
+        return EffectProviderOutputExtensions.TryParseOutputSourceId(source, out providerId, out outputId);
     }
 
     public string TypeName => stage == EffectStage.Parameters ? "__DynamicEffectGraph.Parameters__" : "__DynamicEffectGraph__";
@@ -202,8 +299,7 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
         using var gpuEntry = gpuScope?.Enter();
         cancellationToken.ThrowIfCancellationRequested();
         var endpoints = clip is not null && ClipValueFrameContext.Current?.FrameIndex == frame && clip.ContainsFrame(frame)
-            && nodes.Values.Any(n => n.Provider is IClipValueEndpointProvider)
-            ? ClipValueFrameContext.Current : null;
+            && hasEndpointNodes ? ClipValueFrameContext.Current : null;
         var key = endpoints is null || requestedBindings is not null || stage == EffectStage.Composition || requestedOutput is not null ? null : new FrameKey(this, clip!.Id, frame, width, height, relativeWidth,
             relativeHeight, (source as IPicture)?.Width ?? width, (source as IPicture)?.Height ?? height,
             source.GetType(), source, initialPosition, preserveAspect, processFromCanvas, endpoints.IsTransformInput);
@@ -224,26 +320,20 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
         var conditions = new Dictionary<Guid, bool>();
         var mainInputs = new Dictionary<Guid, DynamicEffectValue>();
         var pictures = new HashSet<IPicture>(ReferenceEqualityComparer.Instance);
-        var remaining = nodes.Keys.ToDictionary(id => id, _ => 0);
-        void AddConsumer(string? binding)
-        {
-            if (EffectProviderOutputExtensions.TryParseOutputSourceId(binding, out var id, out _) && remaining.ContainsKey(id)) remaining[id]++;
-        }
-        foreach (var node in nodes.Values)
-            foreach (var binding in node.Bindings.Where(p => !EffectProviderAnchorExtensions.IsOutputBindingKey(p.Key))) AddConsumer(binding.Value);
-        AddConsumer(finalSource);
-        if (stage == EffectStage.Render && renderOutput is { Enabled: true })
-            foreach (var binding in renderOutput.AnchorsBindingState.Values) AddConsumer(binding);
-        foreach (var node in nodes.Values.Where(n => n.Provider is IClipValueEndpointProvider { IsExport: true })) remaining[node.Provider.Id]++;
+        var remaining = new Dictionary<Guid, int>(initialRemaining);
         void RetireInputs(DynamicEffectNode node)
         {
-            foreach (var binding in node.Bindings.Where(p => !EffectProviderAnchorExtensions.IsOutputBindingKey(p.Key)))
+            foreach (var (_, _, id, _) in node.InputBindings)
             {
-                if (!EffectProviderOutputExtensions.TryParseOutputSourceId(binding.Value, out var id, out _)
-                    || !remaining.ContainsKey(id) || --remaining[id] != 0 || !results.TryGetValue(id, out var upstream)) continue;
-                foreach (var picture in (upstream.Outputs?.Values ?? new[] { upstream.Value }).OfType<IHwAccelPicture>()
-                    .Distinct<IHwAccelPicture>(ReferenceEqualityComparer.Instance))
-                    if (pictures.Remove(picture)) picture.Dispose();
+                if (!remaining.TryGetValue(id, out var count)) continue;
+                remaining[id] = --count;
+                if (count != 0 || !results.TryGetValue(id, out var upstream)) continue;
+                if (upstream.Outputs is { } outputs)
+                {
+                    foreach (var value in outputs.Values)
+                        if (value is IHwAccelPicture picture && pictures.Remove(picture)) picture.Dispose();
+                }
+                else if (upstream.Value is IHwAccelPicture single && pictures.Remove(single)) single.Dispose();
             }
         }
         object? output = null;
@@ -260,8 +350,9 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
         DynamicEffectValue Inactive(Guid id)
         {
             if (results.TryGetValue(id, out var cached)) return cached;
-            if (!speedStage) Logger.LogDiagnostic($"Skipped inactive provider {id}, clip {clip?.Id}, frame {frame}.");
-            return results[id] = frameContext.CreateInactive(nodes[id].Provider);
+            if (!speedStage && Logger.DiagnosticLogEnabled)
+                Logger.LogDiagnostic($"Skipped inactive provider {id}, clip {clip?.Id}, frame {frame}.");
+            return results[id] = frameContext.CreateInactive(nodes[id]);
         }
         DynamicEffectValue MainValue(DynamicEffectNode node, bool useDefault)
         {
@@ -281,7 +372,8 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
             var field = node.Fields[key];
             var input = Resolve(node.Bindings.GetValueOrDefault(key));
             var condition = frameContext.ReadCondition(node.Provider, key, field, input);
-            if (!speedStage) Logger.LogDiagnostic($"Condition provider {node.Provider.Id} selected {condition}, clip {clip?.Id}, frame {frame}.");
+            if (!speedStage && Logger.DiagnosticLogEnabled)
+                Logger.LogDiagnostic($"Condition provider {node.Provider.Id} selected {condition}, clip {clip?.Id}, frame {frame}.");
             return conditions[node.Provider.Id] = condition;
         }
         bool IsSourceActive(string? sourceId) => CheckActivation(sourceId, true) is true;
@@ -289,7 +381,7 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
         bool? CheckActivation(string? sourceId, bool resolveAvailability)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!EffectProviderOutputExtensions.TryParseOutputSourceId(sourceId, out var id, out var outputId)
+            if (!TryGetSourceTarget(sourceId, out var id, out var outputId)
                 || !nodes.TryGetValue(id, out var node) || !conditionalNodes.Contains(id)) return true;
             if (node.Provider is CustomToSpeedVarianceProvider) return node.Enabled;
             if (!types.TryGetOutputField(node.Provider, outputId, out var field))
@@ -303,7 +395,10 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
             try
             {
                 bool? active;
-                bool hasEffects = node.Enabled && node.Effects.Any(e => frameContext.EffectProgress(e).HasValue);
+                bool hasEffects = false;
+                if (node.Enabled)
+                    foreach (var effect in node.Effects)
+                        if (frameContext.EffectProgress(effect).HasValue) { hasEffects = true; break; }
                 var main = node.Bindings.GetValueOrDefault(EffectProviderAnchorExtensions.InputKey);
                 if (node.Provider is ConditionComputeNodeEffectProvider)
                 {
@@ -333,17 +428,23 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
                 }
                 else
                 {
-                    var bindings = node.Bindings.Where(p => !EffectProviderAnchorExtensions.IsOutputBindingKey(p.Key)
-                        && node.Fields.ContainsKey(p.Key) && (hasEffects || p.Key == EffectProviderAnchorExtensions.InputKey));
                     active = true;
-                    foreach (var binding in bindings)
+                    foreach (var (fieldId, bindingSource, _, _) in node.InputBindings)
                     {
-                        var state = CheckActivation(binding.Value, false);
+                        if (!node.Fields.ContainsKey(fieldId) || !hasEffects && fieldId != EffectProviderAnchorExtensions.InputKey) continue;
+                        var state = CheckActivation(bindingSource, false);
                         if (state is false) return activation[key] = false;
                         if (state is null) active = null;
                     }
                     if (active is null && resolveAvailability)
-                        active = bindings.All(p => IsSourceActive(p.Value));
+                    {
+                        active = true;
+                        foreach (var (fieldId, bindingSource, _, _) in node.InputBindings)
+                        {
+                            if (!node.Fields.ContainsKey(fieldId) || !hasEffects && fieldId != EffectProviderAnchorExtensions.InputKey) continue;
+                            if (!IsSourceActive(bindingSource)) { active = false; break; }
+                        }
+                    }
                 }
                 return activation[key] = active;
             }
@@ -372,7 +473,7 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
             if (id is not null && initializedParameters?.TryGetValue(id, out var parameter) == true)
                 return new(parameter, initialPosition, preserveAspect);
             if (frameContext.TryResolveExternal(id, out var external)) return external;
-            if (!EffectProviderOutputExtensions.TryParseOutputSourceId(id, out var guid, out var outputId))
+            if (!TryGetSourceTarget(id, out var guid, out var outputId))
                 return new(null, initialPosition, preserveAspect);
             if (!nodes.TryGetValue(guid, out var node)) return new(null, initialPosition, preserveAspect);
             if (!types.TryGetOutputField(node.Provider, outputId, out var field))
@@ -421,15 +522,13 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
         try
         {
             var exported = new Dictionary<Guid, object>();
-            foreach (var (id, node) in nodes)
-                if (stage != EffectStage.Parameters && !initializingParameters && requestedOutput != RenderOutputProvider.ShouldRenderKey && node.Provider is IClipValueEndpointProvider { IsExport: true } && node.Enabled
-                    && node.Bindings.GetValueOrDefault(EffectProviderAnchorExtensions.InputKey) is { } binding
-                    && binding != IEffectProvider.NoConnectionGUID.ToString())
+            if (stage != EffectStage.Parameters && !initializingParameters && requestedOutput != RenderOutputProvider.ShouldRenderKey)
+                foreach (var node in exportNodes)
                 {
-                    var value = Resolve(id.ToString()).Value;
+                    var value = Resolve(node.IdString).Value;
                     if (ReferenceEquals(value, EffectBranchState.Inactive)) continue;
-                    if (value is null) throw new ClipValueBindingException($"Endpoint {id} on clip {clip?.Id}, frame {frame}, produced no value.");
-                    exported[id] = value;
+                    if (value is null) throw new ClipValueBindingException($"Endpoint {node.Provider.Id} on clip {clip?.Id}, frame {frame}, produced no value.");
+                    exported[node.Provider.Id] = value;
                 }
             DynamicEffectValue result;
             if (requestedBindings is not null)

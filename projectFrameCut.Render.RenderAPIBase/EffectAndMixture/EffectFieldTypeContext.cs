@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 
 namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
@@ -90,6 +91,7 @@ public sealed class EffectFieldTypeResolution
     private readonly Dictionary<(Guid Provider, bool Input, string Field), EffectArgumentFieldType> types = new();
     private readonly Dictionary<(Guid Provider, bool Input, string Field), EffectPortTypeContract?> contracts = new();
     private readonly Dictionary<Guid, EffectFieldTypeContext> contexts = new();
+    private readonly ConcurrentDictionary<(Guid Provider, string? OutputId), EffectArgumentFieldDescriptor?> resolvedOutputFields = new();
     private readonly Dictionary<(Guid Provider, bool Input, string Field), object?> formats = new();
     private readonly object? inputDataFormat;
     private readonly List<Diagnostic> diagnostics = new();
@@ -361,12 +363,26 @@ public sealed class EffectFieldTypeResolution
         field = null!;
         if (provider is IMultipleOutputEffectProvider && outputId is null) return false;
         outputId ??= context.State.Outputs.Keys.SingleOrDefault();
-        if (outputId is null || !context.State.Outputs.TryGetValue(outputId, out field!)) return false;
-        field = field with
+        if (outputId is null) return false;
+        var key = (provider.Id, outputId);
+        if (resolvedOutputFields.TryGetValue(key, out var cached))
+        {
+            if (cached is null) return false;
+            field = cached;
+            return true;
+        }
+        if (!context.State.Outputs.TryGetValue(outputId, out var declared))
+        {
+            resolvedOutputFields[key] = null;
+            return false;
+        }
+        var resolved = declared with
         {
             DataFormat = GetDataFormat(provider.Id, false, outputId),
-            TypeContract = GetResolvedContract(provider.Id, false, outputId, field.TypeContract),
+            TypeContract = GetResolvedContract(provider.Id, false, outputId, declared.TypeContract),
         };
+        resolvedOutputFields[key] = resolved;
+        field = resolved;
         return true;
     }
 

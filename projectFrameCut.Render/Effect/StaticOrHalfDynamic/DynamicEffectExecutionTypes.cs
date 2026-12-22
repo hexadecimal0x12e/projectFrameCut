@@ -18,6 +18,14 @@ internal sealed record DynamicEffectNode(IEffectProvider Provider, Dictionary<st
 
     public bool IsBound(string fieldId) => BindingOf(fieldId) is { } binding
         && binding != IEffectProvider.NoConnectionGUID.ToString();
+
+    /// <summary>Precomputed static metadata filled once when the graph is built.</summary>
+    public string IdString { get; init; } = "";
+    public (string FieldId, string SourceId, Guid ProviderId, string? OutputId)[] InputBindings { get; init; } = [];
+    public Dictionary<string, string> OutputSourceIds { get; init; } = [];
+    public EffectArgumentFieldDescriptor? MainOutputField { get; init; }
+    public Dictionary<string, EffectArgumentFieldType> EvaluatorInputTypes { get; init; } = [];
+    public IReadOnlyDictionary<string, object?>? InactiveOutputs { get; init; }
 }
 
 /// <summary>
@@ -118,6 +126,9 @@ internal sealed class DynamicEffectFrame
     public DynamicEffectValue CreateInactive(IEffectProvider provider) => new(EffectBranchState.Inactive,
         InitialPosition, PreserveAspect, provider is IMultipleOutputEffectProvider
             ? provider.GetOutputFields().Keys.ToDictionary(key => key, _ => (object?)EffectBranchState.Inactive) : null);
+
+    public DynamicEffectValue CreateInactive(DynamicEffectNode node) => new(EffectBranchState.Inactive,
+        InitialPosition, PreserveAspect, node.InactiveOutputs);
 
     public IPicture Track(IPicture picture)
     {
@@ -225,7 +236,7 @@ internal sealed class DynamicEffectFrame
             value = new(ValueProviderFrameContext.Get(sourceId), InitialPosition, PreserveAspect);
             return true;
         }
-        if (!EffectProviderOutputExtensions.TryParseOutputSourceId(sourceId, out var providerId, out _))
+        if (!graph.TryGetSourceTarget(sourceId, out var providerId, out _))
         {
             value = Empty();
             return true;

@@ -236,6 +236,8 @@ public partial class DraftPage : ContentPage, IDraftPage
     private DateTime _lastDynamicPreviewUIUpdate = DateTime.MinValue;
 
     readonly SemaphoreSlim saveLocker = new(1, 1);
+    private readonly object _editingVersionGate = new();
+    private int _activeEditingMutations;
     private EditingRevision? _editingVersion;
     private string? _initialEditingChangeReason;
     private CancellationTokenSource? _generatedSoundTrackSyncCts;
@@ -908,7 +910,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             : RenderServerProcessManager.SupportsCliRenderProcess;
 #endif
         await _workspace.StartAsync(cancellationToken);
-        if (_editingVersion?.IsDirty == true)
+        if (GetEditingVersion()?.IsDirty == true)
             _workspace.GetModule<ProjectModule>().MarkDirty(_initialEditingChangeReason);
         if (!IsRemoteProject && ProjectEditing is not null)
         {
@@ -1088,7 +1090,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 await Dispatcher.DispatchAsync(async () =>
                 {
                     var draft = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: !IsRemoteProject);
-                    if (IsRemoteProject && _editingVersion is { } version)
+                    if (IsRemoteProject && GetEditingVersion() is { } version)
                         await SyncPreviewFromEditingAsync(version, draft, cancellationToken);
                     else
                         await UpdatePreviewDraftAsync(draft, cancellationToken, new() { NoSave = true }).WaitAsync(cancellationToken);
@@ -8746,6 +8748,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             {
                 await Task.Delay(RemoteProjectSyncIntervalMs, cancellationToken).ConfigureAwait(false);
                 if (AlreadyDisappeared || !ReferenceEquals(_remoteProjectSession, session)) return;
+                if (Volatile.Read(ref _activeEditingMutations) > 0) continue;
 
                 EditingRevision latest;
                 try
@@ -8762,8 +8765,17 @@ public partial class DraftPage : ContentPage, IDraftPage
                     continue;
                 }
 
-                if (_editingVersion is { } current && current.SessionId == latest.SessionId
-                    && (current.Revision >= latest.Revision || current.SnapshotId == latest.SnapshotId)) continue;
+                if (Volatile.Read(ref _activeEditingMutations) > 0) continue;
+                EditingRevision? current = GetEditingVersion();
+                if (!EditingRevision.HasExternalContentChange(current, latest))
+                {
+                    if (current is not null && current.SessionId == latest.SessionId
+                        && (latest.Revision > current.Revision || current.SnapshotId != latest.SnapshotId || current.IsDirty != latest.IsDirty))
+                    {
+                        await Dispatcher.DispatchAsync(() => AdoptPersistedEditingVersion(session, latest));
+                    }
+                    continue;
+                }
                 await Dispatcher.DispatchAsync(() => HandleRemoteProjectChangeAsync(session, latest));
             }
         }
@@ -8776,22 +8788,42 @@ public partial class DraftPage : ContentPage, IDraftPage
         }
     }
 
+    private void AdoptPersistedEditingVersion(
+        RemoteProjectSession session,
+        EditingRevision latest)
+    {
+        if (AlreadyDisappeared || !ReferenceEquals(_remoteProjectSession, session)) return;
+        if (Volatile.Read(ref _activeEditingMutations) > 0) return;
+        EditingRevision? current = GetEditingVersion();
+        if (current is null || EditingRevision.HasExternalContentChange(current, latest)) return;
+        if (latest.Revision < current.Revision) return;
+        bool snapshotChanged = CurrentSnapshotID != latest.SnapshotId || current.IsDirty != latest.IsDirty;
+        InitializeEditingVersion(latest);
+        if (!latest.IsDirty && !latest.Resumed && current.IsDirty && saveLocker.CurrentCount > 0 && _remoteSaveCancellation is null)
+            _workspace.GetModule<ProjectModule>().MarkClean();
+        if (snapshotChanged) MarkHistoryPanelDirty();
+    }
+
     private async Task HandleRemoteProjectChangeAsync(
         RemoteProjectSession session,
         EditingRevision latest)
     {
         if (AlreadyDisappeared || !ReferenceEquals(_remoteProjectSession, session)) return;
-        if (_editingVersion is { } current && current.SessionId == latest.SessionId
-            && (current.Revision >= latest.Revision || current.SnapshotId == latest.SnapshotId)) return;
-        if (saveLocker.CurrentCount == 0) return;
+        if (Volatile.Read(ref _activeEditingMutations) > 0 || saveLocker.CurrentCount == 0) return;
+        EditingRevision? current = GetEditingVersion();
+        if (!EditingRevision.HasExternalContentChange(current, latest)) return;
 
-        if (_workspace.GetModule<ProjectModule>().IsDirty)
+        bool workspaceDirty = _workspace.GetModule<ProjectModule>().IsDirty;
+        Log($"Remote project content changed on server: local=(session={current?.SessionId}, rev={current?.Revision}, contentRev={current?.ContentRevision}, snap={current?.SnapshotId}, dirty={current?.IsDirty}, resumed={current?.Resumed}), server=(session={latest.SessionId}, rev={latest.Revision}, contentRev={latest.ContentRevision}, snap={latest.SnapshotId}, dirty={latest.IsDirty}, resumed={latest.Resumed}), workspaceDirty={workspaceDirty}.", "warning");
+
+        if (workspaceDirty)
         {
-            string hash = latest.SnapshotId.ToString("N");
-            if (_remoteChangePromptedRevision == latest.Revision &&
+            long promptRevision = latest.ContentRevision > 0 ? latest.ContentRevision : latest.Revision;
+            string hash = latest.ContentRevision > 0 ? string.Empty : latest.SnapshotId.ToString("N");
+            if (_remoteChangePromptedRevision == promptRevision &&
                 string.Equals(_remoteChangePromptedHash, hash, StringComparison.Ordinal)) return;
 
-            _remoteChangePromptedRevision = latest.Revision;
+            _remoteChangePromptedRevision = promptRevision;
             _remoteChangePromptedHash = hash;
             bool sync = await DisplayAlertAsync(
                 Localized._Info,

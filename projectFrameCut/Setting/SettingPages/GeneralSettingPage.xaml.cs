@@ -94,9 +94,7 @@ public partial class GeneralSettingPage : ContentPage
             .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.GeneralCodec_Title, SettingLocalizedResources.GeneralCodec_SubTitle, 20, 12))
             .AddPicker(out var ffmpegProviderToken, SettingLocalizedResources.GeneralCodec_SelectProvider, FFmpegProviderDisplayNameMapping.Keys.ToArray(), FFmpegProviderDisplayNameMapping.FirstOrDefault(c => c.Value == GetSetting("PluginProvidedFFmpeg_PluginID", "disable"), new(SettingLocalizedResources.GeneralCodec_SelectProvider_Internal, "disable")).Key)
             .AddCheckbox(out var hwDecodeToken, SettingLocalizedResources.GeneralCodec_PreferredHWAccelDecoding, IsBoolSettingTrue("codec_PreferredHWAccelDecoding"))
-            .AddCheckbox(out var hwEncodeToken, SettingLocalizedResources.GeneralCodec_PreferredHWAccelEncoding, IsBoolSettingTrue("codec_PreferredHWAccelEncoding"))
-            .AddSeparator()
-            .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.General_UserData, SettingLocalizedResources.General_UserData_Subtitle, 20, 12));
+            .AddCheckbox(out var hwEncodeToken, SettingLocalizedResources.GeneralCodec_PreferredHWAccelEncoding, IsBoolSettingTrue("codec_PreferredHWAccelEncoding"));
 
         locateToken.SetId("locate").ListenToChanges(e => SettingInvoker(() => OnLocateChangedAsync(e.NewValue)));
         themeToken.SetId("ui_defaultTheme").ListenToChanges(e => SettingInvoker(() => OnThemeChangedAsync(e.NewValue)));

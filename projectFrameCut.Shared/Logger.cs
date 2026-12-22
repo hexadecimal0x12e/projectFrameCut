@@ -149,6 +149,22 @@ Exception data:
             MyLoggerExtensions.Announce(msg, level);
 
         }
+        /// <summary>
+        /// Whether <see cref="LogDiagnostic(string)"/> would emit anything; callers on hot paths should
+        /// guard interpolated messages with this to avoid building strings that are discarded.
+        /// </summary>
+        public static bool DiagnosticLogEnabled
+        {
+            get
+            {
+#if DEBUG
+                return true;
+#else
+                return MyLoggerExtensions.LoggingDiagnosticInfo;
+#endif
+            }
+        }
+
         [DebuggerNonUserCode()]
         public static void LogDiagnostic(string msg)
         {

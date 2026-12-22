@@ -1,5 +1,6 @@
 using projectFrameCut.Drawing.Base;
 using projectFrameCut.Render.Compose;
+using projectFrameCut.Render.Diagnostics;
 using projectFrameCut.Render.Rendering;
 using projectFrameCut.Render.RenderAPIBase.Context;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
@@ -20,8 +21,18 @@ namespace projectFrameCut.Render.Effect;
 internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid id, IDynamicEffectInputResolver resolver)
 {
     private readonly DynamicEffectNode node = frame.Nodes[id];
-    private readonly Dictionary<string, DynamicEffectValue> mainInputs = new();
-    private readonly Dictionary<string, bool> conditions = new();
+    private DynamicEffectValue? mainInput;
+    private bool hasMainInput;
+    private string? conditionKey;
+    private bool conditionValue;
+    private bool hasCondition;
+
+    private EffectArgumentFieldDescriptor OutputField(IEffectProvider provider)
+        => node.MainOutputField ?? frame.Types.GetOutputField(provider);
+
+    private string OutputSourceId(string outputId)
+        => node.OutputSourceIds.TryGetValue(outputId, out var sourceId)
+            ? sourceId : EffectProviderOutputExtensions.CreateOutputSourceId(node.Provider.Id, outputId);
 
     public DynamicEffectValue Evaluate()
     {
@@ -37,7 +48,7 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
         {
             if (frame.Stage == EffectStage.SpeedVariance && node.Enabled && node.Effects is [ISpeedVarianceProvider speed])
             {
-                var field = frame.Types.GetOutputField(provider);
+                var field = OutputField(provider);
                 frame.Types.ValidateValue(provider, field.Id, false, field, speed, frame.Frame);
                 if (speed is not CustomToSpeedVarianceEffect) frame.AfterNode?.Invoke(speed, speed);
                 return new(speed, initialPosition, preserveAspect);
@@ -62,10 +73,10 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                 if (!node.Enabled || frame.Clip is null || ClipValueFrameContext.Current is null)
                     throw new ClipValueBindingException($"Endpoint input {id} on clip {frame.Clip?.Id}, frame {frame.Frame}, is unavailable.");
                 object? imported = frame.Copy(ClipValueFrameContext.Current.Read(frame.Clip, frame.Frame, endpointInput));
-                var field = frame.Types.GetOutputField(provider);
+                var field = OutputField(provider);
                 frame.Types.ValidateValue(provider, field.Id, false, field, imported, frame.Frame);
-                ValueProviderFrameContext.Set(id.ToString(), imported);
-                ValueProviderFrameContext.Set(EffectProviderOutputExtensions.CreateOutputSourceId(id, field.Id), imported);
+                ValueProviderFrameContext.Set(node.IdString, imported);
+                ValueProviderFrameContext.Set(OutputSourceId(field.Id), imported);
                 foreach (var effect in node.Effects) frame.AfterNode?.Invoke(effect, imported);
                 return new(imported, initialPosition, preserveAspect);
             }
@@ -73,14 +84,21 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
             if (multiple && (!node.Enabled || node.Effects.Length == 0 || !frame.EffectProgress(node.Effects[^1]).HasValue))
                 return new(null, initialPosition, preserveAspect, new Dictionary<string, object?>());
             bool useDefault = provider is IsUpstreamAvailableOrDefaultEffectProvider;
-            var activeEffects = node.Enabled ? node.Effects.Select(e => (Effect: e, Progress: frame.EffectProgress(e)))
-                .Where(e => e.Progress.HasValue).ToArray() : [];
-            var input = MainInput(useDefault && activeEffects.Length > 0);
-            if (provider.TypeOfEffect is EffectType.MixtureProvider or EffectType.AudioMixtureProvider && activeEffects.Length == 0)
+            List<(IEffect Effect, float Progress, int Index)>? activeEffects = null;
+            if (node.Enabled)
+            {
+                var nodeEffects = node.Effects;
+                for (int i = 0; i < nodeEffects.Length; i++)
+                    if (frame.EffectProgress(nodeEffects[i]) is { } effectProgress)
+                        (activeEffects ??= new(nodeEffects.Length)).Add((nodeEffects[i], effectProgress, i));
+            }
+            int activeCount = activeEffects?.Count ?? 0;
+            var input = MainInput(useDefault && activeCount > 0);
+            if (provider.TypeOfEffect is EffectType.MixtureProvider or EffectType.AudioMixtureProvider && activeCount == 0)
                 return resolver.Resolve(node.Bindings.GetValueOrDefault(MixtureProviderBase.UpperInputKey));
-            if (useDefault && activeEffects.Length > 0 && (input.Value is null || input.IsInactive))
+            if (useDefault && activeCount > 0 && (input.Value is null || input.IsInactive))
                 input = resolver.Resolve(node.Bindings.GetValueOrDefault("DefaultValue"));
-            if (input.IsInactive) return frame.CreateInactive(provider);
+            if (input.IsInactive) return frame.CreateInactive(node);
             if (provider is IClipValueEndpointProvider { IsExport: true } && input.Value is null)
                 throw new ClipValueBindingException($"Endpoint {id} on clip {frame.Clip?.Id}, frame {frame.Frame}, has no source value.");
             var position = input.Value is ClipPositionTuple inputPosition ? initialPosition.Apply(inputPosition)
@@ -89,7 +107,7 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
             node.Fields.TryGetValue(EffectProviderAnchorExtensions.InputKey, out var main);
             object? value = input.Value ?? (main is null || useDefault ? null : frame.Fallback(main));
             IReadOnlyDictionary<string, object?>? outputs = null;
-            if (activeEffects.Length == 0)
+            if (activeCount == 0)
             {
                 if (main is null || (main.FieldType.HasFlag(EffectArgumentFieldType.Any)
                     ? !EffectFieldTypes.Accepts(frame.Types.GetOutputType(provider), value, frame.Types.GetOutputContract(provider))
@@ -115,13 +133,13 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                 if (selectedKey is not null && string.IsNullOrEmpty(node.Bindings.GetValueOrDefault(selectedKey))
                     && node.Fields.TryGetValue(selectedKey, out var selectedField) && StaticValue(selectedField) is { } staticSelected)
                     selectedInput = new(staticSelected, initialPosition, preserveAspect);
-                if (selectedInput?.IsInactive is true) return frame.CreateInactive(provider);
+                if (selectedInput?.IsInactive is true) return frame.CreateInactive(node);
                 if (provider is IfConditionNodeEffectProvider && selectedInput is { Value: null })
                 {
                     // 选中的分支没有接入任何值：整条条件支路视为未激活，而不是把 null 传给下游的强制画面输入。
-                    if (frame.Stage != EffectStage.SpeedVariance)
+                    if (frame.Stage != EffectStage.SpeedVariance && Logger.DiagnosticLogEnabled)
                         Logger.LogDiagnostic($"If-condition provider {id} selected an empty branch, clip {frame.Clip?.Id}, frame {frame.Frame}.");
-                    return frame.CreateInactive(provider);
+                    return frame.CreateInactive(node);
                 }
                 if (selectedInput?.Value is IPicture)
                 {
@@ -130,8 +148,9 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                 }
                 var parameters = new Dictionary<string, object?>();
                 var values = new Dictionary<string, object?>();
-                foreach (var (key, field) in node.Fields.Where(p => p.Key != EffectProviderAnchorExtensions.InputKey))
+                foreach (var (key, field) in node.Fields)
                 {
+                    if (key == EffectProviderAnchorExtensions.InputKey) continue;
                     if (useDefault && key == "DefaultValue") continue;
                     if (selectedKey is not null && (key is "TrueValue" or "FalseValue") && key != selectedKey) continue;
                     var binding = node.Bindings.GetValueOrDefault(key);
@@ -142,7 +161,7 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                     else
                     {
                         var resolved = key == selectedKey ? selectedInput!.Value : resolver.Resolve(binding).Value;
-                        if (ReferenceEquals(resolved, EffectBranchState.Inactive)) return frame.CreateInactive(provider);
+                        if (ReferenceEquals(resolved, EffectBranchState.Inactive)) return frame.CreateInactive(node);
                         if (provider is EqualityComparisonNodeEffectProvider && (key is "A" or "B")
                             && string.IsNullOrEmpty(binding) && StaticValue(field) is { } staticOperand) resolved = staticOperand;
                         parameter = key == selectedKey || provider is EqualityComparisonNodeEffectProvider && (key is "A" or "B")
@@ -155,19 +174,17 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                         parameter = EffectFieldTypes.ConvertInput(field.FieldType, parameter, false);
                     if (parameter is IHwAccelPicture hardwareParameter) frame.Track(hardwareParameter);
                     frame.Types.ValidateValue(provider, key, true, field, parameter, frame.Frame);
-                    parameters[key] = activeEffects[0].Effect is IHwAccelPictureEffect && parameter is IPicture and not IHwAccelPicture
+                    parameters[key] = activeEffects![0].Effect is IHwAccelPictureEffect && parameter is IPicture and not IHwAccelPicture
                         ? parameter : frame.Copy(parameter);
                     if (!string.IsNullOrEmpty(binding)) values[binding] = parameters[key];
                 }
-                if (activeEffects[0].Effect is not IHwAccelPictureEffect || value is not IPicture || value is IHwAccelPicture)
+                if (activeEffects![0].Effect is not IHwAccelPictureEffect || value is not IPicture || value is IHwAccelPicture)
                     value = frame.Copy(value);
-                var inputTypes = node.Fields.ToDictionary(p => p.Key, p => p.Value.FieldType);
-                foreach (var field in node.Fields)
-                    if (node.Bindings.TryGetValue(field.Key, out var binding)) inputTypes[binding] = field.Value.FieldType;
+                var inputTypes = node.EvaluatorInputTypes;
                 using var diagnostic = RenderFrameDiagnostics.Current?.Measure($"Provider {id} ({provider.GetType().Name})",
                     $"Provider ({provider.GetType().Name})");
                 using var nodeScope = ValueProviderFrameContext.PushValues(values);
-                foreach (var (effect, nodeProgress) in activeEffects)
+                foreach (var (effect, nodeProgress, effectIndex) in activeEffects!)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     using var effectTiming = RenderFrameDiagnostics.Current?.Measure(
@@ -177,14 +194,14 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                             && (picture.Width != position.TargetWidth || picture.Height != position.TargetHeight))
                     {
                         value = frame.Track(EffectPictureProcessing.Resize(picture, position.TargetWidth, position.TargetHeight, aspect));
-                        if (!parameters.Values.Any(p => ReferenceEquals(p, picture))) frame.ReleaseDeviceInput(picture, value);
+                        if (!ReferencesParameter(parameters, picture)) frame.ReleaseDeviceInput(picture, value);
                     }
                     var effectInput = value;
                     IRenderContext.CurrentFrameBuffer = value as IPicture;
                     var context = new EffectExecutionContext
                     {
                         Input = value, Parameters = parameters, Clip = frame.Clip, FrameIndex = frame.Frame,
-                        AudioSampleIndex = frame.AudioOffset(), Progress = nodeProgress!.Value, ClipProgress = frame.Progress,
+                        AudioSampleIndex = frame.AudioOffset(), Progress = nodeProgress, ClipProgress = frame.Progress,
                         TargetWidth = width, TargetHeight = height, RelativeWidth = relativeWidth, RelativeHeight = relativeHeight,
                         CancellationToken = cancellationToken, InputTypes = inputTypes,
                     };
@@ -217,7 +234,7 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                             upperPosition.TargetX, upperPosition.TargetY, width, height);
                     }
                     computed = frame.Stage != EffectStage.SpeedVariance && effect is not (IMixture or IAudioMixture) && FrameHashContext.Current is { } hashes
-                        ? hashes.ComputeEffect(effect, context, Compute, provider.IsDeterministic, provider, Array.IndexOf(node.Effects, effect))
+                        ? hashes.ComputeEffect(effect, context, Compute, provider.IsDeterministic, provider, effectIndex)
                         : Compute();
                     if (effect is IMultipleOutputEffect)
                     {
@@ -235,7 +252,7 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                     }
                     else value = computed;
                     if (value is IPicture rendered) frame.Track(rendered);
-                    if (!parameters.Values.Any(p => ReferenceEquals(p, effectInput)))
+                    if (!ReferencesParameter(parameters, effectInput))
                         frame.ReleaseDeviceInput(effectInput, value, outputs);
                 }
                 foreach (var parameter in parameters.Values) frame.ReleaseDeviceInput(parameter, value, outputs);
@@ -243,28 +260,28 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
             if (multiple) DynamicEffectBindings.ValidateOutputValues(provider, outputs!, frame.Types, frame.Frame);
             else
             {
-                var field = frame.Types.GetOutputField(provider);
-                frame.Types.ValidateValue(provider, field.Id, false, field, value, frame.Frame);
+                var outputField = OutputField(provider);
+                frame.Types.ValidateValue(provider, outputField.Id, false, outputField, value, frame.Frame);
             }
-            if (activeEffects.Length > 0 && frame.AfterNode is not null)
+            if (activeCount > 0 && frame.AfterNode is not null)
             {
                 object? observed = multiple ? outputs : value;
-                if (outputs is not null && outputs.Values.Any(v => ReferenceEquals(v, EffectBranchState.Inactive)))
+                if (outputs is not null && ContainsInactive(outputs))
                     observed = outputs.ToDictionary(p => p.Key,
                         p => ReferenceEquals(p.Value, EffectBranchState.Inactive) ? null : p.Value);
-                frame.AfterNode(activeEffects[^1].Effect, observed);
+                frame.AfterNode(activeEffects![activeCount - 1].Effect, observed);
             }
             var result = new DynamicEffectValue(multiple ? null : value, position, aspect, outputs);
             if (outputs is not null)
                 foreach (var (key, outputValue) in outputs)
-                    ValueProviderFrameContext.Set(EffectProviderOutputExtensions.CreateOutputSourceId(id, key),
+                    ValueProviderFrameContext.Set(OutputSourceId(key),
                         ReferenceEquals(outputValue, EffectBranchState.Inactive) ? null : outputValue);
             else
             {
-                ValueProviderFrameContext.Set(id.ToString(), value);
-                var field = frame.Types.GetOutputField(provider);
-                if (!string.IsNullOrWhiteSpace(field.Id))
-                    ValueProviderFrameContext.Set(EffectProviderOutputExtensions.CreateOutputSourceId(id, field.Id), value);
+                ValueProviderFrameContext.Set(node.IdString, value);
+                var outputField = OutputField(provider);
+                if (!string.IsNullOrWhiteSpace(outputField.Id))
+                    ValueProviderFrameContext.Set(OutputSourceId(outputField.Id), value);
             }
             return result;
         }
@@ -279,9 +296,23 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
     private static object? StaticValue(IEffectArgumentField field) =>
         field is StaticEffectArgumentField { Value: { } value } && value is not string { Length: 0 } ? value : null;
 
+    private static bool ReferencesParameter(Dictionary<string, object?> parameters, object? value)
+    {
+        foreach (var parameter in parameters.Values)
+            if (ReferenceEquals(parameter, value)) return true;
+        return false;
+    }
+
+    private static bool ContainsInactive(IReadOnlyDictionary<string, object?> outputs)
+    {
+        foreach (var output in outputs.Values)
+            if (ReferenceEquals(output, EffectBranchState.Inactive)) return true;
+        return false;
+    }
+
     private DynamicEffectValue MainInput(bool useDefault)
     {
-        if (mainInputs.TryGetValue(EffectProviderAnchorExtensions.InputKey, out var cached)) return cached;
+        if (hasMainInput) return mainInput!;
         DynamicEffectValue input;
         try { input = resolver.Resolve(node.Bindings.GetValueOrDefault(EffectProviderAnchorExtensions.InputKey)); }
         catch (Exception ex) when (useDefault && ex is not OperationCanceledException)
@@ -289,17 +320,21 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
             Logger.Log(ex, $"Resolve upstream of provider {id}; using default value, clip {frame.Clip?.Id}, frame {frame.Frame}", this);
             input = new(null, frame.InitialPosition, frame.PreserveAspect);
         }
-        return mainInputs[EffectProviderAnchorExtensions.InputKey] = input;
+        hasMainInput = true;
+        return mainInput = input;
     }
 
     private bool ReadCondition(string key)
     {
-        if (conditions.TryGetValue(key, out bool cached)) return cached;
+        if (hasCondition && conditionKey == key) return conditionValue;
         var field = node.Fields[key];
         var input = resolver.Resolve(node.Bindings.GetValueOrDefault(key));
         var condition = frame.ReadCondition(node.Provider, key, field, input);
-        if (frame.Stage != EffectStage.SpeedVariance)
+        if (frame.Stage != EffectStage.SpeedVariance && Logger.DiagnosticLogEnabled)
             Logger.LogDiagnostic($"Condition provider {id} selected {condition}, clip {frame.Clip?.Id}, frame {frame.Frame}.");
-        return conditions[key] = condition;
+        conditionKey = key;
+        conditionValue = condition;
+        hasCondition = true;
+        return condition;
     }
 }

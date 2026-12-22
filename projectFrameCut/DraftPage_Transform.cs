@@ -195,6 +195,7 @@ public partial class DraftPage
                 .Concat(clip.Id == owner.Id ? new[] { candidate } : []).ToArray();
         var draft = new DraftStructureJSON { Clips = clips };
         await RefreshRemoteAssetsAsync(draft, token);
+        var editingVersion = GetEditingVersion();
         var request = new OpenProjectRequest
         {
             SessionId = Guid.NewGuid(),
@@ -202,8 +203,8 @@ public partial class DraftPage
             CacheRoot = previewer.RpcClient is null || IsSplitRendering ? ProjectCachePaths.GetRoot(previewer.ProjectRoot) : string.Empty,
             UseSuppliedState = IsSplitRendering,
             ResolveEditingMedia = IsSplitRendering,
-            EditingSessionId = _editingVersion?.SessionId ?? Guid.Empty,
-            EditingRevision = _editingVersion?.Revision ?? 0,
+            EditingSessionId = editingVersion?.SessionId ?? Guid.Empty,
+            EditingRevision = editingVersion?.Revision ?? 0,
             DisableProjectPlugins = !LoadProjectPlugins,
             ProjectJson = JsonSerializer.Serialize(ProjectInfo, DraftJSONOption),
             TimelineJson = JsonSerializer.Serialize(draft, DraftJSONOption),

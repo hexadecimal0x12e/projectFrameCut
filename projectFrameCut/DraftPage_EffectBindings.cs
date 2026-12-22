@@ -1309,15 +1309,19 @@ public partial class DraftPage
             SourceName = source.DisplayName,
             Reason = ClipUpdateReason.PropertyChanged,
         };
-        var response = await editing.CopyClipEffectStageAsync(new()
+        EffectStageCopyResponse response;
+        using (BeginLocalEditingMutation())
         {
-            SourceClipId = source.Id,
-            TargetClipId = target.Id,
-            Stage = (int)stage,
-            TargetSupportedStages = targetSupportedStages.Select(s => (int)s).ToList(),
-            Basis = CaptureEditingDraft(draft, change, noSave: false),
-        });
-        if (response.Version is { } version) InitializeEditingVersion(version);
+            response = await editing.CopyClipEffectStageAsync(new()
+            {
+                SourceClipId = source.Id,
+                TargetClipId = target.Id,
+                Stage = (int)stage,
+                TargetSupportedStages = targetSupportedStages.Select(s => (int)s).ToList(),
+                Basis = CaptureEditingDraft(draft, change, noSave: false),
+            });
+            if (response.Version is { } version) InitializeEditingVersion(version);
+        }
         var structures = JsonSerializer.Deserialize<EffectProviderJSONStructure[]>(response.TargetProvidersJson, savingOpts) ?? [];
         var restored = EffectBindingHelper.MigrateToEffectProviders(structures, null);
         if (restored.Count != structures.Length)

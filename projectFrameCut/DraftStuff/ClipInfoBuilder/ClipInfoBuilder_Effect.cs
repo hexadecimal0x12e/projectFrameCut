@@ -606,10 +606,16 @@ namespace projectFrameCut.DraftStuff
                     ClipId = action is null ? Guid.Empty : clip.Id,
                     Basis = action is null ? null : page.CaptureEffectEdit(clip),
                 };
-                var response = action is null
-                    ? await editing.GetClipEffectPanelAsync(request)
-                    : await editing.ApplyClipEffectEditAsync(request);
-                if (response.Version is { } version) page.InitializeEditingVersion(version);
+                EffectPanelResponse response;
+                using (action is null ? (IDisposable?)null : page.BeginLocalEditingMutation())
+                {
+                    response = action is null
+                        ? await editing.GetClipEffectPanelAsync(request)
+                        : await editing.ApplyClipEffectEditAsync(request);
+                    if (response.Version is { } version) page.InitializeEditingVersion(version);
+                }
+                if (action is not null && response.Version is { Changed: true } applied)
+                    page.ScheduleHistoryRefreshAfterEdit(editing, applied);
                 if (!string.IsNullOrEmpty(response.ErrorMessage)) page.SetStatusText(response.ErrorMessage);
                 if (string.IsNullOrWhiteSpace(response.PanelJson)) return null;
                 var snapshot = JsonSerializer.Deserialize<EffectPanelSnapshot>(response.PanelJson, EffectPanelSnapshot.JsonOptions);

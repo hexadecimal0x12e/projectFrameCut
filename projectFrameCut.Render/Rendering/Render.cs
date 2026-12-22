@@ -3,6 +3,7 @@ using projectFrameCut.Drawing.Processing.Resizing;
 using projectFrameCut.Drawing.Base.ReadWriteConvert;
 using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.Render.Compose;
+using projectFrameCut.Render.Diagnostics;
 using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
@@ -176,12 +177,8 @@ namespace projectFrameCut.Render.Rendering
 
         public ConcurrentBag<TimeSpan> EachElapsed = new(), EachElapsedForPreparing = new();
 
-        // Per-frame diagnostics (used for CSV reporting)
-        public ConcurrentDictionary<uint, TimeSpan> FramePrepareElapsed { get; } = new();
-        public ConcurrentDictionary<uint, TimeSpan> FrameRenderElapsed { get; } = new();
-        public ConcurrentDictionary<uint, TimeSpan> FrameDirtyTime { get; } = new();
-        public ConcurrentDictionary<uint, List<PictureProcessStack>> FrameProcessStacks { get; } = new();
-        internal ConcurrentDictionary<uint, RenderFrameDiagnosticSnapshot> FrameDiagnostics { get; } = new();
+        // Unified render diagnostic session (replaces per-frame dictionaries).
+        public RenderDiagnosticSession? Diagnostics { get; set; }
 
         private readonly object cacheGate = new();
         private readonly object workerGate = new();
@@ -191,6 +188,8 @@ namespace projectFrameCut.Render.Rendering
         private readonly Dictionary<Guid, ClipWorker> clipWorkers = new();
         private ClipWorker[] endpointWorkers = [];
         private IClip[] orderedClips = [];
+        private RenderOutputClip[] renderOutputClips = [];
+        private HashSet<Guid> sharedClipFrames = [];
         private readonly ConcurrentDictionary<Guid, IEffect[]> EffectCache = new();
         private readonly ConcurrentDictionary<Guid, IRenderEffectPipeline> PipelineCache = new();
         private readonly ClipArgumentFrameCache clipArgumentFrames = new();
@@ -204,6 +203,7 @@ namespace projectFrameCut.Render.Rendering
         private CancellationTokenSource? renderCancellation;
         private IPicture BlankFrame = null!;
         private bool prepared, running, released;
+        private bool renderSettingsSnapshot;
         private bool serialRendering, workersStopping;
         private uint currentRenderFrame;
         private int[]? workerAffinity;
@@ -214,7 +214,7 @@ namespace projectFrameCut.Render.Rendering
         private int workerLimit, liveWorkers, sourceReadCount, effectProcessCount;
         private long sourceTicks, effectTicks, waitTicks, compositeTicks, writeTicks;
 
-        private readonly record struct ClipCacheKey(Guid Clip, string Hash, int Width, int Height, int Bpp, bool Hdr, int SdrBrightness, int PeakBrightness);
+        private readonly record struct ClipCacheKey(Guid Clip, uint Frame, int Width, int Height, int Bpp, bool Hdr, int SdrBrightness, int PeakBrightness);
         private sealed record ClipRequest(IClip Clip, uint Frame, ClipCacheKey Key);
         private sealed class RenderThreadTracker(string name, uint firstFrame, ulong endFrame, bool isCompositor)
         {
@@ -336,6 +336,8 @@ namespace projectFrameCut.Render.Rendering
             ObjectDisposedException.ThrowIf(released, this);
             if (prepared || running) throw new InvalidOperationException("The renderer has already been prepared.");
             using var effects = effectRuntime.Enter();
+            DynamicEffectCalculation.BeginRenderSettings();
+            renderSettingsSnapshot = true;
             try
             {
                 if (AutoSetupRenderContext) IRenderContext.Current = this;
@@ -391,12 +393,16 @@ namespace projectFrameCut.Render.Rendering
                 }
                 foreach (var worker in clipWorkers.Values)
                     worker.Dependencies = Timeline.CollectHashDependencies(Clips, worker.Clip, new HashSet<Guid> { worker.Clip.Id }).ToArray();
+                // Only clips that can be requested again within the same frame (backdrops, endpoints, transforms)
+                // need a per-frame shared snapshot; ordinary clips render straight into their owner.
+                sharedClipFrames = clipWorkers.Values.SelectMany(w => w.Dependencies).Select(c => c.Id).ToHashSet();
                 endpointWorkers = clipWorkers.Values.Where(w => ClipValuePassThrough.HasEndpoints(w.Clip)).ToArray();
                 BlankFrame = UseHDR ? HDRPictureFP16.GenerateSolidColor(TargetWidth, TargetHeight, Half.Zero, Half.Zero, Half.Zero, Half.Zero, Half.Zero)
                     : PictureFP16.GenerateSolidColor(TargetWidth, TargetHeight, Half.Zero, Half.Zero, Half.Zero, Half.Zero);
                 BlankFrame.CanBeDisposed = false;
                 preparedHashOptions = HashOptions;
                 orderedClips = Clips.OrderBy(c => c, ClipLayerOrder.BottomToTop).ToArray();
+                renderOutputClips = orderedClips.OfType<RenderOutputClip>().ToArray();
                 InitializeRenderOutputs(token);
                 prepared = true;
             }
@@ -1070,7 +1076,7 @@ namespace projectFrameCut.Render.Rendering
             RenderOutputs = renderOutputs,
             RenderContext = AutoSetupRenderContext ? this : IRenderContext.Current,
             EnterRuntime = EnterComposerRuntime,
-            LogProcessStack = LogProcessStack,
+            LogProcessStack = LogProcessStack || Diagnostics?.CaptureProcessStacks == true,
             LogRenderState = LogRenderState,
             GCOption = GCOption,
             SetWorking = (frame, working) => SetThreadWorking(frame, working),
@@ -1115,13 +1121,33 @@ namespace projectFrameCut.Render.Rendering
                 SetThreadWorking(frame, true);
                 ClipRequest[] requests = Composer is DeferredRenderComposer deferred && deferred.TryRestoreFrame(frame, token)
                     ? [] : GetFrameRequests(frame);
-                var activeMarkers = orderedClips.OfType<RenderOutputClip>().Where(c => c.IsActiveAtFrame(frame)).ToArray();
-                var requestIds = requests.Select(r => r.Clip.Id).ToHashSet();
-                var markerIds = activeMarkers.Select(c => c.Id).ToHashSet();
-                var frameClipIds = orderedClips.Where(c => requestIds.Contains(c.Id) || markerIds.Contains(c.Id)).Select(c => c.Id).ToArray();
-                var diagnostic = DiagnosticRender || LogFrameTimings || LogProcessStack
-                    ? new RenderFrameDiagnostics(frame, report => FrameDiagnostics[report.FrameIndex] = report,
-                        logTimings: DiagnosticRender || LogFrameTimings) : null;
+                RenderOutputClip[] activeMarkers = [];
+                if (renderOutputClips.Length > 0)
+                {
+                    var active = new List<RenderOutputClip>();
+                    foreach (var markerClip in renderOutputClips)
+                        if (markerClip.IsActiveAtFrame(frame)) active.Add(markerClip);
+                    if (active.Count > 0) activeMarkers = [.. active];
+                }
+                Guid[] frameClipIds;
+                if (requests.Length == 0 && activeMarkers.Length == 0) frameClipIds = [];
+                else
+                {
+                    HashSet<Guid>? markerIds = activeMarkers.Length > 0 ? activeMarkers.Select(c => c.Id).ToHashSet() : null;
+                    var ids = new List<Guid>(orderedClips.Length);
+                    foreach (var orderedClip in orderedClips)
+                    {
+                        bool requested = false;
+                        foreach (var request in requests)
+                            if (request.Clip.Id == orderedClip.Id) { requested = true; break; }
+                        if (requested || markerIds is not null && markerIds.Contains(orderedClip.Id)) ids.Add(orderedClip.Id);
+                    }
+                    frameClipIds = [.. ids];
+                }
+                bool logTimings = DiagnosticRender || LogFrameTimings;
+                var diagnostic = Diagnostics?.CaptureFrameStages == true
+                    ? Diagnostics.CreateFrameDiagnostic(frame, logTimings)
+                    : logTimings ? new RenderFrameDiagnostics(frame, logTimings: true) : null;
                 var context = new FrameHashContext(HashOptions, token, nodeCache, gpuSession) { Diagnostics = diagnostic, Clips = Clips };
                 var entries = new List<CachedClipFrame>();
                 var elapsed = Stopwatch.StartNew();
@@ -1131,7 +1157,7 @@ namespace projectFrameCut.Render.Rendering
                     pendingHashContexts.TryRemove(frame, out _);
                     lock (workerGate)
                     {
-                        currentRenderFrame = pendingHashContexts.Keys.DefaultIfEmpty(frame + 1).Min();
+                        if (frame == currentRenderFrame) currentRenderFrame = pendingHashContexts.Keys.DefaultIfEmpty(frame + 1).Min();
                         Monitor.PulseAll(workerGate);
                     }
                     clipArgumentFrames.RemoveFrame(frame);
@@ -1147,7 +1173,7 @@ namespace projectFrameCut.Render.Rendering
                     pendingHashContexts[frame] = context;
                     lock (workerGate)
                     {
-                        currentRenderFrame = pendingHashContexts.Keys.Min();
+                        if (frame < currentRenderFrame || pendingHashContexts.Count == 1) currentRenderFrame = frame;
                         Monitor.PulseAll(workerGate);
                     }
                     foreach (var request in requests) entries.Add(AcquireFrame(request, token, context));
@@ -1201,7 +1227,17 @@ namespace projectFrameCut.Render.Rendering
                 {
                     diagnostic?.CompleteWorkers();
                     var time = TimeSpan.FromTicks(entries.Sum(e => e.Elapsed.Ticks));
-                    FramePrepareElapsed[frame] = time;
+                    if (Diagnostics is { } diag)
+                    {
+                        var clipTimings = new List<RenderDiagnosticClipTiming>(entries.Count);
+                        foreach (var entry in entries)
+                        {
+                            var clip = entry.Request.Clip;
+                            if (clip is not null)
+                                clipTimings.Add(new RenderDiagnosticClipTiming(clip.Id, clip.Name, Math.Round(entry.Elapsed.TotalMilliseconds, 3)));
+                        }
+                        diag.RecordFramePrepared(frame, clipTimings, time);
+                    }
                     TrackPrepareElapsed(time);
                 }
             }
@@ -1261,13 +1297,8 @@ namespace projectFrameCut.Render.Rendering
             if (!serialRendering || !running) CompleteThreadFrame(progress.FrameIndex);
             if (!EnableDeferredComposition) Interlocked.Add(ref compositeTicks, progress.CompositionElapsed.Ticks);
             Interlocked.Add(ref writeTicks, progress.WriteElapsed.Ticks);
-            FrameRenderElapsed[progress.FrameIndex] = progress.Elapsed;
             TrackRenderElapsed(progress.Elapsed);
-            if (progress.ProcessStack is not null)
-            {
-                FrameProcessStacks[progress.FrameIndex] = progress.ProcessStack.ToList();
-                FrameDirtyTime[progress.FrameIndex] = progress.DirtyTime;
-            }
+            Diagnostics?.RecordFrameWritten(progress);
             InvokeProgress();
             if (Finished >= Duration) _renderTotalStopwatch.Stop();
         }
@@ -1316,8 +1347,8 @@ namespace projectFrameCut.Render.Rendering
                         try
                         {
                             foreach (var id in ClipValuePassThrough.GetSourceClipIds(request.Clip))
-                                if (id != request.Clip.Id && Clips.FirstOrDefault(c => c.Id == id) is { } source)
-                                    RenderClip(source, request.Frame, token)?.Picture.Dispose();
+                                if (id != request.Clip.Id && clipWorkers.TryGetValue(id, out var sourceWorker))
+                                    RenderClip(sourceWorker.Clip, request.Frame, token)?.Picture.Dispose();
                             return content;
                         }
                         catch { content?.Picture.Dispose(); throw; }
@@ -1451,7 +1482,7 @@ namespace projectFrameCut.Render.Rendering
             using var audio = EffectProcessing.OpenAudioFrame(AudioSamples, TotalProjectFrames > 0 ? TotalProjectFrames : AudioSamples?.TotalProjectFrames ?? Duration);
             using var diagnostic = RenderFrameDiagnostics.Current?.Measure($"Clip {clip.Name} ({clip.Id}), frame {frameIndex}", "Clip");
             EnsureClipDependencies(clip, frameIndex, token);
-            if (FrameHashContext.Current is { } context)
+            if (FrameHashContext.Current is { } context && sharedClipFrames.Contains(clip.Id))
                 return context.Evaluate((typeof(Renderer), clip.Id, frameIndex), () => RenderDeferredClip(clip, frameIndex, token),
                     c => c is null ? null : c with { Picture = DynamicEffectGraph.CopyPicture(c.Picture) }, c => c?.Picture.Dispose());
             return RenderDeferredClip(clip, frameIndex, token);
@@ -1493,11 +1524,14 @@ namespace projectFrameCut.Render.Rendering
             using var clipScope = ValueProviderFrameContext.PushClip(clip);
             string? contentKey = null;
             // Graphs and endpoints keep their own node snapshots; layout is always evaluated for the current clip.
-            if (clip is not MaskClip && !ClipValuePassThrough.HasEndpoints(clip)
+            // Only frame-invariant clips may share one cache entry across frames; everything else stays uncached
+            // so the node cache never accumulates per-frame pictures.
+            if (EnableImmutableContentCache && clip is not MaskClip && !ClipValuePassThrough.HasEndpoints(clip)
                 && !(clip.EffectsInstances ?? []).Any(e => e.Enabled && DynamicEffectBindings.IsGraphEffect(e))
-                && !TransformProcessing.HasActiveTransform(clip, Clips, frameIndex))
+                && !TransformProcessing.HasActiveTransform(clip, Clips, frameIndex)
+                && FrameHashHelper.IsFrameInvariant(clip))
             {
-                var identity = FrameHashHelper.GetClipHash(Clips, clip, frameIndex, HashOptions, token, EnableImmutableContentCache);
+                var identity = FrameHashHelper.GetClipHash(Clips, clip, frameIndex, HashOptions, token, true);
                 if (identity.CanReuse)
                 {
                     contentKey = "clip/" + FrameHashHelper.HashValue(new
@@ -1559,7 +1593,7 @@ namespace projectFrameCut.Render.Rendering
 
         [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
         private ClipRequest CreateRequest(IClip clip, uint frame)
-            => new(clip, frame, new(clip.Id, Guid.NewGuid().ToString("N"), TargetWidth, TargetHeight, _ppb, UseHDR,
+            => new(clip, frame, new(clip.Id, frame, TargetWidth, TargetHeight, _ppb, UseHDR,
                 SDRClipsBrightnessInHDRMode, MaximumHDRBrightness));
 
         [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
@@ -1954,6 +1988,31 @@ namespace projectFrameCut.Render.Rendering
             return ticks >= long.MaxValue ? TimeSpan.MaxValue : TimeSpan.FromTicks((long)ticks);
         }
 
+        internal RenderDiagnosticRuntimeSample CaptureDiagnosticSample()
+        {
+            int cached;
+            lock (cacheGate) cached = frameCache.Count;
+            return new RenderDiagnosticRuntimeSample(
+                Finished: Volatile.Read(ref Finished),
+                Duration: Duration,
+                StartFrame: StartFrame,
+                Progress: Progress,
+                CurrentFps: CurrentFps,
+                EstimatedRemaining: EstimatedRemaining,
+                BufferedBytes: Composer?.BufferedBytes ?? 0,
+                CachedClips: cached,
+                ActiveWorkers: Volatile.Read(ref ThreadWorking),
+                AliveWorkers: Volatile.Read(ref liveWorkers),
+                WorkerLimit: workerLimit,
+                SerialRendering: serialRendering,
+                DeferredComposition: EnableDeferredComposition,
+                WorkingSetBytes: Environment.WorkingSet,
+                GcHeapBytes: GC.GetTotalMemory(false),
+                Gen0: GC.CollectionCount(0),
+                Gen1: GC.CollectionCount(1),
+                Gen2: GC.CollectionCount(2));
+        }
+
         public string GetRendererStatusInfo(bool includeQueueAndWriterStats = true)
         {
             int cached;
@@ -2031,6 +2090,11 @@ namespace projectFrameCut.Render.Rendering
 
         private void ReleaseResources()
         {
+            if (renderSettingsSnapshot)
+            {
+                renderSettingsSnapshot = false;
+                DynamicEffectCalculation.EndRenderSettings();
+            }
             deferredClipHashes.Clear();
             deferredFrameHashes.Clear();
             IPicture[] pictures;
@@ -2046,6 +2110,8 @@ namespace projectFrameCut.Render.Rendering
             }
             clipArgumentFrames.Clear();
             orderedClips = [];
+            renderOutputClips = [];
+            sharedClipFrames = [];
             _dynamicPreviewFiles.Clear();
             if (ClipSession is null)
                 foreach (var clip in Clips ?? [])

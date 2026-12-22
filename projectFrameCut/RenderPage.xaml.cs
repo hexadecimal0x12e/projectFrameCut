@@ -13,6 +13,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using projectFrameCut.Setting.SettingManager;
 using projectFrameCut.Render.RenderAPIBase.Project;
+using projectFrameCut.Render.Diagnostics;
 using projectFrameCut.Render.Rendering;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.Plugin;
@@ -1371,7 +1372,11 @@ public partial class RenderPage : ContentPage
             PreviewPath = _activeCliPreviewPath,
             UseHwAccelDecoder = SettingsManager.IsBoolSettingTrueOrDefault("codec_PreferredHWAccelDecoding", true),
             UseHwAccelEncoder = useHardwareAcceleration,
-            WriteToVoid = writeToVoid
+            WriteToVoid = writeToVoid,
+            DumpDiagData = SettingsManager.IsBoolSettingTrue("render_DumpDiagData"),
+            DiagReportPath = SettingsManager.IsBoolSettingTrue("render_DumpDiagData")
+                ? RenderDiagnostics.GetDefaultRoot(MauiProgram.DataPath)
+                : null
         };
 #if ANDROID
         var token = _cts.Token;
@@ -1882,6 +1887,8 @@ public partial class RenderPage : ContentPage
         IClip[] draftClips = [];
         ISoundTrack[] audioTracks = [];
         Renderer? renderer = null;
+        RenderDiagnosticSession? diagnosticSession = null;
+        RenderDiagnosticOutcome diagnosticOutcome = RenderDiagnosticOutcome.Completed;
         try
         {
             var encoderSelection = ResolveEncoderOptions(vm);
@@ -1916,11 +1923,6 @@ public partial class RenderPage : ContentPage
             }
             Log($"Selected video encoder: {enc}; hardware acceleration: {encoderSelection.UseHardwareAcceleration}");
             bool dumpDiagData = SettingsManager.IsBoolSettingTrue("render_DumpDiagData");
-
-            if (dumpDiagData && PictureLifecycleTracker.Enabled)
-            {
-                PictureLifecycleTracker.Clear();
-            }
 
             await SubProgress.ProgressTo(0, 250, Easing.Linear);
 
@@ -2071,7 +2073,6 @@ public partial class RenderPage : ContentPage
                 Duration = duration,
                 LogRenderState = false,
                 LogStaticsData = true,
-                LogProcessStack = dumpDiagData,
                 GCOption = gcOption,
                 Use16Bit = bpp == IPicture.PicturePixelMode.UShortPicture,
                 MaxThreads = _renderSchedulingOptions.MaxParallelWorkers,
@@ -2100,6 +2101,23 @@ public partial class RenderPage : ContentPage
                             : 203),
                 AudioFilePath = audioPath
             };
+
+            if (dumpDiagData)
+            {
+                string? appInfo = null;
+                try { appInfo = Setting.SettingPages.DiagnosticSettingPage.GetAppInfo(includeCodec: false, includeAssembly: false); } catch { }
+                diagnosticSession = RenderDiagnostics.Start(renderer, new RenderDiagnosticsOptions
+                {
+                    ProjectName = _project.ProjectName,
+                    OutputPath = outputPath,
+                    CaptureFrameStages = true,
+                    CaptureProcessStacks = true,
+                    CapturePictureLifecycle = true,
+                    CaptureLogs = true,
+                    ApplicationVersion = Assembly.GetExecutingAssembly()?.GetName()?.Version?.ToString(),
+                    ApplicationInfo = appInfo,
+                });
+            }
 
             renderer.OnHashPreparationProgressChanged += (completed, total) =>
             {
@@ -2180,7 +2198,9 @@ public partial class RenderPage : ContentPage
                 }
             };
 
+            diagnosticSession?.AddMilestone("PrepareRender_Start");
             await Task.Run(() => renderer.PrepareRender(_cts.Token), _cts.Token);
+            diagnosticSession?.AddMilestone("PrepareRender_End");
             if (_cts.IsCancellationRequested) return;
 
             Stopwatch sw1 = new();
@@ -2209,17 +2229,23 @@ public partial class RenderPage : ContentPage
             }
 
             sw1.Restart();
+            diagnosticSession?.AddMilestone("GoRender_Start");
             await Task.Run(async () =>
             {
                 await renderer.GoRender(_cts.Token, cover);
+                diagnosticSession?.AddMilestone("GoRender_End");
                 if (renderer.Composer is DeferredRenderComposer deferred)
+                {
                     await deferred.WriteVideoAsync(builder, _cts.Token);
+                    diagnosticSession?.AddMilestone("DeferredWriteVideo_End");
+                }
             }, _cts.Token);
             Log($"Render done,total elapsed {sw1}, avg elapsed {renderer.EachElapsedForPreparing.Average(t => t.TotalSeconds)} spf to prepare and {renderer.EachElapsed.Average(t => t.TotalSeconds)} spf to render");
 
             SetSubProg("WriteVideo");
             Log("Closing result video stream...");
             builder?.Writer.Finish();
+            diagnosticSession?.AddMilestone("WriterFinish_End");
 
             Log($"Releasing resources...");
 
@@ -2241,38 +2267,34 @@ public partial class RenderPage : ContentPage
 
             Log($"All done! Total elapsed {sw1}.");
 
-            if (dumpDiagData)
-            {
-                Guid SessionId = Guid.NewGuid();
-                string renderCheckpointPath = Path.Combine(MauiProgram.DataPath, "RenderDiag");
-                Render.Benchmark.DiagReportExporter.ExportCsv(Path.Combine(renderCheckpointPath, $"RenderDiag-{SessionId}.csv"), renderer);
-                int idx = 0, count = 0;
-                StreamWriter? sw = null;
-                foreach (var item in renderer.FrameProcessStacks.OrderBy(c => c.Key))
-                {
-                    sw ??= new(new FileStream(Path.Combine(renderCheckpointPath, $"ProcessStack-{SessionId}_{++idx}.md"), FileMode.Create, FileAccess.Write, FileShare.ReadWrite));
-                    await sw.WriteLineAsync($"# Frame {item.Key}");
-                    await sw.WriteLineAsync();
-                    await sw.WriteLineAsync(PictureProcessStack.FormatProcessStackForLogMarkdown(item.Value));
-                    await sw.WriteLineAsync("---");
-                    await sw.WriteLineAsync();
-                    count++;
-                    if (count > 2500) sw = null;
-                }
 
-                await PictureLifecycleTracker.ExportPictureLifecycleTrackerSnapshots(Path.Combine(renderCheckpointPath, $"PictureLifeCycle-{SessionId}.csv"));
-            }
 
 
         }
-        catch (OperationCanceledException) when (_cts.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+        {
+            diagnosticOutcome = RenderDiagnosticOutcome.Cancelled("Cancelled by user");
+            throw;
+        }
         catch (Exception ex)
         {
+            diagnosticOutcome = RenderDiagnosticOutcome.Failed(ex);
             Log(ex, "Render", this);
             throw;
         }
         finally
         {
+            if (diagnosticSession is not null)
+            {
+                try
+                {
+                    await diagnosticSession.CompleteAsync(RenderDiagnostics.GetDefaultRoot(MauiProgram.DataPath), diagnosticOutcome);
+                }
+                catch (Exception ex)
+                {
+                    Log(ex, "Save render diagnostics", this);
+                }
+            }
             renderer?.Composer?.Dispose();
             builder?.Dispose();
             builder = null;
@@ -3089,6 +3111,11 @@ public partial class RenderPage : ContentPage
         args.Add($"-acceleratorDeviceName={accelerators.MainAcceleratorName}");
         args.Add($"-acceleratorDeviceNames={string.Join(",", accelerators.RenderingAcceleratorNames)}");
 #endif
+
+        if (SettingsManager.IsBoolSettingTrue("render_DumpDiagData"))
+        {
+            args.Add($"-diagReportPath={RenderDiagnostics.GetDefaultRoot(MauiProgram.DataPath)}");
+        }
 
         return "render  " + string.Join(" ", args.Select(s => $"\"{s}\""));
     }

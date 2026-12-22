@@ -177,6 +177,21 @@ public sealed class EditingRevision
     [ProtoMember(3)] public Guid SnapshotId { get; set; }
     [ProtoMember(4)] public bool IsDirty { get; set; }
     [ProtoMember(5)] public bool Changed { get; set; }
+    [ProtoMember(6)] public long ContentRevision { get; set; }
+    [ProtoMember(7)] public bool Resumed { get; set; }
+
+    public static bool HasExternalContentChange(EditingRevision? current, EditingRevision latest)
+    {
+        ArgumentNullException.ThrowIfNull(latest);
+        if (current is null) return true;
+        if (current.SessionId != latest.SessionId) return true;
+        if (current.Revision >= latest.Revision) return false;
+        if (latest.Resumed && current.SnapshotId != Guid.Empty && current.SnapshotId == latest.SnapshotId)
+            return false;
+        if (current.ContentRevision > 0 && latest.ContentRevision > 0)
+            return latest.ContentRevision > current.ContentRevision;
+        return current.SnapshotId != latest.SnapshotId;
+    }
 }
 
 [ProtoContract]

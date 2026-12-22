@@ -29,6 +29,8 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
     private CurrentSnapshotRecord? _current;
     private Guid _sessionId;
     private long _revision;
+    private long _contentRevision;
+    private long _lastContentRevision;
     private bool _resumedSession;
     private bool _readOnly;
     private bool _dirty;
@@ -129,6 +131,8 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         _dirty = needsRecovery || request.ConfirmRecovery || migratedEmptySources;
         _sessionId = request.ResumeSessionId != Guid.Empty ? request.ResumeSessionId : Guid.NewGuid();
         _revision = request.ResumeSessionId != Guid.Empty && request.ResumeRevision > 0 ? request.ResumeRevision : 1;
+        _contentRevision = _revision;
+        _lastContentRevision = _revision;
         _resumedSession = request.ResumeSessionId != Guid.Empty;
         var currentPath = recoveredPath ?? history.Find(draft.SnapshotID);
         _current = currentPath is null ? null : ProjectSnapshotStore.CreateRecord(draft, Path.GetFileName(currentPath), _dirty);
@@ -167,6 +171,9 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         _renderState = null;
         _renderMedia.Clear();
         _sessionId = Guid.Empty;
+        _revision = 0;
+        _contentRevision = 0;
+        _lastContentRevision = 0;
         _resumedSession = false;
         _maximum = 8;
         _projectLock?.Dispose();
@@ -186,7 +193,8 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
 
     private EditingRevision Version(bool changed = false) => new()
     {
-        SessionId = _sessionId, Revision = _revision, SnapshotId = _draft.SnapshotID, IsDirty = _dirty, Changed = changed
+        SessionId = _sessionId, Revision = _revision, SnapshotId = _draft.SnapshotID, IsDirty = _dirty, Changed = changed,
+        ContentRevision = _contentRevision, Resumed = _resumedSession
     };
 
     internal EditingRevision GetRevision()
@@ -275,10 +283,15 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         };
     }
 
-    private void Advance()
+    private void Advance(bool contentChanged = true)
     {
         _revision++;
-        _resumedSession = false;
+        if (contentChanged)
+        {
+            _contentRevision++;
+            _lastContentRevision = _revision;
+            _resumedSession = false;
+        }
         _renderState = null;
     }
 
@@ -339,7 +352,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
             _preview = DecodeDraft(request, validateLengths: false);
             _previewDuration = request.RenderDuration;
             _globalAssets = request.GlobalAssets;
-            Advance();
+            Advance(contentChanged: false);
             return Version(true);
         }
         if (!request.NoSave) RequireWritable();
@@ -493,7 +506,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         if (noSlot && _current is not null)
             _current = await storage.WritePointerAsync(draft, _current.SlotName, false).ConfigureAwait(false);
         _dirty = !noSlot;
-        Advance();
+        Advance(contentChanged: false);
         if (create && requestedId == Guid.Empty) await PruneAsync().ConfigureAwait(false);
     }
 

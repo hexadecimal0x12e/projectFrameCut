@@ -45,20 +45,23 @@ public partial class DraftPage
                 DetailInfo = string.IsNullOrEmpty(request.Name) ? Assets.GetValueOrDefault(request.AssetId)?.Name : request.Name
             });
             AssetLibraryResponse response;
-            if (IsRemoteProject && !(_remoteProjectSession?.IsLocalAssets ?? false) && request.Operation == AssetLibraryOperation.Import)
+            using (BeginLocalEditingMutation())
             {
-                var path = request.SourcePath;
-                response = transferOwner is null
-                    ? await Task.Run(() => editing.UploadAssetAsync(path, request, ct), ct)
-                    : await AssetTransferPage.RunAsync(transferOwner, Localized.AssetPage_Uploading, request.Name,
-                        (progress, token) => editing.UploadAssetAsync(path, request, token, progress), ct);
-            }
-            else
-            {
-                response = await LocalAssetLibrary.ManageAsync(editing, request, ct);
+                if (IsRemoteProject && !(_remoteProjectSession?.IsLocalAssets ?? false) && request.Operation == AssetLibraryOperation.Import)
+                {
+                    var path = request.SourcePath;
+                    response = transferOwner is null
+                        ? await Task.Run(() => editing.UploadAssetAsync(path, request, ct), ct)
+                        : await AssetTransferPage.RunAsync(transferOwner, Localized.AssetPage_Uploading, request.Name,
+                            (progress, token) => editing.UploadAssetAsync(path, request, token, progress), ct);
+                }
+                else
+                {
+                    response = await LocalAssetLibrary.ManageAsync(editing, request, ct);
+                }
+                if (response.Version is { } revision) InitializeEditingVersion(revision);
             }
             var asset = LocalAssetLibrary.Decode(response);
-            if (response.Version is { } revision) InitializeEditingVersion(revision);
             if (request.Operation != AssetLibraryOperation.SetProxy)
             {
                 if (request.Operation == AssetLibraryOperation.Remove)
@@ -164,7 +167,7 @@ public partial class DraftPage
         if (IsRemoteProject || !Assets.Values.Any(a => a.RemoteSource is not null)) return;
         var draft = await MainThread.InvokeOnMainThreadAsync(() =>
             DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: false, rebuildEffects: false));
-        if (!await RefreshRemoteAssetsAsync(draft, ct) || _editingVersion is not { } revision) return;
+        if (!await RefreshRemoteAssetsAsync(draft, ct) || GetEditingVersion() is not { } revision) return;
         await SyncPreviewFromEditingAsync(revision, draft, ct);
         DynamicPreviewProvider.SetClips(previewer.Clips);
         ClearClipPreviews();

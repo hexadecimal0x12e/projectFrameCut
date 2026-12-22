@@ -429,6 +429,9 @@
 		<MauiXaml Update="Setting\SettingPages\SafeZoneSettingPage.xaml">
 			<Generator>MSBuild:Compile</Generator>
 		</MauiXaml>
+		<MauiXaml Update="Setting\SettingPages\RenderDiagnosticPage.xaml">
+			<Generator>MSBuild:Compile</Generator>
+		</MauiXaml>
 		<MauiXaml Update="Setting\SettingPages\UserDataManagePage.xaml">
 			<Generator>MSBuild:Compile</Generator>
 		</MauiXaml>

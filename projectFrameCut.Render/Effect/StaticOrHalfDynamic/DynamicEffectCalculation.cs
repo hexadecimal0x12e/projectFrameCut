@@ -11,7 +11,46 @@ public static class DynamicEffectCalculation
     public const string EnabledSetting = "render_dynamicEffectCalculation";
     public const string StepsSetting = "render_dynamicEffectMaxSteps";
     public static string Mode(IReadOnlyDictionary<string, object>? data) => data?.GetValueOrDefault(ModeKey)?.ToString() ?? "global";
-    private static string? Setting(string key) => GlobalPluginHelper.MessagingService?.Call("projectFrameCut.Program", "GetSetting", [key])?.ToString();
+    private static readonly object settingGate = new();
+    private static readonly Dictionary<string, string?> settingCache = new(StringComparer.Ordinal);
+    private static int settingSnapshotDepth;
+    /// <summary>
+    /// Snapshot the render-time settings before a render starts. Settings cannot be changed while rendering,
+    /// so the values are read once here and reused for the whole render lifetime.
+    /// </summary>
+    public static void BeginRenderSettings()
+    {
+        lock (settingGate)
+        {
+            settingSnapshotDepth++;
+            settingCache.Clear();
+        }
+        Setting(EnabledSetting);
+        Setting(StepsSetting);
+    }
+    public static void EndRenderSettings()
+    {
+        lock (settingGate)
+        {
+            if (settingSnapshotDepth <= 0 || --settingSnapshotDepth > 0) return;
+            settingCache.Clear();
+        }
+    }
+    // Settings queries cross the plugin messaging boundary; while a render snapshot is active the value is read once and cached.
+    private static string? Setting(string key)
+    {
+        bool snapshot;
+        lock (settingGate)
+        {
+            snapshot = settingSnapshotDepth > 0;
+            if (snapshot && settingCache.TryGetValue(key, out var cached)) return cached;
+        }
+        var value = GlobalPluginHelper.MessagingService?.Call("projectFrameCut.Program", "GetSetting", [key])?.ToString();
+        if (snapshot)
+            lock (settingGate)
+                if (settingSnapshotDepth > 0) settingCache[key] = value;
+        return value;
+    }
     public static bool Enabled(IReadOnlyDictionary<string, object>? data) => Mode(data) switch
     {
         "dynamic" => true,

@@ -1,4 +1,5 @@
 using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.Diagnostics;
 using projectFrameCut.Services;
 using System.Globalization;
 
@@ -45,6 +46,14 @@ internal static class AndroidRenderCommand
         if (!string.IsNullOrWhiteSpace(options.PreviewPath)) args.Add($"--preview_path={options.PreviewPath}");
         if (options.ChunkFrames is uint frames) args.Add($"--chunkFrames={frames}");
         if (options.ChunkSeconds is double seconds) args.Add($"--chunkSeconds={seconds.ToString(CultureInfo.InvariantCulture)}");
+        if (options.DumpDiagData || !string.IsNullOrWhiteSpace(options.DiagReportPath))
+        {
+            args.Add("--dumpDiagData=true");
+            var diagRoot = string.IsNullOrWhiteSpace(options.DiagReportPath)
+                ? RenderDiagnostics.GetDefaultRoot(options.UserDataRoot)
+                : options.DiagReportPath;
+            args.Add($"--diagReportPath={diagRoot}");
+        }
         return args.ToArray();
     }
 }

@@ -26,6 +26,7 @@ using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Plugins;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.RenderAPIBase.Sources;
+using projectFrameCut.Render.Diagnostics;
 using projectFrameCut.Render.Rendering;
 using projectFrameCut.Render.RPCProtocol;
 using projectFrameCut.Services;
@@ -1248,6 +1249,25 @@ Configure auto-run behavior through the OS's Setting.
             if (!bool.TryParse(switches.GetValueOrDefault("allowWorkerOversubscription", "true"), out var allowWorkerOversubscription)) allowWorkerOversubscription = true;
             var affinity = bool.TryParse(switches.GetValueOrDefault("enableThreadAffinity", "true"), out var threadAffinity) && threadAffinity;
             var maxThreads = int.TryParse(switches.GetValueOrDefault("maxParallelThreads", Environment.ProcessorCount.ToString()), out var mt) ? Math.Max(1, mt) : Environment.ProcessorCount;
+            switches.TryGetValue("diagReportPath", out var diagReportPathArg);
+            bool dumpDiagData = (bool.TryParse(switches.GetValueOrDefault("dumpDiagData", "false"), out var dumpDiagFlag) && dumpDiagFlag)
+                || !string.IsNullOrWhiteSpace(diagReportPathArg);
+            string? diagRoot = null;
+            if (dumpDiagData)
+            {
+                if (!string.IsNullOrWhiteSpace(diagReportPathArg))
+                {
+                    var trimmed = diagReportPathArg.Trim().Trim('"');
+                    diagRoot = trimmed.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)
+                        ? Path.GetDirectoryName(Path.GetFullPath(trimmed))
+                        : Path.GetFullPath(trimmed);
+                }
+                else
+                {
+                    diagRoot = RenderDiagnostics.GetDefaultRoot(userDataRoot);
+                }
+            }
+
             var duration = Math.Max(timeline.Duration, timeline.AudioDuration);
             progress?.Invoke(0, TimeSpan.Zero, 0, 0, duration);
             var chunkOptions = ParseChunkRenderOptions(switches, fps);
@@ -1376,28 +1396,69 @@ Configure auto-run behavior through the OS's Setting.
                 };
                 if (hashPreparationProgress is not null)
                     renderer.OnHashPreparationProgressChanged += hashPreparationProgress;
+                RenderDiagnosticSession? diagnosticSession = null;
+                RenderDiagnosticOutcome diagnosticOutcome = RenderDiagnosticOutcome.Completed;
+                if (!string.IsNullOrWhiteSpace(diagRoot))
+                {
+                    diagnosticSession = RenderDiagnostics.Start(renderer, new RenderDiagnosticsOptions
+                    {
+                        ProjectName = project.ProjectName,
+                        OutputPath = writeToVoid ? null : path,
+                        CaptureFrameStages = true,
+                        CaptureProcessStacks = true,
+                        CapturePictureLifecycle = true,
+                        CaptureLogs = true,
+                        ApplicationVersion = Assembly.GetExecutingAssembly()?.GetName()?.Version?.ToString(),
+                    });
+                }
                 try
                 {
+                    diagnosticSession?.AddMilestone("PrepareRender_Start");
                     renderer.PrepareRender(consoleCancellation.Token);
+                    diagnosticSession?.AddMilestone("PrepareRender_End");
+                    diagnosticSession?.AddMilestone("GoRender_Start");
                     await renderer.GoRender(consoleCancellation.Token).ConfigureAwait(false);
+                    diagnosticSession?.AddMilestone("GoRender_End");
                     if (renderer.Composer is DeferredRenderComposer deferred)
+                    {
                         await deferred.WriteVideoAsync(builder, consoleCancellation.Token).ConfigureAwait(false);
+                        diagnosticSession?.AddMilestone("DeferredWriteVideo_End");
+                    }
                     consoleCancellation.Token.ThrowIfCancellationRequested();
                     if (builder is not null)
                     {
                         builder.Writer.Finish();
+                        diagnosticSession?.AddMilestone("WriterFinish_End");
                         builder.Dispose();
                         if (intermediateChunk && renderer.EnableDeferredComposition)
                             completedChunkCleanup[chunkIndex] = renderer.CleanupCreatedDeferredCache;
                     }
                 }
-                catch
+                catch (OperationCanceledException) when (consoleCancellation.IsCancellationRequested)
                 {
+                    diagnosticOutcome = RenderDiagnosticOutcome.Cancelled("Render was canceled.");
+                    if (builder is { Disposed: false }) builder.Interrupt();
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    diagnosticOutcome = RenderDiagnosticOutcome.Failed(ex);
                     if (builder is { Disposed: false }) builder.Interrupt();
                     throw;
                 }
                 finally
                 {
+                    if (diagnosticSession is not null && !string.IsNullOrWhiteSpace(diagRoot))
+                    {
+                        try
+                        {
+                            await diagnosticSession.CompleteAsync(diagRoot, diagnosticOutcome).ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            Log(ex, "Save render diagnostics", nameof(CLIProgram));
+                        }
+                    }
                     if (clipSession is null)
                         foreach (var clip in draftClips) clip.Dispose();
                     renderer.Composer?.Dispose();

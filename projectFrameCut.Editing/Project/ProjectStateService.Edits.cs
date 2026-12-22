@@ -134,7 +134,8 @@ internal sealed partial class ProjectStateService
         }
         if (_projectEditBatch is not null || _batch is not null) throw new InvalidOperationException("A project batch is active.");
         if (request.SessionId != Guid.Empty && request.SessionId != _sessionId
-            || request.ExpectedRevision > 0 && request.ExpectedRevision != _revision
+            || request.ExpectedRevision > 0
+                && (request.ExpectedRevision > _revision || request.ExpectedRevision < _lastContentRevision)
                 && !(_resumedSession && request.ExpectedRevision < _revision))
             throw new RenderRpcException(new() { Code = RenderErrorCode.VersionConflict, Message = "The project revision has changed." });
 
