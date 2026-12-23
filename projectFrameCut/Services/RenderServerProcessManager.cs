@@ -148,7 +148,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
     /// The name of the project. This is used to identify the project in the UI.
     /// </param>
     public void Start(string? projectRoot = null, bool independentWorker = false, string? projectName = null, CancellationToken cancellationToken = default,
-        bool useEditing = false, IRpcDispatcher? editingRelay = null, bool confirmExternalSources = false)
+        bool useEditing = false, IRpcDispatcher? editingRelay = null, bool confirmExternalSources = false, bool? allowExternalRpc = null)
     {
         if (_client is not null) return;
         cancellationToken.ThrowIfCancellationRequested();
@@ -306,7 +306,8 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
 
                 }
 
-                var transport = new NamedPipeRenderClientTransport(_pipeName, _token, _clientId, editingRelay is null ? GetPersistentAuthorizations() : []);
+                var loadPersistentAuthorizations = allowExternalRpc ?? editingRelay is null;
+                var transport = new NamedPipeRenderClientTransport(_pipeName, _token, _clientId, loadPersistentAuthorizations ? GetPersistentAuthorizations() : []);
                 var client = new RenderClient(transport, _clientId);
                 _transport = transport;
                 _client = client;

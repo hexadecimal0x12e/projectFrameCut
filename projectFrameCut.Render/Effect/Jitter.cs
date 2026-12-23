@@ -148,7 +148,7 @@ namespace projectFrameCut.Render.Effect
 
         public override string TypeName => "Jitter";
 
-        public override EffectType TypeOfEffect => EffectType.ContinuousEffect;
+        public override EffectType TypeOfEffect => EffectType.ContinuousClipPositionProvider;
 
         public override EffectTarget Target => EffectTarget.Video;
 

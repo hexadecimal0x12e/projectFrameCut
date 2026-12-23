@@ -331,10 +331,18 @@ internal static class LocalDaemonHost
                             if (projectResponse.Error is null && opensManagedSession)
                             {
                                 var opened = RenderRpcSerializer.Deserialize<ManagedProjectSessionInfo>(projectResponse.Payload);
-                                lock (_projectGate)
+                                if (opened.Role == EditingSessionRole.Owner)
                                 {
-                                    _hostSessions[opened.SessionId] = (projectId, opened.Token);
-                                    if (projectId is not null) _restartProjectIdentifier = $"local@{projectId}";
+                                    lock (_projectGate)
+                                    {
+                                        if (projectRequest?.OpenMode == ProjectOpenMode.TakeoverOwner && projectId is not null)
+                                        {
+                                            foreach (var staleId in _hostSessions.Where(kv => string.Equals(kv.Value.ProjectId, projectId, StringComparison.OrdinalIgnoreCase)).Select(kv => kv.Key).ToArray())
+                                                _hostSessions.Remove(staleId);
+                                        }
+                                        _hostSessions[opened.SessionId] = (projectId, opened.Token);
+                                        if (projectId is not null) _restartProjectIdentifier = $"local@{projectId}";
+                                    }
                                 }
                             }
                             return Wrap(request, projectResponse);
@@ -372,8 +380,8 @@ internal static class LocalDaemonHost
                             if (use is null) return Wrap(request, ManagedProjectSessions.RouteError(inner, code));
                             IRpcDispatcher? dispatcher = (DaemonSessionChannel)session.Channel switch
                             {
-                                DaemonSessionChannel.Editing => use.Workers.Editing,
-                                DaemonSessionChannel.Render => use.Workers.Rendering,
+                                DaemonSessionChannel.Editing => use.Editing,
+                                DaemonSessionChannel.Render => use.Rendering,
                                 _ => null,
                             };
                             if (dispatcher is null) return Wrap(request, Error(inner, RenderErrorCode.Unsupported, "This project session has no rendering channel."));

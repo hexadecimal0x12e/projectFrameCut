@@ -612,8 +612,8 @@ public partial class HomePage : ContentPage
             Log(ex, "Read remote project list", this);
         }
         LogDiagnostic($"Launch remote project '{projectId}' from server {source.ServerId:D}.");
-        await OpenRemoteProjectAsync(title, source.Name, ct => RemoteProjectSession.OpenManagedAsync(connection, projectId, ct),
-            managed: true, lastOpenedServer: source.ServerId.ToString("D"), loadingText);
+        await OpenRemoteProjectAsync(title, source.Name, (openMode, ct) => RemoteProjectSession.OpenManagedAsync(connection, projectId, ct, openMode: openMode),
+            managed: true, lastOpenedServer: source.ServerId.ToString("D"), loadingText: loadingText);
     }
 
     private async Task AuthorizeExternalRpcClientAsync(string[] args)
@@ -849,8 +849,8 @@ public partial class HomePage : ContentPage
 
         try
         {
-            await OpenManagedRemoteProjectAsync(pvm.Name, source.Name, async (split, ct) => await RemoteProjectSession.OpenManagedAsync(
-                await RemoteSources.ConnectAsync(source, ct), pvm.ProjectId, ct, split), lastOpenedServer: source.ServerId.ToString("D"));
+            await OpenManagedRemoteProjectAsync(pvm.Name, source.Name, async (split, openMode, ct) => await RemoteProjectSession.OpenManagedAsync(
+                await RemoteSources.ConnectAsync(source, ct), pvm.ProjectId, ct, split, openMode: openMode), lastOpenedServer: source.ServerId.ToString("D"));
         }
         catch (Exception ex)
         {
@@ -932,11 +932,11 @@ public partial class HomePage : ContentPage
         LogDiagnostic($"Loading draft {projectId} from daemon, {title}, \r\n{Environment.StackTrace}");
         try
         {
-            await OpenRemoteProjectAsync(title, null, async ct =>
+            await OpenRemoteProjectAsync(title, null, async (openMode, ct) =>
             {
                 var server = await LocalDaemon.EnsureStartedAsync(ct, GetDaemonCrashRestartHostProcessId());
                 return await RemoteProjectSession.OpenManagedAsync(server, projectId ?? "", ct,
-                    splitRendering: true, localPath: projectId is null ? path : null);
+                    splitRendering: true, localPath: projectId is null ? path : null, openMode: openMode);
             }, managed: true, lastOpenedServer: "local", loadingText: loadingText, launchEnvironment: launchEnvironment);
         }
         finally { Volatile.Write(ref _openingDaemonProject, 0); }
@@ -2261,7 +2261,7 @@ public partial class HomePage : ContentPage
             int index = Array.IndexOf(names, selection);
             if (index < 0 || selection == Localized._Cancel) return;
             var project = choices[index];
-            await OpenManagedRemoteProjectAsync(project.Name, server.Name, (split, ct) => RemoteProjectSession.OpenManagedAsync(server, project.Id, ct, split));
+            await OpenManagedRemoteProjectAsync(project.Name, server.Name, (split, openMode, ct) => RemoteProjectSession.OpenManagedAsync(server, project.Id, ct, split, openMode: openMode));
         }
         catch (Exception ex)
         {
@@ -2281,16 +2281,42 @@ public partial class HomePage : ContentPage
         _ => ex.Message
     };
 
-    private async Task OpenManagedRemoteProjectAsync(string title, string? serverName, Func<bool, CancellationToken, Task<RemoteProjectSession>> connect, string? lastOpenedServer = null)
+    private async Task OpenManagedRemoteProjectAsync(string title, string? serverName, Func<bool, ProjectOpenMode, CancellationToken, Task<RemoteProjectSession>> connect, string? lastOpenedServer = null)
     {
         var remote = Localized.HomePage_RenderMode_Remote;
         var split = Localized.HomePage_RenderMode_Split;
         var mode = await DisplayActionSheetAsync(Localized.HomePage_RenderMode, Localized._Cancel, null, remote, split);
         if (mode != remote && mode != split) return;
-        await OpenRemoteProjectAsync(title, serverName, ct => connect(mode == split, ct), managed: true, lastOpenedServer: lastOpenedServer);
+        await OpenRemoteProjectAsync(title, serverName, (openMode, ct) => connect(mode == split, openMode, ct), managed: true, lastOpenedServer: lastOpenedServer);
     }
 
-    private async Task OpenRemoteProjectAsync(string title, string? serverName, Func<CancellationToken, Task<RemoteProjectSession>> connect, bool managed = false,
+    private Task OpenRemoteProjectAsync(string title, string? serverName, Func<CancellationToken, Task<RemoteProjectSession>> connect, bool managed = false,
+        string? lastOpenedServer = null, string? loadingText = null, DraftPage.DraftLaunchEnvironment? launchEnvironment = null)
+        => OpenRemoteProjectAsync(title, serverName, (_, ct) => connect(ct), managed, lastOpenedServer, loadingText, launchEnvironment);
+
+    private async Task<ProjectOpenMode?> PromptOwnerOccupiedChoiceAsync(string title, bool isLocalDaemon, ProjectOwnerOccupiedDetails conflict)
+    {
+        var joinMaster = Localized.HomePage_ProjectOwnerOccupied_JoinMaster;
+        var joinSlave = Localized.HomePage_ProjectOwnerOccupied_JoinSlave;
+        var takeover = Localized.HomePage_ProjectOwnerOccupied_Takeover;
+        var options = isLocalDaemon
+            ? new[] { joinMaster, joinSlave, takeover }
+            : new[] { joinMaster, joinSlave };
+
+        var choice = await MainThread.InvokeOnMainThreadAsync(() =>
+            DisplayActionSheetAsync(Localized.HomePage_ProjectOwnerOccupied_Title, Localized._Cancel, null, options));
+        if (choice == joinMaster) return ProjectOpenMode.JoinAsMaster;
+        if (choice == joinSlave) return ProjectOpenMode.JoinAsSlave;
+        if (isLocalDaemon && choice == takeover)
+        {
+            var confirmed = await MainThread.InvokeOnMainThreadAsync(() =>
+                DisplayAlertAsync(Localized._Warn, Localized.HomePage_ProjectOwnerOccupied_TakeoverConfirm, Localized._Confirm, Localized._Cancel));
+            return confirmed ? ProjectOpenMode.TakeoverOwner : null;
+        }
+        return null;
+    }
+
+    private async Task OpenRemoteProjectAsync(string title, string? serverName, Func<ProjectOpenMode, CancellationToken, Task<RemoteProjectSession>> connect, bool managed = false,
         string? lastOpenedServer = null, string? loadingText = null, DraftPage.DraftLaunchEnvironment? launchEnvironment = null)
     {
         if (_openingRemoteProject) return;
@@ -2320,6 +2346,9 @@ public partial class HomePage : ContentPage
 
         RemoteProjectSession? session = null;
         DraftPage? page = null;
+#if WINDOWS
+        string? currentProjectLinkPath = null;
+#endif
         var openedProjectId = Guid.Empty;
         var openedProjectName = title;
         var ct = cancellation.Token;
@@ -2327,14 +2356,47 @@ public partial class HomePage : ContentPage
         try
         {
             await Task.Delay(50, ct);
-            if (managed) session = await connect(ct);
-            else
+            var openMode = ProjectOpenMode.Default;
+            while (true)
             {
-                using var startup = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                startup.CancelAfter(TimeSpan.FromSeconds(65));
-                session = await connect(startup.Token);
+                try
+                {
+                    if (managed) session = await connect(openMode, ct);
+                    else
+                    {
+                        using var startup = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        startup.CancelAfter(TimeSpan.FromSeconds(65));
+                        session = await connect(openMode, startup.Token);
+                    }
+                    break;
+                }
+                catch (RenderRpcException rex) when (managed
+                    && openMode == ProjectOpenMode.Default
+                    && rex.Error.Code == RenderErrorCode.ProjectInUse
+                    && ProjectOwnerOccupiedDetails.TryParse(rex.Error.Details, out var conflict)
+                    && conflict!.OwnerOccupied)
+                {
+                    var chosen = await PromptOwnerOccupiedChoiceAsync(title, isLocalDaemon: serverName is null && conflict.CanTakeover, conflict);
+                    if (chosen is null) return;
+                    openMode = chosen.Value;
+                }
             }
             LogDiagnostic($"Remote editing state received for '{title}'.");
+#if WINDOWS
+            if (session.IsLocalDaemon && WinUI.App.IsPackaged() && !string.IsNullOrWhiteSpace(session.ProjectRoot))
+            {
+                try
+                {
+                    var projectRoot = session.ProjectRoot;
+                    await Task.Run(() => WindowsPluginIsolationPlatform.PrepareCurrentProjectAccess(projectRoot), ct);
+                    currentProjectLinkPath = projectRoot;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Log(ex, "prepare current project access for AppContainer plugins", this);
+                }
+            }
+#endif
             openedProjectId = session.Project.ProjectUniqueId;
             openedProjectName = string.IsNullOrWhiteSpace(session.Project.ProjectName) ? title : session.Project.ProjectName;
             var crashRestartIdentifier = GetRemoteProjectIdentifier(session, lastOpenedServer);
@@ -2348,7 +2410,8 @@ public partial class HomePage : ContentPage
             Shell.SetNavBarIsVisible(page, !page.HasMobileTitleBar);
             await Navigation.PushAsync(page);
             lastPage = page;
-            if (session.IsLocalDaemon) LocalDaemon.SetCrashRestartTargetActive(true);
+            if (session.IsLocalDaemon && session.SessionRole == EditingSessionRole.Owner)
+                LocalDaemon.SetCrashRestartTargetActive(true);
 #if WINDOWS
             if (serverName is null)
             {
@@ -2366,7 +2429,7 @@ public partial class HomePage : ContentPage
                 }
                 catch (Exception ex) { Log(ex, "record last opened remote project", this); }
             }
-            if (crashRestartIdentifier is not null)
+            if (crashRestartIdentifier is not null && session.SessionRole == EditingSessionRole.Owner)
             {
                 if (LocalDaemon.IsEnabled)
                 {
@@ -2383,16 +2446,22 @@ public partial class HomePage : ContentPage
 #endif
                 }
             }
+            var roleSuffix = session.SessionRole switch
+            {
+                EditingSessionRole.Master => $" [{Localized.DraftSettingPage_Sessions_Role_Master}]",
+                EditingSessionRole.Slave => $" [{Localized.DraftSettingPage_Sessions_Role_Slave}]",
+                _ => string.Empty
+            };
             session = null;
             if (Window is { } window)
             {
                 if (string.IsNullOrWhiteSpace(serverName)) //daemon mode
                 {
-                    window.Title = $"{Localized.AppBrand} - {openedProjectName}";
+                    window.Title = $"{Localized.AppBrand} - {openedProjectName}{roleSuffix}";
                 }
                 else
                 {
-                    window.Title = $"{Localized.AppBrand} {Localized.DraftPage_RemoteHttpRpc_RemoteProject} - {openedProjectName} ({serverName})";
+                    window.Title = $"{Localized.AppBrand} {Localized.DraftPage_RemoteHttpRpc_RemoteProject} - {openedProjectName} ({serverName}){roleSuffix}";
                 }
             }
 
@@ -2427,12 +2496,19 @@ public partial class HomePage : ContentPage
         {
             _openingRemoteProject = false;
             Content = originalContent;
+            if (page is null) AppShell.instance?.ShowNavView();
             if (session is not null)
             {
-                AppShell.instance?.ShowNavView();
                 if (page is not null) await page.DisposeRemoteStartupAsync();
                 try { await session.DisposeAsync(); }
                 catch (Exception ex) { Log(ex, "Close remote project after opening failed", this); }
+#if WINDOWS
+                if (currentProjectLinkPath is not null)
+                {
+                    try { WindowsPluginIsolationPlatform.ClearCurrentProjectLink(currentProjectLinkPath); }
+                    catch (Exception ex) { Log(ex, "remove current project directory link", this); }
+                }
+#endif
             }
         }
     }

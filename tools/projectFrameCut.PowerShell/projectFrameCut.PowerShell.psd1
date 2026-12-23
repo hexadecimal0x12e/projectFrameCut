@@ -129,7 +129,13 @@
         'Get-ProjectAnnotation',
         'Add-ProjectAnnotation',
         'Set-ProjectAnnotation',
-        'Remove-ProjectAnnotation'
+        'Remove-ProjectAnnotation',
+        'Get-ProjectSession',
+        'New-ProjectSession',
+        'Remove-ProjectSession',
+        'Get-ProjectClipLock',
+        'Lock-ProjectClip',
+        'Unlock-ProjectClip'
     )
     FunctionsToExport = @()
     AliasesToExport = @()

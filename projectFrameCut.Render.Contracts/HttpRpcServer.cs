@@ -5,7 +5,7 @@ using projectFrameCut.Render.Contracts;
 
 namespace projectFrameCut.Rpc;
 
-public sealed class HttpRpcServer(IRpcDispatcher dispatcher)
+public sealed class HttpRpcServer(IRpcDispatcher dispatcher, Func<string, (bool Accepted, Guid SessionId, int Role)>? authenticateBearer = null)
 {
     public async Task RunAsync(Uri address, string token, CancellationToken ct)
     {
@@ -28,10 +28,26 @@ public sealed class HttpRpcServer(IRpcDispatcher dispatcher)
                 response.StatusCode = 404;
                 continue;
             }
-            if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(request.Headers["Authorization"] ?? ""), secret))
+            var authHeader = request.Headers["Authorization"] ?? "";
+            var isMasterToken = CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(authHeader), secret);
+            Guid authenticatedSessionId = Guid.Empty;
+            int authenticatedRole = 0;
+            if (!isMasterToken)
             {
-                response.StatusCode = 401;
-                continue;
+                var bearer = authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? authHeader[7..] : "";
+                if (authenticateBearer is null || string.IsNullOrEmpty(bearer))
+                {
+                    response.StatusCode = 401;
+                    continue;
+                }
+                var auth = authenticateBearer(bearer);
+                if (!auth.Accepted)
+                {
+                    response.StatusCode = 401;
+                    continue;
+                }
+                authenticatedSessionId = auth.SessionId;
+                authenticatedRole = auth.Role;
             }
             if (request.ContentLength64 is <= 0 or > RenderProtocol.MaxPipeFrameBytes)
             {
@@ -47,6 +63,8 @@ public sealed class HttpRpcServer(IRpcDispatcher dispatcher)
                 var envelope = RenderRpcSerializer.Deserialize<RenderRequestEnvelope>(frame);
                 envelope.ClientId = request.Headers["X-projectFrameCut-Client"] ?? "";
                 envelope.ConnectionId = Guid.NewGuid();
+                envelope.AuthenticatedSessionId = authenticatedSessionId;
+                envelope.AuthenticatedRole = authenticatedRole;
                 var bytes = RenderRpcSerializer.Serialize(await dispatcher.DispatchAsync(envelope, timeout.Token).ConfigureAwait(false));
                 response.ContentType = "application/x-protobuf";
                 response.ContentLength64 = bytes.Length;

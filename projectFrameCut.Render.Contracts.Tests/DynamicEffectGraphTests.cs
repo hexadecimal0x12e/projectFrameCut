@@ -17,6 +17,7 @@ public sealed class DynamicEffectGraphTests
         Func<EffectExecutionContext, object?> compute, params EffectArgumentFieldDescriptor[] fields) : EffectProviderBase, IEffectProvider
     {
         public override bool IsDeterministic => true;
+        public override IReadOnlyList<EffectStage> SupportedStages => EffectStages.Values;
 
         public override string TypeName => "TestGraph";
         public override string FromPlugin => "test.graph";

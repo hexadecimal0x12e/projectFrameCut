@@ -33,9 +33,13 @@ public partial class DraftPage
     #region Protocol and connect
     private readonly SemaphoreSlim _guiRegistrationGate = new(1, 1);
     private readonly AsyncLocal<bool> _guiRpcRequest = new();
+    private readonly AsyncLocal<Guid?> _actingEditingSessionId = new();
+    private readonly AsyncLocal<EditingSessionRole> _actingEditingSessionRole = new();
     private Guid _guiSessionId;
     private IRenderClient? _guiClient;
     internal bool IsGuiRpcRequest => _guiRpcRequest.Value;
+    internal Guid ActingEditingSessionId => _actingEditingSessionId.Value ?? Guid.Empty;
+    internal EditingSessionRole ActingEditingSessionRole => _actingEditingSessionRole.Value;
     internal bool IsClosed => AlreadyDisappeared;
     internal ScriptTemplateRunner? PendingScriptTemplate { get; set; }
     internal bool HasScriptTemplateOutput { get; set; }
@@ -208,13 +212,25 @@ public partial class DraftPage
                             if (AlreadyDisappeared || id != _guiSessionId || ct.IsCancellationRequested)
                                 throw new InvalidOperationException("Project session is closed.");
                             if (_guiBatch is null) Log($"GUI RPC {work.Request.Operation}, request {work.Request.RequestId}.");
-                            return JsonSerializer.Serialize(await ExecuteGuiRequestAsync(work.Request, work.ConnectionId, ct));
+                            var prevSessionId = _actingEditingSessionId.Value;
+                            var prevSessionRole = _actingEditingSessionRole.Value;
+                            _actingEditingSessionId.Value = work.EditingSessionId == Guid.Empty ? null : work.EditingSessionId;
+                            _actingEditingSessionRole.Value = (EditingSessionRole)work.EditingSessionRole;
+                            try
+                            {
+                                return JsonSerializer.Serialize(await ExecuteGuiRequestAsync(work.Request, work.ConnectionId, ct));
+                            }
+                            finally
+                            {
+                                _actingEditingSessionId.Value = prevSessionId;
+                                _actingEditingSessionRole.Value = prevSessionRole;
+                            }
                         });
                     }
                     catch (Exception ex)
                     {
                         Log(ex, $"GUI RPC {work.Request.Operation}", this);
-                        result.Error = new RemoteError(ex);
+                        result.Error = ex is RenderRpcException rpc ? rpc.Error : new RemoteError(ex);
                     }
                     await client.CompleteGuiProjectWorkAsync(result, ct).ConfigureAwait(false);
                 }
@@ -339,6 +355,31 @@ public partial class DraftPage
         var operation = request.Operation;
         bool write = !operation.ToString().StartsWith("Get", StringComparison.Ordinal);
         if (write && IsReadonly) throw new InvalidOperationException("Project is read-only.");
+        if (write && ActingEditingSessionRole == EditingSessionRole.Slave && operation is GuiProjectOperation.Save
+            or GuiProjectOperation.UndoProjectHistory or GuiProjectOperation.RedoProjectHistory or GuiProjectOperation.RestoreProjectHistory
+            or GuiProjectOperation.AddTrack or GuiProjectOperation.AddSubTrack or GuiProjectOperation.RemoveTrack
+            or GuiProjectOperation.SetSettings or GuiProjectOperation.AddExternalSource or GuiProjectOperation.SetExternalSource
+            or GuiProjectOperation.RemoveExternalSource or GuiProjectOperation.AddAnnotation or GuiProjectOperation.SetAnnotation
+            or GuiProjectOperation.RemoveAnnotation or GuiProjectOperation.StartBatch or GuiProjectOperation.CompleteBatch
+            or GuiProjectOperation.StopBatch)
+            throw new UnauthorizedAccessException($"Slave session cannot execute {operation}.");
+        if (write && ProjectEditing is { } preflightEditing && operation is not (GuiProjectOperation.AddClip
+            or GuiProjectOperation.CopyClip or GuiProjectOperation.AddTextClip or GuiProjectOperation.AddSolidColorClip
+            or GuiProjectOperation.AddMaskClip or GuiProjectOperation.AddEmptyVideoClip or GuiProjectOperation.AddExternalSourceClip
+            or GuiProjectOperation.AddSubtitleClip or GuiProjectOperation.AddVectorCanvasClip or GuiProjectOperation.AddVectorComponentClip
+            or GuiProjectOperation.AddAsset or GuiProjectOperation.RemoveAsset)
+            && GetProjectEditKind(operation) is null)
+        {
+            var clipIdToCheck = Has("ClipId") ? G("ClipId") : Guid.Empty;
+            if (clipIdToCheck != Guid.Empty)
+            {
+                await preflightEditing.CheckClipLocksAsync(new()
+                {
+                    ClipIds = [clipIdToCheck],
+                    OnBehalfOfSessionId = ActingEditingSessionId,
+                }, cancellationToken);
+            }
+        }
         if (ProjectEditing is not null && GetProjectEditKind(operation) is { } editKind)
         {
             var edited = await ExecutePageEditAsync(editKind, request.ParametersJson, CreateGuiProjectChange(request), cancellationToken,

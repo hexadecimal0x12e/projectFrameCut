@@ -373,7 +373,8 @@ public partial class DraftPage
                 Kind = kind, ParametersJson = parameters, Tracks = Tracks.Keys.ToList(),
                 Change = CaptureEditingChange(change),
                 SessionId = editingVersion?.SessionId ?? Guid.Empty, UploadId = uploadId,
-                ExpectedRevision = kind is ProjectEditKind.SetSettings or ProjectEditKind.RelinkAsset ? editingVersion?.Revision ?? 0 : 0
+                ExpectedRevision = kind is ProjectEditKind.SetSettings or ProjectEditKind.RelinkAsset ? editingVersion?.Revision ?? 0 : 0,
+                OnBehalfOfSessionId = ActingEditingSessionId
             }, ct);
             InitializeEditingVersion(result.State.Version, change.ToString());
         }

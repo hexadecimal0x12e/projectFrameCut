@@ -48,12 +48,12 @@ public sealed class PreviewFrameCacheTests
         bytes[^1] ^= 1;
         File.WriteAllBytes(path, bytes);
 
-        Assert.ThrowsException<InvalidDataException>(() => PreviewFrameContainer.Read(path));
+        Assert.ThrowsExactly<InvalidDataException>(() => PreviewFrameContainer.Read(path));
         using var recovered = PreviewFrameContainer.LoadSource(path);
         using var opened = PreviewFrameContainer.Open(path);
         PreviewFrameContainer.ReplaceMetadata(path, recovered, data with { EffectHash = "new" }, default);
         Assert.AreEqual("new", PreviewFrameContainer.Read(path).EffectHash);
-        Assert.ThrowsException<InvalidDataException>(() => PreviewFrameContainer.Read(opened));
+        Assert.ThrowsExactly<InvalidDataException>(() => PreviewFrameContainer.Read(opened));
         using var raw = PreviewFrameContainer.LoadSource(path);
         Assert.AreEqual(32, ((IPicture<byte>)raw).r[0]);
     }
@@ -71,7 +71,7 @@ public sealed class PreviewFrameCacheTests
         File.WriteAllBytes(path, bytes);
 
         CollectionAssert.AreEqual(data.Pixels, PreviewFrameContainer.Read(path).Pixels);
-        Assert.ThrowsException<InvalidDataException>(() => { using var raw = PreviewFrameContainer.LoadSource(path); });
+        Assert.ThrowsExactly<InvalidDataException>(() => { using var raw = PreviewFrameContainer.LoadSource(path); });
     }
 
     [TestMethod]

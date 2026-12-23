@@ -40,6 +40,7 @@ public sealed class DynamicEffectIsolationTests
         public Dictionary<string, Func<string, string, ISoundTrack>> SoundTrackProvider => [];
         public Dictionary<string, IVideoSource> VideoSourceProvider => [];
         public Dictionary<string, Func<string, IAudioSource>> AudioSourceProvider => [];
+        public Dictionary<string, Func<IMaskSource>> MaskSourceProvider => [];
         public Dictionary<string, Func<string, IVideoWriter>> VideoWriterProvider => [];
         public Dictionary<string, string> Configuration { get; set; } = [];
         public Dictionary<string, Dictionary<string, string>> ConfigurationDisplayString => [];

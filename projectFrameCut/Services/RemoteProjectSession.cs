@@ -30,6 +30,7 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
     private RemoteServerConnection? _http;
     private string _route = string.Empty;
     private string _sessionToken = string.Empty;
+    private EditingSessionRole _managedRole = EditingSessionRole.Owner;
     private readonly object _externalSourceApprovalGate = new();
     private List<ProjectExternalSourceApproval> _externalSourceApprovals = [];
     private bool _externalSourceSelectionInitialized;
@@ -67,6 +68,8 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
     internal string? ServerName { get; private set; }
     internal IProjectServerConnection? Connection { get; private set; }
     internal string? ProjectId { get; private set; }
+    public EditingSessionInfo? SessionInfo { get; private set; }
+    public EditingSessionRole SessionRole => SessionInfo?.Role ?? _managedRole;
 
     internal List<ProjectExternalSourceApproval> GetExternalSourceApprovals()
     {
@@ -99,12 +102,16 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
     }
 
     public static async Task<RemoteProjectSession> OpenManagedAsync(IProjectServerConnection server, string projectId, CancellationToken ct,
-        bool splitRendering = false, string? localPath = null)
+        bool splitRendering = false, string? localPath = null, ProjectOpenMode openMode = ProjectOpenMode.Default,
+        string? clientDisplayName = null)
     {
         var clientId = $"remote-editor-{Guid.NewGuid():N}";
+        var displayName = string.IsNullOrWhiteSpace(clientDisplayName)
+            ? $"{Environment.MachineName} ({Environment.ProcessId})"
+            : clientDisplayName.Trim();
         await using var manager = new ProjectManagementClient(server.Connect("projects", clientId));
         var info = await manager.SendAsync<ManagedProjectSessionInfo>(splitRendering ? ProjectManagementOperation.OpenEditingSession : ProjectManagementOperation.OpenProjectSession,
-            new() { ProjectId = projectId, LocalPath = localPath ?? "" }, ct).ConfigureAwait(false);
+            new() { ProjectId = projectId, LocalPath = localPath ?? "", OpenMode = openMode, ClientDisplayName = displayName }, ct).ConfigureAwait(false);
         return await AttachLeaseAsync(server, info, clientId, projectId, splitRendering, localPath, ct).ConfigureAwait(false);
     }
 
@@ -199,6 +206,7 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
             session._http = server as RemoteServerConnection;
             session._route = route;
             session._sessionToken = info.Token;
+            session._managedRole = info.Role;
             session.Connection = server;
             session.ProjectId = projectId;
             session.IsLocalDaemon = server.IsLocalDaemon;
@@ -318,8 +326,18 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
                     message ?? "The remote RPC server has no project loaded. Open a project on the remote device first (or start it with --projectRoot), then try again.",
                     ex);
             }
+            EditingSessionInfo? sessionInfo = null;
+            try
+            {
+                sessionInfo = await editing.GetSessionInfoAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (RenderRpcException ex) when (ex.Error.Code == RenderErrorCode.Unsupported) { }
             if (splitProjectId is not null)
-                return await StartSplitSessionAsync(server, route, token, clientId, editing, state, splitProjectId, cancellationToken).ConfigureAwait(false);
+            {
+                var splitSession = await StartSplitSessionAsync(server, route, token, clientId, editing, state, splitProjectId, cancellationToken).ConfigureAwait(false);
+                splitSession.SessionInfo = sessionInfo;
+                return splitSession;
+            }
             var artifactRoot = state.ProjectRoot;
             return new RemoteProjectSession(editing, new RenderClient(server.Connect(route + "render", clientId, token), clientId), state,
                 server.IsLocalDaemon
@@ -328,6 +346,7 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
             {
                 CacheServerId = server.CacheServerId,
                 IsLocalDaemon = server.IsLocalDaemon,
+                SessionInfo = sessionInfo,
             };
         }
         catch
@@ -354,10 +373,11 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
             ProjectCachePaths.Bind(root, root, pin: true);
         string readerId = clientId + "-render";
         var relay = new RemoteRenderStateRelay(server.IsLocalDaemon ? null : (RemoteServerConnection)server, route + "media", token,
-            new EditingClient(server.Connect(route + "editing", readerId, token), readerId), state, root, projectId, server.IsLocalDaemon);
+            new EditingClient(server.Connect(route + "editing", readerId, token), readerId), state, root, projectId,
+            preferLocalMedia: server.IsLocalDaemon, allowAdditionalEditingPipes: server.IsLocalDaemon);
         try
         {
-            var renderer = await StartLocalRendererAsync(relay, root, project.ProjectName, ct).ConfigureAwait(false);
+            var renderer = await StartLocalRendererAsync(relay, root, project.ProjectName, server.IsLocalDaemon, ct).ConfigureAwait(false);
             Logger.Log($"Local rendering started for remote project {projectId}.");
             return new RemoteProjectSession(editing, renderer.Client, state,
                 (artifact, _, _) => Task.FromResult(RenderRpcBootstrap.ResolveArtifactPath(root, artifact)))
@@ -378,13 +398,13 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
     }
 
     private static async Task<RenderServerProcessManager> StartLocalRendererAsync(RemoteRenderStateRelay relay,
-        string root, string? name, CancellationToken ct)
+        string root, string? name, bool allowExternalRpc, CancellationToken ct)
     {
         var renderer = new RenderServerProcessManager("projectFrameCut-split-render");
         try
         {
             await Task.Run(() => renderer.Start(root, projectName: name, cancellationToken: ct, editingRelay: relay,
-                confirmExternalSources: true), ct).ConfigureAwait(false);
+                confirmExternalSources: true, allowExternalRpc: allowExternalRpc), ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             return renderer;
         }
@@ -405,7 +425,7 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
                 LocalRenderRoot is not { } root || _renderStateRelay is not { } relay) return false;
             var previous = Interlocked.Exchange(ref _localRenderer, null);
             if (previous is not null) await previous.ForceStopAsync().ConfigureAwait(false);
-            var renderer = await StartLocalRendererAsync(relay, root, projectName, ct).ConfigureAwait(false);
+            var renderer = await StartLocalRendererAsync(relay, root, projectName, IsLocalDaemon, ct).ConfigureAwait(false);
             Volatile.Write(ref _render, renderer.Client);
             Volatile.Write(ref _localRenderer, renderer);
             return true;

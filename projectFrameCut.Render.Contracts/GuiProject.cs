@@ -52,6 +52,8 @@ public sealed class CreateGuiProjectPipeRequest
     [ProtoMember(3)] public string ClientName { get; set; } = string.Empty;
     [ProtoMember(4)] public bool SuppressConnectionNotification { get; set; }
     [ProtoMember(5)] public string Token { get; set; } = string.Empty;
+    [ProtoMember(6)] public Guid EditingSessionId { get; set; }
+    [ProtoMember(7)] public int EditingSessionRole { get; set; }
 }
 
 [ProtoContract]
@@ -76,6 +78,8 @@ public sealed class GuiProjectWork
     [ProtoMember(5)] public Guid DisconnectedConnectionId { get; set; }
     [ProtoMember(6)] public int ActiveConnectionCount { get; set; }
     [ProtoMember(7)] public string ConnectionPipeToken { get; set; } = string.Empty;
+    [ProtoMember(8)] public Guid EditingSessionId { get; set; }
+    [ProtoMember(9)] public int EditingSessionRole { get; set; }
 }
 
 [ProtoContract]

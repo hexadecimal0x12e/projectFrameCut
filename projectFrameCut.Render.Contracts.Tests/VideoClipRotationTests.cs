@@ -143,7 +143,7 @@ public sealed class VideoClipRotationTests
         using var source = new Picture8bpp(2, 1) { r = [255, 0], a = [Half.One, Half.Zero], HasAlphaChannel = true };
         using var result = VideoClipRotation.Rotate(source, 45);
         var picture = (IPicture<byte>)result;
-        Assert.IsTrue(picture.a!.Any(a => a > 0 && a < 1));
+        Assert.IsTrue(picture.a!.Any(a => a > Half.Zero && a < Half.One));
         for (int i = 0; i < result.Pixels; i++)
             if ((float)picture.a[i] > 0) Assert.AreEqual((byte)255, picture.r[i]);
     }
@@ -157,7 +157,7 @@ public sealed class VideoClipRotationTests
         var hdr = (IHDRPicture<ushort>)result;
         Assert.AreEqual(1200f, (float)hdr.MaximumBrightness);
         CollectionAssert.AreEqual(new Half[] { (Half)0.4f, (Half)0.1f, (Half)0.5f, (Half)0.2f, (Half)0.6f, (Half)0.3f }, hdr.Brightness);
-        Assert.IsTrue(hdr.a!.All(a => a == 1));
+        Assert.IsTrue(hdr.a!.All(a => a == Half.One));
     }
 
     [TestMethod]

@@ -240,6 +240,35 @@ public sealed class Connection : IDisposable
     internal ProjectHistory GetHistory(CancellationToken cancellationToken)
         => Editing.GetProjectHistoryAsync(cancellationToken).AsTask().GetAwaiter().GetResult();
 
+    internal EditingSessionInfo GetSessionInfo(CancellationToken cancellationToken)
+        => Editing.GetSessionInfoAsync(cancellationToken).AsTask().GetAwaiter().GetResult();
+
+    internal EditingSessionListResponse ListSessions(CancellationToken cancellationToken)
+        => Editing.ListEditingSessionsAsync(cancellationToken).AsTask().GetAwaiter().GetResult();
+
+    internal CreateEditingSessionResponse CreateEditingSession(CreateEditingSessionRequest request, CancellationToken cancellationToken)
+        => Editing.CreateEditingSessionAsync(request, cancellationToken).AsTask().GetAwaiter().GetResult();
+
+    internal void RevokeEditingSession(RevokeEditingSessionRequest request, CancellationToken cancellationToken)
+    {
+        _ = Editing.RevokeEditingSessionAsync(request, cancellationToken).AsTask().GetAwaiter().GetResult();
+        Refresh(cancellationToken);
+    }
+
+    internal ClipLockListResponse GetClipLocks(CancellationToken cancellationToken)
+        => Editing.GetClipLocksAsync(cancellationToken).AsTask().GetAwaiter().GetResult();
+
+    internal ClipLockMutationResponse AcquireClipLocks(AcquireClipLocksRequest request, CancellationToken cancellationToken)
+        => Editing.AcquireClipLocksAsync(request, cancellationToken).AsTask().GetAwaiter().GetResult();
+
+    internal ClipLockMutationResponse ReleaseClipLocks(ReleaseClipLocksRequest request, CancellationToken cancellationToken)
+    {
+        var result = Editing.ReleaseClipLocksAsync(request, cancellationToken).AsTask().GetAwaiter().GetResult();
+        if (request.Rollback || result.SnapshotCommitted) Refresh(cancellationToken);
+        else if (result.Version is { } version) UpdateVersion(version);
+        return result;
+    }
+
     internal EditingRevision Navigate(EditingOperation operation, Guid snapshotId, CancellationToken cancellationToken)
     {
         var revision = (operation switch

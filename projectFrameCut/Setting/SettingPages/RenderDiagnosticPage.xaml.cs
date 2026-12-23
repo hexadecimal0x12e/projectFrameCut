@@ -312,8 +312,10 @@ public partial class RenderDiagnosticPage : ContentPage
             FrameSlider.Value = 0;
             FrameSliderValueLabel.Text = "--";
             FrameMetricsLabel.Text = string.Empty;
+            FrameClipsContainer.Children.Clear();
             FrameStagesContainer.Children.Clear();
             FrameStepsContainer.Children.Clear();
+            NoFrameClipsLabel.IsVisible = true;
             NoFrameStagesLabel.IsVisible = true;
             NoFrameStepsLabel.IsVisible = true;
             return;
@@ -343,6 +345,36 @@ public partial class RenderDiagnosticPage : ContentPage
             $"Frame {frame.FrameIndex} · {(frame.Succeeded ? "OK" : "ABORT")} · " +
             $"Total {FmtMs(frame.TotalMs)} · Prepare {FmtMs(frame.PrepareMs)} · Render {FmtMs(frame.RenderMs)} · " +
             $"Compose {FmtMs(frame.CompositionMs)} · Write {FmtMs(frame.WriteMs)} · Dirty {FmtMs(frame.DirtyMs)}";
+
+        FrameClipsContainer.Children.Clear();
+        bool hasClips = frame.Clips.Count > 0;
+        NoFrameClipsLabel.IsVisible = !hasClips;
+        if (hasClips)
+        {
+            int i = 0;
+            foreach (var clip in frame.Clips.OrderByDescending(c => c.ElapsedMs))
+            {
+                var row = new Grid
+                {
+                    ColumnDefinitions = [new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto)],
+                    ColumnSpacing = 8,
+                };
+                if (i++ % 2 == 0) row.BackgroundColor = Color.FromArgb("#20808080");
+                row.Add(new Label
+                {
+                    Text = string.IsNullOrWhiteSpace(clip.Name) ? clip.ClipId.ToString() : $"{clip.Name} ({clip.ClipId})",
+                    FontSize = 12,
+                    LineBreakMode = LineBreakMode.TailTruncation,
+                }, 0);
+                row.Add(new Label
+                {
+                    Text = $"{clip.ElapsedMs:F2} ms",
+                    FontSize = 11,
+                    TextColor = RenderDiagChartPalette.MutedTextColor,
+                }, 1);
+                FrameClipsContainer.Children.Add(row);
+            }
+        }
 
         FrameStagesContainer.Children.Clear();
         bool hasStages = frame.Stages.Count > 0;

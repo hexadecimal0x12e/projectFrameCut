@@ -212,6 +212,8 @@ public enum RenderErrorCode
     [ProtoEnum] VersionConflict = 11,
     [ProtoEnum] HeadlessUnsupported = 12,
     [ProtoEnum] ProjectInUse = 13,
+    [ProtoEnum] ClipLocked = 14,
+    [ProtoEnum] ClipLockRequired = 15,
 }
 
 [ProtoContract]
@@ -300,6 +302,8 @@ public sealed class RenderRequestEnvelope
     [ProtoMember(6)] public Guid CancelRequestId { get; set; }
     // Assigned by the server transport, never accepted from the wire.
     [ProtoIgnore] public Guid ConnectionId { get; set; }
+    [ProtoIgnore] public Guid AuthenticatedSessionId { get; set; }
+    [ProtoIgnore] public int AuthenticatedRole { get; set; }
 }
 
 [ProtoContract]

@@ -95,14 +95,22 @@ public sealed class MaskClipTests
     [TestMethod]
     public void SourceFieldsAreAdaptedWithoutClipSpecificParameterDefinitions()
     {
-        MaskSources.Register("MaskTest", () => new CustomSource());
-        using var mask = Mask("MaskTest");
-        Assert.IsTrue(mask.ArgumentFields.ContainsKey("Source.Amount"));
-        Assert.IsFalse(mask.ArgumentFields.ContainsKey("Source.Sigma"));
-        Arguments(mask, "Amount", 7f);
-        var copy = (MaskClip)ClipArgumentBinding.InitializeFrame(mask, 0);
-        Assert.AreEqual(7f, copy.SourceArguments["Amount"]);
-        Assert.AreEqual(0, mask.SourceArguments.Count);
+        var plugin = new MaskTestPlugin();
+        projectFrameCut.Render.Plugin.PluginManager.LoadFrom(plugin);
+        try
+        {
+            using var mask = Mask("MaskTest");
+            Assert.IsTrue(mask.ArgumentFields.ContainsKey("Source.Amount"));
+            Assert.IsFalse(mask.ArgumentFields.ContainsKey("Source.Sigma"));
+            Arguments(mask, "Amount", 7f);
+            var copy = (MaskClip)ClipArgumentBinding.InitializeFrame(mask, 0);
+            Assert.AreEqual(7f, copy.SourceArguments["Amount"]);
+            Assert.AreEqual(0, mask.SourceArguments.Count);
+        }
+        finally
+        {
+            projectFrameCut.Render.Plugin.PluginManager.UnloadPlugin(plugin.PluginID);
+        }
     }
 
     [TestMethod]
@@ -181,7 +189,7 @@ public sealed class MaskClipTests
     {
         using var mask = Mask(x: -20, width: 2);
         using var result = Render([mask]);
-        Assert.IsTrue(((IPicture<byte>)result).a!.All(a => a == 0));
+        Assert.IsTrue(((IPicture<byte>)result).a!.All(a => a == Half.Zero));
     }
 
     [TestMethod]
@@ -302,6 +310,27 @@ public sealed class MaskClipTests
     {
         typeof(Renderer).GetMethod("ReleaseResources", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(renderer, null);
         IRenderContext.Current = null;
+    }
+
+    private sealed class MaskTestPlugin : projectFrameCut.Render.RenderAPIBase.Plugins.IPluginBase
+    {
+        public string PluginID => "test.mask-clip";
+        public int PluginAPIVersion => projectFrameCut.Render.RenderAPIBase.Plugins.IPluginBase.CurrentPluginAPIVersion;
+        public string Name => PluginID;
+        public string Author => "test";
+        public string Description => "test";
+        public Version Version => new(1, 0);
+        public string AuthorUrl => "";
+        public string? PublishingUrl => null;
+        public Dictionary<string, Dictionary<string, string>> LocalizationProvider => [];
+        public Dictionary<string, Func<IEffectProvider>> EffectProviderProvider => [];
+        public Dictionary<string, Func<string, string, ISoundTrack>> SoundTrackProvider => [];
+        public Dictionary<string, IVideoSource> VideoSourceProvider => [];
+        public Dictionary<string, Func<string, IAudioSource>> AudioSourceProvider => [];
+        public Dictionary<string, Func<IMaskSource>> MaskSourceProvider => new() { ["MaskTest"] = () => new CustomSource() };
+        public Dictionary<string, Func<string, IVideoWriter>> VideoWriterProvider => [];
+        public Dictionary<string, string> Configuration { get; set; } = [];
+        public Dictionary<string, Dictionary<string, string>> ConfigurationDisplayString => [];
     }
 
     private sealed class CustomSource : MaskSource

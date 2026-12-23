@@ -1,4 +1,4 @@
-using Microsoft.Maui;
+﻿using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using System;
 using System.Collections.Generic;
@@ -64,6 +64,12 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
         /// </summary>
         public event EventHandler<ControllablePropertyPanelPropertyChangedEventArgs>? AnyPropertyChanged;
 
+        /// <summary>
+        /// A reference to the <see cref="ControllablePropertyPanelBuilder"/> itself. 
+        /// Used for keeping consistency style of <see cref="ControllablePropertyPanelBuilderControlToken.Controls"/>
+        /// </summary>
+        public ControllablePropertyPanelBuilder Controls => this;
+
 
         public ControllablePropertyPanelBuilder()
         {
@@ -79,15 +85,15 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
         /// </summary>
         /// <param name="Id">The unique identifier for the property associated with the custom child view. Cannot be null.</param>
         /// <param name="defaultValue">The default value to assign to the property identified by <paramref name="Id"/>.</param>
-        public ControllablePropertyPanelBuilder AddEntry(out ControllablePropertyPanelBuilderControlToken<string> token, PropertyPanelItemLabel title, string defaultValue, string placeholder, Action<Entry>? EntrySeter = null, EntryUpdateEventCallMode? mode = EntryUpdateEventCallMode.OnUnfocusedAndValueChanged)
+        public ControllablePropertyPanelBuilderControlToken<string> AddEntry(PropertyPanelItemLabel title, string defaultValue, string placeholder, Action<Entry>? EntrySeter = null, EntryUpdateEventCallMode? mode = EntryUpdateEventCallMode.OnUnfocusedAndValueChanged)
         {
-            var t = (token = new(this));
+            var t = new ControllablePropertyPanelBuilderControlToken<string>(this);
             var entry = new Entry
             {
                 Placeholder = placeholder,
                 Text = defaultValue,
                 HorizontalOptions = LayoutOptions.Fill,
-                BindingContext = token
+                BindingContext = t
             };
             EntrySeter?.Invoke(entry);
             string lastValue = entry.Text;
@@ -126,51 +132,21 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
                     };
                     break;
             }
-            Register(token, entry, title, () => entry.Text, value =>
+            Register(t, entry, title, () => entry.Text, value =>
             {
                 entry.Text = value;
                 lastValue = entry.Text;
             });
-            return this;
-        }
-
-        public ControllablePropertyPanelBuilderControlToken<string> AddEntry(PropertyPanelItemLabel title, string defaultValue, string placeholder, Action<Entry>? EntrySeter = null, EntryUpdateEventCallMode? mode = EntryUpdateEventCallMode.OnUnfocusedAndValueChanged)
-        {
-            AddEntry(out var token, title, defaultValue, placeholder, EntrySeter, mode);
-            return token;
-        }
-
-        public ControllablePropertyPanelBuilderControlToken<string> AddEntryWithToken(PropertyPanelItemLabel title, string defaultValue, string placeholder, Action<Entry>? EntrySeter = null, EntryUpdateEventCallMode? mode = EntryUpdateEventCallMode.OnUnfocusedAndValueChanged)
-            => AddEntry(title, defaultValue, placeholder, EntrySeter, mode);
-
-        public ControllablePropertyPanelBuilder AddEntryWithAdder(acppbcta adder, PropertyPanelItemLabel title, string defaultValue, string placeholder, Action<Entry>? EntrySeter = null, EntryUpdateEventCallMode? mode = EntryUpdateEventCallMode.OnUnfocusedAndValueChanged)
-        {
-            AddEntry(out var token, title, defaultValue, placeholder, EntrySeter, mode);
-            return AddToAggregate(adder, token);
-        }
-
-        public ControllablePropertyPanelBuilder AddText(string label)
-        {
-            AddCustomChild(((SingleLineLabel)label).LabelConfigure());
-            return this;
-        }
-
-        public ControllablePropertyPanelBuilder AddText(Label label)
-        {
-            AddCustomChild(label);
-            return this;
-        }
-
-        public ControllablePropertyPanelBuilder AddText(PropertyPanelItemLabel label)
-        {
-            AddCustomChild(label.LabelConfigure());
-            return this;
+            return t;
         }
 
 
-        public ControllablePropertyPanelBuilder AddText(out ControllablePropertyPanelBuilderControlToken<string> token, string content, double fontSize = 14, FontAttributes fontAttributes = FontAttributes.None, Action<Label>? LabelSetter = null)
+        public ControllablePropertyPanelBuilderControlToken AddText(PropertyPanelItemLabel label)
+            => AddCustomChild(label.LabelConfigure());
+
+        public ControllablePropertyPanelBuilderControlToken<string> AddText(string content, double fontSize = 14, FontAttributes fontAttributes = FontAttributes.None, Action<Label>? LabelSetter = null)
         {
-            token = new(this);
+            var token = new ControllablePropertyPanelBuilderControlToken<string>(this);
             var label = new Label
             {
                 Text = content,
@@ -179,61 +155,19 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
             };
             LabelSetter?.Invoke(label);
             Register(token, label, null, () => label.Text, value => label.Text = value);
-            return this;
-        }
-
-        public ControllablePropertyPanelBuilder AddText(string content, double fontSize = 14, FontAttributes fontAttributes = FontAttributes.None, Action<Label>? LabelSetter = null)
-        {
-            AddText(out _, content, fontSize, fontAttributes, LabelSetter);
-            return this;
-        }
-
-        public ControllablePropertyPanelBuilderControlToken<string> AddTextWithToken(string content, double fontSize = 14, FontAttributes fontAttributes = FontAttributes.None, Action<Label>? LabelSetter = null)
-        {
-            AddText(out var token, content, fontSize, fontAttributes, LabelSetter);
             return token;
         }
 
-        public ControllablePropertyPanelBuilder AddTextWithAdder(acppbcta adder, string content, double fontSize = 14, FontAttributes fontAttributes = FontAttributes.None, Action<Label>? LabelSetter = null)
+        public ControllablePropertyPanelBuilderControlToken<string> AddTwoPaneText(PropertyPanelItemLabel header, PropertyPanelItemLabel label)
         {
-            AddText(out var token, content, fontSize, fontAttributes, LabelSetter);
-            return AddToAggregate(adder, token);
-        }
-
-        public ControllablePropertyPanelBuilder AddTwoPaneText(out ControllablePropertyPanelBuilderControlToken<string> token, PropertyPanelItemLabel header, PropertyPanelItemLabel label)
-        {
-            token = new(this);
+            var token = new ControllablePropertyPanelBuilderControlToken<string>(this);
             Register(token, label.LabelConfigure(), header, label.GetText, label.SetText);
-            return this;
+            return token;
         }
 
-
-        public ControllablePropertyPanelBuilder AddTwoPaneText(PropertyPanelItemLabel header, PropertyPanelItemLabel label)
+        public ControllablePropertyPanelBuilderControlToken<bool> AddCheckbox(PropertyPanelItemLabel title, bool defaultValue, Action<CheckBox>? CheckboxSetter = null, Action<Label>? LabelSetter = null)
         {
-            AddTwoPaneText(out _, header, label);
-            return this;
-        }
-
-        public ControllablePropertyPanelBuilder AddTwoPaneTextWithAdder(acppbcta adder, PropertyPanelItemLabel header, PropertyPanelItemLabel label)
-        {
-            var grid = new Grid
-            {
-                ColumnDefinitions = CreateTwoColumnDefinitions(),
-                RowDefinitions = new RowDefinitionCollection
-                {
-                    new RowDefinition { Height = GridLength.Auto }
-                },
-                Padding = DefaultPadding
-            };
-            grid.Add(header.LabelConfigure());
-            grid.Add(label.LabelConfigure(), 1, 0);
-            AddCustomChild(out var token, grid);
-            return AddToAggregate(adder, token);
-        }
-
-        public ControllablePropertyPanelBuilder AddCheckbox(out ControllablePropertyPanelBuilderControlToken<bool> token, PropertyPanelItemLabel title, bool defaultValue, Action<CheckBox>? CheckboxSetter = null, Action<Label>? LabelSetter = null)
-        {
-            var controlToken = token = new(this);
+            var controlToken = new ControllablePropertyPanelBuilderControlToken<bool>(this);
             var checkbox = new CheckBox
             {
                 IsChecked = defaultValue,
@@ -255,28 +189,13 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
                 lastValue = checkbox.IsChecked;
             });
             if (controlToken.HeaderView is Label headerLabel) LabelSetter?.Invoke(headerLabel);
-            return this;
-        }
-
-        public ControllablePropertyPanelBuilderControlToken<bool> AddCheckbox(PropertyPanelItemLabel title, bool defaultValue, Action<CheckBox>? CheckboxSetter = null, Action<Label>? LabelSetter = null)
-        {
-            AddCheckbox(out var token, title, defaultValue, CheckboxSetter, LabelSetter);
-            return token;
-        }
-
-        public ControllablePropertyPanelBuilderControlToken<bool> AddCheckboxWithToken(PropertyPanelItemLabel title, bool defaultValue, Action<CheckBox>? CheckboxSetter = null, Action<Label>? LabelSetter = null)
-            => AddCheckbox(title, defaultValue, CheckboxSetter, LabelSetter);
-
-        public ControllablePropertyPanelBuilder AddCheckboxWithAdder(acppbcta adder, PropertyPanelItemLabel title, bool defaultValue, Action<CheckBox>? CheckboxSetter = null, Action<Label>? LabelSetter = null)
-        {
-            AddCheckbox(out var token, title, defaultValue, CheckboxSetter, LabelSetter);
-            return AddToAggregate(adder, token);
+            return controlToken;
         }
 
         [Obsolete("Use AddCheckbox instead, which is more consistent with our UI conventions.", false)]
-        public ControllablePropertyPanelBuilder AddSwitch(out ControllablePropertyPanelBuilderControlToken<bool> token, PropertyPanelItemLabel title, bool defaultValue, Action<Switch>? SwitchSetter = null)
+        public ControllablePropertyPanelBuilderControlToken<bool> AddSwitch(PropertyPanelItemLabel title, bool defaultValue, Action<Switch>? SwitchSetter = null)
         {
-            var controlToken = token = new(this);
+            var controlToken = new ControllablePropertyPanelBuilderControlToken<bool>(this);
             var toggle = new Switch
             {
                 IsToggled = defaultValue,
@@ -301,30 +220,12 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
                 toggle.IsToggled = value;
                 lastValue = toggle.IsToggled;
             });
-            return this;
+            return controlToken;
         }
 
-        [Obsolete("Use AddCheckbox instead, which is more consistent with our UI conventions.", false)]
-        public ControllablePropertyPanelBuilderControlToken<bool> AddSwitch(PropertyPanelItemLabel title, bool defaultValue, Action<Switch>? SwitchSetter = null)
+        public ControllablePropertyPanelBuilderControlToken<string?> AddPicker(PropertyPanelItemLabel title, string[] values, string? defaultOne = null, Action<Picker>? PickerSetter = null)
         {
-            AddSwitch(out var token, title, defaultValue, SwitchSetter);
-            return token;
-        }
-
-        [Obsolete("Use AddCheckbox instead, which is more consistent with our UI conventions.", false)]
-        public ControllablePropertyPanelBuilderControlToken<bool> AddSwitchWithToken(PropertyPanelItemLabel title, bool defaultValue, Action<Switch>? SwitchSetter = null)
-            => AddSwitch(title, defaultValue, SwitchSetter);
-
-        [Obsolete("Use AddCheckbox instead, which is more consistent with our UI conventions.", false)]
-        public ControllablePropertyPanelBuilder AddSwitchWithAdder(acppbcta adder, PropertyPanelItemLabel title, bool defaultValue, Action<Switch>? SwitchSetter = null)
-        {
-            AddSwitch(out var token, title, defaultValue, SwitchSetter);
-            return AddToAggregate(adder, token);
-        }
-
-        public ControllablePropertyPanelBuilder AddPicker(out ControllablePropertyPanelBuilderControlToken<string?> token, PropertyPanelItemLabel title, string[] values, string? defaultOne = null, Action<Picker>? PickerSetter = null)
-        {
-            var controlToken = token = new(this);
+            var controlToken = new ControllablePropertyPanelBuilderControlToken<string?>(this);
             var picker = new Picker
             {
                 ItemsSource = values,
@@ -352,27 +253,12 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
                 picker.SelectedIndex = value is null ? -1 : Array.IndexOf(values, value);
                 lastValue = picker.SelectedItem as string;
             });
-            return this;
+            return controlToken;
         }
 
-        public ControllablePropertyPanelBuilderControlToken<string?> AddPicker(PropertyPanelItemLabel title, string[] values, string? defaultOne = null, Action<Picker>? PickerSetter = null)
+        public ControllablePropertyPanelBuilderControlToken<double> AddSlider(PropertyPanelItemLabel title, double min, double max, double defaultValue, Action<Slider>? SliderSetter = null, SliderUpdateEventCallMode? eventCallMode = SliderUpdateEventCallMode.OnMouseUp)
         {
-            AddPicker(out var token, title, values, defaultOne, PickerSetter);
-            return token;
-        }
-
-        public ControllablePropertyPanelBuilderControlToken<string?> AddPickerWithToken(PropertyPanelItemLabel title, string[] values, string? defaultOne = null, Action<Picker>? PickerSetter = null)
-            => AddPicker(title, values, defaultOne, PickerSetter);
-
-        public ControllablePropertyPanelBuilder AddPickerWithAdder(acppbcta adder, PropertyPanelItemLabel title, string[] values, string? defaultOne = null, Action<Picker>? PickerSetter = null)
-        {
-            AddPicker(out var token, title, values, defaultOne, PickerSetter);
-            return AddToAggregate(adder, token);
-        }
-
-        public ControllablePropertyPanelBuilder AddSlider(out ControllablePropertyPanelBuilderControlToken<double> token, PropertyPanelItemLabel title, double min, double max, double defaultValue, Action<Slider>? SliderSetter = null, SliderUpdateEventCallMode? eventCallMode = SliderUpdateEventCallMode.OnMouseUp)
-        {
-            var controlToken = token = new(this);
+            var controlToken = new ControllablePropertyPanelBuilderControlToken<double>(this);
             var slider = new Slider
             {
                 Minimum = min,
@@ -403,92 +289,24 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
                 slider.Value = value;
                 lastValue = slider.Value;
             });
-            return this;
+            return controlToken;
         }
 
-        public ControllablePropertyPanelBuilderControlToken<double> AddSlider(PropertyPanelItemLabel title, double min, double max, double defaultValue, Action<Slider>? SliderSetter = null, SliderUpdateEventCallMode? eventCallMode = SliderUpdateEventCallMode.OnMouseUp)
+        public ControllablePropertyPanelBuilderControlToken<(double X, double Y, double W, double H)> AddPositionTupleInputBox(
+            PropertyPanelItemLabel title,
+            PositionTupleMode mode,
+            (double X, double Y, double W, double H) defaultValue,
+            Action<Entry>? EntrySetter = null,
+            double entryWidth = 60,
+            EntryUpdateEventCallMode? eventCallMode = EntryUpdateEventCallMode.OnUnfocused)
         {
-            AddSlider(out var token, title, min, max, defaultValue, SliderSetter, eventCallMode);
+            var token = new ControllablePropertyPanelBuilderControlToken<(double X, double Y, double W, double H)>(this);
+            var currentValue = defaultValue;
+            Register(token, new SingleLineLabel("WIP").LabelConfigure(), title, () => currentValue, value => currentValue = value);
             return token;
         }
 
-        public ControllablePropertyPanelBuilderControlToken<double> AddSliderWithToken(PropertyPanelItemLabel title, double min, double max, double defaultValue, Action<Slider>? SliderSetter = null, SliderUpdateEventCallMode? eventCallMode = SliderUpdateEventCallMode.OnMouseUp)
-            => AddSlider(title, min, max, defaultValue, SliderSetter, eventCallMode);
-
-        public ControllablePropertyPanelBuilder AddSliderWithAdder(acppbcta adder, PropertyPanelItemLabel title, double min, double max, double defaultValue, Action<Slider>? SliderSetter = null, SliderUpdateEventCallMode? eventCallMode = SliderUpdateEventCallMode.OnMouseUp)
-        {
-            AddSlider(out var token, title, min, max, defaultValue, SliderSetter, eventCallMode);
-            return AddToAggregate(adder, token);
-        }
-
-        public ControllablePropertyPanelBuilder AddPositionTupleInputBox(
-            string Id,
-            out Dictionary<string, ControllablePropertyPanelBuilderControlToken<double>> tokens,
-            PropertyPanelItemLabel title,
-            PositionTupleMode mode,
-            (double X, double Y, double W, double H) defaultValue,
-            Action<Entry>? EntrySetter = null,
-            double entryWidth = 60,
-            EntryUpdateEventCallMode? eventCallMode = EntryUpdateEventCallMode.OnUnfocused)
-        {
-            AddTwoPaneText(title, new SingleLineLabel("WIP"));
-            tokens = new Dictionary<string, ControllablePropertyPanelBuilderControlToken<double>>();
-            return this;
-        }
-
-        public Dictionary<string, ControllablePropertyPanelBuilderControlToken<double>> AddPositionTupleInputBox(
-            string Id,
-            PropertyPanelItemLabel title,
-            PositionTupleMode mode,
-            (double X, double Y, double W, double H) defaultValue,
-            Action<Entry>? EntrySetter = null,
-            double entryWidth = 60,
-            EntryUpdateEventCallMode? eventCallMode = EntryUpdateEventCallMode.OnUnfocused)
-        {
-            AddPositionTupleInputBox(Id, out var tokens, title, mode, defaultValue, EntrySetter, entryWidth, eventCallMode);
-            return tokens;
-        }
-
-        public Dictionary<string, ControllablePropertyPanelBuilderControlToken<double>> AddPositionTupleInputBoxWithToken(
-            string Id,
-            PropertyPanelItemLabel title,
-            PositionTupleMode mode,
-            (double X, double Y, double W, double H) defaultValue,
-            Action<Entry>? EntrySetter = null,
-            double entryWidth = 60,
-            EntryUpdateEventCallMode? eventCallMode = EntryUpdateEventCallMode.OnUnfocused)
-            => AddPositionTupleInputBox(Id, title, mode, defaultValue, EntrySetter, entryWidth, eventCallMode);
-
-        public ControllablePropertyPanelBuilder AddPositionTupleInputBoxWithAdder(
-            acppbcta adder,
-            out Dictionary<string, ControllablePropertyPanelBuilderControlToken<double>> tokens,
-            PropertyPanelItemLabel title,
-            PositionTupleMode mode,
-            (double X, double Y, double W, double H) defaultValue,
-            Action<Entry>? EntrySetter = null,
-            double entryWidth = 60,
-            EntryUpdateEventCallMode? eventCallMode = EntryUpdateEventCallMode.OnUnfocused)
-        {
-            if (string.IsNullOrWhiteSpace(adder.Id)) throw new ArgumentException("Token Id cannot be null or whitespace.", nameof(adder));
-            AddPositionTupleInputBox(adder.Id, out tokens, title, mode, defaultValue, EntrySetter, entryWidth, eventCallMode);
-            foreach (var token in tokens.Values) AddToAggregate(adder, token, token.Id!);
-            return this;
-        }
-
-        public Dictionary<string, ControllablePropertyPanelBuilderControlToken<double>> AddPositionTupleInputBoxWithAdder(
-            acppbcta adder,
-            PropertyPanelItemLabel title,
-            PositionTupleMode mode,
-            (double X, double Y, double W, double H) defaultValue,
-            Action<Entry>? EntrySetter = null,
-            double entryWidth = 60,
-            EntryUpdateEventCallMode? eventCallMode = EntryUpdateEventCallMode.OnUnfocused)
-        {
-            AddPositionTupleInputBoxWithAdder(adder, out var tokens, title, mode, defaultValue, EntrySetter, entryWidth, eventCallMode);
-            return tokens;
-        }
-
-        public ControllablePropertyPanelBuilder AddSeparator(out ControllablePropertyPanelBuilderControlToken token, Action<BoxView>? BoxViewSetter = null)
+        public ControllablePropertyPanelBuilderControlToken AddSeparator(Action<BoxView>? BoxViewSetter = null)
         {
             var separator = new BoxView
             {
@@ -497,38 +315,14 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
                 HorizontalOptions = LayoutOptions.Fill
             };
             BoxViewSetter?.Invoke(separator);
-            token = new(this, separator, null, separator);
+            var token = new ControllablePropertyPanelBuilderControlToken(this, separator, null, separator);
             allTokens.Add(token);
-            return this;
-        }
-
-        public ControllablePropertyPanelBuilder AddSeparator()
-        {
-            AddSeparator(out _);
-            return this;
-        }
-
-
-        public ControllablePropertyPanelBuilderControlToken AddSeparatorWithToken()
-        {
-            AddSeparator(out var token);
             return token;
         }
 
-        public ControllablePropertyPanelBuilder AddCollapsibleSection(string headerText, Action<ControllablePropertyPanelBuilder> contentBuilder, bool defaultExpanded = false)
-            => AddCollapsibleSection(headerText, contentBuilder, defaultExpanded, new Thickness(12, 0, 0, 0));
-
-        public ControllablePropertyPanelBuilder AddCollapsibleSection(string headerText, Action<ControllablePropertyPanelBuilder> contentBuilder, bool defaultExpanded, Thickness contentPadding)
-            => AddCollapsibleSectionCore(null, headerText, contentBuilder, defaultExpanded, contentPadding);
-
-        public ControllablePropertyPanelBuilder AddCollapsibleSectionWithAdder(acppbcta adder, string headerText, Action<ControllablePropertyPanelBuilder> contentBuilder, bool defaultExpanded = false)
-            => AddCollapsibleSectionWithAdder(adder, headerText, contentBuilder, defaultExpanded, new Thickness(12, 0, 0, 0));
-
-        public ControllablePropertyPanelBuilder AddCollapsibleSectionWithAdder(acppbcta adder, string headerText, Action<ControllablePropertyPanelBuilder> contentBuilder, bool defaultExpanded, Thickness contentPadding)
-            => AddCollapsibleSectionCore(adder, headerText, contentBuilder, defaultExpanded, contentPadding);
-
-        private ControllablePropertyPanelBuilder AddCollapsibleSectionCore(acppbcta? adder, string headerText, Action<ControllablePropertyPanelBuilder> contentBuilder, bool defaultExpanded, Thickness contentPadding)
+        public ControllablePropertyPanelBuilderControlToken<bool> AddCollapsibleSection(string headerText, Action<ControllablePropertyPanelBuilder> contentBuilder, bool defaultExpanded = false, Thickness? contentPadding = null)
         {
+            var token = new ControllablePropertyPanelBuilderControlToken<bool>(this);
             var chevron = new Label
             {
                 Text = defaultExpanded ? "▼" : "▶",
@@ -565,14 +359,20 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
             contentBuilder(nestedBuilder);
             var contentLayout = nestedBuilder.Build();
             contentLayout.IsVisible = defaultExpanded;
-            contentLayout.Padding = contentPadding;
+            contentLayout.Padding = contentPadding ?? new Thickness(12, 0, 0, 0);
             nestedBuilder.AnyPropertyChanged += (_, e) => AnyPropertyChanged?.Invoke(this, e);
 
             var tap = new TapGestureRecognizer();
             tap.Tapped += (_, _) =>
             {
-                contentLayout.IsVisible = !contentLayout.IsVisible;
-                chevron.Text = contentLayout.IsVisible ? "▼" : "▶";
+                var oldValue = contentLayout.IsVisible;
+                var newValue = !oldValue;
+                contentLayout.IsVisible = newValue;
+                chevron.Text = newValue ? "▼" : "▶";
+                if (!token.IsUpdatingFromToken)
+                {
+                    token.InvokeUpdated(newValue, oldValue);
+                }
             };
             headerGrid.GestureRecognizers.Add(tap);
             var wrapper = new VerticalStackLayout
@@ -581,14 +381,17 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
                 Padding = new Thickness(0, 4, 0, 0),
                 Children = { headerGrid, contentLayout }
             };
-            AddCustomChild(out var token, wrapper);
-            if (adder is not null) AddToAggregate(adder, token);
-            return this;
+            Register(token, wrapper, null, () => contentLayout.IsVisible, expanded =>
+            {
+                contentLayout.IsVisible = expanded;
+                chevron.Text = expanded ? "▼" : "▶";
+            });
+            return token;
         }
 
-        public ControllablePropertyPanelBuilder AddButton(out ControllablePropertyPanelBuilderControlToken<object?> token, string buttonText, Action<Button>? ButtonSetter = null)
+        public ControllablePropertyPanelBuilderControlToken<object?> AddButton(string buttonText, Action<Button>? ButtonSetter = null)
         {
-            var controlToken = token = new(this);
+            var controlToken = new ControllablePropertyPanelBuilderControlToken<object?>(this);
             var button = new Button
             {
                 Text = buttonText,
@@ -598,33 +401,10 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
             ButtonSetter?.Invoke(button);
             button.Clicked += (_, _) => controlToken.InvokeUpdated(null, null);
             Register(controlToken, button, null, () => null, _ => { });
-            return this;
+            return controlToken;
         }
 
-        public ControllablePropertyPanelBuilderControlToken<object?> AddButton(string buttonText, Action<Button>? ButtonSetter = null)
-        {
-            AddButton(out var token, buttonText, ButtonSetter);
-            return token;
-        }
-
-        public ControllablePropertyPanelBuilderControlToken<object?> AddButtonWithToken(string buttonText, Action<Button>? ButtonSetter = null)
-            => AddButton(buttonText, ButtonSetter);
-
-        public ControllablePropertyPanelBuilder AddButtonWithAdder(acppbcta adder, string buttonText, Action<Button>? ButtonSetter = null)
-        {
-            AddButton(out var token, buttonText, ButtonSetter);
-            return AddToAggregate(adder, token);
-        }
-
-        public ControllablePropertyPanelBuilder AddButton(string buttonText, EventHandler<EventArgs> onClick, Action<Button>? ButtonSetter = null)
-        {
-            AddButton(out var token, buttonText, ButtonSetter);
-            token.Updated += (s, e) => onClick(s, e);
-            return this;
-        }
-
-        public ControllablePropertyPanelBuilder AddIconTitleDescriptionCard(
-            out ControllablePropertyPanelBuilderControlToken<object?> token,
+        public ControllablePropertyPanelBuilderControlToken<object?> AddIconTitleDescriptionCard(
             ImageSource icon,
             string title,
             string description,
@@ -637,7 +417,7 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
             Action<Label>? TitleSetter = null,
             Action<Label>? DescriptionSetter = null)
         {
-            var controlToken = token = new(this);
+            var controlToken = new ControllablePropertyPanelBuilderControlToken<object?>(this);
             var iconImage = new Image
             {
                 Source = icon,
@@ -710,145 +490,76 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
                 card.GestureRecognizers.Add(gesture);
             }
             Register(controlToken, card, null, () => currentValue, value => currentValue = value);
-            return this;
-        }
-
-        public ControllablePropertyPanelBuilderControlToken<object?> AddIconTitleDescriptionCard(
-            ImageSource icon,
-            string title,
-            string description,
-            object? defaultValue = null,
-            object? tappedValue = null,
-            bool invokeOnTap = true,
-            Action<Border>? CardSetter = null,
-            Action<Border>? IconContainerSetter = null,
-            Action<Image>? IconSetter = null,
-            Action<Label>? TitleSetter = null,
-            Action<Label>? DescriptionSetter = null)
-        {
-            AddIconTitleDescriptionCard(out var token, icon, title, description, defaultValue, tappedValue, invokeOnTap, CardSetter, IconContainerSetter, IconSetter, TitleSetter, DescriptionSetter);
-            return token;
-        }
-
-        public ControllablePropertyPanelBuilderControlToken<object?> AddIconTitleDescriptionCardWithToken(
-            ImageSource icon,
-            string title,
-            string description,
-            object? defaultValue = null,
-            object? tappedValue = null,
-            bool invokeOnTap = true,
-            Action<Border>? CardSetter = null,
-            Action<Border>? IconContainerSetter = null,
-            Action<Image>? IconSetter = null,
-            Action<Label>? TitleSetter = null,
-            Action<Label>? DescriptionSetter = null)
-            => AddIconTitleDescriptionCard(icon, title, description, defaultValue, tappedValue, invokeOnTap, CardSetter, IconContainerSetter, IconSetter, TitleSetter, DescriptionSetter);
-
-        public ControllablePropertyPanelBuilder AddIconTitleDescriptionCardWithAdder(
-            acppbcta adder,
-            ImageSource icon,
-            string title,
-            string description,
-            object? defaultValue = null,
-            object? tappedValue = null,
-            bool invokeOnTap = true,
-            Action<Border>? CardSetter = null,
-            Action<Border>? IconContainerSetter = null,
-            Action<Image>? IconSetter = null,
-            Action<Label>? TitleSetter = null,
-            Action<Label>? DescriptionSetter = null)
-        {
-            AddIconTitleDescriptionCard(out var token, icon, title, description, defaultValue, tappedValue, invokeOnTap, CardSetter, IconContainerSetter, IconSetter, TitleSetter, DescriptionSetter);
-            return AddToAggregate(adder, token);
+            return controlToken;
         }
 
         /// <summary>
-        /// Adds a custom child view to the property panel and associates it with a property identified by the specified ID and default value, with an header label.
+        /// Adds a custom child view to the property panel and associates it with a property, with an optional header label.
         /// </summary>
         /// <remarks>
         /// Use this method to add a custom child view to the property panel, where the child view is created using the provided <paramref name="viewFactory"/> function. The <paramref name="valueProvider"/> function is used to retrieve the current value of the property, and the <paramref name="updateAction"/> function is used to update the property value when it changes.
         /// <para />
         /// <code>
-        /// cppb.AddCustomChild(out var token,
-        /// "Title",
-        /// (token) => 
-        /// {
-        ///     var entry = new Entry();
-        ///     entry.TextChanged += (_, e) => token.InvokeChanged(e.NewTextValue, e.OldTextValue);
-        ///     return entry;
-        /// },
-        /// (view) => view.Text,
-        /// (view, value) => view.Text = value,
-        /// "default value"
-        /// );
+        /// cppb.AddChildFromBuilder(
+        ///     "Title",
+        ///     token =>
+        ///     {
+        ///         var entry = new Entry();
+        ///         entry.TextChanged += (_, e) => token.InvokeUpdated(e.NewTextValue, e.OldTextValue);
+        ///         return entry;
+        ///     },
+        ///     view => view.Text,
+        ///     (view, value) => view.Text = value,
+        ///     "default value"
+        /// ).Assign(out var token);
         /// </code>
         /// </remarks>
         /// <typeparam name="TValueType">Type of the value associated with the custom child view</typeparam>
         /// <typeparam name="TValueContainerViewType">Type of the view that contains the value</typeparam>
-        /// <param name="token">A token that can be used to control the behavior of the custom child view</param>
         /// <param name="title">The title of the property</param>
         /// <param name="viewFactory">A function that creates the custom child view</param>
         /// <param name="valueProvider">A function that retrieves the current value of the property</param>
         /// <param name="updateAction">A function that updates the property value when it changes</param>
         /// <param name="defaultValue">The default value of the property</param>
-        /// <returns></returns>
-        public ControllablePropertyPanelBuilder AddChildFromBuilder<TValueContainerViewType, TValueType>(out ControllablePropertyPanelBuilderControlToken<TValueType> token, PropertyPanelItemLabel title, Func<ControllablePropertyPanelBuilderControlToken<TValueType>, TValueContainerViewType> viewFactory, Func<TValueContainerViewType, TValueType> valueProvider, Action<TValueContainerViewType, TValueType> updateAction, TValueType? defaultValue = default) where TValueContainerViewType : View
+        /// <returns>The control token for the created child view.</returns>
+        public ControllablePropertyPanelBuilderControlToken<TValueType> AddChildFromBuilder<TValueContainerViewType, TValueType>(PropertyPanelItemLabel? title, Func<ControllablePropertyPanelBuilderControlToken<TValueType>, TValueContainerViewType> viewFactory, Func<TValueContainerViewType, TValueType> valueProvider, Action<TValueContainerViewType, TValueType> updateAction, TValueType? defaultValue = default) where TValueContainerViewType : View
         {
-            token = new(this);
+            var token = new ControllablePropertyPanelBuilderControlToken<TValueType>(this);
             var view = viewFactory(token);
             if (defaultValue is not null) updateAction(view, defaultValue);
-            Register(token, view, title, () => valueProvider(view), (d) => updateAction(view, d));
-            return this;
-        }
-
-        public ControllablePropertyPanelBuilder AddChildFromBuilderWithAdder<TValueContainerViewType, TValueType>(acppbcta adder, PropertyPanelItemLabel title, Func<ControllablePropertyPanelBuilderControlToken<TValueType>, TValueContainerViewType> viewFactory, Func<TValueContainerViewType, TValueType> valueProvider, Action<TValueContainerViewType, TValueType> updateAction, TValueType? defaultValue = default) where TValueContainerViewType : View
-        {
-            AddChildFromBuilder(out var token, title, viewFactory, valueProvider, updateAction, defaultValue);
-            return AddToAggregate(adder, token);
+            Register(token, view, title, () => valueProvider(view), d => updateAction(view, d));
+            return token;
         }
 
         /// <summary>
-        /// Adds a custom child view to the property panel and associates it with a property identified by the specified ID and default value.
+        /// Adds a custom child view to the property panel and associates it with a property without a header label.
         /// </summary>
         /// <remarks>
         /// Use this method to add a custom child view to the property panel, where the child view is created using the provided <paramref name="viewFactory"/> function. The <paramref name="valueProvider"/> function is used to retrieve the current value of the property, and the <paramref name="updateAction"/> function is used to update the property value when it changes.
         /// <para />
         /// <code>
-        /// cppb.AddCustomChild(out var token,
-        /// (token) => 
-        /// {
-        ///     var entry = new Entry();
-        ///     entry.TextChanged += (_, e) => token.InvokeChanged(e.NewTextValue, e.OldTextValue);
-        ///     return entry;
-        /// },
-        /// (view) => view.Text,
-        /// (view, value) => view.Text = value,
-        /// "default value"
-        /// );
+        /// cppb.AddChildFromBuilder(
+        ///     token =>
+        ///     {
+        ///         var entry = new Entry();
+        ///         entry.TextChanged += (_, e) => token.InvokeUpdated(e.NewTextValue, e.OldTextValue);
+        ///         return entry;
+        ///     },
+        ///     view => view.Text,
+        ///     (view, value) => view.Text = value,
+        ///     "default value"
+        /// ).Assign(out var token);
         /// </code>
         /// </remarks>
         /// <typeparam name="TValueType">Type of the value associated with the custom child view</typeparam>
         /// <typeparam name="TValueContainerViewType">Type of the view that contains the value</typeparam>
-        /// <param name="token">A token that can be used to control the behavior of the custom child view</param>
         /// <param name="viewFactory">A function that creates the custom child view</param>
         /// <param name="valueProvider">A function that retrieves the current value of the property</param>
         /// <param name="updateAction">A function that updates the property value when it changes</param>
         /// <param name="defaultValue">The default value of the property</param>
-        /// <returns></returns>
-        public ControllablePropertyPanelBuilder AddChildFromBuilder<TValueContainerViewType, TValueType>(out ControllablePropertyPanelBuilderControlToken<TValueType> token, Func<ControllablePropertyPanelBuilderControlToken<TValueType>, TValueContainerViewType> viewFactory, Func<TValueContainerViewType, TValueType> valueProvider, Action<TValueContainerViewType, TValueType> updateAction, TValueType? defaultValue = default) where TValueContainerViewType : View
-        {
-            token = new(this);
-            var view = viewFactory(token);
-            if (defaultValue is not null) updateAction(view, defaultValue);
-            Register(token, view, null, () => valueProvider(view), (d) => updateAction(view, d));
-            return this;
-        }
-
-        public ControllablePropertyPanelBuilder AddChildFromBuilderWithAdder<TValueContainerViewType, TValueType>(acppbcta adder, Func<ControllablePropertyPanelBuilderControlToken<TValueType>, TValueContainerViewType> viewFactory, Func<TValueContainerViewType, TValueType> valueProvider, Action<TValueContainerViewType, TValueType> updateAction, TValueType? defaultValue = default) where TValueContainerViewType : View
-        {
-            AddChildFromBuilder(out var token, viewFactory, valueProvider, updateAction, defaultValue);
-            return AddToAggregate(adder, token);
-        }
+        /// <returns>The control token for the created child view.</returns>
+        public ControllablePropertyPanelBuilderControlToken<TValueType> AddChildFromBuilder<TValueContainerViewType, TValueType>(Func<ControllablePropertyPanelBuilderControlToken<TValueType>, TValueContainerViewType> viewFactory, Func<TValueContainerViewType, TValueType> valueProvider, Action<TValueContainerViewType, TValueType> updateAction, TValueType? defaultValue = default) where TValueContainerViewType : View
+            => AddChildFromBuilder(null, viewFactory, valueProvider, updateAction, defaultValue);
 
         /// <summary>
         /// Adds a custom static child view to the property panel.
@@ -857,45 +568,25 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
         /// This method allows you to add a custom static child view to the property panel. The provided <paramref name="content"/> view will be added as a child with a token that can be used to control its visibility and enabled state, but without any associated property or value change notifications.
         /// </remarks>
         /// <param name="content">The view to add as a child</param>
-        /// <returns></returns>
-        public ControllablePropertyPanelBuilder AddCustomChild(out ControllablePropertyPanelBuilderControlToken token, View content)
+        /// <returns>The control token for the added view.</returns>
+        public ControllablePropertyPanelBuilderControlToken AddCustomChild(View content)
         {
-            token = new ControllablePropertyPanelBuilderControlToken(this, content, null, null);
+            var token = new ControllablePropertyPanelBuilderControlToken(this, content, null, null);
             allTokens.Add(token);
-            return this;
+            return token;
         }
 
         /// <summary>
-        /// Adds a custom static view to the property panel.
+        /// Adds a custom static child view with a header label to the property panel.
         /// </summary>
-        /// <remarks>
-        /// This method allows you to add a custom static child view to the property panel. The provided <paramref name="content"/> view will be added as a child without any associated property or value change notifications.
-        /// </remarks>
+        /// <param name="title">The header label of the child view</param>
         /// <param name="content">The view to add as a child</param>
-        /// <returns></returns>
-        public ControllablePropertyPanelBuilder AddCustomChild(View content)
+        /// <returns>The control token for the added view.</returns>
+        public ControllablePropertyPanelBuilderControlToken AddCustomChild(PropertyPanelItemLabel title, View content)
         {
-            AddCustomChild(out _, content);
-            return this;
-        }
-
-        public ControllablePropertyPanelBuilder AddCustomChildWithAdder(acppbcta adder, View content)
-        {
-            AddCustomChild(out var token, content);
-            return AddToAggregate(adder, token);
-        }
-
-        public ControllablePropertyPanelBuilder AddCustomChild(out ControllablePropertyPanelBuilderControlToken token, PropertyPanelItemLabel title, View content)
-        {
-            token = new(this, content, title.LabelConfigure(), null);
+            var token = new ControllablePropertyPanelBuilderControlToken(this, content, title.LabelConfigure(), null);
             allTokens.Add(token);
-            return this;
-        }
-        public ControllablePropertyPanelBuilder AddCustomChildWithAdder(out ControllablePropertyPanelBuilderControlToken token, PropertyPanelItemLabel title, View content)
-        {
-            token = new(this, content, title.LabelConfigure(), null);
-            allTokens.Add(token);
-            return this;
+            return token;
         }
 
 
@@ -980,18 +671,6 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
             allTokens.AddRange(another.allTokens);
             another.AnyPropertyChanged += AnyPropertyChanged;
             another.valid = false;
-            return this;
-        }
-
-        private ControllablePropertyPanelBuilder AddToAggregate(acppbcta adder, ControllablePropertyPanelBuilderControlToken token)
-        {
-            adder.Token.Add(adder, token);
-            return this;
-        }
-
-        private ControllablePropertyPanelBuilder AddToAggregate(acppbcta adder, ControllablePropertyPanelBuilderControlToken token, string id)
-        {
-            adder.Token.Add(new acppbcta(adder.Token, id), token);
             return this;
         }
 
@@ -1128,7 +807,10 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
         /// </summary>
         public View? HeaderView { get; internal set; }
 
-        public cppb Parent { get => _parent; }
+        /// <summary>
+        /// Referenced to the parent <see cref="ControllablePropertyPanelBuilder"/>
+        /// </summary>
+        public cppb Controls { get => _parent; }
 
         /// <summary>
         /// Called on update.
@@ -1138,6 +820,12 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
         public bool IsVisible { get => _itemContainer.IsVisible; set => _itemContainer.IsVisible = value; }
 
         public bool IsEnabled { get => View.IsEnabled; set => View.IsEnabled = value; }
+
+        public ControllablePropertyPanelBuilderControlToken Assign(out ControllablePropertyPanelBuilderControlToken token)
+        {
+            token = this;
+            return this;
+        }
 
         /// <summary>
         /// A human-readable Id for custom usage, i.e. marking property's internal Id.
@@ -1159,8 +847,55 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
             return this;
         }
 
+        public ControllablePropertyPanelBuilderControlToken SetVisible(bool isVisible)
+        {
+            IsVisible = isVisible;
+            return this;
+        }
+
+        public ControllablePropertyPanelBuilderControlToken SetEnabled(bool isEnabled)
+        {
+            IsEnabled = isEnabled;
+            return this;
+        }
+
+        public ControllablePropertyPanelBuilderControlToken ListenToChanges(EventHandler<ControllablePropertyPanelPropertyChangedEventArgs> handler)
+        {
+            Updated += handler;
+            return this;
+        }
+
+        public ControllablePropertyPanelBuilderControlToken ListenToChanges(Action<ControllablePropertyPanelPropertyChangedEventArgs> handler)
+        {
+            Updated += (_, e) => handler(e);
+            return this;
+        }
+
+        public ControllablePropertyPanelBuilderControlToken ListenToChanges(Action handler)
+        {
+            Updated += (_, _) => handler();
+            return this;
+        }
+
+        public ControllablePropertyPanelBuilderControlToken RegisterTo(acppbcta adder)
+        {
+            adder.Token.Add(adder, this);
+            return this;
+        }
+
+        public ControllablePropertyPanelBuilderControlToken RegisterTo(AggregatedControllablePropertyPanelBuilderControlToken aggregator, string? id = null)
+        {
+            aggregator.Add(this, id);
+            return this;
+        }
+
         internal View SetContainer(View container)
         {
+            if (_itemContainer is not null && !ReferenceEquals(_itemContainer, container) && !_itemContainer.IsVisible)
+            {
+                container.IsVisible = false;
+                _itemContainer.IsVisible = true;
+            }
             _itemContainer = container;
             return container;
         }
@@ -1200,10 +935,42 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
         {
             if (token is null) throw new ArgumentNullException(nameof(token));
             if (string.IsNullOrWhiteSpace(token.Id)) throw new ArgumentException("Token Id cannot be null or whitespace.", nameof(token));
-            if (ct.Id is null) ct.SetId(token.Id);
-            else if (ct.Id != token.Id) throw new ArgumentException("The control token already has a different Id.", nameof(ct));
+            Add(ct, token.Id);
+        }
+
+        internal void Add(ControllablePropertyPanelBuilderControlToken ct, string? id = null)
+        {
+            if (ct is null) throw new ArgumentNullException(nameof(ct));
+            if (id is not null)
+            {
+                if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("Token Id cannot be null or whitespace.", nameof(id));
+                if (ct.Id is null) ct.SetId(id);
+                else if (ct.Id != id) throw new ArgumentException("The control token already has a different Id.", nameof(ct));
+            }
+            else if (string.IsNullOrWhiteSpace(ct.Id))
+            {
+                throw new ArgumentException("Token Id must be set before registering to an aggregator when no Id is provided.", nameof(ct));
+            }
             _tokens.Add(ct);
             ct.Updated += (_, e) => Updated?.Invoke(ct, e);
+        }
+
+        public AggregatedControllablePropertyPanelBuilderControlToken ListenToChanges(EventHandler<ControllablePropertyPanelPropertyChangedEventArgs> handler)
+        {
+            Updated += handler;
+            return this;
+        }
+
+        public AggregatedControllablePropertyPanelBuilderControlToken ListenToChanges(Action<ControllablePropertyPanelPropertyChangedEventArgs> handler)
+        {
+            Updated += (_, e) => handler(e);
+            return this;
+        }
+
+        public AggregatedControllablePropertyPanelBuilderControlToken ListenToChanges(Action handler)
+        {
+            Updated += (_, _) => handler();
+            return this;
         }
 
         public record AggregatedControllablePropertyPanelBuilderControlTokenAppender
@@ -1256,6 +1023,12 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
             this.Updated += (_, e) => base.InvokeUpdated(e);
         }
 
+        public ControllablePropertyPanelBuilderControlToken<TValueType> Assign(out ControllablePropertyPanelBuilderControlToken<TValueType> token)
+        {
+            token = this;
+            return this;
+        }
+
         /// <summary>
         /// The value inside this field.
         /// </summary>
@@ -1289,6 +1062,18 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
             return this;
         }
 
+        public new ControllablePropertyPanelBuilderControlToken<TValueType> SetVisible(bool isVisible)
+        {
+            IsVisible = isVisible;
+            return this;
+        }
+
+        public new ControllablePropertyPanelBuilderControlToken<TValueType> SetEnabled(bool isEnabled)
+        {
+            IsEnabled = isEnabled;
+            return this;
+        }
+
         public ControllablePropertyPanelBuilderControlToken<TValueType> ListenToChanges(EventHandler<ControllablePropertyPanelPropertyChangedEventArgs<TValueType>> handler)
         {
             Updated += handler;
@@ -1299,6 +1084,24 @@ namespace projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders
         public ControllablePropertyPanelBuilderControlToken<TValueType> ListenToChanges(Action<ControllablePropertyPanelPropertyChangedEventArgs<TValueType>> handler)
         {
             Updated += (_, e) => handler(e);
+            return this;
+        }
+
+        public new ControllablePropertyPanelBuilderControlToken<TValueType> ListenToChanges(Action handler)
+        {
+            Updated += (_, _) => handler();
+            return this;
+        }
+
+        public new ControllablePropertyPanelBuilderControlToken<TValueType> RegisterTo(acppbcta adder)
+        {
+            adder.Token.Add(adder, this);
+            return this;
+        }
+
+        public new ControllablePropertyPanelBuilderControlToken<TValueType> RegisterTo(AggregatedControllablePropertyPanelBuilderControlToken aggregator, string? id = null)
+        {
+            aggregator.Add(this, id);
             return this;
         }
 

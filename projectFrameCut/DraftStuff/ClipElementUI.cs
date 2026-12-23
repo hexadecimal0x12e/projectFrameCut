@@ -297,7 +297,86 @@ namespace projectFrameCut.DraftStuff
             }
         }
 
+        internal const string ClipLockBadgeClassId = "ClipLockIndicatorBadge";
+        private bool _hasClipLockIndicator;
+        private bool _isClipLockedBySelf;
+        private string? _clipLockOwnerText;
+
         internal bool HasInitializationFailureIndicator { get; private set; }
+
+        public void ApplyClipLockIndicator(bool isLocked, bool isLockedBySelf, string? ownerDisplayName)
+        {
+            _hasClipLockIndicator = isLocked;
+            _isClipLockedBySelf = isLocked && isLockedBySelf;
+            _clipLockOwnerText = isLocked ? ownerDisplayName : null;
+            SyncClipLockIndicatorVisual();
+        }
+
+        private void SyncClipLockIndicatorVisual()
+        {
+            if (Clip.Content is not Grid grid) return;
+
+            for (int i = grid.Children.Count - 1; i >= 0; i--)
+            {
+                if (grid.Children[i] is Element element && element.ClassId == ClipLockBadgeClassId)
+                {
+                    grid.Children.RemoveAt(i);
+                }
+            }
+
+            if (!_hasClipLockIndicator)
+            {
+                if (!HasInitializationFailureIndicator)
+                {
+                    ToolTipProperties.SetText(Clip, DisplayName);
+                    SemanticProperties.SetDescription(Clip, $"{DisplayName}, {TypeName}");
+                }
+                return;
+            }
+
+            var badge = new Border
+            {
+                ClassId = ClipLockBadgeClassId,
+                InputTransparent = true,
+                ZIndex = 20,
+                HorizontalOptions = LayoutOptions.End,
+                VerticalOptions = LayoutOptions.Start,
+                Margin = new Thickness(0, 4, 4, 0),
+                Padding = new Thickness(5, 2),
+                StrokeThickness = 1,
+                StrokeShape = new RoundRectangle { CornerRadius = 8 },
+                BackgroundColor = _isClipLockedBySelf
+                    ? Color.FromArgb("#CC064E3B")
+                    : Color.FromArgb("#CC1F2937"),
+                Stroke = _isClipLockedBySelf
+                    ? Color.FromArgb("#10B981")
+                    : Color.FromArgb("#F59E0B"),
+                Content = new Label
+                {
+                    ClassId = ClipLockBadgeClassId,
+                    Text = "\ue897",
+                    FontFamily = "Icons",
+                    FontSize = 13,
+                    TextColor = _isClipLockedBySelf
+                        ? Color.FromArgb("#34D399")
+                        : Color.FromArgb("#FBBF24"),
+                    InputTransparent = true,
+                    VerticalOptions = LayoutOptions.Center,
+                    HorizontalOptions = LayoutOptions.Center
+                }
+            };
+            grid.Children.Add(badge);
+            Grid.SetColumn(badge, 1);
+
+            if (!HasInitializationFailureIndicator)
+            {
+                var lockText = _isClipLockedBySelf
+                    ? Localized.DraftPage_ClipLock_LockedBySelf
+                    : Localized.DraftPage_ClipLock_LockedBadgeTooltip(_clipLockOwnerText ?? "?");
+                ToolTipProperties.SetText(Clip, $"{DisplayName}\n{lockText}");
+                SemanticProperties.SetDescription(Clip, $"{DisplayName}, {lockText}");
+            }
+        }
 
         public void ApplyInitializationFailureIndicator()
         {
@@ -347,6 +426,7 @@ namespace projectFrameCut.DraftStuff
                     foreach (var indicator in indicators) row.Children.Remove(indicator);
                 }
             }
+            SyncClipLockIndicatorVisual();
         }
 
         public bool IsExtraDataOptionIsTrue(string option) => ExtraData.TryGetValue(option, out var o) && IsObjectTrue(o);
@@ -483,6 +563,7 @@ namespace projectFrameCut.DraftStuff
 
             ToolTipProperties.SetText(Clip, DisplayName);
             SemanticProperties.SetDescription(Clip, $"{DisplayName}, {TypeName}");
+            SyncClipLockIndicatorVisual();
 
         }
 

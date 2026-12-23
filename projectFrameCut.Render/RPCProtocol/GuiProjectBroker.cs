@@ -53,7 +53,8 @@ public sealed class GuiProjectBroker(EditingStateClient? editing = null) : IDisp
         session.Progress.Clear();
     }
 
-    public async Task<GuiProjectResult> InvokeAsync(Guid id, GuiProjectRequest request, CancellationToken ct, Guid connectionId = default)
+    public async Task<GuiProjectResult> InvokeAsync(Guid id, GuiProjectRequest request, CancellationToken ct, Guid connectionId = default,
+        Guid editingSessionId = default, int editingSessionRole = 0)
     {
         var session = Get(id);
         if (!Enum.IsDefined(request.Operation) || request.RequestId == Guid.Empty || request.TimeoutSeconds is < 1 or > 3600
@@ -77,7 +78,14 @@ public sealed class GuiProjectBroker(EditingStateClient? editing = null) : IDisp
         timeout.CancelAfter(TimeSpan.FromSeconds(request.TimeoutSeconds));
         try
         {
-            await session.Queue.Writer.WriteAsync(new() { SessionId = id, Request = request, ConnectionId = connectionId }, timeout.Token).ConfigureAwait(false);
+            await session.Queue.Writer.WriteAsync(new()
+            {
+                SessionId = id,
+                Request = request,
+                ConnectionId = connectionId,
+                EditingSessionId = editingSessionId,
+                EditingSessionRole = editingSessionRole,
+            }, timeout.Token).ConfigureAwait(false);
             return await completion.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (session.Lifetime.IsCancellationRequested)
@@ -137,7 +145,11 @@ public sealed class GuiProjectBroker(EditingStateClient? editing = null) : IDisp
 
     public IRenderService Bind(Guid id, bool suppressConnectionNotification, string pipeToken) => new BoundService(this, id, suppressConnectionNotification, pipeToken);
 
-    private sealed class BoundService(GuiProjectBroker broker, Guid id, bool suppressConnectionNotification, string pipeToken = "") : IRenderService, IRenderConnectionObserver
+    public IRenderService Bind(Guid id, bool suppressConnectionNotification, string pipeToken, Guid editingSessionId, int editingSessionRole)
+        => new BoundService(this, id, suppressConnectionNotification, pipeToken, editingSessionId, editingSessionRole);
+
+    private sealed class BoundService(GuiProjectBroker broker, Guid id, bool suppressConnectionNotification, string pipeToken = "",
+        Guid editingSessionId = default, int editingSessionRole = 0) : IRenderService, IRenderConnectionObserver
     {
         public void Connected(string clientId) => broker.NotifyConnected(id, suppressConnectionNotification ? string.Empty : clientId, pipeToken);
         public async ValueTask DisconnectedAsync(Guid connectionId)
@@ -171,7 +183,8 @@ public sealed class GuiProjectBroker(EditingStateClient? editing = null) : IDisp
                 }),
                 RenderOperation.GetGuiProjectSession => RenderRpcSerializer.Serialize(new GuiProjectSession { SessionId = id, SupportsBatch = true }),
                 RenderOperation.InvokeGuiProject => RenderRpcSerializer.Serialize(await broker.InvokeAsync(id,
-                    RenderRpcSerializer.Deserialize<GuiProjectRequest>(request.Payload), cancellationToken, request.ConnectionId).ConfigureAwait(false)),
+                    RenderRpcSerializer.Deserialize<GuiProjectRequest>(request.Payload), cancellationToken, request.ConnectionId,
+                    editingSessionId, editingSessionRole).ConfigureAwait(false)),
                 _ => throw new UnauthorizedAccessException("Operation is unavailable on a GUI project connection."),
             };
             return new() { RequestId = request.RequestId, Payload = payload };
@@ -208,7 +221,7 @@ public sealed class GuiProjectBroker(EditingStateClient? editing = null) : IDisp
                 },
                 ParametersJson = restore is null ? "{}" : JsonSerializer.Serialize(new { restore.SnapshotId }),
                 TimeoutSeconds = timeoutSeconds,
-            }, cancellationToken, request.ConnectionId).ConfigureAwait(false);
+            }, cancellationToken, request.ConnectionId, editingSessionId, editingSessionRole).ConfigureAwait(false);
             if (result.Error is not null) return new() { RequestId = request.RequestId, Error = result.Error };
 
             var payload = request.Operation == RenderOperation.GetProjectHistory

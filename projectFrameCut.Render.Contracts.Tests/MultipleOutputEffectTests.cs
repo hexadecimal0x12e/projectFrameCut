@@ -15,6 +15,7 @@ public sealed class MultipleOutputEffectTests
         params EffectArgumentFieldDescriptor[] fields) : EffectProviderBase, IEffectProvider, IMultipleOutputEffectProvider
     {
         public override bool IsDeterministic => true;
+        public override IReadOnlyList<EffectStage> SupportedStages => EffectStages.Values;
 
         public override string TypeName => "TestMultipleOutput";
         public override string FromPlugin => "test.multiple";

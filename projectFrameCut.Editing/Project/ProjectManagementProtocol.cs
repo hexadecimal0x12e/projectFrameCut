@@ -1,7 +1,43 @@
+using System.ComponentModel;
+using System.Text.Json;
 using projectFrameCut.Render.Contracts;
 using ProtoBuf;
 
 namespace projectFrameCut.Editing;
+
+[ProtoContract]
+public enum ProjectOpenMode
+{
+    [ProtoEnum] Default = 0,
+    [ProtoEnum] JoinAsMaster = 1,
+    [ProtoEnum] JoinAsSlave = 2,
+    [ProtoEnum] TakeoverOwner = 3,
+}
+
+public sealed record ProjectOwnerOccupiedDetails(
+    bool OwnerOccupied,
+    bool CanJoin,
+    bool CanTakeover,
+    string OwnerDisplayName = "",
+    int ActiveSessionCount = 0)
+{
+    public string Serialize() => JsonSerializer.Serialize(this);
+
+    public static bool TryParse(string? details, out ProjectOwnerOccupiedDetails? result)
+    {
+        result = null;
+        if (string.IsNullOrWhiteSpace(details)) return false;
+        try
+        {
+            result = JsonSerializer.Deserialize<ProjectOwnerOccupiedDetails>(details);
+            return result is not null;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+}
 
 public enum ProjectManagementOperation
 {
@@ -67,6 +103,8 @@ public sealed class ProjectManagementRequest
     [ProtoMember(13)] public long Offset { get; set; }
     [ProtoMember(14)] public byte[] Content { get; set; } = [];
     [ProtoMember(15)] public long Length { get; set; }
+    [ProtoMember(16)] public ProjectOpenMode OpenMode { get; set; } = ProjectOpenMode.Default;
+    [ProtoMember(17)] public string ClientDisplayName { get; set; } = "";
 }
 
 [ProtoContract]
@@ -83,6 +121,8 @@ public sealed class ManagedProjectSessionInfo
     [ProtoMember(2)] public string RelativeAddress { get; set; } = "";
     [ProtoMember(3)] public string Token { get; set; } = "";
     [ProtoMember(4)] public int TimeoutSeconds { get; set; }
+    [ProtoMember(5), DefaultValue(EditingSessionRole.Owner)] public EditingSessionRole Role { get; set; } = EditingSessionRole.Owner;
+    [ProtoMember(6)] public Guid EditingSessionId { get; set; }
 }
 
 [ProtoContract]

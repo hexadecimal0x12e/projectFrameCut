@@ -1319,6 +1319,7 @@ public partial class DraftPage
                 Stage = (int)stage,
                 TargetSupportedStages = targetSupportedStages.Select(s => (int)s).ToList(),
                 Basis = CaptureEditingDraft(draft, change, noSave: false),
+                OnBehalfOfSessionId = ActingEditingSessionId,
             });
             if (response.Version is { } version) InitializeEditingVersion(version);
         }

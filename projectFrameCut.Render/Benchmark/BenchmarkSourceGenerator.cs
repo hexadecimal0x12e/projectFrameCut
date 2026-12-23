@@ -1,14 +1,15 @@
 using projectFrameCut.Drawing.Text;
 using projectFrameCut.Drawing.Text.Entry;
+using projectFrameCut.Render.Compose;
 using projectFrameCut.Render.ClipsAndTracks;
+using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Shared;
 using System;
 using System.Collections.Generic;
-using System.Text;
-using System.Text.Json;
+using System.Linq;
 
 namespace projectFrameCut.Render.Benchmark
 {
@@ -18,7 +19,8 @@ namespace projectFrameCut.Render.Benchmark
     /// </summary>
     public static class BenchmarkSourceGenerator
     {
-        private const string PluginId = "projectFrameCut.Render.Plugins.InternalPluginBase";
+        private static readonly IReadOnlyDictionary<string, Func<IEffectProvider>> EffectProviderFactories =
+            new projectFrameCut.Render.Plugin.InternalPluginBase().EffectProviderProvider;
 
         /// <summary>
         /// 生成一个复杂的测试草稿结构。
@@ -79,6 +81,8 @@ namespace projectFrameCut.Render.Benchmark
                 // ═══════════════════════════════════════════════════════════
                 JitterClipA(width, height, frameTime),
                 JitterClipB(width, height, frameTime),
+                DynamicBindingClip(width, height, frameTime),
+                ScreenBlendClip(width, height, frameTime),
 
                 // ═══════════════════════════════════════════════════════════
                 //  7. 文字层 (Layer 4) — 多段文字叠加，部分带效果
@@ -98,6 +102,12 @@ namespace projectFrameCut.Render.Benchmark
                 FrameCounter(width, height, totalFrames, frameTime),
             };
 
+            foreach (var clip in clips)
+            {
+                clip.ExtraData ??= new Dictionary<string, object>();
+                clip.ExtraData[DynamicEffectCalculation.ModeKey] = "dynamic";
+            }
+
             return clips.ToArray();
         }
 
@@ -116,6 +126,7 @@ namespace projectFrameCut.Render.Benchmark
             B = (ushort)(0x50 * 257), // #2C3E50
             ExtendToWholeDraft = true,
             FrameTime = frameTime,
+            EffectProviders = CreateEffectProviders(),
         };
 
         // ────────────────────────────────────────────────────────────────
@@ -137,6 +148,7 @@ namespace projectFrameCut.Render.Benchmark
             G = (ushort)(0x4C * 257),
             B = (ushort)(0x3C * 257), // #E74C3C
             FrameTime = frameTime,
+            EffectProviders = CreateEffectProviders(),
         };
 
         private static SolidColorClip GreenSegment(int width, int height, float frameTime) => new()
@@ -154,6 +166,7 @@ namespace projectFrameCut.Render.Benchmark
             G = (ushort)(0xCC * 257),
             B = (ushort)(0x71 * 257), // #2ECC71
             FrameTime = frameTime,
+            EffectProviders = CreateEffectProviders(),
         };
 
         private static SolidColorClip BlueSegment(int width, int height, float frameTime) => new()
@@ -171,6 +184,7 @@ namespace projectFrameCut.Render.Benchmark
             G = (ushort)(0x98 * 257),
             B = (ushort)(0xDB * 257), // #3498DB
             FrameTime = frameTime,
+            EffectProviders = CreateEffectProviders(),
         };
 
         private static SolidColorClip OrangeSegment(int width, int height, float frameTime) => new()
@@ -188,6 +202,7 @@ namespace projectFrameCut.Render.Benchmark
             G = (ushort)(0x7E * 257),
             B = (ushort)(0x22 * 257), // #E67E22
             FrameTime = frameTime,
+            EffectProviders = CreateEffectProviders(),
         };
 
         private static SolidColorClip PurpleSegment(int width, int height, float frameTime) => new()
@@ -205,6 +220,7 @@ namespace projectFrameCut.Render.Benchmark
             G = (ushort)(0x59 * 257),
             B = (ushort)(0xB6 * 257), // #9B59B6
             FrameTime = frameTime,
+            EffectProviders = CreateEffectProviders(),
         };
 
         // ────────────────────────────────────────────────────────────────
@@ -228,6 +244,7 @@ namespace projectFrameCut.Render.Benchmark
             B = (ushort)(0x2E * 257), // #1A1A2E
             A = 0.85f,
             FrameTime = frameTime,
+            EffectProviders = CreateEffectProviders(),
         };
 
         // ────────────────────────────────────────────────────────────────
@@ -249,20 +266,10 @@ namespace projectFrameCut.Render.Benchmark
             G = (ushort)(0x4C * 257),
             B = (ushort)(0x3C * 257),
             FrameTime = frameTime,
-            Effects =
-            [
-                new EffectAndMixtureJSONStructure
-                {
-                    TypeName = "Blur",
-                    FromPlugin = PluginId,
-                    Enabled = true,
-                    Index = 1,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "Sigma", 8.0f },
-                    },
-                },
-            ],
+            EffectProviders = CreateEffectProviders(("Blur", new Dictionary<string, object>
+            {
+                { "Sigma", 8.0f },
+            })),
         };
 
         private static SolidColorClip RotationDemoClip(int width, int height, float frameTime) => new()
@@ -281,6 +288,7 @@ namespace projectFrameCut.Render.Benchmark
             B = (ushort)(0x71 * 257),
             Rotation = 15f,
             FrameTime = frameTime,
+            EffectProviders = CreateEffectProviders(),
         };
 
         private static SolidColorClip SharpenDemoClip(int width, int height, float frameTime) => new()
@@ -298,20 +306,10 @@ namespace projectFrameCut.Render.Benchmark
             G = (ushort)(0x98 * 257),
             B = (ushort)(0xDB * 257),
             FrameTime = frameTime,
-            Effects =
-            [
-                new EffectAndMixtureJSONStructure
-                {
-                    TypeName = "Sharpen",
-                    FromPlugin = PluginId,
-                    Enabled = true,
-                    Index = 1,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "Amount", 2.5f },
-                    },
-                },
-            ],
+            EffectProviders = CreateEffectProviders(("Sharpen", new Dictionary<string, object>
+            {
+                { "Amount", 2.5f },
+            })),
         };
 
         private static SolidColorClip VignetteDemoClip(int width, int height, float frameTime) => new()
@@ -329,21 +327,11 @@ namespace projectFrameCut.Render.Benchmark
             G = (ushort)(0x7E * 257),
             B = (ushort)(0x22 * 257),
             FrameTime = frameTime,
-            Effects =
-            [
-                new EffectAndMixtureJSONStructure
-                {
-                    TypeName = "Vignette",
-                    FromPlugin = PluginId,
-                    Enabled = true,
-                    Index = 1,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "Strength", 0.7f },
-                        { "Radius", 0.5f },
-                    },
-                },
-            ],
+            EffectProviders = CreateEffectProviders(("Vignette", new Dictionary<string, object>
+            {
+                { "Strength", 0.7f },
+                { "Radius", 0.5f },
+            })),
         };
 
         // ────────────────────────────────────────────────────────────────
@@ -365,40 +353,21 @@ namespace projectFrameCut.Render.Benchmark
             G = (ushort)(0x4C * 257),
             B = (ushort)(0x3C * 257),
             FrameTime = frameTime,
-            Effects =
-            [
-                new EffectAndMixtureJSONStructure
+            EffectProviders = CreateEffectProviders(
+                ("FadeOpacity", new Dictionary<string, object> { { "Opacity", 0.85f } }),
+                ("ColorAdjustment", new Dictionary<string, object>
                 {
-                    TypeName = "FadeOpacity",
-                    FromPlugin = PluginId,
-                    Enabled = true,
-                    Index = 1,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "Opacity", 0.85f },
-                    },
-                },
-                new EffectAndMixtureJSONStructure
-                {
-                    TypeName = "ColorAdjustment",
-                    FromPlugin = PluginId,
-                    Enabled = true,
-                    Index = 2,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "Brightness", 1.1f },
-                        { "Contrast", 1.15f },
-                        { "Saturation", 1.2f },
-                        { "Hue", 0f },
-                        { "Gamma", 1.0f },
-                        { "Vibrance", 0.1f },
-                        { "Temperature", 0f },
-                        { "Invert", false },
-                        { "Grayscale", 0f },
-                        { "Opacity", 1.0f },
-                    },
-                },
-            ],
+                    { "Brightness", 1.1f },
+                    { "Contrast", 1.15f },
+                    { "Saturation", 1.2f },
+                    { "Hue", 0f },
+                    { "Gamma", 1.0f },
+                    { "Vibrance", 0.1f },
+                    { "Temperature", 0f },
+                    { "Invert", false },
+                    { "Grayscale", 0f },
+                    { "Opacity", 1.0f },
+                })),
         };
 
         private static SolidColorClip EffectChainClip2(int width, int height, float frameTime) => new()
@@ -416,42 +385,10 @@ namespace projectFrameCut.Render.Benchmark
             G = (ushort)(0xCC * 257),
             B = (ushort)(0x71 * 257),
             FrameTime = frameTime,
-            Effects =
-            [
-                new EffectAndMixtureJSONStructure
-                {
-                    TypeName = "Blur",
-                    FromPlugin = PluginId,
-                    Enabled = true,
-                    Index = 1,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "Sigma", 3.0f },
-                    },
-                },
-                new EffectAndMixtureJSONStructure
-                {
-                    TypeName = "Sharpen",
-                    FromPlugin = PluginId,
-                    Enabled = true,
-                    Index = 2,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "Amount", 1.5f },
-                    },
-                },
-                new EffectAndMixtureJSONStructure
-                {
-                    TypeName = "FadeOpacity",
-                    FromPlugin = PluginId,
-                    Enabled = true,
-                    Index = 3,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "Opacity", 0.8f },
-                    },
-                },
-            ],
+            EffectProviders = CreateEffectProviders(
+                ("Blur", new Dictionary<string, object> { { "Sigma", 3.0f } }),
+                ("Sharpen", new Dictionary<string, object> { { "Amount", 1.5f } }),
+                ("FadeOpacity", new Dictionary<string, object> { { "Opacity", 0.8f } })),
         };
 
         private static SolidColorClip EffectChainClip3(int width, int height, float frameTime) => new()
@@ -470,33 +407,17 @@ namespace projectFrameCut.Render.Benchmark
             B = (ushort)(0xB6 * 257),
             Rotation = 8f,
             FrameTime = frameTime,
-            Effects =
-            [
-                new EffectAndMixtureJSONStructure
+            EffectProviders = CreateEffectProviders(
+                ("Flip", new Dictionary<string, object>
                 {
-                    TypeName = "Flip",
-                    FromPlugin = PluginId,
-                    Enabled = true,
-                    Index = 1,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "Horizontal", true },
-                        { "Vertical", false },
-                    },
-                },
-                new EffectAndMixtureJSONStructure
+                    { "Horizontal", true },
+                    { "Vertical", false },
+                }),
+                ("Vignette", new Dictionary<string, object>
                 {
-                    TypeName = "Vignette",
-                    FromPlugin = PluginId,
-                    Enabled = true,
-                    Index = 2,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "Strength", 0.4f },
-                        { "Radius", 0.7f },
-                    },
-                },
-            ],
+                    { "Strength", 0.4f },
+                    { "Radius", 0.7f },
+                })),
         };
 
         // ────────────────────────────────────────────────────────────────
@@ -519,24 +440,13 @@ namespace projectFrameCut.Render.Benchmark
             B = (ushort)(0x0F * 257), // #F1C40F
             A = 0.9f,
             FrameTime = frameTime,
-            Effects =
-            [
-                new EffectAndMixtureJSONStructure
-                {
-                    TypeName = "Jitter",
-                    FromPlugin = PluginId,
-                    IsContinuousEffect = true,
-                    Enabled = true,
-                    Index = 1,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "MaxOffsetX", 15 },
-                        { "MaxOffsetY", 10 },
-                        { "Seed", 42 },
-                        { "Direction", "Both" },
-                    },
-                },
-            ],
+            EffectProviders = CreateEffectProviders(("Jitter", new Dictionary<string, object>
+            {
+                { "MaxOffsetX", 15 },
+                { "MaxOffsetY", 10 },
+                { "Seed", 42 },
+                { "Direction", "Both" },
+            })),
         };
 
         private static SolidColorClip JitterClipB(int width, int height, float frameTime) => new()
@@ -555,24 +465,52 @@ namespace projectFrameCut.Render.Benchmark
             B = (ushort)(0x9C * 257), // #1ABC9C
             A = 0.9f,
             FrameTime = frameTime,
-            Effects =
-            [
-                new EffectAndMixtureJSONStructure
-                {
-                    TypeName = "Jitter",
-                    FromPlugin = PluginId,
-                    IsContinuousEffect = true,
-                    Enabled = true,
-                    Index = 1,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "MaxOffsetX", 25 },
-                        { "MaxOffsetY", 0 },
-                        { "Seed", 99 },
-                        { "Direction", "XOnly" },
-                    },
-                },
-            ],
+            EffectProviders = CreateEffectProviders(("Jitter", new Dictionary<string, object>
+            {
+                { "MaxOffsetX", 25 },
+                { "MaxOffsetY", 0 },
+                { "Seed", 99 },
+                { "Direction", "XOnly" },
+            })),
+        };
+
+        private static SolidColorClip DynamicBindingClip(int width, int height, float frameTime) => new()
+        {
+            Id = Guid.NewGuid(),
+            Name = "Dynamic Binding Pipeline",
+            LayerIndex = 3,
+            StartFrame = 100,
+            Duration = 100,
+            TargetWidth = 240,
+            TargetHeight = 140,
+            TargetX = width / 2 - 120,
+            TargetY = height / 2 - 70,
+            R = (ushort)(0x16 * 257),
+            G = (ushort)(0xA0 * 257),
+            B = (ushort)(0x85 * 257),
+            A = 0.9f,
+            FrameTime = frameTime,
+            EffectProviders = CreateDynamicJitterProviders(),
+        };
+
+        private static SolidColorClip ScreenBlendClip(int width, int height, float frameTime) => new()
+        {
+            Id = Guid.NewGuid(),
+            Name = "Screen Blend Pipeline",
+            LayerIndex = 0,
+            SubLayerIndex = 2,
+            StartFrame = 80,
+            Duration = 100,
+            TargetWidth = width / 2,
+            TargetHeight = height / 2,
+            TargetX = width / 4,
+            TargetY = height / 4,
+            R = (ushort)(0xF1 * 257),
+            G = (ushort)(0xC4 * 257),
+            B = (ushort)(0x0F * 257),
+            A = 0.75f,
+            FrameTime = frameTime,
+            EffectProviders = CreateEffectProviders(("ScreenMixture", new Dictionary<string, object>())),
         };
 
         // ────────────────────────────────────────────────────────────────
@@ -627,20 +565,10 @@ namespace projectFrameCut.Render.Benchmark
                     FillB = (ushort)(0.6f * 65535), FillA = (Half)0.5f,
                 },
             ],
-            Effects =
-            [
-                new EffectAndMixtureJSONStructure
-                {
-                    TypeName = "FadeOpacity",
-                    FromPlugin = PluginId,
-                    Enabled = true,
-                    Index = 1,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "Opacity", 0.95f },
-                    },
-                },
-            ],
+            EffectProviders = CreateEffectProviders(("FadeOpacity", new Dictionary<string, object>
+            {
+                { "Opacity", 0.95f },
+            })),
         };
 
         private static TextClip Scene2Overlay(int width, int height, float frameTime) => new()
@@ -691,40 +619,21 @@ namespace projectFrameCut.Render.Benchmark
                     FillB = (ushort)(0.5f * 65535), FillA = (Half)0.4f,
                 },
             ],
-            Effects =
-            [
-                new EffectAndMixtureJSONStructure
+            EffectProviders = CreateEffectProviders(
+                ("FadeOpacity", new Dictionary<string, object> { { "Opacity", 0.8f } }),
+                ("ColorAdjustment", new Dictionary<string, object>
                 {
-                    TypeName = "FadeOpacity",
-                    FromPlugin = PluginId,
-                    Enabled = true,
-                    Index = 1,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "Opacity", 0.8f },
-                    },
-                },
-                new EffectAndMixtureJSONStructure
-                {
-                    TypeName = "ColorAdjustment",
-                    FromPlugin = PluginId,
-                    Enabled = true,
-                    Index = 2,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "Brightness", 0.9f },
-                        { "Contrast", 1.2f },
-                        { "Saturation", 1.1f },
-                        { "Hue", 0f },
-                        { "Gamma", 0.95f },
-                        { "Vibrance", 0f },
-                        { "Temperature", 0f },
-                        { "Invert", false },
-                        { "Grayscale", 0f },
-                        { "Opacity", 1.0f },
-                    },
-                },
-            ],
+                    { "Brightness", 0.9f },
+                    { "Contrast", 1.2f },
+                    { "Saturation", 1.1f },
+                    { "Hue", 0f },
+                    { "Gamma", 0.95f },
+                    { "Vibrance", 0f },
+                    { "Temperature", 0f },
+                    { "Invert", false },
+                    { "Grayscale", 0f },
+                    { "Opacity", 1.0f },
+                })),
         };
 
         private static TextClip Scene3Overlay(int width, int height, float frameTime) => new()
@@ -764,22 +673,11 @@ namespace projectFrameCut.Render.Benchmark
                     FillB = (ushort)(0.8f * 65535), FillA = (Half)0.7f,
                 },
             ],
-            Effects =
-            [
-                new EffectAndMixtureJSONStructure
-                {
-                    TypeName = "ZoomIn",
-                    FromPlugin = PluginId,
-                    IsContinuousEffect = true,
-                    Enabled = true,
-                    Index = 1,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "TargetX", width },
-                        { "TargetY", height },
-                    },
-                },
-            ],
+            EffectProviders = CreateEffectProviders(("ZoomIn", new Dictionary<string, object>
+            {
+                { "TargetX", width },
+                { "TargetY", height },
+            })),
         };
 
         private static TextClip TextFadeInOverlay(int width, int height, float frameTime) => new()
@@ -819,29 +717,9 @@ namespace projectFrameCut.Render.Benchmark
                     FillB = (ushort)(0.65f * 65535), FillA = (Half)0.8f,
                 },
             ],
-            Effects =
-            [
-                new EffectAndMixtureJSONStructure
-                {
-                    TypeName = "TextFadeIn",
-                    FromPlugin = PluginId,
-                    IsContinuousEffect = true,
-                    Enabled = true,
-                    Index = 1,
-                    Parameters = new Dictionary<string, object>(),
-                },
-                new EffectAndMixtureJSONStructure
-                {
-                    TypeName = "FadeOpacity",
-                    FromPlugin = PluginId,
-                    Enabled = true,
-                    Index = 2,
-                    Parameters = new Dictionary<string, object>
-                    {
-                        { "Opacity", 0.9f },
-                    },
-                },
-            ],
+            EffectProviders = CreateEffectProviders(
+                ("TextFadeIn", new Dictionary<string, object>()),
+                ("FadeOpacity", new Dictionary<string, object> { { "Opacity", 0.9f } })),
         };
 
         private static TextClip MultiColumnText(int width, int height, float frameTime) => new()
@@ -925,6 +803,7 @@ namespace projectFrameCut.Render.Benchmark
                     FillB = (ushort)(1f * 65535), FillA = (Half)0.7f,
                 },
             ],
+            EffectProviders = CreateEffectProviders(),
         };
 
         // ────────────────────────────────────────────────────────────────
@@ -957,6 +836,7 @@ namespace projectFrameCut.Render.Benchmark
                     FillB = (ushort)(1f * 65535), FillA = (Half)0.4f,
                 },
             ],
+            EffectProviders = CreateEffectProviders(),
         };
 
         private static SolidColorClip TopDivider(int width, int height, uint totalFrames, float frameTime) => new()
@@ -975,6 +855,7 @@ namespace projectFrameCut.Render.Benchmark
             B = (ushort)(0x3C * 257),
             A = 0.6f,
             FrameTime = frameTime,
+            EffectProviders = CreateEffectProviders(),
         };
 
         private static SolidColorClip BottomDivider(int width, int height, uint totalFrames, float frameTime) => new()
@@ -993,6 +874,7 @@ namespace projectFrameCut.Render.Benchmark
             B = (ushort)(0xDB * 257),
             A = 0.6f,
             FrameTime = frameTime,
+            EffectProviders = CreateEffectProviders(),
         };
 
         private static TextClip FrameCounter(int width, int height, uint totalFrames, float frameTime) => new()
@@ -1021,6 +903,93 @@ namespace projectFrameCut.Render.Benchmark
                     FillB = (ushort)(1f * 65535), FillA = (Half)0.35f,
                 },
             ],
+            EffectProviders = CreateEffectProviders(),
         };
+
+        private static EffectProviderJSONStructure[] CreateEffectProviders(
+            params (string TypeName, Dictionary<string, object> Fields)[] definitions)
+        {
+            if (definitions.Length == 0)
+                definitions = [("FadeOpacity", new Dictionary<string, object> { { "Opacity", 1f } })];
+
+            var providers = definitions.Select(definition =>
+            {
+                if (!EffectProviderFactories.TryGetValue(definition.TypeName, out var factory))
+                    throw new InvalidOperationException($"Unknown benchmark effect provider '{definition.TypeName}'.");
+
+                var provider = factory();
+                provider.Id = Guid.NewGuid();
+                var fields = provider.Fields;
+                foreach (var (name, value) in definition.Fields)
+                {
+                    if (!fields.TryGetValue(name, out var field))
+                        throw new InvalidOperationException($"Provider '{definition.TypeName}' has no field '{name}'.");
+                    fields[name] = new StaticEffectArgumentField(value, field.FieldType);
+                }
+                provider.Fields = fields;
+                return provider;
+            }).ToList();
+
+            foreach (var stage in providers.Where(p => p.Stage != EffectStage.Text && p.HasMainPictureInput())
+                .GroupBy(p => p.Stage))
+            {
+                IEffectProvider? previous = null;
+                foreach (var provider in stage)
+                {
+                    provider.SetMainInputSource(previous?.Id ?? IEffectProvider.InputAnchorGUID);
+                    previous?.SetFinalOutputSource(false);
+                    previous = provider;
+                }
+                previous?.SetFinalOutputSource(true);
+            }
+
+            var providerMap = providers.ToDictionary(p => p.Id);
+            foreach (var provider in providers.Where(p => p.TypeOfEffect is EffectType.ClipPositionProvider or EffectType.ContinuousClipPositionProvider))
+                EffectBindingHelper.AutoConnectProviderToOutput(providerMap, provider, provider.Target);
+            if (providers.Any(p => p.TypeOfEffect == EffectType.MixtureProvider))
+                MixtureBindings.EnsureSources(providerMap);
+
+            return providerMap.Values.Select(EffectBindingHelper.SerializeProvider).ToArray();
+        }
+
+        private static EffectProviderJSONStructure[] CreateDynamicJitterProviders()
+        {
+            var source = EffectProviderFactories["IntConstant"]();
+            source.Id = Guid.NewGuid();
+            source.Fields = new Dictionary<string, IEffectArgumentField>
+            {
+                ["Value"] = new StaticEffectArgumentField(24, EffectArgumentFieldType.Integer),
+            };
+
+            var jitter = EffectProviderFactories["Jitter"]();
+            jitter.Id = Guid.NewGuid();
+            jitter.Fields = new Dictionary<string, IEffectArgumentField>
+            {
+                ["MaxOffsetX"] = new StaticEffectArgumentField(15, EffectArgumentFieldType.Integer),
+                ["MaxOffsetY"] = new StaticEffectArgumentField(10, EffectArgumentFieldType.Integer),
+                ["Seed"] = new StaticEffectArgumentField(73, EffectArgumentFieldType.Integer),
+                ["Direction"] = new StaticEffectArgumentField("Both", EffectArgumentFieldType.String),
+            };
+            jitter.SetFieldBinding("MaxOffsetX", source.Id.ToString());
+
+            var opacity = EffectProviderFactories["FadeOpacity"]();
+            opacity.Id = Guid.NewGuid();
+            opacity.Fields = new Dictionary<string, IEffectArgumentField>
+            {
+                ["Opacity"] = new StaticEffectArgumentField(0.9f, EffectArgumentFieldType.Numeric),
+            };
+            opacity.SetMainInputSource(IEffectProvider.InputAnchorGUID);
+            opacity.SetFinalOutputSource(true);
+
+            var providers = new Dictionary<Guid, IEffectProvider>
+            {
+                [source.Id] = source,
+                [jitter.Id] = jitter,
+                [opacity.Id] = opacity,
+            };
+            EffectBindingHelper.AutoConnectProviderToOutput(providers, jitter, jitter.Target);
+
+            return providers.Values.Select(EffectBindingHelper.SerializeProvider).ToArray();
+        }
     }
 }

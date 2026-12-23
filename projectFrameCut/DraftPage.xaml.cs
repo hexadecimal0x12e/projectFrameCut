@@ -404,6 +404,8 @@ public partial class DraftPage : ContentPage, IDraftPage
     public bool IsReadonly { get; set; } = false;
     public bool IsRemoteProject => _remoteProjectSession is not null;
     internal RemoteProjectSession? RemoteSession => _remoteProjectSession;
+    internal EditingSessionRole SessionRole => _remoteProjectSession?.SessionRole ?? EditingSessionRole.Owner;
+    internal bool IsSessionOwner => EditingClient is not null && SessionRole == EditingSessionRole.Owner;
     internal bool HasRemoteExternalSourceSelection => _remoteProjectSession?.HasExternalSourceSelection == true;
     /// <summary>The local daemon shares this machine's filesystem, so local assets can be referenced as well as copied.</summary>
     internal bool CanReferenceLocalAssets => !IsRemoteProject || _remoteProjectSession?.IsLocalDaemon == true;
@@ -916,6 +918,10 @@ public partial class DraftPage : ContentPage, IDraftPage
         {
             _localEditingMonitorCts = new();
             _ = MonitorLocalEditingChangesAsync(_localEditingMonitorCts.Token);
+        }
+        if (ProjectEditing is not null)
+        {
+            _ = RefreshClipLocksAsync();
         }
         OnClipChanged += ForwardClipChangeToWorkspace;
         SelectedClipChanged += ForwardSelectionToWorkspace;
@@ -2035,6 +2041,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             UpdateTimelineWidth();
         }
         ApplyClipPreview(c);
+        ApplyClipLockVisual(c);
         if (c.ClipType == ClipMode.VideoClip)
             EnsureGeneratedSoundTrack(c);
     }
@@ -2401,6 +2408,11 @@ public partial class DraftPage : ContentPage, IDraftPage
         if (clip is null || _selectedClipIds.Count != 1)
         {
             SetStatusText(Localized.DraftPage_OnlyAvailableWhenOneSelection);
+            return;
+        }
+        if (!CanSessionEditClip(clip.Id))
+        {
+            ShowClipLockBlockedStatus(clip.Id);
             return;
         }
         try
@@ -3240,7 +3252,9 @@ public partial class DraftPage : ContentPage, IDraftPage
             SetStatusText(Localized.DraftPage_Selected(clip.DisplayName));
             if (LockScrollViewAfterSelection) SetTimelineScrollEnabled(false);
             SelectedClipChanged?.Invoke(this, EventArgs.Empty);
-            if (clip.ClipType != ClipMode.AudioClip
+            bool canEditSelected = CanSessionEditClip(clip.Id);
+            if (canEditSelected
+                && clip.ClipType != ClipMode.AudioClip
                 && clip.ClipType != ClipMode.MarkingClip
                 && clip.ClipType != ClipMode.Special)
             {
@@ -3265,7 +3279,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             }
             else
             {
-                RightContentBorder.Content = await BuildPropertyPanel(clip, selectedTab);
+                RightContentBorder.Content = await BuildPropertyPanelOrLockPlaceholderAsync(clip, selectedTab);
             }
             await previewTask;
             if (version == Volatile.Read(ref _selectionUiVersion) && _selected?.Id == clip.Id)
@@ -3548,6 +3562,11 @@ public partial class DraftPage : ContentPage, IDraftPage
             return;
         }
 #endif
+        if (e.StatusType == GestureStatus.Started && !CanSessionEditClip(clip.Id))
+        {
+            ShowClipLockBlockedStatus(clip.Id);
+            return;
+        }
 
         if (IsClipMoving)
         {
@@ -3970,6 +3989,11 @@ public partial class DraftPage : ContentPage, IDraftPage
         }
 
         if (clipsToDelete.Count == 0) return;
+        if (!suppressClipChangedEvent && clipsToDelete.FirstOrDefault(c => !CanSessionEditClip(c.Id)) is { } blockedClip)
+        {
+            ShowClipLockBlockedStatus(blockedClip.Id);
+            return;
+        }
 
         foreach (var video in clipsToDelete.Where(c => c.ClipType == ClipMode.VideoClip).ToArray())
         {
@@ -4093,6 +4117,17 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private async Task CutSelectionAsync()
     {
+        var blocked = _selectedClipIds.Where(id => !CanSessionEditClip(id)).FirstOrDefault();
+        if (blocked != Guid.Empty)
+        {
+            ShowClipLockBlockedStatus(blocked);
+            return;
+        }
+        if (_selected is not null && !CanSessionEditClip(_selected.Id))
+        {
+            ShowClipLockBlockedStatus(_selected.Id);
+            return;
+        }
         var copied = CaptureSelectionToClipboard(true);
         if (copied <= 0)
         {
@@ -4294,6 +4329,11 @@ public partial class DraftPage : ContentPage, IDraftPage
         if (clipsToMove.Any(c => c.origTrack is null))
         {
             SetStatusText("Selected clip has no valid track");
+            return;
+        }
+        if (clipsToMove.FirstOrDefault(c => !CanSessionEditClip(c.Id)) is { } blockedMoveClip)
+        {
+            ShowClipLockBlockedStatus(blockedMoveClip.Id);
             return;
         }
 
@@ -4852,6 +4892,11 @@ public partial class DraftPage : ContentPage, IDraftPage
         switch (e.StatusType)
         {
             case GestureStatus.Started:
+                if (!CanSessionEditClip(clip.Id))
+                {
+                    ShowClipLockBlockedStatus(clip.Id);
+                    return;
+                }
                 BeginHandleResize(clip);
                 break;
             case GestureStatus.Running:
@@ -5157,7 +5202,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         if (Popup.Content is TabbedView tv1) origTab = tv1.SelectedItem.Tag;
         if (RightContentBorder.Content is ScrollView s2 && s2.Content is TabbedView tv2) origTab = tv2.SelectedItem.Tag;
         if (RightContentBorder.Content is TabbedView tv3) origTab = tv3.SelectedItem.Tag;
-        var panel = await BuildPropertyPanel(clip, keepTab ? origTab : null);
+        var panel = await BuildPropertyPanelOrLockPlaceholderAsync(clip, keepTab ? origTab : null);
         await Dispatcher.DispatchAsync(() =>
         {
             if (Popup.IsVisible && popupShowingDirection != "none")
@@ -5168,9 +5213,9 @@ public partial class DraftPage : ContentPage, IDraftPage
             {
                 RightContentBorder.Content = panel;
             }
-            if (keepTab && !string.IsNullOrEmpty(origTab))
+            if (keepTab && !string.IsNullOrEmpty(origTab) && panel is TabbedView tabbedPanel)
             {
-                panel.SelectByTag(origTab);
+                tabbedPanel.SelectByTag(origTab);
             }
         });
     }
@@ -6334,6 +6379,10 @@ public partial class DraftPage : ContentPage, IDraftPage
 
                             foreach (var child in layout.Children)
                             {
+                                if (child is Element elem && elem.ClassId is ClipElementUI.ClipLockBadgeClassId or "ClipInitializationFailureIndicator")
+                                {
+                                    continue;
+                                }
                                 if (child is Microsoft.Maui.Controls.Label lab)
                                 {
                                     lab.Text = clip.DisplayName;
@@ -6355,6 +6404,10 @@ public partial class DraftPage : ContentPage, IDraftPage
                                     // nested layout: search for labels/handles inside
                                     foreach (var sub in subLayout.Children)
                                     {
+                                        if (sub is Element subElem && subElem.ClassId is ClipElementUI.ClipLockBadgeClassId or "ClipInitializationFailureIndicator")
+                                        {
+                                            continue;
+                                        }
                                         if (sub is Microsoft.Maui.Controls.Label sl) sl.Text = clip.DisplayName;
                                         if (sub is Border sb)
                                         {
@@ -6514,6 +6567,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                         try
                         {
                             ApplyClipPreview(clip);
+                            ApplyClipLockVisual(clip);
                         }
                         catch (Exception ex)
                         {
@@ -7578,6 +7632,8 @@ public partial class DraftPage : ContentPage, IDraftPage
         var targetClip = context.Clip as ClipElementUI ?? SelectedClip;
         bool hasSelection = targetClip is not null || SelectedAnyClip;
         bool canEdit = !context.IsReadOnly;
+        bool canEditTarget = targetClip is null || CanSessionEditClip(targetClip.Id);
+        bool canEditSelection = _selectedClipIds.Count > 0 ? _selectedClipIds.All(CanSessionEditClip) : canEditTarget;
         var actions = new List<DraftContextMenuAction>
         {
             new(Localized.DraftPage_ContextMenu_Annotation, "\ue266",
@@ -7599,7 +7655,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 return Task.CompletedTask;
             }, hasSelection),
             new(Localized.DraftPage_MenuBar_Edit_Cut, "\ue14e", CutSelectionAsync,
-                hasSelection && canEdit),
+                hasSelection && canEdit && canEditSelection),
             new(Localized.DraftPage_MenuBar_Edit_Paste, "\ue14f", PasteClipboardAsync,
                 _timelineClipboard.Count > 0 && canEdit),
             new(Localized.DraftPage_MenuBar_Edit_Duplicate, "\ue14d", DuplicateSelectionAsync,
@@ -7608,18 +7664,29 @@ public partial class DraftPage : ContentPage, IDraftPage
             {
                 Split_Clicked(this, EventArgs.Empty);
                 return Task.CompletedTask;
-            }, hasSelection && canEdit)
+            }, hasSelection && canEdit && canEditSelection)
         };
+
+        if (targetClip is not null && RequiresLockToEditClip(targetClip.Id))
+        {
+            actions.Add(new(Localized.DraftPage_ClipLock_AcquireButton, "\ue897",
+                () => AcquireClipLockAsync(targetClip), true, StartsGroup: true));
+        }
+        else if (targetClip is not null && IsClipLockedByCurrentSession(targetClip.Id))
+        {
+            actions.Add(new(Localized.DraftPage_ClipLock_ReleaseButton, "\ue898",
+                () => ReleaseClipLockAsync(targetClip), true, StartsGroup: true));
+        }
 
         if (targetClip is { ClipType: ClipMode.ProjectReferenceClip } projectReference)
         {
             actions.Add(new(Localized.ProjectReference_Ungroup, string.Empty,
                 async () => await UngroupProjectReferenceAsync(projectReference),
-                canEdit, StartsGroup: true));
+                canEdit && canEditTarget, StartsGroup: true));
             if (ProjectReference.Read(projectReference.ExtraData)?.Mode == ProjectReferenceMode.Linked)
             {
                 actions.Add(new(Localized.ProjectReference_Refresh, string.Empty,
-                    async () => await RefreshProjectReferenceAsync(projectReference), canEdit));
+                    async () => await RefreshProjectReferenceAsync(projectReference), canEdit && canEditTarget));
             }
         }
 
@@ -7628,7 +7695,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             {
                 DeleteAClip();
                 return Task.CompletedTask;
-            }, hasSelection && canEdit, IsDestructive: true, StartsGroup: true));
+            }, hasSelection && canEdit && canEditSelection, IsDestructive: true, StartsGroup: true));
 
         if (SettingsManager.IsBoolSettingTrue("DeveloperMode"))
         {
@@ -7836,7 +7903,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     public async Task ShowAPopup(View? content = null, View? border = null, ClipElementUI? clip = null, string mode = "bottom", bool disableScrollWrapping = false)
     {
         HideDraftContextMenu();
-        content ??= (border != null && clip != null) ? await BuildPropertyPanel(clip) : new Label { Text = $"No content to show. This SHOULD is a bug, please feedback.\r\n{Environment.StackTrace.Split(Environment.NewLine).Skip(1).Aggregate((a, b) => $"{a}{Environment.NewLine}{b}")}" };
+        content ??= (border != null && clip != null) ? await BuildPropertyPanelOrLockPlaceholderAsync(clip) : new Label { Text = $"No content to show. This SHOULD is a bug, please feedback.\r\n{Environment.StackTrace.Split(Environment.NewLine).Skip(1).Aggregate((a, b) => $"{a}{Environment.NewLine}{b}")}" };
         disableScrollWrapping |= clip?.ClipType == ClipMode.VideoClip || clip?.ClipType == ClipMode.PhotoClip;
 
         OverlayLayer.IsVisible = true;
@@ -8759,6 +8826,37 @@ public partial class DraftPage : ContentPage, IDraftPage
                 {
                     return;
                 }
+                catch (RenderRpcException ex) when (ex.Error.Code is RenderErrorCode.Unauthorized or RenderErrorCode.SessionNotFound)
+                {
+                    await Dispatcher.DispatchAsync(async () =>
+                    {
+                        if (AlreadyDisappeared || !ReferenceEquals(_remoteProjectSession, session)) return;
+                        IsReadonly = true;
+                        await DisplayAlertAsync(Localized._Error, Localized.DraftPage_SessionTerminated, Localized._OK);
+                        await Navigation.PopToRootAsync();
+                    });
+                    return;
+                }
+                catch (RenderPipeException rpex) when (session?.Connection?.IsLocalDaemon == true)
+                {
+                    Log(rpex, "connect to daemon", this);
+
+                    await Dispatcher.DispatchAsync(async () =>
+                    {
+                        await DisplayAlertAsync(Localized._Error, Localized.DraftPage_SessionUnconnected_Daemon(rpex.Message), Localized._OK);
+                    });
+                    return;
+                }
+                catch (RenderPipeException rpex)
+                {
+                    Log(rpex, "connect to server", this);
+
+                    await Dispatcher.DispatchAsync(async () =>
+                    {
+                        await DisplayAlertAsync(Localized._Error, Localized.DraftPage_SessionUnconnected(session?.Connection?.Addresses?.ToString() ?? "<unknown>", rpex.Message), Localized._OK);
+                    });
+                    return;
+                }
                 catch (Exception ex)
                 {
                     Log(ex, "Monitor remote project changes", this);
@@ -8766,6 +8864,10 @@ public partial class DraftPage : ContentPage, IDraftPage
                 }
 
                 if (Volatile.Read(ref _activeEditingMutations) > 0) continue;
+                if (!_clipLocksLoaded || (latest.LockRevision > 0 && latest.LockRevision != _knownLockRevision))
+                {
+                    await RefreshClipLocksAsync(latest.LockRevision, cancellationToken).ConfigureAwait(false);
+                }
                 EditingRevision? current = GetEditingVersion();
                 if (!EditingRevision.HasExternalContentChange(current, latest))
                 {
@@ -8845,6 +8947,8 @@ public partial class DraftPage : ContentPage, IDraftPage
     {
         var session = _remoteProjectSession;
         if (session is null) return;
+        var window = Window;
+        string? title = window?.Title;
         SetStateBusy();
         DraftPage? replacement = null;
         try
@@ -8853,7 +8957,6 @@ public partial class DraftPage : ContentPage, IDraftPage
             replacement = await CreateFromRemoteSessionAsync(session);
             await replacement.PostInit();
             await replacement.PrepareRenderBackendAsync(CancellationToken.None);
-            string? title = App.Current?.Windows?[0]?.Title;
 
             Shell.SetTabBarIsVisible(replacement, false);
             Shell.SetNavBarIsVisible(replacement, !replacement.HasMobileTitleBar);
@@ -8865,7 +8968,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
             Navigation.RemovePage(this);
             replacement = null;
-            if (!string.IsNullOrEmpty(title) && App.Current?.Windows?[0] is { } window) window.Title = title;
+            if (title is not null && window is not null) window.Title = title;
         }
         catch (Exception ex)
         {
@@ -9327,7 +9430,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             {
                 string[] type = ["bottom", "dialog"];
                 var select = await DisplayActionSheetAsync("info", "select", null, type);
-                await ShowAPopup(content: await BuildPropertyPanel(_selected), border: _selected?.Clip, clip: _selected, mode: select);
+                await ShowAPopup(content: _selected is null ? null : await BuildPropertyPanelOrLockPlaceholderAsync(_selected), border: _selected?.Clip, clip: _selected, mode: select);
             })
         },
         {
@@ -10000,7 +10103,16 @@ public partial class DraftPage : ContentPage, IDraftPage
         await _renderBackendRestartLock.WaitAsync();
         _renderBackendRestartLock.Release();
         if (isPlaying || previewer.HasDynamicPreview) await PauseLivePreview(refreshPreview: false);
-        if (leavingProject && ExitNoSave && ProjectEditing is { } editing)
+        if (leavingProject && IsSessionSlave && ProjectEditing is { } slaveEditing)
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await slaveEditing.ReleaseClipLocksAsync(new() { Rollback = ExitNoSave }, timeout.Token);
+            }
+            catch (Exception ex) { Log(ex, "Release slave clip locks on exit", this); }
+        }
+        else if (leavingProject && ExitNoSave && ProjectEditing is { } editing)
         {
             try
             {
@@ -10059,7 +10171,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
         try
         {
-            if (leavingProject && !ExitNoSave) await Save(true);
+            if (leavingProject && !ExitNoSave && !IsSessionSlave) await Save(true);
             if (_remoteProjectSession is not null)
             {
                 await CloseRemoteRenderSessionAsync();
@@ -10139,14 +10251,17 @@ public partial class DraftPage : ContentPage, IDraftPage
                     catch (Exception ex) { Log(ex, "Close local project", this); }
                     await ProjectExternalSourceService.CloseAsync(WorkingPath);
                 }
+                if (!_remoteSessionDetached)
+                {
 #if WINDOWS
-                projectFrameCut.Helper.CrashHandler.StopHandler();
+                    projectFrameCut.Helper.CrashHandler.StopHandler();
 #endif
-                await ProjectPluginService.UnloadProjectPluginsAsync();
+                    await ProjectPluginService.UnloadProjectPluginsAsync();
 #if WINDOWS
-                try { Platforms.Windows.WindowsPluginIsolationPlatform.ClearCurrentProjectLink(WorkingPath); }
-                catch (Exception ex) { Log(ex, "remove current project directory link", this); }
+                    try { Platforms.Windows.WindowsPluginIsolationPlatform.ClearCurrentProjectLink(WorkingPath); }
+                    catch (Exception ex) { Log(ex, "remove current project directory link", this); }
 #endif
+                }
             }
         }
 

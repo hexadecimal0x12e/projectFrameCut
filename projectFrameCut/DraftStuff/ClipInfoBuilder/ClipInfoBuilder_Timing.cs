@@ -99,6 +99,25 @@ namespace projectFrameCut.DraftStuff
                 Margin = new Thickness(0, 0, 0, 8)
             });
 
+            bool isSubTrack = (clip.origTrack ?? 0) >= DraftPage.SubTrackOffset;
+            var compatibleTracks = page.Tracks.Keys
+                .Where(id => (id >= DraftPage.SubTrackOffset) == isSubTrack)
+                .OrderBy(id => id)
+                .ToList();
+            if (clip.origTrack is int currentTrackId && !compatibleTracks.Contains(currentTrackId))
+            {
+                compatibleTracks.Add(currentTrackId);
+                compatibleTracks.Sort();
+            }
+            var trackPicker = new Picker
+            {
+                HorizontalOptions = LayoutOptions.Fill,
+                IsEnabled = page.CanSessionEditClip(clip.Id) && compatibleTracks.Count > 1,
+                ItemsSource = compatibleTracks.Select(id => isSubTrack ? $"S{id - DraftPage.SubTrackOffset}" : $"V{id}").ToList()
+            };
+            stack.Children.Add(new Label { Text = Localized.DraftPage_ClipLock_Track, FontSize = 13 });
+            stack.Children.Add(trackPicker);
+
             var fields = new VerticalStackLayout { Spacing = 8, IsEnabled = !extendToWhole };
             var startEntry = new Entry { Keyboard = Keyboard.Numeric, HorizontalOptions = LayoutOptions.Fill };
             var sourceEntry = new Entry { Keyboard = Keyboard.Numeric, HorizontalOptions = LayoutOptions.Fill };
@@ -234,6 +253,9 @@ namespace projectFrameCut.DraftStuff
                 sourceEntry.Text = sourceStart.ToString();
                 lengthEntry.Text = (finite ? Math.Min(ReadTimingLength(clip), clip.maxFrameCount - sourceStart) : ReadTimingLength(clip)).ToString();
                 fields.IsEnabled = !ReadExtendToWholeDraft(clip);
+                int selectedTrackIndex = clip.origTrack is int trk ? compatibleTracks.IndexOf(trk) : -1;
+                if (selectedTrackIndex >= 0) trackPicker.SelectedIndex = selectedTrackIndex;
+                trackPicker.IsEnabled = page.CanSessionEditClip(clip.Id) && compatibleTracks.Count > 1;
                 updating = false;
                 UpdatePreview();
             }
@@ -291,6 +313,16 @@ namespace projectFrameCut.DraftStuff
             startEntry.Completed += ApplyEntries;
             sourceEntry.Completed += ApplyEntries;
             lengthEntry.Completed += ApplyEntries;
+            trackPicker.SelectedIndexChanged += async (_, _) =>
+            {
+                if (updating || trackPicker.SelectedIndex < 0 || trackPicker.SelectedIndex >= compatibleTracks.Count) return;
+                int targetTrack = compatibleTracks[trackPicker.SelectedIndex];
+                if (clip.origTrack == targetTrack) return;
+                if (!await page.MoveClipToTrackAsync(clip, targetTrack))
+                {
+                    SyncFields();
+                }
+            };
 
             if (!finite && (clip.origTrack ?? -1) >= DraftPage.SubTrackOffset)
             {

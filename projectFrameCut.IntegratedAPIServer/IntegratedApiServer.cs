@@ -252,8 +252,28 @@ public sealed partial class IntegratedApiServer : IAsyncDisposable
     private Task HandleEditingRpcAsync(HttpContextBase context)
     {
         if (_editingDispatcher is { } dispatcher)
-            return HandleRpcAsync(context, (request, ct) => DispatchEditingHttpAsync(dispatcher, request, ct, serverToken: true),
-                ValidateBearerToken(context), context.Token);
+        {
+            var isOwner = ValidateBearerToken(context);
+            Guid sessionId = Guid.Empty;
+            int sessionRole = 0;
+            var authorized = isOwner;
+            if (!authorized && _editingHost is not null)
+            {
+                var auth = _editingHost.AuthenticateBearerToken(BearerToken(context), "Http");
+                if (auth.Accepted)
+                {
+                    authorized = true;
+                    sessionId = auth.SessionId;
+                    sessionRole = auth.Role;
+                }
+            }
+            return HandleRpcAsync(context, (request, ct) =>
+            {
+                request.AuthenticatedSessionId = sessionId;
+                request.AuthenticatedRole = sessionRole;
+                return DispatchEditingHttpAsync(dispatcher, request, ct, serverToken: isOwner);
+            }, authorized, context.Token);
+        }
         if (_globalAssetHost is { } host)
             return HandleRpcAsync(context, (request, ct) => (EditingOperation)request.OperationCode is EditingOperation.ListTemplates or EditingOperation.GetTemplate
                 ? host.RenderDispatcher.DispatchAsync(request, ct)
@@ -317,7 +337,7 @@ public sealed partial class IntegratedApiServer : IAsyncDisposable
                 if (request.OperationCode == (int)ProjectManagementOperation.ReadArtifactChunk)
                     return ProjectManagementService.Error(request, RenderErrorCode.Unsupported, "Use the artifact endpoint.");
                 using var requestLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, session.CancellationToken);
-                var dispatcher = parts[3] == "editing" ? session.Workers.Editing : session.Workers.Rendering;
+                var dispatcher = parts[3] == "editing" ? session.Editing : session.Rendering;
                 if (dispatcher is null)
                     return ProjectManagementService.Error(request, RenderErrorCode.Unsupported, "This session renders on the client.");
                 try
@@ -337,7 +357,7 @@ public sealed partial class IntegratedApiServer : IAsyncDisposable
             return;
         }
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.Token, session.CancellationToken);
-        if (session.Workers.Rendering is { } renderer && Guid.TryParse(parts[5], out var renderId) && Guid.TryParse(parts[6], out var artifactId))
+        if (session.Rendering is { } renderer && Guid.TryParse(parts[5], out var renderId) && Guid.TryParse(parts[6], out var artifactId))
         {
             await SendManagedArtifactAsync(context, renderer,
                 new() { SessionId = renderId, ArtifactId = artifactId }, lifetime.Token).ConfigureAwait(false);

@@ -14,8 +14,37 @@ internal sealed class EditingBackendService(
     IEffectEditingRuntime? effectRuntime = null,
     FilePayloadProviderRegistry? filePayloads = null) : IRpcDispatcher, IRpcCallbackConnectionHost
 {
-    public Func<string, bool, IReadOnlyList<string>, CancellationToken, Task>? ManageAdditionalPipe { get; set; }
+    public Func<string, bool, IReadOnlyList<string>, EditingSessionRegistry.SessionRecord?, CancellationToken, Task>? ManageAdditionalPipe { get; set; }
     private readonly FilePayloadProviderRegistry _filePayloads = filePayloads ?? new();
+
+    internal EditingSessionRegistry Sessions => state.Sessions;
+
+    internal void ScheduleDisconnectGraceRollback(Guid sessionId, CancellationTokenSource cts)
+    {
+        var grace = state.DisconnectLockGracePeriod;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (grace > TimeSpan.Zero)
+                    await Task.Delay(grace, cts.Token).ConfigureAwait(false);
+                if (cts.IsCancellationRequested) return;
+                await state.Gate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    if (cts.IsCancellationRequested) return;
+                    var session = Sessions.TryGet(sessionId);
+                    if (session is null || session.ActiveConnections > 0) return;
+                    if (state.RollbackAndReleaseSessionLocks(sessionId))
+                        Logger.Log($"Rolled back uncommitted clip locks for disconnected session {sessionId} ({session.DisplayName}).", "warn");
+                }
+                finally { state.Gate.Release(); }
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+            catch (Exception ex) { Logger.Log(ex, $"Disconnect grace rollback for session {sessionId}"); }
+            finally { Sessions.ClearGraceTimer(sessionId, cts); }
+        });
+    }
 
     IDisposable IRpcCallbackConnectionHost.Connect(string clientId,
         Func<RenderRequestEnvelope, CancellationToken, ValueTask<RenderResponseEnvelope>> callback)
@@ -37,13 +66,33 @@ internal sealed class EditingBackendService(
 
         try
         {
+            var authenticated = Sessions.ResolveAuthenticated(request);
             if (operation == EditingOperation.CreateAdditionalPipe)
             {
                 var pipeRequest = Read<CreateEditingPipeRequest>();
                 var token = pipeRequest.Token;
                 if (token.Length != 64 || !token.All(Uri.IsHexDigit)) throw new ArgumentException("Pipe token must contain 64 hexadecimal characters.");
+                if (pipeRequest.Revoke)
+                {
+                    if (ManageAdditionalPipe is null) return Error(RenderErrorCode.Unsupported, "Additional editing pipes are unavailable.");
+                    var revoked = Sessions.RevokePipeToken(authenticated, token);
+                    await ManageAdditionalPipe(token, true, pipeRequest.AdditionalSids, null, cancellationToken).ConfigureAwait(false);
+                    if (revoked is not null)
+                    {
+                        await state.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                        try { state.RollbackAndReleaseSessionLocks(revoked.SessionId); }
+                        finally { state.Gate.Release(); }
+                    }
+                    return Reply(new EmptyResponse());
+                }
+                if (!authenticated.Role.IsMasterOrOwner())
+                    throw new UnauthorizedAccessException("Only an Owner or Master session can create additional pipes.");
                 if (ManageAdditionalPipe is null) return Error(RenderErrorCode.Unsupported, "Additional editing pipes are unavailable.");
-                await ManageAdditionalPipe(token, pipeRequest.Revoke, pipeRequest.AdditionalSids, cancellationToken).ConfigureAwait(false);
+                var parent = pipeRequest.ParentSessionId != Guid.Empty
+                    ? Sessions.ResolveEffectiveCaller(authenticated, pipeRequest.ParentSessionId)
+                    : authenticated;
+                var pipeSession = Sessions.CreateSession(parent, pipeRequest.Role, pipeRequest.DisplayName, token, bindPipeToken: true);
+                await ManageAdditionalPipe(token, false, pipeRequest.AdditionalSids, pipeSession, cancellationToken).ConfigureAwait(false);
                 return Reply(new EmptyResponse());
             }
             var assetRequest = operation == EditingOperation.ManageAssets ? Read<AssetLibraryRequest>() : null;
@@ -95,12 +144,80 @@ internal sealed class EditingBackendService(
                             MinimumProtocolVersion = RenderProtocol.MinimumSupportedVersion,
                             Operations = Enum.GetNames<EditingOperation>().ToList()
                         });
+                    case EditingOperation.GetSessionInfo:
+                        return Reply(authenticated.ToInfo(state.ClipLocks.HeldBy(authenticated.SessionId), state.ClipLocks.HasDirtyHeldBy(authenticated.SessionId)));
+                    case EditingOperation.CreateEditingSession:
+                    {
+                        var createReq = Read<CreateEditingSessionRequest>();
+                        var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+                        var created = Sessions.CreateSession(authenticated, createReq.Role, createReq.DisplayName, token, bindPipeToken: createReq.CreatePipe, transportKind: createReq.TransportKind);
+                        var pipeName = string.Empty;
+                        if (createReq.CreatePipe)
+                        {
+                            if (ManageAdditionalPipe is null)
+                                throw new NotSupportedException("Additional editing pipes are unavailable.");
+                            await ManageAdditionalPipe(token, false, createReq.AdditionalSids, created, cancellationToken).ConfigureAwait(false);
+                            pipeName = RenderProtocol.AdditionalPipePrefix + token + RenderProtocol.EditingPipeSuffix;
+                        }
+                        return Reply(new CreateEditingSessionResponse
+                        {
+                            Session = created.ToInfo([]),
+                            Token = token,
+                            PipeName = pipeName,
+                        });
+                    }
+                    case EditingOperation.ListEditingSessions:
+                        if (authenticated.Role != EditingSessionRole.Owner)
+                            throw new UnauthorizedAccessException("Only the Owner session can list editing sessions.");
+                        return Reply(new EditingSessionListResponse
+                        {
+                            Sessions = Sessions.List(state.ClipLocks.HeldBy, state.ClipLocks.HasDirtyHeldBy),
+                        });
+                    case EditingOperation.RevokeEditingSession:
+                    {
+                        var revokeReq = Read<RevokeEditingSessionRequest>();
+                        var revoked = Sessions.Revoke(authenticated, revokeReq.SessionId);
+                        if (!string.IsNullOrEmpty(revoked.PipeToken) && ManageAdditionalPipe is not null)
+                            await ManageAdditionalPipe(revoked.PipeToken, true, [], null, cancellationToken).ConfigureAwait(false);
+                        if (revokeReq.CommitDirty)
+                            await state.CommitAndReleaseSessionLocksAsync(revoked.SessionId, revokeReq.Change).ConfigureAwait(false);
+                        else
+                            state.RollbackAndReleaseSessionLocks(revoked.SessionId);
+                        return Reply(new EmptyResponse());
+                    }
+                    case EditingOperation.AcquireClipLocks:
+                    {
+                        var lockReq = Read<AcquireClipLocksRequest>();
+                        var caller = Sessions.ResolveEffectiveCaller(authenticated, lockReq.OnBehalfOfSessionId);
+                        return Reply(state.AcquireClipLocks(caller, lockReq));
+                    }
+                    case EditingOperation.ReleaseClipLocks:
+                    {
+                        var unlockReq = Read<ReleaseClipLocksRequest>();
+                        var caller = Sessions.ResolveEffectiveCaller(authenticated, unlockReq.OnBehalfOfSessionId);
+                        return Reply(await state.ReleaseClipLocksAsync(caller, unlockReq).ConfigureAwait(false));
+                    }
+                    case EditingOperation.GetClipLocks:
+                        return Reply(new ClipLockListResponse { Locks = state.ClipLocks.List() });
+                    case EditingOperation.CheckClipLocks:
+                    {
+                        var checkReq = Read<CheckClipLocksRequest>();
+                        var caller = Sessions.ResolveEffectiveCaller(authenticated, checkReq.OnBehalfOfSessionId);
+                        state.CheckClipLocks(caller, checkReq);
+                        return Reply(new EmptyResponse());
+                    }
                     case EditingOperation.OpenProject:
+                        if (!authenticated.Role.IsMasterOrOwner())
+                            throw new UnauthorizedAccessException("Only an Owner or Master session can open projects.");
                         return Reply(await state.OpenAsync(Read<OpenEditingProjectRequest>()).ConfigureAwait(false));
                     case EditingOperation.CloseProject:
+                        if (!authenticated.Role.IsMasterOrOwner())
+                            throw new UnauthorizedAccessException("Only an Owner or Master session can close projects.");
                         state.Close();
                         return Reply(new EmptyResponse());
                     case EditingOperation.CancelPendingSave:
+                        if (!authenticated.Role.IsMasterOrOwner())
+                            throw new UnauthorizedAccessException("Only an Owner or Master session can cancel pending saves.");
                         state.CancelPendingSave();
                         return Reply(new EmptyResponse());
                     case EditingOperation.GetRevision:
@@ -112,14 +229,16 @@ internal sealed class EditingBackendService(
                     case EditingOperation.ApplyDraftState:
                     {
                         var draft = Read<ApplyDraftStateRequest>();
+                        var caller = Sessions.ResolveEffectiveCaller(authenticated, draft.OnBehalfOfSessionId);
                         state.ResolveAssetState(draft);
-                        return Reply(state.Apply(draft));
+                        return Reply(state.Apply(draft, caller));
                     }
                     case EditingOperation.SaveProject:
                     {
                         var save = Read<SaveEditingProjectRequest>();
+                        var caller = Sessions.ResolveEffectiveCaller(authenticated, save.OnBehalfOfSessionId);
                         state.ResolveAssetState(save.State);
-                        return Reply(await state.SaveAsync(save).ConfigureAwait(false));
+                        return Reply(await state.SaveAsync(save, caller).ConfigureAwait(false));
                     }
                     case EditingOperation.GetProjectHistory:
                         return Reply(state.GetHistory().History);
@@ -128,19 +247,33 @@ internal sealed class EditingBackendService(
                     case EditingOperation.Undo:
                     case EditingOperation.Redo:
                     case EditingOperation.RestoreSnapshot:
-                        return Reply(await state.NavigateAsync(operation, Read<EditingSnapshotRequest>().SnapshotId).ConfigureAwait(false));
+                        return Reply(await state.NavigateAsync(operation, Read<EditingSnapshotRequest>().SnapshotId, authenticated).ConfigureAwait(false));
                     case EditingOperation.DeleteSnapshot:
-                        return Reply(await state.DeleteSnapshotsAsync(Read<EditingSnapshotRequest>()).ConfigureAwait(false));
+                        return Reply(await state.DeleteSnapshotsAsync(Read<EditingSnapshotRequest>(), authenticated).ConfigureAwait(false));
                     case EditingOperation.BeginBatch:
+                        if (!authenticated.Role.IsMasterOrOwner())
+                            throw new UnauthorizedAccessException("Only an Owner or Master session can begin a batch.");
+                        if (state.ClipLocks.HasAnyLock)
+                            throw state.ClipLocks.CreateAnyLockConflictException("begin a batch");
                         return Reply(await state.BeginBatchAsync(Read<EditingSnapshotRequest>().SnapshotId).ConfigureAwait(false));
                     case EditingOperation.PrepareBatch:
+                        if (!authenticated.Role.IsMasterOrOwner())
+                            throw new UnauthorizedAccessException("Only an Owner or Master session can prepare a batch.");
                         await state.PrepareBatchAsync(Read<EditingSnapshotRequest>()).ConfigureAwait(false);
                         return Reply(new EmptyResponse());
                     case EditingOperation.CommitBatch:
+                        if (!authenticated.Role.IsMasterOrOwner())
+                            throw new UnauthorizedAccessException("Only an Owner or Master session can commit a batch.");
+                        if (state.ClipLocks.HasAnyLock)
+                            throw state.ClipLocks.CreateAnyLockConflictException("commit a batch");
                         return Reply(await state.CommitBatchAsync(Read<ApplyDraftStateRequest>()).ConfigureAwait(false));
                     case EditingOperation.RollbackBatch:
+                        if (!authenticated.Role.IsMasterOrOwner())
+                            throw new UnauthorizedAccessException("Only an Owner or Master session can roll back a batch.");
                         return Reply(await state.RollbackBatchAsync(Read<EditingSnapshotRequest>().SnapshotId).ConfigureAwait(false));
                     case EditingOperation.FinalizeBatch:
+                        if (!authenticated.Role.IsMasterOrOwner())
+                            throw new UnauthorizedAccessException("Only an Owner or Master session can finalize a batch.");
                         return Reply(await state.FinalizeBatchAsync(Read<EditingSnapshotRequest>().SnapshotId).ConfigureAwait(false));
                     case EditingOperation.GetAssetLibraries:
                         return Reply(new AssetLibrariesResponse
@@ -177,37 +310,55 @@ internal sealed class EditingBackendService(
                         await textStyles.ImportAsync(Read<ImportTextStyleRequest>().PresetJson).ConfigureAwait(false);
                         return Reply(new EmptyResponse());
                     case EditingOperation.GetClipEffectPanel:
-                        return Reply(state.HandleEffectPanel(Read<EffectPanelRequest>(), effects, edit: false));
+                    {
+                        var panelReq = Read<EffectPanelRequest>();
+                        var caller = Sessions.ResolveEffectiveCaller(authenticated, panelReq.OnBehalfOfSessionId);
+                        return Reply(state.HandleEffectPanel(panelReq, effects, edit: false, caller));
+                    }
                     case EditingOperation.ApplyClipEffectEdit:
-                        return Reply(state.HandleEffectPanel(Read<EffectPanelRequest>(), effects, edit: true));
+                    {
+                        var panelReq = Read<EffectPanelRequest>();
+                        var caller = Sessions.ResolveEffectiveCaller(authenticated, panelReq.OnBehalfOfSessionId);
+                        return Reply(state.HandleEffectPanel(panelReq, effects, edit: true, caller));
+                    }
                     case EditingOperation.CopyClipEffectStage:
-                        return Reply(state.HandleEffectStageCopy(Read<EffectStageCopyRequest>(), effects));
+                    {
+                        var copyReq = Read<EffectStageCopyRequest>();
+                        var caller = Sessions.ResolveEffectiveCaller(authenticated, copyReq.OnBehalfOfSessionId);
+                        return Reply(state.HandleEffectStageCopy(copyReq, effects, caller));
+                    }
                     case EditingOperation.ValidateEffectGraph:
                         return Reply(effects.ValidateGraph(Read<EffectGraphRequest>()));
                     case EditingOperation.StartProjectEditBatch:
                     {
                         var batch = Read<ProjectEditBatchRequest>();
                         state.ResolveAssetState(batch.Draft);
-                        return Reply(await state.StartProjectEditBatchAsync(batch).ConfigureAwait(false));
+                        return Reply(await state.StartProjectEditBatchAsync(batch, authenticated).ConfigureAwait(false));
                     }
                     case EditingOperation.ReadProjectEditBatch:
                         return Reply(state.ReadProjectEditBatch(Read<ProjectEditBatchRequest>()));
                     case EditingOperation.StageProjectEditBatch:
                     {
                         var batch = Read<ProjectEditBatchRequest>();
+                        if (!authenticated.Role.IsMasterOrOwner())
+                            throw new UnauthorizedAccessException("Only an Owner or Master session can stage a project edit batch.");
                         state.ResolveAssetState(batch.Draft);
                         return Reply(state.StageProjectEditBatch(batch));
                     }
                     case EditingOperation.CompleteProjectEditBatch:
                         return Reply(await state.CompleteProjectEditBatchAsync(Read<ProjectEditBatchRequest>(),
-                            effectRuntime as IProjectEditingRuntime, cancellationToken).ConfigureAwait(false));
+                            effectRuntime as IProjectEditingRuntime, cancellationToken, authenticated).ConfigureAwait(false));
                     case EditingOperation.CancelProjectEditBatch:
-                        return Reply(state.CancelProjectEditBatch(Read<ProjectEditBatchRequest>()));
+                        return Reply(state.CancelProjectEditBatch(Read<ProjectEditBatchRequest>(), authenticated));
                     case EditingOperation.ExecuteProjectEdit:
-                        return Reply(await state.ExecuteProjectEditWithUploadAsync(Read<ProjectEditRequest>(), effects,
-                            effectRuntime as IProjectEditingRuntime, request.ClientId, cancellationToken).ConfigureAwait(false));
+                    {
+                        var editReq = Read<ProjectEditRequest>();
+                        var caller = Sessions.ResolveEffectiveCaller(authenticated, editReq.OnBehalfOfSessionId);
+                        return Reply(await state.ExecuteProjectEditWithUploadAsync(editReq, effects,
+                            effectRuntime as IProjectEditingRuntime, request.ClientId, cancellationToken, caller).ConfigureAwait(false));
+                    }
                     case EditingOperation.ProjectMaintenance:
-                        return Reply(await state.MaintainAsync(Read<ProjectMaintenanceRequest>(), request.ClientId, cancellationToken).ConfigureAwait(false));
+                        return Reply(await state.MaintainAsync(Read<ProjectMaintenanceRequest>(), request.ClientId, cancellationToken, authenticated).ConfigureAwait(false));
                     default:
                         return Error(RenderErrorCode.Unsupported, $"Unknown editing operation {request.OperationCode}.");
                 }
@@ -216,7 +367,7 @@ internal sealed class EditingBackendService(
         }
         catch (OperationCanceledException) { return Error(RenderErrorCode.Canceled, "Editing request canceled."); }
         catch (ProjectInUseException ex) { return Error(RenderErrorCode.ProjectInUse, ex.Message); }
-        catch (RenderRpcException ex) { return Error(ex.Error.Code, ex.Error.Message); }
+        catch (RenderRpcException ex) { return new() { RequestId = request.RequestId, Error = ex.Error }; }
         catch (UnauthorizedAccessException ex) { return Error(RenderErrorCode.Unauthorized, ex.Message, ex); }
         catch (KeyNotFoundException ex) { return Error(RenderErrorCode.SessionNotFound, ex.Message, ex); }
         catch (ArgumentException ex) { return Error(RenderErrorCode.InvalidRequest, ex.Message, ex); }

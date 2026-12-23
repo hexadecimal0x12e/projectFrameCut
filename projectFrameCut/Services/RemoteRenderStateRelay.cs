@@ -9,7 +9,8 @@ using projectFrameCut.Shared;
 namespace projectFrameCut.Services;
 
 internal sealed class RemoteRenderStateRelay(RemoteServerConnection? server, string route, string token,
-    EditingClient editing, EditingProjectState initial, string projectRoot, string projectId, bool preferLocalMedia = false) : IRpcDispatcher, IAsyncDisposable
+    EditingClient editing, EditingProjectState initial, string projectRoot, string projectId,
+    bool preferLocalMedia = false, bool allowAdditionalEditingPipes = false) : IRpcDispatcher, IAsyncDisposable
 {
     private readonly RemoteAssetCache _cache = new(MauiProgram.DataPath);
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -30,6 +31,18 @@ internal sealed class RemoteRenderStateRelay(RemoteServerConnection? server, str
                     return ProjectManagementService.Reply(request, state);
                 case EditingOperation.GetProjectHistory:
                     return ProjectManagementService.Reply(request, await editing.GetProjectHistoryAsync(cancellationToken).ConfigureAwait(false));
+                case EditingOperation.CreateAdditionalPipe when allowAdditionalEditingPipes:
+                    var forward = new RenderRequestEnvelope
+                    {
+                        RequestId = Guid.NewGuid(),
+                        ProtocolVersion = RenderProtocol.CurrentVersion,
+                        ClientId = editing.ClientId,
+                        OperationCode = request.OperationCode,
+                        Payload = request.Payload,
+                    };
+                    var response = await editing.DispatchAsync(forward, cancellationToken).ConfigureAwait(false);
+                    response.RequestId = request.RequestId;
+                    return response;
                 default:
                     return ProjectManagementService.Error(request, RenderErrorCode.Unsupported, "This endpoint serves render state.");
             }

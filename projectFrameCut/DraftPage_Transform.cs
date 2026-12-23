@@ -1,4 +1,5 @@
 using Microsoft.Maui.Controls.Shapes;
+using projectFrameCut.ApplicationAPIBase.Views.TabbedView;
 using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.Rendering;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
@@ -50,8 +51,8 @@ public partial class DraftPage
         _transformMenuActivatedCenterClip = clip;
         _transformMenuActivatedHandle = side == TransformSide.Left ? "left" : "right";
         await SelectAClip(clip.Id);
-        var panel = await BuildPropertyPanel(clip);
-        panel.SelectByTag("transform");
+        var panel = await BuildPropertyPanelOrLockPlaceholderAsync(clip);
+        if (panel is TabbedView tabbedView) tabbedView.SelectByTag("transform");
         if (Popup.IsVisible) Popup.Content = panel;
         else RightContentBorder.Content = panel;
     }

@@ -230,7 +230,7 @@ bench 模式会使用 `BenchmarkSourceGenerator` 自动生成一个包含多种�
   FFmpeg 库路径。默认与可执行文件所在的目录一致。
 
 - **`-diagReportPath=<path to .csv file or output directory>`**  
-  诊断报告输出路径（CSV 格式）。
+  诊断报告输出目录（也可传入 `.csv` 文件路径）；`bench render` 同样支持。
 
 - **`-LogState=<true|false>`**
   是否在渲染过程中输出详细的状态日志。默认：`false`

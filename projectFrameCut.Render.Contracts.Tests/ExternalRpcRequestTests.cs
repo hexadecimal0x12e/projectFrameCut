@@ -1,9 +1,11 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using projectFrameCut.Editing;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.EncodeAndDecode;
 using projectFrameCut.Render.RPCProtocol;
 using projectFrameCut.Render.Sources;
+using projectFrameCut.Rpc;
 
 namespace projectFrameCut.Render.Contracts.Tests;
 
@@ -190,6 +192,192 @@ public sealed class ExternalRpcRequestTests
             lifetime.Cancel();
             try { await server; } catch (OperationCanceledException) { }
             Directory.Delete(root, true);
+        }
+    }
+
+    [TestMethod]
+    public async Task OneTimeAndPersistentAuthorizationCreateEditingPipeThroughRelay()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"pjfc-rpc-relay-{Guid.NewGuid():N}");
+        var projectRoot = Path.Combine(root, "TestProject.pjfc");
+        var userDataRoot = Path.Combine(root, "userData");
+        var requestDir = Path.Combine(root, "RpcRequest");
+        Directory.CreateDirectory(projectRoot);
+        Directory.CreateDirectory(userDataRoot);
+        Directory.CreateDirectory(requestDir);
+        await File.WriteAllTextAsync(Path.Combine(projectRoot, "project.pjfc"),
+            """{"ProjectName":"RelayTest","RelativeWidth":1920,"RelativeHeight":1080,"TargetFrameRate":30}""");
+        await File.WriteAllTextAsync(Path.Combine(projectRoot, "timeline.json"),
+            """{"SnapshotID":"00000000-0000-0000-0000-000000000000","Clips":[],"SoundTracks":[],"Duration":0,"AudioDuration":0}""");
+        await File.WriteAllTextAsync(Path.Combine(projectRoot, "assets.json"), "[]");
+
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        using var rsa = RSA.Create(3072);
+        var publicKey = Convert.ToBase64String(rsa.ExportSubjectPublicKeyInfo());
+        var clientId = Guid.NewGuid();
+        var authorization = ExternalRpcAuthorizationStore.Add(ExternalRpcAuthorizationStore.GetPath(requestDir), new()
+        {
+            ClientId = clientId,
+            AppName = "Relay persistent test",
+            Author = "Tests",
+            Purpose = "RPC",
+            PublicKey = publicKey,
+            PublicKeyFingerprint = ExternalRpcAuthorizationStore.Fingerprint(publicKey),
+        });
+
+        await using var editingHost = new EditingServerHost(projectRoot, userDataRoot);
+        await using var editingClient = editingHost.ConnectGui("relay-editing-owner");
+        await editingClient.OpenProjectAsync(new() { ProjectRoot = projectRoot }, lifetime.Token);
+
+        async Task RunScenarioAsync(bool allowAdditionalEditingPipes)
+        {
+            var relayPipe = $"pjfc-relay-state-{Guid.NewGuid():N}";
+            var relayToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            var renderPipe = $"pjfc-relay-render-{Guid.NewGuid():N}";
+            var renderToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            using var scenarioLifetime = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            var relayDispatcher = new RelayTestDispatcher(editingClient, allowAdditionalEditingPipes);
+            var relayTask = new NamedPipeRpcServer(relayDispatcher)
+                .ListenAsync(relayPipe, relayToken, cancellationToken: scenarioLifetime.Token);
+            await using var renderService = new RenderBackendService(
+                editing: new EditingStateClient(new EditingClient(
+                    new NamedPipeRenderClientTransport(relayPipe, relayToken, "render-state"), "render-state")));
+            var renderTask = new NamedPipeRenderServer(renderService, allowAdditionalPipes: true, requestDirectory: requestDir, externalRpcAllowed: () => true)
+                .RunAsync(renderPipe, renderToken, cancellationToken: scenarioLifetime.Token);
+            try
+            {
+                await using var owner = new RenderClient(new NamedPipeRenderClientTransport(renderPipe, renderToken, "gui-owner", [authorization]));
+                var sessionId = Guid.NewGuid();
+                await owner.RegisterGuiProjectAsync(new() { SessionId = sessionId }, scenarioLifetime.Token);
+
+                async Task<(ExternalRpcRequest Response, Exception? Error)> SubmitAndResolveAsync(ExternalRpcRequest request)
+                {
+                    var path = Path.Combine(requestDir, $"{request.RequestId:N}.json");
+                    await File.WriteAllTextAsync(path, JsonSerializer.Serialize(request), scenarioLifetime.Token);
+                    PendingExternalRpcRequest pending;
+                    do
+                    {
+                        pending = await owner.GetExternalRpcRequestAsync(scenarioLifetime.Token);
+                        if (pending.ClaimId == Guid.Empty) await Task.Delay(100, scenarioLifetime.Token);
+                    } while (pending.ClaimId == Guid.Empty);
+                    Exception? error = null;
+                    try
+                    {
+                        await owner.ResolveExternalRpcRequestAsync(new()
+                        {
+                            ClaimId = pending.ClaimId,
+                            Approved = true,
+                            GuiSessionId = sessionId,
+                            Authorization = request.IsPersistent ? authorization : null,
+                        }, scenarioLifetime.Token);
+                    }
+                    catch (Exception ex) { error = ex; }
+                    return (ExternalRpcRequest.ReadFile(path, maxLength: 1024 * 1024), error);
+                }
+
+                var oneTimeRequest = new ExternalRpcRequest
+                {
+                    AppName = "Test app",
+                    Author = "Test author",
+                    Purpose = "Daemon relay one-time test",
+                    PublicKey = publicKey,
+                };
+                var (oneTimeResponse, oneTimeError) = await SubmitAndResolveAsync(oneTimeRequest);
+                if (!allowAdditionalEditingPipes)
+                {
+                    Assert.IsNotNull(oneTimeError);
+                    Assert.AreEqual("failed", oneTimeResponse.Status);
+                    return;
+                }
+
+                Assert.IsNull(oneTimeError);
+                Assert.AreEqual("approved", oneTimeResponse.Status);
+                var oneTimeConn = JsonSerializer.Deserialize<ExternalRpcConnection>(rsa.Decrypt(
+                    Convert.FromBase64String(oneTimeResponse.EncryptedConnection), RSAEncryptionPadding.OaepSHA256))!;
+                Assert.IsFalse(string.IsNullOrWhiteSpace(oneTimeConn.EditingPipeName));
+                Assert.IsFalse(string.IsNullOrWhiteSpace(oneTimeConn.RenderingPipeName));
+
+                await using (var extEditing = new EditingClient(
+                    new NamedPipeRenderClientTransport(oneTimeConn.EditingPipeName, oneTimeConn.Token, "ext-one-time"), "ext-one-time"))
+                {
+                    var state = await extEditing.GetProjectStateAsync(scenarioLifetime.Token);
+                    Assert.AreEqual(Path.GetFullPath(projectRoot), Path.GetFullPath(state.ProjectRoot));
+                }
+                await using (var extRender = new RenderClient(
+                    new NamedPipeRenderClientTransport(oneTimeConn.RenderingPipeName, oneTimeConn.Token, "ext-one-time"), "ext-one-time"))
+                {
+                    Assert.IsNotNull(await extRender.GetCapabilitiesAsync(scenarioLifetime.Token));
+                }
+
+                var persistentRequest = new ExternalRpcRequest
+                {
+                    Version = 2,
+                    Mode = "persistent",
+                    ClientId = clientId,
+                    ServiceId = "editing",
+                    PublicKey = publicKey,
+                };
+                persistentRequest.Sign(rsa);
+                var (persistentResponse, persistentError) = await SubmitAndResolveAsync(persistentRequest);
+                Assert.IsNull(persistentError);
+                Assert.AreEqual("approved", persistentResponse.Status);
+                var persistentConn = JsonSerializer.Deserialize<ExternalRpcConnection>(rsa.Decrypt(
+                    Convert.FromBase64String(persistentResponse.EncryptedConnection), RSAEncryptionPadding.OaepSHA256))!;
+                Assert.AreEqual("editing", persistentConn.ServiceId);
+                Assert.IsFalse(string.IsNullOrWhiteSpace(persistentConn.EditingPipeName));
+                await using (var extPersistentEditing = new EditingClient(
+                    new NamedPipeRenderClientTransport(persistentConn.EditingPipeName, persistentConn.Token, clientId.ToString("D")), clientId.ToString("D")))
+                {
+                    var state = await extPersistentEditing.GetProjectStateAsync(scenarioLifetime.Token);
+                    Assert.AreEqual(Path.GetFullPath(projectRoot), Path.GetFullPath(state.ProjectRoot));
+                }
+            }
+            finally
+            {
+                scenarioLifetime.Cancel();
+                try { await renderTask; } catch (OperationCanceledException) { }
+                try { await relayTask; } catch (OperationCanceledException) { }
+            }
+        }
+
+        try
+        {
+            await RunScenarioAsync(allowAdditionalEditingPipes: true);
+            await RunScenarioAsync(allowAdditionalEditingPipes: false);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    private sealed class RelayTestDispatcher(EditingClient editing, bool allowAdditionalEditingPipes) : IRpcDispatcher
+    {
+        public async ValueTask<RenderResponseEnvelope> DispatchAsync(RenderRequestEnvelope request, CancellationToken cancellationToken = default)
+        {
+            switch ((EditingOperation)request.OperationCode)
+            {
+                case EditingOperation.GetRenderProjectState:
+                case EditingOperation.GetProjectHistory:
+                case EditingOperation.CreateAdditionalPipe when allowAdditionalEditingPipes:
+                    var forward = new RenderRequestEnvelope
+                    {
+                        RequestId = Guid.NewGuid(),
+                        ProtocolVersion = RenderProtocol.CurrentVersion,
+                        ClientId = editing.ClientId,
+                        OperationCode = request.OperationCode,
+                        Payload = request.Payload,
+                    };
+                    var response = await editing.DispatchAsync(forward, cancellationToken).ConfigureAwait(false);
+                    response.RequestId = request.RequestId;
+                    return response;
+                default:
+                    return new RenderResponseEnvelope
+                    {
+                        RequestId = request.RequestId,
+                        Error = new RemoteError { Code = RenderErrorCode.Unsupported, Message = "This endpoint serves render state." },
+                    };
+            }
         }
     }
 

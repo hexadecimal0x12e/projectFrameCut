@@ -75,42 +75,52 @@ public partial class GeneralSettingPage : ContentPage
         }
         var currentLocate = GetSetting("locate", "default");
         var ppb = rootPPB = new();
-        ppb
-            .AddPicker(out var locateToken, SettingLocalizedResources.General_Language, locates, currentLocate != "default" ? Localized._LocateDisplayName : $"{Localized._Default} / Default")
-            .AddSeparator()
-            .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.GeneralUI_Title, SettingLocalizedResources.GeneralUI_Subtitle))
-            .AddPicker(out var themeToken, SettingLocalizedResources.GeneralUI_DefaultTheme, themeOpts.Values.ToArray(), themeOpts[GetSetting("ui_defaultTheme", "default")])
-            .AddSlider(out var widthToken, SettingLocalizedResources.GeneralUI_DefaultWidthOfContent, -10, 10, PropertyPanelBuilder.DefaultWidthOfContent)
-            .AddPicker(out var orderToken, SettingLocalizedResources.Edit_AddView_DefaultOrderOption, orderOptionStringMapping.Keys.ToArray(), orderOptionStringMapping.FirstOrDefault(k => k.Value == GetSetting("Edit_AddView_DefaultOrderOption", "date"), new KeyValuePair<string, string>(Localized.AssetPage_OrderBy_AddDate, "date")).Key)
-            .AddPicker(out var assetImportModeToken, SettingLocalizedResources.General_AssetImportMode, assetImportModeOpts.Values.ToArray(), assetImportModeOpts.GetValueOrDefault(GetSetting(AssetImportUi.ImportModeSetting, "ask"), assetImportModeOpts["ask"]))
-            .AddCheckbox(out var screenSaverToken, SettingLocalizedResources.Render_EnableScreenSaver, IsBoolSettingTrue("render_EnableScreenSaver"))
+        Content = ppb.Controls
+            .AddPicker(SettingLocalizedResources.General_Language, locates, currentLocate != "default" ? Localized._LocateDisplayName : $"{Localized._Default} / Default")
+                .SetId("locate")
+                .ListenToChanges(e => SettingInvoker(() => OnLocateChangedAsync(e.NewValue)))
+            .Controls.AddSeparator()
+            .Controls.AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.GeneralUI_Title, SettingLocalizedResources.GeneralUI_Subtitle))
+            .Controls.AddPicker(SettingLocalizedResources.GeneralUI_DefaultTheme, themeOpts.Values.ToArray(), themeOpts[GetSetting("ui_defaultTheme", "default")])
+                .SetId("ui_defaultTheme")
+                .ListenToChanges(e => SettingInvoker(() => OnThemeChangedAsync(e.NewValue)))
+            .Controls.AddSlider(SettingLocalizedResources.GeneralUI_DefaultWidthOfContent, -10, 10, PropertyPanelBuilder.DefaultWidthOfContent)
+                .SetId("ui_defaultWidthOfContent")
+                .ListenToChanges(e => SettingInvoker(() => OnDefaultWidthChangedAsync(e.NewValue)))
+            .Controls.AddPicker(SettingLocalizedResources.Edit_AddView_DefaultOrderOption, orderOptionStringMapping.Keys.ToArray(), orderOptionStringMapping.FirstOrDefault(k => k.Value == GetSetting("Edit_AddView_DefaultOrderOption", "date"), new KeyValuePair<string, string>(Localized.AssetPage_OrderBy_AddDate, "date")).Key)
+                .SetId("Edit_AddView_DefaultOrderOption")
+                .ListenToChanges(e => SettingInvoker(() => OnDefaultOrderChangedAsync(e.NewValue)))
+            .Controls.AddPicker(SettingLocalizedResources.General_AssetImportMode, assetImportModeOpts.Values.ToArray(), assetImportModeOpts.GetValueOrDefault(GetSetting(AssetImportUi.ImportModeSetting, "ask"), assetImportModeOpts["ask"]))
+                .SetId(AssetImportUi.ImportModeSetting)
+                .ListenToChanges(e => SettingInvoker(() => OnAssetImportModeChangedAsync(e.NewValue)))
+            .Controls.AddCheckbox(SettingLocalizedResources.Render_EnableScreenSaver, IsBoolSettingTrue("render_EnableScreenSaver"))
+                .SetId("render_EnableScreenSaver")
+                .ListenToChanges(e => SettingInvoker(() => OnBoolSettingChangedAsync(e.Token.Id!, e.NewValue)))
 #if WINDOWS
-            .AddCheckbox(out var noRebootToken, SettingLocalizedResources.General_NoRebootAfterCrash(), IsBoolSettingTrue("General_NoRebootAfterCrash"))
-            .AddCheckbox(out var singleInstanceToken, SettingLocalizedResources.General_AllowOnlyOneInstance, IsBoolSettingTrueOrDefault("General_AllowOnlyOneInstance", true))
+            .Controls.AddCheckbox(SettingLocalizedResources.General_NoRebootAfterCrash(), IsBoolSettingTrue("General_NoRebootAfterCrash"))
+                .SetId("General_NoRebootAfterCrash")
+                .ListenToChanges(e => SettingInvoker(() => OnBoolSettingChangedAsync(e.Token.Id!, e.NewValue)))
+            .Controls.AddCheckbox(SettingLocalizedResources.General_AllowOnlyOneInstance, IsBoolSettingTrueOrDefault("General_AllowOnlyOneInstance", true))
+                .SetId("General_AllowOnlyOneInstance")
+                .ListenToChanges(e => SettingInvoker(() => OnBoolSettingChangedAsync(e.Token.Id!, e.NewValue)))
 #endif
-            .AddCheckbox(out var accessibilityToken, SettingLocalizedResources.Edit_BetterAccessibility, IsBoolSettingTrue("Edit_BetterAccessibility"))
-            .AddButton(SettingLocalizedResources.GeneralUI_SetupSafeZone, (_, _) => SettingInvoker(OnSetupSafeZoneAsync))
-            .AddSeparator()
-            .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.GeneralCodec_Title, SettingLocalizedResources.GeneralCodec_SubTitle, 20, 12))
-            .AddPicker(out var ffmpegProviderToken, SettingLocalizedResources.GeneralCodec_SelectProvider, FFmpegProviderDisplayNameMapping.Keys.ToArray(), FFmpegProviderDisplayNameMapping.FirstOrDefault(c => c.Value == GetSetting("PluginProvidedFFmpeg_PluginID", "disable"), new(SettingLocalizedResources.GeneralCodec_SelectProvider_Internal, "disable")).Key)
-            .AddCheckbox(out var hwDecodeToken, SettingLocalizedResources.GeneralCodec_PreferredHWAccelDecoding, IsBoolSettingTrue("codec_PreferredHWAccelDecoding"))
-            .AddCheckbox(out var hwEncodeToken, SettingLocalizedResources.GeneralCodec_PreferredHWAccelEncoding, IsBoolSettingTrue("codec_PreferredHWAccelEncoding"));
-
-        locateToken.SetId("locate").ListenToChanges(e => SettingInvoker(() => OnLocateChangedAsync(e.NewValue)));
-        themeToken.SetId("ui_defaultTheme").ListenToChanges(e => SettingInvoker(() => OnThemeChangedAsync(e.NewValue)));
-        widthToken.SetId("ui_defaultWidthOfContent").ListenToChanges(e => SettingInvoker(() => OnDefaultWidthChangedAsync(e.NewValue)));
-        orderToken.SetId("Edit_AddView_DefaultOrderOption").ListenToChanges(e => SettingInvoker(() => OnDefaultOrderChangedAsync(e.NewValue)));
-        assetImportModeToken.SetId(AssetImportUi.ImportModeSetting).ListenToChanges(e => SettingInvoker(() => OnAssetImportModeChangedAsync(e.NewValue)));
-        BindSettingWrite(screenSaverToken.SetId("render_EnableScreenSaver"));
-#if WINDOWS
-        BindSettingWrite(noRebootToken.SetId("General_NoRebootAfterCrash"));
-        BindSettingWrite(singleInstanceToken.SetId("General_AllowOnlyOneInstance"));
-#endif
-        accessibilityToken.SetId("Edit_BetterAccessibility").ListenToChanges(e => SettingInvoker(() => OnAccessibilityChangedAsync(e.NewValue)));
-        ffmpegProviderToken.SetId("codec_FFmpegProvider").ListenToChanges(e => SettingInvoker(() => OnFFmpegProviderChangedAsync(e.NewValue)));
-        BindSettingWrite(hwDecodeToken.SetId("codec_PreferredHWAccelDecoding"), needReboot: true);
-        BindSettingWrite(hwEncodeToken.SetId("codec_PreferredHWAccelEncoding"), needReboot: true);
-        Content = ppb.BuildWithScrollView();
+            .Controls.AddCheckbox(SettingLocalizedResources.Edit_BetterAccessibility, IsBoolSettingTrue("Edit_BetterAccessibility"))
+                .SetId("Edit_BetterAccessibility")
+                .ListenToChanges(e => SettingInvoker(() => OnAccessibilityChangedAsync(e.NewValue)))
+            .Controls.AddButton(SettingLocalizedResources.GeneralUI_SetupSafeZone)
+                .ListenToChanges(() => SettingInvoker(OnSetupSafeZoneAsync))
+            .Controls.AddSeparator()
+            .Controls.AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.GeneralCodec_Title, SettingLocalizedResources.GeneralCodec_SubTitle, 20, 12))
+            .Controls.AddPicker(SettingLocalizedResources.GeneralCodec_SelectProvider, FFmpegProviderDisplayNameMapping.Keys.ToArray(), FFmpegProviderDisplayNameMapping.FirstOrDefault(c => c.Value == GetSetting("PluginProvidedFFmpeg_PluginID", "disable"), new(SettingLocalizedResources.GeneralCodec_SelectProvider_Internal, "disable")).Key)
+                .SetId("codec_FFmpegProvider")
+                .ListenToChanges(e => SettingInvoker(() => OnFFmpegProviderChangedAsync(e.NewValue)))
+            .Controls.AddCheckbox(SettingLocalizedResources.GeneralCodec_PreferredHWAccelDecoding, IsBoolSettingTrue("codec_PreferredHWAccelDecoding"))
+                .SetId("codec_PreferredHWAccelDecoding")
+                .ListenToChanges(e => SettingInvoker(() => OnBoolSettingChangedAsync(e.Token.Id!, e.NewValue, needReboot: true)))
+            .Controls.AddCheckbox(SettingLocalizedResources.GeneralCodec_PreferredHWAccelEncoding, IsBoolSettingTrue("codec_PreferredHWAccelEncoding"))
+                .SetId("codec_PreferredHWAccelEncoding")
+                .ListenToChanges(e => SettingInvoker(() => OnBoolSettingChangedAsync(e.Token.Id!, e.NewValue, needReboot: true)))
+            .Controls.BuildWithScrollView();
     }
 
     /// <summary>
@@ -132,13 +142,10 @@ public partial class GeneralSettingPage : ContentPage
     /// <summary>
     /// Applies a boolean setting change and rebuilds the panel.
     /// </summary>
-    private void BindSettingWrite(ControllablePropertyPanelBuilderControlToken<bool> token, bool needReboot = false)
+    private async Task OnBoolSettingChangedAsync(string settingKey, bool value, bool needReboot = false)
     {
-        token.ListenToChanges(e => SettingInvoker(async () =>
-        {
-            WriteSetting(token.Id!, e.NewValue.ToString());
-            await FinishAsync(needReboot);
-        }));
+        WriteSetting(settingKey, value.ToString());
+        await FinishAsync(needReboot);
     }
 
     private async Task FinishAsync(bool needReboot = false)

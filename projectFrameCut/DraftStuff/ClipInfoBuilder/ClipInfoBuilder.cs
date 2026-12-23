@@ -297,7 +297,7 @@ namespace projectFrameCut.DraftStuff
             tabbedView.OnTabSwitched += (_, item) => RunPanelAction(() => lastSelectedTab = item.Tag);
             if (!string.IsNullOrEmpty(selectedTab ?? lastSelectedTab)) tabbedView.SelectByTag(selectedTab ?? lastSelectedTab);
 
-            tabbedView.HeaderRightContent = new Button
+            var refreshButton = new Button
             {
                 Text = "\ue5d5",
                 FontFamily = "Icons",
@@ -313,6 +313,31 @@ namespace projectFrameCut.DraftStuff
                     }));
                 }))
             };
+            if (page.IsClipLockedByCurrentSession(clip.Id))
+            {
+                var unlockButton = new Button
+                {
+                    Text = "\ue898",
+                    FontFamily = "Icons",
+                    WidthRequest = 40,
+                    HeightRequest = 35,
+                    Padding = 0,
+                    VerticalOptions = LayoutOptions.Center,
+                    Command = new Command(async () => await RunPanelActionAsync(async () => await page.ReleaseClipLockAsync(clip)))
+                };
+                ToolTipProperties.SetText(unlockButton, Localized.DraftPage_ClipLock_ReleaseButton);
+                SemanticProperties.SetDescription(unlockButton, Localized.DraftPage_ClipLock_ReleaseButton);
+                tabbedView.HeaderRightContent = new HorizontalStackLayout
+                {
+                    Spacing = 4,
+                    VerticalOptions = LayoutOptions.Center,
+                    Children = { unlockButton, refreshButton }
+                };
+            }
+            else
+            {
+                tabbedView.HeaderRightContent = refreshButton;
+            }
 
             return tabbedView;
         }

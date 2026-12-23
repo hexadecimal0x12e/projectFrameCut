@@ -473,7 +473,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             await Dispatcher.DispatchAsync(() =>
             {
                 if (AlreadyDisappeared) return;
-                d = committedDraft ?? DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: !IsRemoteProject);
+                d = committedDraft ?? DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: ProjectEditing is not null || !IsRemoteProject);
             });
             if (AlreadyDisappeared) return;
             if (!usePreparedRenderProject && committedDraft is null && e.DetailInfo != "RPC batch")
@@ -486,7 +486,8 @@ public partial class DraftPage : ContentPage, IDraftPage
                 }
                 else if (!IsReadonly && !e.NoSave && ProjectEditing is { } editing
                     && (e.SourceId ?? e.ChangedClipID) is Guid placementId
-                    && e.Reason is ClipUpdateReason.ClipItselfMove or ClipUpdateReason.ClipResized
+                    && (e.Reason is ClipUpdateReason.ClipItselfMove or ClipUpdateReason.ClipResized
+                        || (e.Reason == ClipUpdateReason.PropertyChanged && e.DetailInfo == "timing"))
                     && TimelineEditing.ReadPlacement(d, placementId) is { } placement)
                 {
                     d = await CommitProjectedEditAsync(editing, ProjectEditKind.PatchClip, d, e, placement, cancellationToken);
@@ -504,7 +505,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             }
             else if (!usePreparedRenderProject && GetEditingVersion() is { } version)
                 await SyncPreviewFromEditingAsync(version, d, cancellationToken);
-            if (committedDraft is null && IsRemoteProject && !IsReadonly && !e.NoSave)
+            if (committedDraft is null && IsRemoteProject && !IsReadonly && !e.NoSave && !IsSessionSlave)
                 ScheduleRemoteSave(e);
             cancellationToken.ThrowIfCancellationRequested();
             if (AlreadyDisappeared) return;
@@ -563,7 +564,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         if (AlreadyDisappeared) return;
         CancelDynamicPreview();
         DynamicPreviewProvider.CancelClipWarmups();
-        var d = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: !IsRemoteProject);
+        var d = DraftImportAndExportHelper.ExportFromDraftPage(this, includeUiOnlyClips: ProjectEditing is not null || !IsRemoteProject);
         await UpdatePreviewDraftAsync(d, autoSave: !IsReadonly && !IsRemoteProject);
         DynamicPreviewProvider.SetClips(previewer.Clips);
 
@@ -582,7 +583,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             await RenderOneFrame(duration);
         }
 
-        if (IsRemoteProject && !IsReadonly) ScheduleRemoteSave(null);
+        if (IsRemoteProject && !IsReadonly && !IsSessionSlave) ScheduleRemoteSave(null);
     }
 
     private void ScheduleRemoteSave(ClipUpdateEventArgs? change)
@@ -669,7 +670,8 @@ public partial class DraftPage : ContentPage, IDraftPage
             .Select(c => new EditingClipLength { Id = c.Id, Length = c.lengthInFrame, Maximum = c.maxFrameCount }).ToList(),
         NoSave = noSave, AutoSave = autoSave, PreviewOnly = previewOnly, MaximumSaveSlot = MaximumSaveSlot, BatchId = batchId,
         RenderDuration = GetEditingRenderDuration(draft),
-        Change = change is null ? null : CaptureEditingChange(change)
+        Change = change is null ? null : CaptureEditingChange(change),
+        OnBehalfOfSessionId = ActingEditingSessionId
     };
 
     private static EditingChange CaptureEditingChange(ClipUpdateEventArgs change) => new()
@@ -688,8 +690,10 @@ public partial class DraftPage : ContentPage, IDraftPage
             result = await editing.ExecuteProjectEditAsync(new()
             {
                 Kind = kind, Tracks = Tracks.Keys.ToList(), SessionId = GetEditingVersion()?.SessionId ?? Guid.Empty,
-                Basis = CaptureEditingDraft(draft, change, noSave: false),
-                ParametersJson = JsonSerializer.Serialize(parameters, savingOpts)
+                Basis = IsSessionSlave ? null : CaptureEditingDraft(draft, change, noSave: false),
+                Change = CaptureEditingChange(change),
+                ParametersJson = JsonSerializer.Serialize(parameters, savingOpts),
+                OnBehalfOfSessionId = ActingEditingSessionId
             }, ct);
             InitializeEditingVersion(result.State.Version);
         }
@@ -1088,7 +1092,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             EditingRevision version;
             using (BeginLocalEditingMutation())
             {
-                version = await editing.SaveProjectAsync(new() { State = state, NoSlot = noSlot });
+                version = await editing.SaveProjectAsync(new() { State = state, NoSlot = noSlot, OnBehalfOfSessionId = ActingEditingSessionId });
                 InitializeEditingVersion(version);
             }
             ProjectInfo.NormallyExited = !version.IsDirty;
@@ -1267,7 +1271,6 @@ public partial class DraftPage : ContentPage, IDraftPage
                 if (Volatile.Read(ref _activeEditingMutations) > 0) continue;
                 if (ProjectEditing is not { } editing || GetEditingVersion() is not { } current) continue;
                 if (IsGuiRpcRequest || _guiBatch is not null || IsGuiBatchOverlayVisible) continue;
-                if (saveLocker.CurrentCount == 0 || _workspace.GetModule<ProjectModule>().IsDirty) continue;
 
                 EditingRevision latest;
                 try
@@ -1282,6 +1285,11 @@ public partial class DraftPage : ContentPage, IDraftPage
                     continue;
                 }
                 if (Volatile.Read(ref _activeEditingMutations) > 0) continue;
+                if (!_clipLocksLoaded || (latest.LockRevision > 0 && latest.LockRevision != _knownLockRevision))
+                {
+                    await RefreshClipLocksAsync(latest.LockRevision, cancellationToken).ConfigureAwait(false);
+                }
+                if (saveLocker.CurrentCount == 0 || _workspace.GetModule<ProjectModule>().IsDirty) continue;
                 current = GetEditingVersion();
                 if (current is null || latest.SessionId != current.SessionId) continue;
                 if (!EditingRevision.HasExternalContentChange(current, latest))
@@ -1322,6 +1330,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                         ProjectInfo.PluginUsed = project.PluginUsed;
                         await ApplyGuiBatchDataToUiAsync(draft, project,
                             assets.Where(asset => asset.AssetId is not null).ToDictionary(asset => asset.AssetId!), tracks);
+                        ApplyAllClipLockVisuals();
                         InitializeEditingVersion(state.Version);
                         if (state.Version is { IsDirty: false }) _workspace.GetModule<ProjectModule>().MarkClean();
                         MarkHistoryPanelDirty();

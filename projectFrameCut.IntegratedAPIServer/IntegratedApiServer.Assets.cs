@@ -38,7 +38,7 @@ public sealed partial class IntegratedApiServer
             {
                 if (session is null) return ManagedProjectSessions.RouteError(request, error);
                 using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, session.CancellationToken);
-                try { return await DispatchAssetHttpAsync(session.Workers.Editing, request, project: true, lifetime.Token).ConfigureAwait(false); }
+                try { return await DispatchAssetHttpAsync(session.Editing, request, project: true, lifetime.Token).ConfigureAwait(false); }
                 catch (Exception ex) { return ProjectManagementService.Failure(request, ex); }
             }, token.Length != 0, context.Token).ConfigureAwait(false);
             return;
@@ -51,10 +51,10 @@ public sealed partial class IntegratedApiServer
             await context.Response.Send(context.Token).ConfigureAwait(false);
             return;
         }
-        if (renderMedia && session.Workers.Rendering is not null)
+        if (renderMedia && !session.AllowsClientMedia)
         { await SendNotFoundAsync(context).ConfigureAwait(false); return; }
         using var downloadLifetime = CancellationTokenSource.CreateLinkedTokenSource(context.Token, session.CancellationToken);
-        await SendAssetAsync(context, session.Workers.Editing, asset, project: true, downloadLifetime.Token, renderMedia: renderMedia).ConfigureAwait(false);
+        await SendAssetAsync(context, session.Editing, asset, project: true, downloadLifetime.Token, renderMedia: renderMedia).ConfigureAwait(false);
     }
 
     private async Task HandleEditingAssetSessionAsync(HttpContextBase context, IRpcDispatcher editing, Guid id, string asset)

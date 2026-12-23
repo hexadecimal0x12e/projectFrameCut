@@ -76,6 +76,27 @@ internal sealed class EditingChannel : IAsyncDisposable
     internal ValueTask<RenderProjectStateResponse> GetRenderProjectStateAsync(RenderProjectStateRequest request, CancellationToken cancellationToken = default)
         => SendAsync<RenderProjectStateRequest, RenderProjectStateResponse>(EditingOperation.GetRenderProjectState, request, cancellationToken);
 
+    internal ValueTask<EditingSessionInfo> GetSessionInfoAsync(CancellationToken cancellationToken = default)
+        => SendAsync<EmptyRequest, EditingSessionInfo>(EditingOperation.GetSessionInfo, new(), cancellationToken);
+
+    internal ValueTask<CreateEditingSessionResponse> CreateEditingSessionAsync(CreateEditingSessionRequest request, CancellationToken cancellationToken = default)
+        => SendAsync<CreateEditingSessionRequest, CreateEditingSessionResponse>(EditingOperation.CreateEditingSession, request, cancellationToken);
+
+    internal ValueTask<EditingSessionListResponse> ListEditingSessionsAsync(CancellationToken cancellationToken = default)
+        => SendAsync<EmptyRequest, EditingSessionListResponse>(EditingOperation.ListEditingSessions, new(), cancellationToken);
+
+    internal ValueTask<EmptyResponse> RevokeEditingSessionAsync(RevokeEditingSessionRequest request, CancellationToken cancellationToken = default)
+        => SendAsync<RevokeEditingSessionRequest, EmptyResponse>(EditingOperation.RevokeEditingSession, request, cancellationToken);
+
+    internal ValueTask<ClipLockMutationResponse> AcquireClipLocksAsync(AcquireClipLocksRequest request, CancellationToken cancellationToken = default)
+        => SendAsync<AcquireClipLocksRequest, ClipLockMutationResponse>(EditingOperation.AcquireClipLocks, request, cancellationToken);
+
+    internal ValueTask<ClipLockMutationResponse> ReleaseClipLocksAsync(ReleaseClipLocksRequest request, CancellationToken cancellationToken = default)
+        => SendAsync<ReleaseClipLocksRequest, ClipLockMutationResponse>(EditingOperation.ReleaseClipLocks, request, cancellationToken);
+
+    internal ValueTask<ClipLockListResponse> GetClipLocksAsync(CancellationToken cancellationToken = default)
+        => SendAsync<EmptyRequest, ClipLockListResponse>(EditingOperation.GetClipLocks, new(), cancellationToken);
+
     private async ValueTask<TResponse> SendAsync<TRequest, TResponse>(EditingOperation operation, TRequest payload,
         CancellationToken cancellationToken)
     {

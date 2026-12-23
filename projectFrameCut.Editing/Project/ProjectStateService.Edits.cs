@@ -27,9 +27,12 @@ internal sealed partial class ProjectStateService
     private (Guid Id, Guid Owner, ProjectEditResponse Response)? _completedProjectEditBatch;
     internal bool HasProjectEditBatch => _projectEditBatch is not null;
 
-    internal async Task<ProjectEditResponse> StartProjectEditBatchAsync(ProjectEditBatchRequest request)
+    internal async Task<ProjectEditResponse> StartProjectEditBatchAsync(ProjectEditBatchRequest request,
+        EditingSessionRegistry.SessionRecord? caller = null)
     {
         RequireWritable();
+        RequireMaster(caller ?? Sessions.DefaultOwner, "start a project edit batch");
+        if (ClipLocks.HasAnyLock) throw ClipLocks.CreateAnyLockConflictException("start a project edit batch");
         if (request.Owner == Guid.Empty || request.Id == Guid.Empty) throw new ArgumentException("Batch and connection IDs are required.");
         if (_projectEditBatch is not null || _completedProjectEditBatch?.Id == request.Id)
             throw new InvalidOperationException("Use a new batch ID after the active batch has finished.");
@@ -55,8 +58,9 @@ internal sealed partial class ProjectStateService
     }
 
     internal async Task<ProjectEditResponse> CompleteProjectEditBatchAsync(ProjectEditBatchRequest request,
-        IProjectEditingRuntime? runtime, CancellationToken ct)
+        IProjectEditingRuntime? runtime, CancellationToken ct, EditingSessionRegistry.SessionRecord? caller = null)
     {
+        RequireMaster(caller ?? Sessions.DefaultOwner, "complete a project edit batch");
         if (_completedProjectEditBatch is { } completed && completed.Id == request.Id && completed.Owner == request.Owner)
             return completed.Response;
         var batch = RequireProjectEditBatch(request.Id, request.Owner);
@@ -97,8 +101,10 @@ internal sealed partial class ProjectStateService
         return response;
     }
 
-    internal ProjectEditResponse CancelProjectEditBatch(ProjectEditBatchRequest request)
+    internal ProjectEditResponse CancelProjectEditBatch(ProjectEditBatchRequest request,
+        EditingSessionRegistry.SessionRecord? caller = null)
     {
+        RequireMaster(caller ?? Sessions.DefaultOwner, "cancel a project edit batch");
         if (_completedProjectEditBatch is { } completed && completed.Id == request.Id && completed.Owner == request.Owner)
             return completed.Response;
         _ = RequireProjectEditBatch(request.Id, request.Owner);
@@ -109,15 +115,17 @@ internal sealed partial class ProjectStateService
     }
 
     internal async Task<ProjectEditResponse> ExecuteProjectEditAsync(ProjectEditRequest request, EffectEditingService effects,
-        IProjectEditingRuntime? runtime, CancellationToken ct)
+        IProjectEditingRuntime? runtime, CancellationToken ct, EditingSessionRegistry.SessionRecord? caller = null)
     {
         RequireWritable();
+        var effectiveCaller = caller ?? Sessions.DefaultOwner;
         ResolveAssetState(request.Basis);
         using var parameters = JsonDocument.Parse(request.ParametersJson);
         var globalAssets = _assetLibrary?.ReadGlobalAssets().Where(a => !string.IsNullOrWhiteSpace(a.AssetId))
             .DistinctBy(a => a.AssetId).ToDictionary(a => a.AssetId!) ?? [];
         if (request.BatchId != Guid.Empty)
         {
+            RequireMaster(effectiveCaller, "edit a project batch");
             var batch = RequireProjectEditBatch(request.BatchId, request.Owner);
             var workspace = batch.Workspace.Copy();
             var result = request.Kind is ProjectEditKind.ImportProjectAsset or ProjectEditKind.RemoveProjectAsset
@@ -132,6 +140,8 @@ internal sealed partial class ProjectStateService
             response.ResultJson = Encode(result);
             return response;
         }
+        if (request.Kind is ProjectEditKind.SetSettings or ProjectEditKind.SetTrackMuted or ProjectEditKind.RemoveTrack)
+            RequireMaster(effectiveCaller, $"execute {request.Kind}");
         if (_projectEditBatch is not null || _batch is not null) throw new InvalidOperationException("A project batch is active.");
         if (request.SessionId != Guid.Empty && request.SessionId != _sessionId
             || request.ExpectedRevision > 0
@@ -148,12 +158,14 @@ internal sealed partial class ProjectStateService
         edit.NormalizeSoundtracks();
         var updated = edit.Capture(request.Change ?? request.Basis?.Change, request.Basis?.MaximumSaveSlot ?? _maximum, runtime);
         updated.GlobalAssets = request.Basis?.GlobalAssets ?? _globalAssets;
-        _ = DecodeDraft(updated, validateLengths: true);
+        var (nextProject, nextDraft, nextAssets) = DecodeDraft(updated, validateLengths: true);
+        var diff = ClipLocks.ComputeDiff(_project, _draft, _assets, nextProject, nextDraft, nextAssets);
+        _ = ClipLocks.ValidateAndClassify(effectiveCaller, diff, nextDraft);
         var copied = await CopyProjectEditFilesAsync(edit, ct).ConfigureAwait(false);
         try
         {
             ct.ThrowIfCancellationRequested();
-            Apply(updated);
+            Apply(updated, effectiveCaller);
         }
         catch
         {
@@ -175,14 +187,17 @@ internal sealed partial class ProjectStateService
             Decode<List<AssetItem>>(Encode(_assets)), tracks, pendingFiles);
     }
 
-    internal EffectPanelResponse HandleEffectPanel(EffectPanelRequest request, EffectEditingService effects, bool edit)
+    internal EffectPanelResponse HandleEffectPanel(EffectPanelRequest request, EffectEditingService effects, bool edit,
+        EditingSessionRegistry.SessionRecord? caller = null)
     {
         if (request.ClipId == Guid.Empty) return effects.Handle(request);
         RequireProject();
+        var effectiveCaller = caller ?? Sessions.DefaultOwner;
         if (edit)
         {
             RequireWritable();
             if (_projectEditBatch is not null || _batch is not null) throw new InvalidOperationException("A project batch is active.");
+            ClipLocks.EnsureCanMutate(effectiveCaller, [request.ClipId], _draft, creating: false);
         }
         ResolveAssetState(request.Basis);
         var workspace = request.Basis is not null
@@ -209,15 +224,18 @@ internal sealed partial class ProjectStateService
             RenderDuration = request.Basis?.RenderDuration ?? _renderDuration,
             Change = request.Basis?.Change
         };
-        response.Version = Apply(updated);
+        response.Version = Apply(updated, effectiveCaller);
         return response;
     }
 
-    internal EffectStageCopyResponse HandleEffectStageCopy(EffectStageCopyRequest request, EffectEditingService effects)
+    internal EffectStageCopyResponse HandleEffectStageCopy(EffectStageCopyRequest request, EffectEditingService effects,
+        EditingSessionRegistry.SessionRecord? caller = null)
     {
         RequireProject();
         RequireWritable();
+        var effectiveCaller = caller ?? Sessions.DefaultOwner;
         if (_projectEditBatch is not null || _batch is not null) throw new InvalidOperationException("A project batch is active.");
+        ClipLocks.EnsureCanMutate(effectiveCaller, [request.TargetClipId], _draft, creating: false);
         ResolveAssetState(request.Basis);
         var workspace = request.Basis is not null
             ? CreateEditWorkspace(request.Basis, [])
@@ -244,7 +262,7 @@ internal sealed partial class ProjectStateService
             RenderDuration = request.Basis?.RenderDuration ?? _renderDuration,
             Change = request.Basis?.Change
         };
-        var version = Apply(updated);
+        var version = Apply(updated, effectiveCaller);
         return new()
         {
             TargetProvidersJson = Encode(result.TargetProviders),

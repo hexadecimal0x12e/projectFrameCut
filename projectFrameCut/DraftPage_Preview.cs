@@ -324,7 +324,27 @@ public partial class DraftPage : ContentPage, IDraftPage
         var version = ++_fixedClipInfoVersion;
         if (popupShowingDirection != "none") await HidePopup(true);
         DetachViewFromParent(AddClipView);
-        var tabs = await infoBuilder.BuildFixed(clip, OnClipPropertiesChanged, AddClipView);
+        TabbedView tabs;
+        if (clip is not null && !CanSessionEditClip(clip.Id))
+        {
+            tabs = new TabbedView { Background = Background };
+            tabs.TabItems.Add(new TabbedViewItem
+            {
+                Header = Localized.PropertyPanel,
+                Content = await BuildPropertyPanelOrLockPlaceholderAsync(clip),
+                Tag = "general"
+            });
+            tabs.TabItems.Add(new TabbedViewItem
+            {
+                Header = Localized.DraftPage_CenterMenuBar_AddClip,
+                Content = AddClipView,
+                Tag = "add"
+            });
+        }
+        else
+        {
+            tabs = await infoBuilder.BuildFixed(clip, OnClipPropertiesChanged, AddClipView);
+        }
         if (!IsMobileForm || version != _fixedClipInfoVersion)
         {
             if (IsWorkspaceForm)

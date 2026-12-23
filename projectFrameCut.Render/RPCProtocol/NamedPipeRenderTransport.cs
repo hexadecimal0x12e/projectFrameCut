@@ -224,7 +224,7 @@ public sealed class NamedPipeRenderServer(IRenderService service, bool allowAddi
 					bool isolated = createGuiProjectPipeRequest.Isolated;
 					bool suppressConnectionNotification = createGuiProjectPipeRequest.SuppressConnectionNotification;
 					string token = text;
-					await CreatePipeAsync(ct2, sessionId, default(Guid), clientName, isolated, null, suppressConnectionNotification, token).ConfigureAwait(continueOnCapturedContext: false);
+					await CreatePipeAsync(ct2, sessionId, default(Guid), clientName, isolated, null, suppressConnectionNotification, token, renderService: false, createGuiProjectPipeRequest.EditingSessionId, createGuiProjectPipeRequest.EditingSessionRole).ConfigureAwait(continueOnCapturedContext: false);
 					return new RenderResponseEnvelope
 					{
 						RequestId = request.RequestId,
@@ -532,7 +532,7 @@ public sealed class NamedPipeRenderServer(IRenderService service, bool allowAddi
 			};
 		}
 
-		private async Task<string> CreatePipeAsync(CancellationToken ct, Guid guiSessionId = default(Guid), Guid externalClientId = default(Guid), string clientName = "", bool isolated = false, string[]? additionalSids = null, bool suppressConnectionNotification = false, string? token = null, bool renderService = false)
+		private async Task<string> CreatePipeAsync(CancellationToken ct, Guid guiSessionId = default(Guid), Guid externalClientId = default(Guid), string clientName = "", bool isolated = false, string[]? additionalSids = null, bool suppressConnectionNotification = false, string? token = null, bool renderService = false, Guid editingSessionId = default(Guid), int editingSessionRole = 0)
 		{
 			ExternalRpcPipeSettings.ThrowIfDisabled(externalRpcAllowed());
 			if (additionalSids != null && additionalSids.Length > 0 && externalRequestPipeFactory == null)
@@ -549,7 +549,7 @@ public sealed class NamedPipeRenderServer(IRenderService service, bool allowAddi
 				ObjectDisposedException.ThrowIf(_disposed, this);
 				ct.ThrowIfCancellationRequested();
 				_lifetime.Token.ThrowIfCancellationRequested();
-				_listeners.Add(ListenAsync(token, taskCompletionSource, guiSessionId, externalClientId, clientName, isolated, additionalSids, suppressConnectionNotification, renderService));
+				_listeners.Add(ListenAsync(token, taskCompletionSource, guiSessionId, externalClientId, clientName, isolated, additionalSids, suppressConnectionNotification, renderService, editingSessionId, editingSessionRole));
 			}
 			try
 			{
@@ -579,13 +579,13 @@ public sealed class NamedPipeRenderServer(IRenderService service, bool allowAddi
 			}
 		}
 
-		private async Task ListenAsync(string token, TaskCompletionSource ready, Guid guiSessionId, Guid externalClientId, string clientName, bool isolated, string[]? additionalSids, bool suppressConnectionNotification, bool renderService)
+		private async Task ListenAsync(string token, TaskCompletionSource ready, Guid guiSessionId, Guid externalClientId, string clientName, bool isolated, string[]? additionalSids, bool suppressConnectionNotification, bool renderService, Guid editingSessionId = default(Guid), int editingSessionRole = 0)
 		{
 			using CancellationTokenSource cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, (guiSessionId == Guid.Empty) ? CancellationToken.None : _gui.GetLifetime(guiSessionId));
 			_pipeLifetimes[token] = cancellationTokenSource;
 			try
 			{
-				IRenderService inner = ((renderService || guiSessionId == Guid.Empty) ? service : _gui.Bind(guiSessionId, suppressConnectionNotification, token));
+				IRenderService inner = ((renderService || guiSessionId == Guid.Empty) ? service : _gui.Bind(guiSessionId, suppressConnectionNotification, token, editingSessionId, editingSessionRole));
 				if (!string.IsNullOrWhiteSpace(clientName))
 				{
 					inner = new ExternalRpcMetadataPipeService(inner, clientName);

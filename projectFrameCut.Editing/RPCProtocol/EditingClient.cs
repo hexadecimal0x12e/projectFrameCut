@@ -110,10 +110,29 @@ public sealed class EditingClient : IAsyncDisposable, IRpcDispatcher
     public ValueTask<EmptyResponse> CreateAdditionalPipeAsync(string token, CancellationToken ct = default)
         => CreateAdditionalPipeAsync(token, [], ct);
     public ValueTask<EmptyResponse> CreateAdditionalPipeAsync(string token, IReadOnlyList<string> additionalSids, CancellationToken ct = default)
+        => CreateAdditionalPipeAsync(token, additionalSids, EditingSessionRole.Master, string.Empty, ct);
+    public ValueTask<EmptyResponse> CreateAdditionalPipeAsync(string token, IReadOnlyList<string> additionalSids,
+        EditingSessionRole role, string displayName = "", CancellationToken ct = default)
         => SendAsync<CreateEditingPipeRequest, EmptyResponse>(EditingOperation.CreateAdditionalPipe,
-            new() { Token = token, AdditionalSids = additionalSids.ToList() }, ct);
+            new() { Token = token, AdditionalSids = additionalSids.ToList(), Role = role, DisplayName = displayName }, ct);
     public ValueTask<EmptyResponse> RevokeAdditionalPipeAsync(string token, CancellationToken ct = default)
         => SendAsync<CreateEditingPipeRequest, EmptyResponse>(EditingOperation.CreateAdditionalPipe, new() { Token = token, Revoke = true }, ct);
+    public ValueTask<EditingSessionInfo> GetSessionInfoAsync(CancellationToken ct = default)
+        => SendAsync<EditingSessionInfo>(EditingOperation.GetSessionInfo, ct);
+    public ValueTask<CreateEditingSessionResponse> CreateEditingSessionAsync(CreateEditingSessionRequest request, CancellationToken ct = default)
+        => SendAsync<CreateEditingSessionRequest, CreateEditingSessionResponse>(EditingOperation.CreateEditingSession, request, ct);
+    public ValueTask<EditingSessionListResponse> ListEditingSessionsAsync(CancellationToken ct = default)
+        => SendAsync<EditingSessionListResponse>(EditingOperation.ListEditingSessions, ct);
+    public ValueTask<EmptyResponse> RevokeEditingSessionAsync(RevokeEditingSessionRequest request, CancellationToken ct = default)
+        => SendAsync<RevokeEditingSessionRequest, EmptyResponse>(EditingOperation.RevokeEditingSession, request, ct);
+    public ValueTask<ClipLockMutationResponse> AcquireClipLocksAsync(AcquireClipLocksRequest request, CancellationToken ct = default)
+        => SendAsync<AcquireClipLocksRequest, ClipLockMutationResponse>(EditingOperation.AcquireClipLocks, request, ct);
+    public ValueTask<ClipLockMutationResponse> ReleaseClipLocksAsync(ReleaseClipLocksRequest request, CancellationToken ct = default)
+        => SendAsync<ReleaseClipLocksRequest, ClipLockMutationResponse>(EditingOperation.ReleaseClipLocks, request, ct);
+    public ValueTask<ClipLockListResponse> GetClipLocksAsync(CancellationToken ct = default)
+        => SendAsync<ClipLockListResponse>(EditingOperation.GetClipLocks, ct);
+    public ValueTask<EmptyResponse> CheckClipLocksAsync(CheckClipLocksRequest request, CancellationToken ct = default)
+        => SendAsync<CheckClipLocksRequest, EmptyResponse>(EditingOperation.CheckClipLocks, request, ct);
     public ValueTask<OpenEditingProjectResponse> OpenProjectAsync(OpenEditingProjectRequest request, CancellationToken ct = default)
         => SendAsync<OpenEditingProjectRequest, OpenEditingProjectResponse>(EditingOperation.OpenProject, request, ct);
     public ValueTask<EmptyResponse> CloseProjectAsync(CancellationToken ct = default)

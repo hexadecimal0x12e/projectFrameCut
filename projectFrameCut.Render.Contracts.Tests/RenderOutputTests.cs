@@ -172,7 +172,7 @@ public sealed class RenderOutputTests
             false,
             false,
             null,
-            sink is null ? null : _ => sink);
+            SinkFactory: sink is null ? null : _ => sink);
     }
 
     private static SolidColorClip SolidClip(ushort r, ushort g, ushort b, uint layer)

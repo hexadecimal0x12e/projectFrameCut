@@ -111,11 +111,12 @@ public sealed class ProjectManagementService(string projectsRoot,
 
     public static RenderResponseEnvelope Failure(RenderRequestEnvelope request, Exception ex)
     {
-        if (ex is RenderRpcException rpc) return Error(request, rpc.Error.Code, rpc.Error.Message);
+        if (ex is RenderRpcException rpc) return new() { RequestId = request.RequestId, Error = rpc.Error };
         var code = ex switch
         {
             ProjectInUseException => RenderErrorCode.ProjectInUse,
             FileNotFoundException or DirectoryNotFoundException => RenderErrorCode.ProjectNotFound,
+            KeyNotFoundException => RenderErrorCode.SessionNotFound,
             UnauthorizedAccessException => RenderErrorCode.Unauthorized,
             ArgumentException or JsonException => RenderErrorCode.InvalidRequest,
             OperationCanceledException => RenderErrorCode.Canceled,

@@ -31,7 +31,7 @@ public sealed class NativeEffectGraphTests
         return provider;
     }
 
-    private static VectorContentClip Clip(uint layer, params IEffectProvider[] providers) => new()
+    private static VectorCanvasClip Clip(uint layer, params IEffectProvider[] providers) => new()
     {
         Id = Guid.NewGuid(), Name = "native graph", LayerIndex = layer, StartFrame = 100, Duration = 10,
         TargetWidth = 16, TargetHeight = 8, ExtraData = [],

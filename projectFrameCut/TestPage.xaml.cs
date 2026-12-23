@@ -1189,56 +1189,67 @@ public partial class TestPage : ContentPage
             WidthOfContent = SettingsManager.GetSettingAs<int>("ui_defaultWidthOfContent", 1)
         };
         AggregatedControllablePropertyPanelBuilderControlToken t = new();
-
-        cppb.AddText(new TitleAndDescriptionLineLabel("cppb (aka ppbv2) Test", "a example of ControllablePropertyPanelBuilder", 32));
-        cppb.AddText("This is a test", fontSize: 16, fontAttributes: FontAttributes.Bold);
-        cppb.AddEntry(out token1, "Test Entry:", "text", "Enter something...", entry =>
+        t.ListenToChanges(args =>
         {
-            entry.WidthRequest = 200;
+            string value = args.Token is ControllablePropertyPanelBuilderControlToken<string> strToken ? strToken.Value : "<unknown>";
+            ControlPPBV2Button.Text = $"Property '{args.Token.Id}' changed at {DateTime.Now:HH:mm:ss} to {value}";
         });
-        token1.SetId("testEntry");
-        cppb.AddSliderWithAdder(t.RegisterAs("1"), "Test Slider:", 0, 100, 50)
-            .AddSeparator()
-            .AddCheckboxWithAdder(t.RegisterAs("2"), "Test Checkbox:", false)
-            .AddCheckbox(out _, "Test Switch:", true)
-            .AddSeparator()
-            .AddButton(out _, "Click me!")
-            .AddText(new projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders.InfoSingleLineLabel("abcdef", "ghijklm"))
-            .AddText(new projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders.InfoSingleLineLabel("abcdef222", "ghijklm111"));
 
         bool settingDateFromToken = false;
         var datePickerDefault = DateTime.Now.ToString("G");
-        cppb.AddChildFromBuilder(out token2, "pick a date", token =>
-        {
-            var picker = new DatePicker
+
+        PpbTestGrid.Content = cppb.Controls
+            .AddText(new TitleAndDescriptionLineLabel("cppb (aka ppbv2) Test", "a example of ControllablePropertyPanelBuilder", 32))
+            .Controls.AddText("This is a test", fontSize: 16, fontAttributes: FontAttributes.Bold)
+            .Controls.AddEntry("Test Entry:", "text", "Enter something...", entry =>
             {
-                WidthRequest = 200,
-                Date = DateTime.Now,
-            };
-            picker.DateSelected += (_, e) =>
+                entry.WidthRequest = 200;
+            })
+                .SetId("testEntry")
+                .Assign(out token1)
+            .Controls.AddSlider("Test Slider:", 0, 100, 50)
+                .RegisterTo(t.RegisterAs("1"))
+            .Controls.AddSeparator()
+            .Controls.AddCheckbox("Test Checkbox:", false)
+                .RegisterTo(t.RegisterAs("2"))
+            .Controls.AddCheckbox("Test Switch:", true)
+            .Controls.AddSeparator()
+            .Controls.AddButton("Click me!")
+            .Controls.AddText(new projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders.InfoSingleLineLabel("abcdef", "ghijklm"))
+            .Controls.AddText(new projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders.InfoSingleLineLabel("abcdef222", "ghijklm111"))
+            .Controls.AddChildFromBuilder("pick a date", token =>
             {
-                if (!settingDateFromToken)
-                    token.InvokeUpdated(e.NewDate.ToString(), e.OldDate.ToString());
-            };
-            return picker;
-        }, picker => picker.Date.ToString(), (picker, value) =>
-        {
-            if (DateTime.TryParse(value, out var date))
-            {
-                settingDateFromToken = true;
-                try
+                var picker = new DatePicker
                 {
-                    picker.Date = date;
-                }
-                finally
+                    WidthRequest = 200,
+                    Date = DateTime.Now,
+                };
+                picker.DateSelected += (_, dateArgs) =>
                 {
-                    settingDateFromToken = false;
+                    if (!settingDateFromToken)
+                        token.InvokeUpdated(dateArgs.NewDate.ToString(), dateArgs.OldDate.ToString());
+                };
+                return picker;
+            }, picker => picker.Date.ToString(), (picker, value) =>
+            {
+                if (DateTime.TryParse(value, out var date))
+                {
+                    settingDateFromToken = true;
+                    try
+                    {
+                        picker.Date = date;
+                    }
+                    finally
+                    {
+                        settingDateFromToken = false;
+                    }
                 }
-            }
-        }, datePickerDefault);
-        cppb.AddSeparator()
-            .AddIconTitleDescriptionCard(
-                out _,
+            }, datePickerDefault)
+                .SetId("1111")
+                .ListenToChanges(async args => await DisplayAlertAsync("Property Changed", $"Property '{args.Token.Id}' changed from '{args.OldValue}' to '{args.NewValue}'", "OK"))
+                .Assign(out token2)
+            .Controls.AddSeparator()
+            .Controls.AddIconTitleDescriptionCard(
                 projectFrameCut.ApplicationAPIBase.Helpers.ImageHelper.LoadFromAsset("icon_add"),
                 "icon test",
                 "This is a longer description for the icon title description card to demonstrate how it looks like in the panel.",
@@ -1247,22 +1258,13 @@ public partial class TestPage : ContentPage
                     icon.WidthRequest = 48;
                     icon.HeightRequest = 48;
                 })
-            .AddCustomChild(new Rectangle
+            .Controls.AddCustomChild(new Rectangle
             {
                 WidthRequest = 100,
                 HeightRequest = 500,
                 Fill = Colors.Green
-            });
-
-        token2.SetId("1111");
-        token2.ListenToChanges(async (t) => await DisplayAlertAsync("Property Changed", $"Property '{t.Token.Id}' changed from '{t.OldValue}' to '{t.NewValue}'", "OK"));
-        PpbTestGrid.Content = cppb.Build();
-        t.Updated += (s, e) =>
-        {
-            string value = e.Token is ControllablePropertyPanelBuilderControlToken<string> strToken ? strToken.Value : "<unknown>";
-            ControlPPBV2Button.Text = $"Property '{e.Token.Id}' changed at {DateTime.Now:HH:mm:ss} to {value}";
-        };
-
+            })
+            .Controls.Build();
     }
 
     private void ControlPPBV2Button_Clicked(object sender, EventArgs e)

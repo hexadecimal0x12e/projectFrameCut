@@ -445,6 +445,7 @@ namespace projectFrameCut.StandaloneRender
                         [-writeToNull=<true|false>]
 
                     Sub-mode 'render' arguments:
+                        [-diagReportPath=<path to .csv file or output directory>]
                         [-multiAccelerator=<true|false>]
                         [-acceleratorType=<auto|cuda|opencl|cpu> or -acceleratorDeviceId=<device id> or -acceleratorDeviceIds=<device ids|all>]
                         [-maxParallelThreads=<number>]
@@ -2034,6 +2035,16 @@ namespace projectFrameCut.StandaloneRender
                 StartFrame = 0
             };
 
+            switches.TryGetValue("diagReportPath", out var diagReportPath);
+            string? diagRoot = null;
+            if (!string.IsNullOrWhiteSpace(diagReportPath))
+            {
+                var trimmed = diagReportPath.Trim().Trim('"');
+                diagRoot = trimmed.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)
+                    ? Path.GetDirectoryName(Path.GetFullPath(trimmed))
+                    : Path.GetFullPath(trimmed);
+            }
+
             // ── Ctrl+C 处理 ──────────────────────────────────
             Console.CancelKeyPress += (sender, e) =>
             {
@@ -2045,32 +2056,40 @@ namespace projectFrameCut.StandaloneRender
             // ── 执行渲染 ─────────────────────────────────────
             Log("Starting benchmark render...");
             Console.CursorVisible = false;
+            bool captureDiagnostics = !string.IsNullOrWhiteSpace(diagRoot);
             var diagSession = RenderDiagnostics.Start(renderer, new RenderDiagnosticsOptions
             {
                 ProjectName = "Benchmark",
                 CaptureProcessStacks = true,
-                CaptureFrameStages = false,
-                CaptureLogs = false,
-                CapturePictureLifecycle = false,
+                CaptureFrameStages = captureDiagnostics,
+                CaptureLogs = captureDiagnostics,
+                CapturePictureLifecycle = captureDiagnostics,
+                ApplicationVersion = Assembly.GetExecutingAssembly()?.GetName()?.Version?.ToString(),
             });
+            var diagnosticOutcome = RenderDiagnosticOutcome.Completed;
             var sw = Stopwatch.StartNew();
 
             try
             {
+                diagSession.AddMilestone("PrepareRender_Start");
                 renderer.PrepareRender(cts.Token);
+                diagSession.AddMilestone("PrepareRender_End");
                 if (Environment.GetCommandLineArgs().Contains("--wait"))
                 {
                     Console.WriteLine("Press Enter to start benchmark render...");
                     Console.ReadLine();
                 }
+                diagSession.AddMilestone("GoRender_Start");
                 using (var progress = !Environment.GetCommandLineArgs().Contains("--nolog") ? new RenderProgressDisplay(() => [renderer]) : null)
                     await renderer.GoRender(cts.Token);
+                diagSession.AddMilestone("GoRender_End");
                 sw.Stop();
                 Log($"Render done,total elapsed {sw.Elapsed}, avg elapsed {renderer.EachElapsedForPreparing.Average(t => t.TotalSeconds)} spf to prepare and {renderer.EachElapsed.Average(t => t.TotalSeconds)} spf to render");
             }
             catch (TaskCanceledException)
             {
                 sw.Stop();
+                diagnosticOutcome = RenderDiagnosticOutcome.Cancelled("Benchmark was cancelled by user.");
                 Console.CursorVisible = true;
                 Log("Benchmark was cancelled by user.");
                 return 255;
@@ -2078,13 +2097,15 @@ namespace projectFrameCut.StandaloneRender
             catch (Exception ex)
             {
                 sw.Stop();
+                diagnosticOutcome = RenderDiagnosticOutcome.Failed(ex);
                 Console.CursorVisible = true;
                 Log(ex, "Benchmark render failed");
                 return 1;
             }
             finally
             {
-                diagSession.Stop();
+                if (string.IsNullOrWhiteSpace(diagRoot)) diagSession.Stop();
+                else await diagSession.CompleteAsync(diagRoot, diagnosticOutcome);
             }
 
             Console.CursorVisible = true;

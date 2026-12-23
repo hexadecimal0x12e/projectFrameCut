@@ -7,9 +7,11 @@ namespace projectFrameCut.Editing;
 
 internal sealed partial class ProjectStateService
 {
-    internal async Task<ProjectMaintenanceResponse> MaintainAsync(ProjectMaintenanceRequest request, string owner, CancellationToken ct)
+    internal async Task<ProjectMaintenanceResponse> MaintainAsync(ProjectMaintenanceRequest request, string owner, CancellationToken ct,
+        EditingSessionRegistry.SessionRecord? caller = null)
     {
         RequireProject();
+        var effectiveCaller = caller ?? Sessions.DefaultOwner;
         string root = _storage!.Root;
         switch (request.Operation)
         {
@@ -29,13 +31,16 @@ internal sealed partial class ProjectStateService
                 return ProjectMaintenanceService.ReadSources(root);
             case ProjectMaintenanceOperation.RemoveExternalSource:
                 RequireWritable();
+                RequireMaster(effectiveCaller, "remove external sources");
                 await ProjectExternalSourceDatabase.RemoveAsync(root, request.Id, ct).ConfigureAwait(false);
                 return new();
             case ProjectMaintenanceOperation.BeginUpload:
                 RequireWritable();
+                RequireMaster(effectiveCaller, "upload project maintenance files");
                 return new() { Id = _projectAssetUploads.Begin(root, request.Path, request.Length, owner, _sessionId) };
             case ProjectMaintenanceOperation.AppendUpload:
                 RequireWritable();
+                RequireMaster(effectiveCaller, "upload project maintenance files");
                 await _projectAssetUploads.AppendAsync(request.Id, request.Offset, request.Content,
                     ProjectArtifactChunkRequest.MaxBytes, owner, ct).ConfigureAwait(false);
                 return new();
@@ -44,6 +49,7 @@ internal sealed partial class ProjectStateService
                 return new();
             case ProjectMaintenanceOperation.ImportExternalSource:
                 RequireWritable();
+                RequireMaster(effectiveCaller, "import external sources");
                 return await ImportExternalSourceAsync(request.Id, owner, root, ct).ConfigureAwait(false);
             default:
                 throw new ArgumentException("The operation is unavailable while the project is open in the editor.");
@@ -93,14 +99,18 @@ internal sealed partial class ProjectStateService
     }
 
     internal async Task<ProjectEditResponse> ExecuteProjectEditWithUploadAsync(ProjectEditRequest request,
-        EffectEditingService effects, IProjectEditingRuntime? runtime, string owner, CancellationToken ct)
+        EffectEditingService effects, IProjectEditingRuntime? runtime, string owner, CancellationToken ct,
+        EditingSessionRegistry.SessionRecord? caller = null)
     {
         if (request.Kind is not (ProjectEditKind.RelinkAsset or ProjectEditKind.SetSettings))
-            return await ExecuteProjectEditAsync(request, effects, runtime, ct).ConfigureAwait(false);
+            return await ExecuteProjectEditAsync(request, effects, runtime, ct, caller).ConfigureAwait(false);
         if (!_restrictedFiles && request.UploadId == Guid.Empty)
-            return await ExecuteProjectEditAsync(request, effects, runtime, ct).ConfigureAwait(false);
+            return await ExecuteProjectEditAsync(request, effects, runtime, ct, caller).ConfigureAwait(false);
 
         RequireWritable();
+        var effectiveCaller = caller ?? Sessions.DefaultOwner;
+        if (request.Kind == ProjectEditKind.SetSettings)
+            RequireMaster(effectiveCaller, "change project settings");
         bool cover = request.Kind == ProjectEditKind.SetSettings;
         var parameters = JsonNode.Parse(request.ParametersJson)?.AsObject() ?? throw new ArgumentException("Invalid project settings.");
         if (request.UploadId == Guid.Empty)
@@ -133,7 +143,7 @@ internal sealed partial class ProjectStateService
                 parameters.Remove("ThumbnailPath");
             }
             request.ParametersJson = parameters.ToJsonString();
-            var result = await ExecuteProjectEditAsync(request, effects, runtime, ct).ConfigureAwait(false);
+            var result = await ExecuteProjectEditAsync(request, effects, runtime, ct, effectiveCaller).ConfigureAwait(false);
             moved = null;
             return result;
         }

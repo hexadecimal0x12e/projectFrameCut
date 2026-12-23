@@ -292,10 +292,13 @@ public sealed class UnixSocketRenderServer(IRpcDispatcher service)
         catch (ProtoBuf.ProtoException) when (loopback) { }
         catch (SocketException) when (!cancellationToken.IsCancellationRequested) { }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
+        catch (ObjectDisposedException) when (cancellationToken.IsCancellationRequested) { }
     }
 
     private async Task RunConnectionAsync(Stream stream, string token, CancellationToken cancellationToken, bool loopback)
     {
+        using var closeOnCancel = cancellationToken.Register(() => stream.Dispose());
+        var connectionId = Guid.NewGuid();
         using var handshakeTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         handshakeTimeout.CancelAfter(TimeSpan.FromSeconds(3));
         if (loopback)
@@ -324,6 +327,7 @@ public sealed class UnixSocketRenderServer(IRpcDispatcher service)
         if (!accepted) return;
         if (_service is IExternalRpcAuthorizationHost authorizationHost)
             authorizationHost.SetAuthorizations(handshake.PersistentAuthorizations);
+        if (_service is IRenderConnectionObserver observer) observer.Connected(handshake.ClientId);
 
         using var connectionCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var writeGate = new SemaphoreSlim(1, 1);
@@ -340,6 +344,7 @@ public sealed class UnixSocketRenderServer(IRpcDispatcher service)
                 if (bytes is null) break;
                 var request = RenderRpcSerializer.Deserialize<RenderRequestEnvelope>(bytes);
                 request.ClientId = handshake.ClientId;
+                request.ConnectionId = connectionId;
                 if (request.Operation is RenderOperation.CompleteExternalVideoSourceCallback or RenderOperation.CompleteRpcCallback)
                 {
                     callbacks.Complete(RenderRpcSerializer.Deserialize<RenderResponseEnvelope>(request.Payload));
@@ -354,7 +359,13 @@ public sealed class UnixSocketRenderServer(IRpcDispatcher service)
             connectionCancellation.Cancel();
             capabilityConnection?.Dispose();
             callbacks.Dispose();
-            try { await Task.WhenAll(requests).ConfigureAwait(false); } catch (OperationCanceledException) { }
+            try { await Task.WhenAll(requests).ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+            finally
+            {
+                if (_service is IRenderConnectionObserver connectionObserver)
+                    await connectionObserver.DisconnectedAsync(connectionId).ConfigureAwait(false);
+            }
         }
     }
 

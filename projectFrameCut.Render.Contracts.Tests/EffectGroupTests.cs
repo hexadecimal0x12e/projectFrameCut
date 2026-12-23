@@ -129,10 +129,10 @@ public sealed class EffectGroupTests
     private static EffectGroupTemplate MermaidTemplate()
     {
         var trig = new AdvancedMathEffectProvider(1) { Name = "三角函数 [\"角度\"] #34; & <值>\nSinCos", Stage = EffectStage.Render };
-        trig.SetField("Operation", "SinCos");
+        SetOperation(trig, "SinCos");
         trig.SetFieldBinding("A", ValueProviderFrameContext.BuiltInProgressProviderId);
         var max = new AdvancedMathEffectProvider(2) { Name = "Max", Stage = EffectStage.Render, Enabled = false };
-        max.SetField("Operation", "Max");
+        SetOperation(max, "Max");
         max.SetFieldBinding("A", EffectProviderOutputExtensions.CreateOutputSourceId(trig.Id, "Value"));
         max.SetFieldBinding("B", EffectProviderOutputExtensions.CreateOutputSourceId(trig.Id, "Cos"));
         var child = new EffectGroup { Name = "child", ProviderIds = [trig.Id], X = 12.5, Collapsed = false };
@@ -270,11 +270,18 @@ public sealed class EffectGroupTests
         var template = MermaidTemplate();
         var trig = template.Providers.Single(p => p.TypeName == "AdvancedMath1");
         var provider = new AdvancedMathEffectProvider(1) { Id = trig.Id, Stage = EffectStage.Render };
-        provider.SetField("Operation", "SinCos");
+        SetOperation(provider, "SinCos");
         Dictionary<Guid, IEffectProvider> providers = new() { [provider.Id] = provider };
         EffectGroupMermaid.ValidatePorts(template, providers);
-        provider.SetField("Operation", "Sin");
+        SetOperation(provider, "Sin");
         Assert.Throws<InvalidOperationException>(() => EffectGroupMermaid.ValidatePorts(template, providers));
+    }
+
+    private static void SetOperation(AdvancedMathEffectProvider provider, string operation)
+    {
+        var fields = provider.Fields;
+        fields["Operation"] = new StaticEffectArgumentField(operation, EffectArgumentFieldType.String | EffectArgumentFieldType.CannotBeDynamic);
+        provider.Fields = fields;
     }
 
     [TestMethod]

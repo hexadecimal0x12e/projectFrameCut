@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using projectFrameCut.Render.Contracts;
 using ProtoBuf;
 
@@ -15,7 +16,24 @@ public enum EditingOperation
     ExecuteProjectEdit, ValidateEffectGraph, ProjectMaintenance, ManageAssets,
     GetFilePayloadCapability, RegisterFilePayloadProvider, PickFilePayloads, ImportFilePayloads,
     StatFilePayload, ReadFilePayload, ReleaseFilePayload, CreateAdditionalPipe, ProjectResources,
-    CopyClipEffectStage
+    CopyClipEffectStage,
+    GetSessionInfo, CreateEditingSession, ListEditingSessions, RevokeEditingSession,
+    AcquireClipLocks, ReleaseClipLocks, GetClipLocks, CheckClipLocks
+}
+
+[ProtoContract]
+public enum EditingSessionRole
+{
+    [ProtoEnum] Master = 0,
+    [ProtoEnum] Slave = 1,
+    [ProtoEnum] Owner = 2,
+}
+
+public static class EditingSessionRoleExtensions
+{
+    public static bool IsOwner(this EditingSessionRole role) => role == EditingSessionRole.Owner;
+    public static bool IsMasterOrOwner(this EditingSessionRole role) => role is EditingSessionRole.Owner or EditingSessionRole.Master;
+    public static bool IsSlave(this EditingSessionRole role) => role == EditingSessionRole.Slave;
 }
 
 [ProtoContract]
@@ -25,6 +43,116 @@ public sealed class CreateEditingPipeRequest
     [ProtoMember(2)] public bool Revoke { get; set; }
     /// <summary>Optional Windows SIDs granted access to the additional editing pipe.</summary>
     [ProtoMember(3)] public List<string> AdditionalSids { get; set; } = [];
+    [ProtoMember(4)] public EditingSessionRole Role { get; set; } = EditingSessionRole.Master;
+    [ProtoMember(5)] public string DisplayName { get; set; } = string.Empty;
+    [ProtoMember(6)] public Guid ParentSessionId { get; set; }
+}
+
+[ProtoContract]
+public sealed class EditingSessionInfo
+{
+    [ProtoMember(1)] public Guid SessionId { get; set; }
+    [ProtoMember(2)] public EditingSessionRole Role { get; set; }
+    [ProtoMember(3)] public string ClientId { get; set; } = string.Empty;
+    [ProtoMember(4)] public string DisplayName { get; set; } = string.Empty;
+    [ProtoMember(5)] public Guid ParentSessionId { get; set; }
+    [ProtoMember(6)] public DateTime CreatedAtUtc { get; set; }
+    [ProtoMember(7)] public List<Guid> HeldClipIds { get; set; } = [];
+    [ProtoMember(8)] public string PipeToken { get; set; } = string.Empty;
+    [ProtoMember(9)] public bool Revoked { get; set; }
+    [ProtoMember(10)] public bool Connected { get; set; }
+    [ProtoMember(11)] public DateTime? DisconnectedAtUtc { get; set; }
+    [ProtoMember(12)] public string TransportKind { get; set; } = string.Empty;
+    [ProtoMember(13)] public int ActiveConnectionCount { get; set; }
+    [ProtoMember(14)] public DateTime? LastActivityUtc { get; set; }
+    [ProtoMember(15)] public bool HasDirtyLocks { get; set; }
+}
+
+[ProtoContract]
+public sealed class CreateEditingSessionRequest
+{
+    [ProtoMember(1), DefaultValue(EditingSessionRole.Slave)] public EditingSessionRole Role { get; set; } = EditingSessionRole.Slave;
+    [ProtoMember(2)] public string DisplayName { get; set; } = string.Empty;
+    [ProtoMember(3)] public bool CreatePipe { get; set; }
+    [ProtoMember(4)] public List<string> AdditionalSids { get; set; } = [];
+    [ProtoMember(5)] public string TransportKind { get; set; } = string.Empty;
+}
+
+[ProtoContract]
+public sealed class CreateEditingSessionResponse
+{
+    [ProtoMember(1)] public EditingSessionInfo Session { get; set; } = new();
+    [ProtoMember(2)] public string Token { get; set; } = string.Empty;
+    [ProtoMember(3)] public string PipeName { get; set; } = string.Empty;
+}
+
+[ProtoContract]
+public sealed class EditingSessionListResponse
+{
+    [ProtoMember(1)] public List<EditingSessionInfo> Sessions { get; set; } = [];
+}
+
+[ProtoContract]
+public sealed class RevokeEditingSessionRequest
+{
+    [ProtoMember(1)] public Guid SessionId { get; set; }
+    [ProtoMember(2)] public bool CommitDirty { get; set; }
+    [ProtoMember(3)] public EditingChange? Change { get; set; }
+}
+
+[ProtoContract]
+public sealed class ClipLockInfo
+{
+    [ProtoMember(1)] public Guid ClipId { get; set; }
+    [ProtoMember(2)] public Guid OwnerSessionId { get; set; }
+    [ProtoMember(3)] public string OwnerClientId { get; set; } = string.Empty;
+    [ProtoMember(4)] public string OwnerDisplayName { get; set; } = string.Empty;
+    [ProtoMember(5)] public EditingSessionRole OwnerRole { get; set; }
+    [ProtoMember(6)] public DateTime AcquiredAtUtc { get; set; }
+    [ProtoMember(7)] public string Reason { get; set; } = string.Empty;
+    [ProtoMember(8)] public bool Dirty { get; set; }
+    [ProtoMember(9)] public bool CreatedWhileLocked { get; set; }
+    [ProtoMember(10)] public bool DeletedWhileLocked { get; set; }
+}
+
+[ProtoContract]
+public sealed class AcquireClipLocksRequest
+{
+    [ProtoMember(1)] public List<Guid> ClipIds { get; set; } = [];
+    [ProtoMember(2)] public string Reason { get; set; } = string.Empty;
+    [ProtoMember(3)] public Guid OnBehalfOfSessionId { get; set; }
+}
+
+[ProtoContract]
+public sealed class ReleaseClipLocksRequest
+{
+    [ProtoMember(1)] public List<Guid> ClipIds { get; set; } = [];
+    [ProtoMember(2)] public bool Force { get; set; }
+    [ProtoMember(3)] public bool Rollback { get; set; }
+    [ProtoMember(4)] public EditingChange? Change { get; set; }
+    [ProtoMember(5)] public Guid OnBehalfOfSessionId { get; set; }
+}
+
+[ProtoContract]
+public sealed class CheckClipLocksRequest
+{
+    [ProtoMember(1)] public List<Guid> ClipIds { get; set; } = [];
+    [ProtoMember(2)] public bool Creating { get; set; }
+    [ProtoMember(3)] public Guid OnBehalfOfSessionId { get; set; }
+}
+
+[ProtoContract]
+public sealed class ClipLockMutationResponse
+{
+    [ProtoMember(1)] public List<ClipLockInfo> Locks { get; set; } = [];
+    [ProtoMember(2)] public EditingRevision? Version { get; set; }
+    [ProtoMember(3)] public bool SnapshotCommitted { get; set; }
+}
+
+[ProtoContract]
+public sealed class ClipLockListResponse
+{
+    [ProtoMember(1)] public List<ClipLockInfo> Locks { get; set; } = [];
 }
 
 public enum ProjectEditKind { SplitClip, PatchClip, RemoveClip, RemoveTrack, JoinClips, UngroupClips, SetTrackMuted, SetSettings, RelinkAsset, SetVectorDefinition, SetEffectGraph, ImportProjectAsset, RemoveProjectAsset }
@@ -42,6 +170,7 @@ public sealed class ProjectEditRequest
     [ProtoMember(8)] public Guid SessionId { get; set; }
     [ProtoMember(9)] public EditingChange? Change { get; set; }
     [ProtoMember(10)] public Guid UploadId { get; set; }
+    [ProtoMember(11)] public Guid OnBehalfOfSessionId { get; set; }
 }
 
 [ProtoContract]
@@ -90,6 +219,7 @@ public sealed class EffectPanelRequest
     [ProtoMember(10)] public string ActionJson { get; set; } = "";
     [ProtoMember(11)] public Guid ClipId { get; set; }
     [ProtoMember(12)] public ApplyDraftStateRequest? Basis { get; set; }
+    [ProtoMember(13)] public Guid OnBehalfOfSessionId { get; set; }
 }
 
 [ProtoContract]
@@ -111,6 +241,7 @@ public sealed class EffectStageCopyRequest
     [ProtoMember(3)] public int Stage { get; set; }
     [ProtoMember(4)] public ApplyDraftStateRequest? Basis { get; set; }
     [ProtoMember(5)] public List<int> TargetSupportedStages { get; set; } = [];
+    [ProtoMember(6)] public Guid OnBehalfOfSessionId { get; set; }
 }
 
 [ProtoContract]
@@ -179,6 +310,7 @@ public sealed class EditingRevision
     [ProtoMember(5)] public bool Changed { get; set; }
     [ProtoMember(6)] public long ContentRevision { get; set; }
     [ProtoMember(7)] public bool Resumed { get; set; }
+    [ProtoMember(8)] public long LockRevision { get; set; }
 
     public static bool HasExternalContentChange(EditingRevision? current, EditingRevision latest)
     {
@@ -210,6 +342,7 @@ public sealed class ApplyDraftStateRequest
     [ProtoMember(11)] public List<EditingClipLength> ClipLengths { get; set; } = [];
     [ProtoMember(12)] public uint? RenderDuration { get; set; }
     [ProtoMember(13)] public bool UseServerAssets { get; set; }
+    [ProtoMember(14)] public Guid OnBehalfOfSessionId { get; set; }
 }
 
 [ProtoContract]
@@ -237,6 +370,7 @@ public sealed class SaveEditingProjectRequest
     [ProtoMember(1)] public ApplyDraftStateRequest? State { get; set; }
     [ProtoMember(2)] public bool NoSlot { get; set; }
     [ProtoMember(3)] public bool PendingOnly { get; set; }
+    [ProtoMember(4)] public Guid OnBehalfOfSessionId { get; set; }
 }
 
 [ProtoContract]
