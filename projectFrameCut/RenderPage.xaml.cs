@@ -271,7 +271,9 @@ public partial class RenderPage : ContentPage
     private sealed record RenderSchedulingOptions(
         int MaxParallelWorkers, bool AllowWorkerOversubscription, int RenderAheadFrames,
         bool EnableThreadAffinity, int[] WorkerCPUCoreIndexs, bool EnableMemoryBudget,
-        long MaxBufferedBytes, bool EnableGpuBufferPoolLimit, long GpuBufferPoolMaxBytes);
+        long MaxBufferedBytes, bool EnableGpuBufferPoolLimit, long GpuBufferPoolMaxBytes,
+        bool EnableChunkRender, string ChunkSizeMode, uint? ChunkFrames, double ChunkSeconds,
+        bool ChunkResume, bool ChunkKeepFiles);
 
     protected override void OnAppearing()
     {
@@ -284,8 +286,21 @@ public partial class RenderPage : ContentPage
         LoadSchedulingOptions();
     }
 
+    private void ChunkSizeModePicker_SelectedIndexChanged(object sender, EventArgs e)
+    {
+        UpdateChunkSizeModeInputs();
+    }
+
+    private void UpdateChunkSizeModeInputs()
+    {
+        bool isSeconds = ChunkSizeModePicker.SelectedIndex == 1;
+        ChunkFramesEntry.IsEnabled = !isSeconds;
+        ChunkSecondsEntry.IsEnabled = isSeconds;
+    }
+
     private void LoadSchedulingOptions()
     {
+        var sl = SettingsManager.SettingLocalizedResources;
         MaxParallelThreadsCount.Maximum = Math.Max(64, RenderSchedulingSettings.MaxParallelWorkers);
         MaxParallelThreadsCount.Value = RenderSchedulingSettings.MaxParallelWorkers;
         MaxParallelThreadsCountLabel.Text = Localized.RenderPage_MaxParallelThreadsCount((int)Math.Round(MaxParallelThreadsCount.Value));
@@ -309,22 +324,46 @@ public partial class RenderPage : ContentPage
         MaxBufferedMiBEntry.Text = (RenderSchedulingSettings.MaxBufferedBytes / (1024 * 1024)).ToString(CultureInfo.InvariantCulture);
         EnableGpuBufferPoolLimitCheckBox.IsChecked = RenderSchedulingSettings.EnableGpuBufferPoolLimit;
         GpuBufferPoolMiBEntry.Text = (RenderSchedulingSettings.GpuBufferPoolMaxBytes / (1024 * 1024)).ToString(CultureInfo.InvariantCulture);
+        ChunkResumeCheckBox.IsChecked = SettingsManager.IsBoolSettingTrueOrDefault("render_chunkResume", true);
+        EnableChunkRenderCheckBox.IsChecked = SettingsManager.IsBoolSettingTrueOrDefault("render_enableChunkRender", false);
+        ChunkSizeModePicker.ItemsSource = new[] { sl.Render_ChunkRender_SizeMode_Frames, sl.Render_ChunkRender_SizeMode_Seconds };
+        ChunkSizeModePicker.SelectedIndex = string.Equals(SettingsManager.GetSetting("render_chunkSizeMode", "frames"), "seconds", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        ChunkFramesEntry.Text = SettingsManager.GetSetting("render_chunkFrames", "3600");
+        ChunkSecondsEntry.Text = SettingsManager.GetSetting("render_chunkSeconds", "60");
+        ChunkKeepFilesCheckBox.IsChecked = SettingsManager.IsBoolSettingTrue("render_chunkKeepFiles");
+        UpdateChunkSizeModeInputs();
     }
 
     private RenderSchedulingOptions GetRenderSchedulingOptions()
     {
+        uint? defaultChunkFrames = SettingsManager.IsSettingExists("render_chunkFrames")
+            ? (uint)Math.Max(1, SettingsManager.GetSettingAs("render_chunkFrames", 3600, 3600))
+            : null;
+        double defaultChunkSeconds = SettingsManager.GetSettingAs("render_chunkSeconds", 60d, 60d);
+        if (defaultChunkSeconds <= 0 || double.IsNaN(defaultChunkSeconds) || double.IsInfinity(defaultChunkSeconds))
+            defaultChunkSeconds = 60d;
+
         var options = new RenderSchedulingOptions(
             RenderSchedulingSettings.MaxParallelWorkers, RenderSchedulingSettings.AllowWorkerOversubscription,
             RenderSchedulingSettings.RenderAheadFrames, RenderSchedulingSettings.EnableThreadAffinity,
             RenderSchedulingSettings.WorkerCPUCoreIndexs, RenderSchedulingSettings.EnableMemoryBudget,
             RenderSchedulingSettings.MaxBufferedBytes, RenderSchedulingSettings.EnableGpuBufferPoolLimit,
-            RenderSchedulingSettings.GpuBufferPoolMaxBytes);
+            RenderSchedulingSettings.GpuBufferPoolMaxBytes,
+            SettingsManager.IsBoolSettingTrueOrDefault("render_enableChunkRender", false),
+            SettingsManager.GetSetting("render_chunkSizeMode", "frames"),
+            defaultChunkFrames,
+            defaultChunkSeconds,
+            SettingsManager.IsBoolSettingTrueOrDefault("render_chunkResume", true),
+            SettingsManager.IsBoolSettingTrue("render_chunkKeepFiles"));
         if (!OverrideScheduling.IsChecked) return options;
 
         var sl = SettingsManager.SettingLocalizedResources;
         var cores = (CoreAffinityOverrideEntry.Text ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (cores.Any(c => !int.TryParse(c, out var index) || index < 0))
             throw new ArgumentException(sl.Render_SchedulingInvalidValue(sl.Render_CoreAffinityOverride));
+
+        bool enableChunkRender = EnableChunkRenderCheckBox.IsChecked;
+        string chunkSizeMode = ChunkSizeModePicker.SelectedIndex == 1 ? "seconds" : "frames";
 
         return options with
         {
@@ -340,7 +379,17 @@ public partial class RenderPage : ContentPage
             EnableGpuBufferPoolLimit = EnableGpuBufferPoolLimitCheckBox.IsChecked,
             GpuBufferPoolMaxBytes = EnableGpuBufferPoolLimitCheckBox.IsChecked
                 ? ReadSchedulingNumber(GpuBufferPoolMiBEntry.Text, sl.Render_GpuBufferPoolMiB, 1, long.MaxValue / (1024 * 1024)) * 1024 * 1024
-                : options.GpuBufferPoolMaxBytes
+                : options.GpuBufferPoolMaxBytes,
+            EnableChunkRender = enableChunkRender,
+            ChunkSizeMode = chunkSizeMode,
+            ChunkFrames = enableChunkRender && chunkSizeMode == "frames"
+                ? (uint)ReadSchedulingNumber(ChunkFramesEntry.Text, sl.Render_ChunkRender_Frames, 1, uint.MaxValue)
+                : options.ChunkFrames,
+            ChunkSeconds = enableChunkRender && chunkSizeMode == "seconds"
+                ? ReadSchedulingPositiveDouble(ChunkSecondsEntry.Text, sl.Render_ChunkRender_Seconds)
+                : options.ChunkSeconds,
+            ChunkResume = ChunkResumeCheckBox.IsChecked,
+            ChunkKeepFiles = enableChunkRender ? ChunkKeepFilesCheckBox.IsChecked : options.ChunkKeepFiles
         };
     }
 
@@ -687,6 +736,13 @@ public partial class RenderPage : ContentPage
     private static long ReadSchedulingNumber(string? text, string name, long min, long max)
     {
         if (!long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) || value < min || value > max)
+            throw new ArgumentException(SettingsManager.SettingLocalizedResources.Render_SchedulingInvalidValue(name));
+        return value;
+    }
+
+    private static double ReadSchedulingPositiveDouble(string? text, string name)
+    {
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) || value <= 0 || double.IsNaN(value) || double.IsInfinity(value))
             throw new ArgumentException(SettingsManager.SettingLocalizedResources.Render_SchedulingInvalidValue(name));
         return value;
     }
@@ -1330,7 +1386,7 @@ public partial class RenderPage : ContentPage
     {
         SetSubProg("PrepareDraft");
         _currentCliRenderStage = string.Empty;
-        var chunkOptions = GetConfiguredChunkRenderOptions((int)Math.Round(double.Parse(vm.Framerate, CultureInfo.InvariantCulture)));
+        var chunkOptions = GetConfiguredChunkRenderOptions((int)Math.Round(double.Parse(vm.Framerate, CultureInfo.InvariantCulture)), _renderSchedulingOptions);
         _activeCliPreviewPath = Path.Combine(RenderCacheDirectory, $"render-preview-{Guid.NewGuid():N}");
         _activeCliPreviewStateToken = null;
         _cliStatusRequestTimedOut = false;
@@ -2086,7 +2142,7 @@ public partial class RenderPage : ContentPage
                 WorkerCPUCoreIndexs = _renderSchedulingOptions.WorkerCPUCoreIndexs,
                 ReuseDynamicPreviewCache = SettingsManager.IsBoolSettingTrueOrDefault("render_reuseDynamicPreviewCache", false),
                 EnableDeferredComposition = vm.IncrementalRendering,
-                ResumeInterruptedRender = SettingsManager.IsBoolSettingTrueOrDefault("render_chunkResume", true),
+                ResumeInterruptedRender = _renderSchedulingOptions.ChunkResume,
                 RenderResumeSignature = vm.IncrementalRendering
                     ? FrameHashHelper.CreateRenderResumeSignature(_project, draftSrc,
                         _projectAssets.Values.Concat(LocalAssetLibrary.Snapshot.Values)) : null,
@@ -3098,7 +3154,7 @@ public partial class RenderPage : ContentPage
             args.Add($"-GCOptions={gcOption}");
         }
 
-        var chunkOptions = GetConfiguredChunkRenderOptions(fps);
+        var chunkOptions = GetConfiguredChunkRenderOptions(fps, scheduling);
         args.Add($"-chunkRender={chunkOptions.Enabled}");
         if (chunkOptions.ChunkFrames is uint chunkFrames) args.Add($"-chunkFrames={chunkFrames}");
         if (chunkOptions.ChunkSeconds is double chunkSeconds) args.Add($"-chunkSeconds={chunkSeconds.ToString(CultureInfo.InvariantCulture)}");
@@ -3120,29 +3176,28 @@ public partial class RenderPage : ContentPage
         return "render  " + string.Join(" ", args.Select(s => $"\"{s}\""));
     }
 
-    private ChunkRenderOptions GetConfiguredChunkRenderOptions(int frameRate)
+    private ChunkRenderOptions GetConfiguredChunkRenderOptions(int frameRate, RenderSchedulingOptions scheduling)
     {
-        bool enabled = SettingsManager.IsBoolSettingTrueOrDefault("render_enableChunkRender", false)
+        bool enabled = scheduling.EnableChunkRender
             && !((RenderPageViewModel)BindingContext).IncrementalRendering;
-        string mode = SettingsManager.GetSetting("render_chunkSizeMode", "frames");
         uint? frames = null;
         double? seconds = null;
-        if (string.Equals(mode, "seconds", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(scheduling.ChunkSizeMode, "seconds", StringComparison.OrdinalIgnoreCase))
         {
-            seconds = SettingsManager.GetSettingAs("render_chunkSeconds", 60d, 60d);
+            seconds = scheduling.ChunkSeconds;
             if (seconds <= 0 || double.IsNaN(seconds.Value) || double.IsInfinity(seconds.Value)) seconds = 60d;
         }
         else
         {
-            frames = (uint)Math.Max(1, SettingsManager.GetSettingAs("render_chunkFrames", Math.Max(1, frameRate) * 60, Math.Max(1, frameRate) * 60));
+            frames = scheduling.ChunkFrames ?? (uint)(Math.Max(1, frameRate) * 60);
         }
         return new ChunkRenderOptions
         {
             Enabled = enabled,
             ChunkFrames = frames,
             ChunkSeconds = seconds,
-            Resume = SettingsManager.IsBoolSettingTrueOrDefault("render_chunkResume", true),
-            KeepChunkFiles = SettingsManager.IsBoolSettingTrue("render_chunkKeepFiles")
+            Resume = scheduling.ChunkResume,
+            KeepChunkFiles = scheduling.ChunkKeepFiles
         };
     }
 }

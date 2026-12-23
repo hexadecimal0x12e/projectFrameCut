@@ -121,7 +121,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
             EffectHelper.ResolveClipEffects(this);
             ActiveFilePath = ClipArgumentBinding.GetInitializationArguments(this)[nameof(FilePath)].ToString();
             if (string.IsNullOrWhiteSpace(ActiveFilePath)) throw new InvalidOperationException($"PhotoClip {Id}'s source path is empty.");
-            source = PictureFP16.Load(ActiveFilePath);
+            source = LoadSourcePicture(ActiveFilePath);
             source.CanBeDisposed = false;
             source.ProcessStack = new List<PictureProcessStack>
             {
@@ -137,6 +137,24 @@ namespace projectFrameCut.Render.ClipsAndTracks
                 }
             };
 
+        }
+
+        private static IPicture LoadSourcePicture(string path)
+        {
+            try
+            {
+                return PictureFP16.Load(path);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or NotSupportedException)
+            {
+                // The drawing library only decodes PNG/VFD directly. Decode JPEG and
+                // other image formats through the bundled FFmpeg build instead.
+                using var video = PluginManager.CreateVideoSource(path);
+                video.Initialize();
+                var frame = video.GetFrame(0U);
+                if (frame is PictureFP16) return frame;
+                using (frame) return PictureFP16.FromPicture(frame);
+            }
         }
 
 

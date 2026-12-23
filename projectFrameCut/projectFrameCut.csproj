@@ -280,8 +280,22 @@
 
 	<ItemGroup Condition="'$(Configuration)|$(TargetFramework)'=='Debug|net11.0-android'">
 		<AndroidMavenLibrary Include="com.github.L-JINBIN:MTDataFilesProvider" Version="1.0.0" Repository="https://jitpack.io" />
+	</ItemGroup>
+	
+	<ItemGroup Condition="'$(Configuration)|$(RuntimeIdentifier)'=='Debug|android-x64'">
 		<AndroidNativeLibraryNoJniPreload Include="libfishnet.so" />
 	</ItemGroup>
+
+	<Target Name="EnsureMavenLibrariesCategorizedBeforeImports"
+			BeforeTargets="_ResolveLibraryProjectImports"
+			DependsOnTargets="_MavenRestore;_CategorizeAndroidLibraries"
+			Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android' and '@(AndroidMavenLibrary->Count())' != '0'">
+		<PropertyGroup>
+			<_FishnetMissingFromImportsCache Condition="Exists('$(_AndroidLibraryImportsCache)') and !$([System.IO.File]::ReadAllText('$(_AndroidLibraryImportsCache)').Contains('libfishnet.so'))">true</_FishnetMissingFromImportsCache>
+		</PropertyGroup>
+		<Delete Condition="'$(_FishnetMissingFromImportsCache)' == 'true'"
+				Files="$(_AndroidStampDirectory)_ResolveLibraryProjectImports.stamp;$(_AndroidStampDirectory)_BuildLibraryImportsCache.stamp" />
+	</Target>
 
 	<PropertyGroup Condition="'$(Configuration)|$(TargetFramework)'=='Debug|net11.0-android'">
 		<AndroidKeyStore>False</AndroidKeyStore>
@@ -345,12 +359,30 @@
 		<MauiAsset Remove="@(MauiAsset)" />
 		<PackageReference Remove="Microsoft.Maui.Controls;Microsoft.Maui.Controls.Xaml;CommunityToolkit.Maui;CommunityToolkit.Maui.MediaElement" />
 		<ProjectReference Remove="..\projectFrameCut.ApplicationAPIBase\projectFrameCut.ApplicationAPIBase.csproj;..\projectFrameCut.Render.HwAccelEngine\projectFrameCut.Render.HwAccelEngine.csproj" />
+		<Compile Include="..\projectFrameCut.Render.HwAccelEngine\Effect\**\*.cs" Link="Platforms\Headless\HwAccel\Effect\%(RecursiveDir)%(Filename)%(Extension)" />
+		<Compile Include="..\projectFrameCut.Render.HwAccelEngine\VectorRasterizer\**\*.cs" Link="Platforms\Headless\HwAccel\VectorRasterizer\%(RecursiveDir)%(Filename)%(Extension)" />
+	</ItemGroup>
+
+	<ItemGroup Condition="'$(TargetFramework)' == 'net11.0' and '$(ProjectFrameCutAndroidWorker)' != 'true'">
 		<PackageReference Include="ILGPU" Version="1.5.3" />
 		<PackageReference Include="ILGPU.Algorithms" Version="1.5.3" />
 		<Compile Include="..\projectFrameCut.Render.HwAccelEngine\Platforms\Windows\**\*.cs" Exclude="..\projectFrameCut.Render.HwAccelEngine\Platforms\Windows\Win2DVectorRasterizer.cs" Link="Platforms\Headless\HwAccel\%(RecursiveDir)%(Filename)%(Extension)" />
-		<Compile Include="..\projectFrameCut.Render.HwAccelEngine\Effect\**\*.cs" Link="Platforms\Headless\HwAccel\Effect\%(RecursiveDir)%(Filename)%(Extension)" />
 		<Compile Include="..\projectFrameCut.Render.HwAccelEngine\AcceleratorsManager.cs" Link="Platforms\Headless\HwAccel\AcceleratorsManager.cs" />
-		<Compile Include="..\projectFrameCut.Render.HwAccelEngine\VectorRasterizer\**\*.cs" Link="Platforms\Headless\HwAccel\VectorRasterizer\%(RecursiveDir)%(Filename)%(Extension)" />
+	</ItemGroup>
+
+	<PropertyGroup Condition="'$(TargetFramework)' == 'net11.0' and '$(ProjectFrameCutAndroidWorker)' == 'true'">
+		<DefineConstants>$(DefineConstants);ANDROID_WORKER</DefineConstants>
+	</PropertyGroup>
+
+	<ItemGroup Condition="'$(TargetFramework)' == 'net11.0' and '$(ProjectFrameCutAndroidWorker)' == 'true'">
+		<PackageReference Include="Silk.NET.Vulkan" Version="2.23.0" />
+		<Compile Include="..\projectFrameCut.Render.HwAccelEngine\Platforms\Android\Native\**\*.cs" Link="Platforms\Headless\HwAccel\AndroidNative\%(RecursiveDir)%(Filename)%(Extension)" />
+		<EmbeddedResource Include="..\projectFrameCut.Render.HwAccelEngine\Platforms\Android\Shaders\resident.comp.spv"
+						  LogicalName="projectFrameCut.AndroidGpu.resident.comp.spv"
+						  Condition="Exists('..\projectFrameCut.Render.HwAccelEngine\Platforms\Android\Shaders\resident.comp.spv')" />
+		<EmbeddedResource Include="..\projectFrameCut.Render.HwAccelEngine\Platforms\Android\Shaders\vector_rasterizer.comp.spv"
+						  LogicalName="projectFrameCut.AndroidGpu.vector_rasterizer.comp.spv"
+						  Condition="Exists('..\projectFrameCut.Render.HwAccelEngine\Platforms\Android\Shaders\vector_rasterizer.comp.spv')" />
 	</ItemGroup>
 
 	<Target Name="RestorePlatformCompileItems" BeforeTargets="CoreCompile">

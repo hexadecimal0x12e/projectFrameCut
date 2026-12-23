@@ -151,4 +151,71 @@ public sealed class CompositionTests
             MaxBatchPixels = Math.Max(MaxBatchPixels, count);
         }
     }
+
+    [TestMethod]
+    public void MultiLayerMixMatchesSequentialComposition()
+    {
+        using var basePic = Picture8bpp.GenerateSolidColor(4, 4, 20, 40, 60, null);
+        using var layer1 = Picture8bpp.GenerateSolidColor(2, 2, 200, 100, 50, (Half)0.5f);
+        using var layer2 = Picture8bpp.GenerateSolidColor(2, 2, 50, 200, 100, Half.One);
+        using var layer3 = Picture8bpp.GenerateSolidColor(4, 4, 10, 10, 250, (Half)0.25f);
+
+        var mixture = new ClassicOverlayMixture();
+        var layers = new MixtureLayer[]
+        {
+            new(layer1, new projectFrameCut.Shared.ClipPositionTuple(0, 0, 2, 2, false)),
+            new(layer2, new projectFrameCut.Shared.ClipPositionTuple(1, 1, 2, 2, false)),
+            new(layer3, new projectFrameCut.Shared.ClipPositionTuple(0, 0, 4, 4, false)),
+        };
+
+        using var batched = (IPicture<byte>)mixture.Mix(basePic, layers, 8, 4, 4);
+        using var step1 = mixture.Mix(basePic, layer1, 8, 0, 0, 4, 4);
+        using var step2 = mixture.Mix(step1, layer2, 8, 1, 1, 4, 4);
+        using var step3 = (IPicture<byte>)mixture.Mix(step2, layer3, 8, 0, 0, 4, 4);
+
+        for (int i = 0; i < 16; i++)
+        {
+            Assert.IsTrue(Math.Abs(batched.r[i] - step3.r[i]) <= 1, $"R mismatch at {i}: {batched.r[i]} vs {step3.r[i]}");
+            Assert.IsTrue(Math.Abs(batched.g[i] - step3.g[i]) <= 1, $"G mismatch at {i}: {batched.g[i]} vs {step3.g[i]}");
+            Assert.IsTrue(Math.Abs(batched.b[i] - step3.b[i]) <= 1, $"B mismatch at {i}: {batched.b[i]} vs {step3.b[i]}");
+        }
+    }
+
+    [TestMethod]
+    public void NativeOpacityAndRotationMatchExpectedPlacement()
+    {
+        using var src = PictureFP16.FromOwnedChannels(2, 2,
+            [(Half)1f, (Half)0f, (Half)0f, (Half)0f],
+            [(Half)0f, (Half)1f, (Half)0f, (Half)0f],
+            [(Half)0f, (Half)0f, (Half)1f, (Half)1f],
+            null);
+        using var bg = PictureFP16.GenerateSolidColor(4, 4, Half.Zero, Half.Zero, Half.Zero, Half.One);
+
+        var mixture = new ClassicOverlayMixture();
+        // 90 deg clockwise rotation around center of (1,1,2,2): top-left red moves to top-right.
+        using var rotated = (IPicture<Half>)mixture.Mix(bg,
+            [new MixtureLayer(src, new projectFrameCut.Shared.ClipPositionTuple(1, 1, 2, 2, false, Rotation: 90f, Opacity: 0.5f))],
+            IPicture.PicturePixelMode.Float16Picture, 4, 4);
+
+        int topRight = 1 * 4 + 2;
+        Assert.AreEqual(0.5f, (float)rotated.r[topRight], 0.02f);
+        Assert.AreEqual(0f, (float)rotated.g[topRight], 0.02f);
+        Assert.AreEqual(1f, (float)rotated.a![topRight], 0.02f);
+    }
+
+    [TestMethod]
+    public void EmptyAndZeroOpacityLayersAreHandledCleanly()
+    {
+        using var basePic = Picture8bpp.GenerateSolidColor(4, 4, 42, 42, 42, null);
+        using var hidden = Picture8bpp.GenerateSolidColor(4, 4, 255, 0, 0, null);
+        var mixture = new ClassicOverlayMixture();
+
+        using var empty = (IPicture<byte>)mixture.Mix(basePic, [], 8, 4, 4);
+        CollectionAssert.AreEqual(Enumerable.Repeat((byte)42, 16).ToArray(), empty.r);
+
+        using var zeroOp = (IPicture<byte>)mixture.Mix(basePic,
+            [new MixtureLayer(hidden, new projectFrameCut.Shared.ClipPositionTuple(0, 0, 4, 4, false, Opacity: 0f))],
+            8, 4, 4);
+        CollectionAssert.AreEqual(Enumerable.Repeat((byte)42, 16).ToArray(), zeroOp.r);
+    }
 }

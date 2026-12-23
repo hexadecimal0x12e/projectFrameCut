@@ -2,6 +2,7 @@ using projectFrameCut.Drawing.Base;
 using projectFrameCut.Drawing.Base.Picture;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.ClipsAndTracks;
+using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RPCProtocol;
 using projectFrameCut.Render.Sources;
@@ -16,7 +17,7 @@ public sealed class ExternalMaskSourceTests
     {
         var descriptor = RenderRpcSerializer.Clone(new TestMaskSourceProvider().MaskSources[0]);
         descriptor.ClientId = Guid.NewGuid();
-        var rpc = MaskSources.Create(RemoteRpcMaskSource.CreatePath(descriptor));
+        var rpc = PluginManager.CreateMaskSource(RemoteRpcMaskSource.CreatePath(descriptor));
         Assert.IsInstanceOfType<RemoteRpcMaskSource>(rpc);
         Assert.AreEqual(EffectArgumentFieldType.Numeric, rpc.Fields.Single().FieldType);
         Assert.AreEqual(10f, rpc.ReadArgument("Amount", 100f));
@@ -30,7 +31,7 @@ public sealed class ExternalMaskSourceTests
         Assert.AreEqual(3f, bound.SourceArguments["Amount"]);
         Assert.AreEqual(0, clip.SourceArguments.Count);
         var importId = Guid.NewGuid();
-        var assembly = (ProjectExternalMaskSource)MaskSources.Create(ProjectExternalMaskSource.CreatePath(importId, descriptor));
+        var assembly = (ProjectExternalMaskSource)PluginManager.CreateMaskSource(ProjectExternalMaskSource.CreatePath(importId, descriptor));
         Assert.AreEqual(importId, assembly.Descriptor.ClientId);
         Assert.AreEqual("Amount", assembly.Fields.Single().Id);
         Assert.Throws<InvalidDataException>(() => ExternalMaskSourceReference.Decode(new ExternalMaskSourceReference().Encode()));

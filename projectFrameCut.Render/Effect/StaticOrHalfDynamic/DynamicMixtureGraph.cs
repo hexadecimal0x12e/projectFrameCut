@@ -37,30 +37,70 @@ internal sealed class DynamicMixtureGraph(DynamicEffectGraph graph) : IMixture, 
     public IEnumerable<IEffect> NodeEffects => graph.NodeEffects;
     public void Initialize() => graph.Initialize();
     public IEffect WithParameters(Dictionary<string, object> parameters) => throw new NotSupportedException("Rebuild the provider graph instead.");
+    public IPicture Mix(IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode targetPPB, int targetWidth, int targetHeight)
+    {
+        if (graph.FinalSource is null)
+            return EffectPictureProcessing.Mix(ClassicOverlayMixture.Default, basePicture, layers, targetPPB, targetWidth, targetHeight);
+        IPicture? current = basePicture is null ? null : DynamicEffectGraph.CopyPicture(basePicture);
+        bool ownsCurrent = current is not null;
+        try
+        {
+            if (current is null)
+            {
+                current = PictureFP16.GenerateSolidColor(targetWidth, targetHeight, Half.Zero, Half.Zero, Half.Zero, Half.Zero);
+                ownsCurrent = true;
+            }
+            for (int i = 0; i < layers.Count; i++)
+            {
+                var layer = layers[i];
+                var next = EvaluateLayer(current, layer, targetPPB, targetWidth, targetHeight);
+                if (ownsCurrent) current.Dispose();
+                current = next;
+                ownsCurrent = true;
+            }
+            var result = current;
+            current = null;
+            return result;
+        }
+        finally
+        {
+            if (ownsCurrent) current?.Dispose();
+        }
+    }
+
     public IPicture Mix(IPicture basePicture, IPicture topPicture, IPicture.PicturePixelMode targetPPB) =>
         Mix(basePicture, topPicture, targetPPB, 0, 0, basePicture.Width, basePicture.Height);
 
     public IPicture Mix(IPicture basePicture, IPicture topPicture, IPicture.PicturePixelMode targetPPB,
         int topStartX, int topStartY, int targetWidth, int targetHeight)
+        => EvaluateLayer(basePicture, new MixtureLayer(topPicture, new(topStartX, topStartY, topPicture.Width, topPicture.Height, false)), targetPPB, targetWidth, targetHeight);
+
+    private IPicture EvaluateLayer(IPicture basePicture, MixtureLayer layer, IPicture.PicturePixelMode targetPPB, int targetWidth, int targetHeight)
     {
         if (graph.FinalSource is null)
-            return EffectPictureProcessing.Mix(ClassicOverlayMixture.Default, basePicture, topPicture, targetPPB,
-                topStartX, topStartY, targetWidth, targetHeight);
-        var result = graph.EvaluateContent(topPicture, ValueProviderFrameContext.CurrentClip,
+            return EffectPictureProcessing.Mix(ClassicOverlayMixture.Default, basePicture, [layer], targetPPB, targetWidth, targetHeight);
+        var pos = layer.Position;
+        var effectivePos = new ClipPositionTuple(pos.TargetX, pos.TargetY,
+            pos.TargetWidth > 0 ? pos.TargetWidth : layer.Picture.Width,
+            pos.TargetHeight > 0 ? pos.TargetHeight : layer.Picture.Height,
+            false, pos.Rotation, pos.Opacity);
+        var result = graph.EvaluateContent(layer.Picture, ValueProviderFrameContext.CurrentClip,
             (uint)Convert.ToSingle(ValueProviderFrameContext.Get(ValueProviderFrameContext.BuiltInFrameProviderId) ?? 0f),
             targetWidth, targetHeight, targetWidth, targetHeight,
-            new(topStartX, topStartY, topPicture.Width, topPicture.Height, false),
+            effectivePos,
             cancellationToken: ValueProviderFrameContext.CancellationToken,
             afterNode: ValueProviderFrameContext.NodeObserver, underPicture: basePicture, mixturePixelMode: targetPPB);
         var picture = (IPicture)result.Content;
-        if (ReferenceEquals(picture, topPicture) || ReferenceEquals(picture, basePicture)) picture = DynamicEffectGraph.CopyPicture(picture);
-        if (result.Position.TargetX == 0 && result.Position.TargetY == 0 && picture.Width == targetWidth && picture.Height == targetHeight)
+        if (ReferenceEquals(picture, layer.Picture) || ReferenceEquals(picture, basePicture)) picture = DynamicEffectGraph.CopyPicture(picture);
+        var outPos = result.Position;
+        bool identityOut = outPos.TargetX == 0 && outPos.TargetY == 0 && picture.Width == targetWidth && picture.Height == targetHeight
+            && Math.Abs(outPos.Rotation % 360f) < 0.0001f && (float.IsNaN(outPos.Opacity) || outPos.Opacity >= 1f);
+        if (identityOut)
             return picture;
         try
         {
-            using var blank = PictureFP16.GenerateSolidColor(targetWidth, targetHeight, Half.Zero, Half.Zero, Half.Zero, Half.Zero);
-            return EffectPictureProcessing.Mix(ClassicOverlayMixture.Default, blank, picture, targetPPB,
-                result.Position.TargetX, result.Position.TargetY, targetWidth, targetHeight);
+            return EffectPictureProcessing.Mix(ClassicOverlayMixture.Default, null,
+                [new MixtureLayer(picture, outPos, layer.PreserveAspect)], targetPPB, targetWidth, targetHeight);
         }
         finally { picture.Dispose(); }
     }

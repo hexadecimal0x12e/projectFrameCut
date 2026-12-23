@@ -29,6 +29,12 @@
 	<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
 		<PackageReference Include="Silk.NET.Shaderc" Version="2.23.0" />
 		<PackageReference Include="Silk.NET.Vulkan" Version="2.23.0" />
+		<EmbeddedResource Include="Platforms\Android\Shaders\resident.comp.spv"
+						  LogicalName="projectFrameCut.AndroidGpu.resident.comp.spv"
+						  Condition="Exists('Platforms\Android\Shaders\resident.comp.spv')" />
+		<EmbeddedResource Include="Platforms\Android\Shaders\vector_rasterizer.comp.spv"
+						  LogicalName="projectFrameCut.AndroidGpu.vector_rasterizer.comp.spv"
+						  Condition="Exists('Platforms\Android\Shaders\vector_rasterizer.comp.spv')" />
 	</ItemGroup>
 	<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows' or '$(TargetFramework)' == 'net11.0_linux'">
 		<PackageReference Include="ILGPU" Version="1.5.3" />

@@ -29,6 +29,8 @@ namespace projectFrameCut.Render.HwAccelEngine.Effect
             disposed = true;
         }
 
+        public override IPicture Mix(IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode targetPPB, int targetWidth, int targetHeight)
+            => ResidentEffectResult.Download(EffectPictureProcessing.Mix(this, basePicture, layers, targetPPB, targetWidth, targetHeight));
         public override IPicture Mix(IPicture basePicture, IPicture topPicture, IPicture.PicturePixelMode targetPPB) => ResidentEffectResult.Mix(this, basePicture, topPicture, targetPPB);
         public override IPicture Mix(IPicture basePicture, IPicture topPicture, IPicture.PicturePixelMode targetPPB, int topStartX, int topStartY, int targetWidth, int targetHeight) => ResidentEffectResult.Download(EffectPictureProcessing.Mix(this, basePicture, topPicture, targetPPB, topStartX, topStartY, targetWidth, targetHeight));
     }

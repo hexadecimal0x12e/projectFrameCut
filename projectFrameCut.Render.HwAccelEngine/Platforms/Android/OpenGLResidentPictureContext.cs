@@ -134,6 +134,22 @@ internal sealed class OpenGLResidentPictureContext : ResidentPictureContext
             throw new InvalidOperationException($"OpenGL image operation failed: 0x{error:X}.");
     }
 
+    internal override bool SupportsBufferPack => true;
+
+    protected override void CopyBuffer(ResidentBuffer source, ResidentBuffer destination, int destinationByteOffset)
+    {
+        BeginSubmission();
+        Invoke(() =>
+        {
+            GLES31.GlBindBuffer(GLES31.GlCopyReadBuffer, ((Buffer)source).Id);
+            GLES31.GlBindBuffer(GLES31.GlCopyWriteBuffer, ((Buffer)destination).Id);
+            GLES31.GlCopyBufferSubData(GLES31.GlCopyReadBuffer, GLES31.GlCopyWriteBuffer, 0, destinationByteOffset, source.Length);
+            GLES31.GlMemoryBarrier(GLES31.GlShaderStorageBarrierBit | GLES31.GlBufferUpdateBarrierBit);
+            Check();
+            return true;
+        });
+    }
+
     protected override ResidentBuffer CreateBuffer(int length) => Invoke(() => AllocateBuffer(length));
     protected override void WriteBuffer(ResidentBuffer buffer, byte[] values) => Invoke(() =>
     {

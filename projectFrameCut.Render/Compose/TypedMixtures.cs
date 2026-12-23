@@ -5,6 +5,10 @@ namespace projectFrameCut.Render.Compose;
 public class ClassicOverlayMixture<TPicture> : ClassicOverlayMixture, IMixture<TPicture> where TPicture : IPicture
 {
     public override IEffect WithParameters(Dictionary<string, object> parameters) => new ClassicOverlayMixture<TPicture> { Parameters = parameters };
+    public override IPicture Mix(IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        PictureEffectDispatch.Mix(this, basePicture, layers, mode, width, height);
+    public IPicture Mix(TPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        base.Mix(basePicture, layers, mode, width, height);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode) =>
         PictureEffectDispatch.Mix(this, bottom, top, mode);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode, int x, int y, int width, int height) =>
@@ -18,6 +22,10 @@ public class ClassicOverlayMixture<TPicture> : ClassicOverlayMixture, IMixture<T
 public class AddMixture<TPicture> : AddMixture, IMixture<TPicture> where TPicture : IPicture
 {
     public override IEffect WithParameters(Dictionary<string, object> parameters) => new AddMixture<TPicture> { Parameters = parameters };
+    public override IPicture Mix(IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        PictureEffectDispatch.Mix(this, basePicture, layers, mode, width, height);
+    public IPicture Mix(TPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        base.Mix(basePicture, layers, mode, width, height);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode) =>
         PictureEffectDispatch.Mix(this, bottom, top, mode);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode, int x, int y, int width, int height) =>
@@ -31,6 +39,10 @@ public class AddMixture<TPicture> : AddMixture, IMixture<TPicture> where TPictur
 public class SubtractMixture<TPicture> : SubtractMixture, IMixture<TPicture> where TPicture : IPicture
 {
     public override IEffect WithParameters(Dictionary<string, object> parameters) => new SubtractMixture<TPicture> { Parameters = parameters };
+    public override IPicture Mix(IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        PictureEffectDispatch.Mix(this, basePicture, layers, mode, width, height);
+    public IPicture Mix(TPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        base.Mix(basePicture, layers, mode, width, height);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode) =>
         PictureEffectDispatch.Mix(this, bottom, top, mode);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode, int x, int y, int width, int height) =>
@@ -44,6 +56,10 @@ public class SubtractMixture<TPicture> : SubtractMixture, IMixture<TPicture> whe
 public class MultiplyMixture<TPicture> : MultiplyMixture, IMixture<TPicture> where TPicture : IPicture
 {
     public override IEffect WithParameters(Dictionary<string, object> parameters) => new MultiplyMixture<TPicture> { Parameters = parameters };
+    public override IPicture Mix(IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        PictureEffectDispatch.Mix(this, basePicture, layers, mode, width, height);
+    public IPicture Mix(TPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        base.Mix(basePicture, layers, mode, width, height);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode) =>
         PictureEffectDispatch.Mix(this, bottom, top, mode);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode, int x, int y, int width, int height) =>
@@ -57,6 +73,10 @@ public class MultiplyMixture<TPicture> : MultiplyMixture, IMixture<TPicture> whe
 public class ScreenMixture<TPicture> : ScreenMixture, IMixture<TPicture> where TPicture : IPicture
 {
     public override IEffect WithParameters(Dictionary<string, object> parameters) => new ScreenMixture<TPicture> { Parameters = parameters };
+    public override IPicture Mix(IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        PictureEffectDispatch.Mix(this, basePicture, layers, mode, width, height);
+    public IPicture Mix(TPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        base.Mix(basePicture, layers, mode, width, height);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode) =>
         PictureEffectDispatch.Mix(this, bottom, top, mode);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode, int x, int y, int width, int height) =>
@@ -70,6 +90,10 @@ public class ScreenMixture<TPicture> : ScreenMixture, IMixture<TPicture> where T
 public class OverlayBlendMixture<TPicture> : OverlayBlendMixture, IMixture<TPicture> where TPicture : IPicture
 {
     public override IEffect WithParameters(Dictionary<string, object> parameters) => new OverlayBlendMixture<TPicture> { Parameters = parameters };
+    public override IPicture Mix(IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        PictureEffectDispatch.Mix(this, basePicture, layers, mode, width, height);
+    public IPicture Mix(TPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        base.Mix(basePicture, layers, mode, width, height);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode) =>
         PictureEffectDispatch.Mix(this, bottom, top, mode);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode, int x, int y, int width, int height) =>
@@ -83,6 +107,10 @@ public class OverlayBlendMixture<TPicture> : OverlayBlendMixture, IMixture<TPict
 public class DarkenMixture<TPicture> : DarkenMixture, IMixture<TPicture> where TPicture : IPicture
 {
     public override IEffect WithParameters(Dictionary<string, object> parameters) => new DarkenMixture<TPicture> { Parameters = parameters };
+    public override IPicture Mix(IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        PictureEffectDispatch.Mix(this, basePicture, layers, mode, width, height);
+    public IPicture Mix(TPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        base.Mix(basePicture, layers, mode, width, height);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode) =>
         PictureEffectDispatch.Mix(this, bottom, top, mode);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode, int x, int y, int width, int height) =>
@@ -96,6 +124,10 @@ public class DarkenMixture<TPicture> : DarkenMixture, IMixture<TPicture> where T
 public class LightenMixture<TPicture> : LightenMixture, IMixture<TPicture> where TPicture : IPicture
 {
     public override IEffect WithParameters(Dictionary<string, object> parameters) => new LightenMixture<TPicture> { Parameters = parameters };
+    public override IPicture Mix(IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        PictureEffectDispatch.Mix(this, basePicture, layers, mode, width, height);
+    public IPicture Mix(TPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        base.Mix(basePicture, layers, mode, width, height);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode) =>
         PictureEffectDispatch.Mix(this, bottom, top, mode);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode, int x, int y, int width, int height) =>
@@ -109,6 +141,10 @@ public class LightenMixture<TPicture> : LightenMixture, IMixture<TPicture> where
 public class DifferenceMixture<TPicture> : DifferenceMixture, IMixture<TPicture> where TPicture : IPicture
 {
     public override IEffect WithParameters(Dictionary<string, object> parameters) => new DifferenceMixture<TPicture> { Parameters = parameters };
+    public override IPicture Mix(IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        PictureEffectDispatch.Mix(this, basePicture, layers, mode, width, height);
+    public IPicture Mix(TPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+        base.Mix(basePicture, layers, mode, width, height);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode) =>
         PictureEffectDispatch.Mix(this, bottom, top, mode);
     public override IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode mode, int x, int y, int width, int height) =>

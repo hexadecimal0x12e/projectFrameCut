@@ -189,6 +189,13 @@ public partial class ProgressCropper_HwAccel : IHwAccelPictureEffect
 
 public partial class ClassicOverlayMixture_HwAccel : IHwAccelMixture
 {
+    public IHwAccelPicture MixHwAccel(IHwAccelPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode pixelMode, int targetWidth, int targetHeight)
+    {
+        using var scope = nativeLock.EnterScope();
+        ObjectDisposedException.ThrowIf(disposed, this);
+        return ResidentEffectResult.Render(this, new() { CancellationToken = ValueProviderFrameContext.CancellationToken }, () => ResidentPictureOperations.MixBatch(basePicture, layers, 0, pixelMode, targetWidth, targetHeight, UseApproximatePath));
+    }
+
     public IHwAccelPicture MixHwAccel(IHwAccelPicture bottom, IHwAccelPicture top, IPicture.PicturePixelMode pixelMode, int x, int y, int width, int height)
     {
         using var scope = nativeLock.EnterScope();
@@ -199,6 +206,13 @@ public partial class ClassicOverlayMixture_HwAccel : IHwAccelMixture
 
 public partial class AddMixture_HwAccel : IHwAccelMixture
 {
+    public IHwAccelPicture MixHwAccel(IHwAccelPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode pixelMode, int targetWidth, int targetHeight)
+    {
+        using var scope = nativeLock.EnterScope();
+        ObjectDisposedException.ThrowIf(disposed, this);
+        return ResidentEffectResult.Render(this, new() { CancellationToken = ValueProviderFrameContext.CancellationToken }, () => ResidentPictureOperations.MixBatch(basePicture, layers, 1, pixelMode, targetWidth, targetHeight));
+    }
+
     public IHwAccelPicture MixHwAccel(IHwAccelPicture bottom, IHwAccelPicture top, IPicture.PicturePixelMode pixelMode, int x, int y, int width, int height)
     {
         using var scope = nativeLock.EnterScope();
@@ -209,6 +223,13 @@ public partial class AddMixture_HwAccel : IHwAccelMixture
 
 public partial class SubtractMixture_HwAccel : IHwAccelMixture
 {
+    public IHwAccelPicture MixHwAccel(IHwAccelPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode pixelMode, int targetWidth, int targetHeight)
+    {
+        using var scope = nativeLock.EnterScope();
+        ObjectDisposedException.ThrowIf(disposed, this);
+        return ResidentEffectResult.Render(this, new() { CancellationToken = ValueProviderFrameContext.CancellationToken }, () => ResidentPictureOperations.MixBatch(basePicture, layers, 2, pixelMode, targetWidth, targetHeight));
+    }
+
     public IHwAccelPicture MixHwAccel(IHwAccelPicture bottom, IHwAccelPicture top, IPicture.PicturePixelMode pixelMode, int x, int y, int width, int height)
     {
         using var scope = nativeLock.EnterScope();
@@ -219,6 +240,13 @@ public partial class SubtractMixture_HwAccel : IHwAccelMixture
 
 public partial class MultiplyMixture_HwAccel : IHwAccelMixture
 {
+    public IHwAccelPicture MixHwAccel(IHwAccelPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode pixelMode, int targetWidth, int targetHeight)
+    {
+        using var scope = nativeLock.EnterScope();
+        ObjectDisposedException.ThrowIf(disposed, this);
+        return ResidentEffectResult.Render(this, new() { CancellationToken = ValueProviderFrameContext.CancellationToken }, () => ResidentPictureOperations.MixBatch(basePicture, layers, 3, pixelMode, targetWidth, targetHeight));
+    }
+
     public IHwAccelPicture MixHwAccel(IHwAccelPicture bottom, IHwAccelPicture top, IPicture.PicturePixelMode pixelMode, int x, int y, int width, int height)
     {
         using var scope = nativeLock.EnterScope();
@@ -229,6 +257,13 @@ public partial class MultiplyMixture_HwAccel : IHwAccelMixture
 
 public partial class ScreenMixture_HwAccel : IHwAccelMixture
 {
+    public IHwAccelPicture MixHwAccel(IHwAccelPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode pixelMode, int targetWidth, int targetHeight)
+    {
+        using var scope = nativeLock.EnterScope();
+        ObjectDisposedException.ThrowIf(disposed, this);
+        return ResidentEffectResult.Render(this, new() { CancellationToken = ValueProviderFrameContext.CancellationToken }, () => ResidentPictureOperations.MixBatch(basePicture, layers, 4, pixelMode, targetWidth, targetHeight));
+    }
+
     public IHwAccelPicture MixHwAccel(IHwAccelPicture bottom, IHwAccelPicture top, IPicture.PicturePixelMode pixelMode, int x, int y, int width, int height)
     {
         using var scope = nativeLock.EnterScope();
@@ -239,6 +274,13 @@ public partial class ScreenMixture_HwAccel : IHwAccelMixture
 
 public partial class OverlayBlendMixture_HwAccel : IHwAccelMixture
 {
+    public IHwAccelPicture MixHwAccel(IHwAccelPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode pixelMode, int targetWidth, int targetHeight)
+    {
+        using var scope = nativeLock.EnterScope();
+        ObjectDisposedException.ThrowIf(disposed, this);
+        return ResidentEffectResult.Render(this, new() { CancellationToken = ValueProviderFrameContext.CancellationToken }, () => ResidentPictureOperations.MixBatch(basePicture, layers, 5, pixelMode, targetWidth, targetHeight));
+    }
+
     public IHwAccelPicture MixHwAccel(IHwAccelPicture bottom, IHwAccelPicture top, IPicture.PicturePixelMode pixelMode, int x, int y, int width, int height)
     {
         using var scope = nativeLock.EnterScope();
@@ -249,6 +291,13 @@ public partial class OverlayBlendMixture_HwAccel : IHwAccelMixture
 
 public partial class DarkenMixture_HwAccel : IHwAccelMixture
 {
+    public IHwAccelPicture MixHwAccel(IHwAccelPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode pixelMode, int targetWidth, int targetHeight)
+    {
+        using var scope = nativeLock.EnterScope();
+        ObjectDisposedException.ThrowIf(disposed, this);
+        return ResidentEffectResult.Render(this, new() { CancellationToken = ValueProviderFrameContext.CancellationToken }, () => ResidentPictureOperations.MixBatch(basePicture, layers, 6, pixelMode, targetWidth, targetHeight));
+    }
+
     public IHwAccelPicture MixHwAccel(IHwAccelPicture bottom, IHwAccelPicture top, IPicture.PicturePixelMode pixelMode, int x, int y, int width, int height)
     {
         using var scope = nativeLock.EnterScope();
@@ -259,6 +308,13 @@ public partial class DarkenMixture_HwAccel : IHwAccelMixture
 
 public partial class LightenMixture_HwAccel : IHwAccelMixture
 {
+    public IHwAccelPicture MixHwAccel(IHwAccelPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode pixelMode, int targetWidth, int targetHeight)
+    {
+        using var scope = nativeLock.EnterScope();
+        ObjectDisposedException.ThrowIf(disposed, this);
+        return ResidentEffectResult.Render(this, new() { CancellationToken = ValueProviderFrameContext.CancellationToken }, () => ResidentPictureOperations.MixBatch(basePicture, layers, 7, pixelMode, targetWidth, targetHeight));
+    }
+
     public IHwAccelPicture MixHwAccel(IHwAccelPicture bottom, IHwAccelPicture top, IPicture.PicturePixelMode pixelMode, int x, int y, int width, int height)
     {
         using var scope = nativeLock.EnterScope();
@@ -269,6 +325,13 @@ public partial class LightenMixture_HwAccel : IHwAccelMixture
 
 public partial class DifferenceMixture_HwAccel : IHwAccelMixture
 {
+    public IHwAccelPicture MixHwAccel(IHwAccelPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode pixelMode, int targetWidth, int targetHeight)
+    {
+        using var scope = nativeLock.EnterScope();
+        ObjectDisposedException.ThrowIf(disposed, this);
+        return ResidentEffectResult.Render(this, new() { CancellationToken = ValueProviderFrameContext.CancellationToken }, () => ResidentPictureOperations.MixBatch(basePicture, layers, 8, pixelMode, targetWidth, targetHeight));
+    }
+
     public IHwAccelPicture MixHwAccel(IHwAccelPicture bottom, IHwAccelPicture top, IPicture.PicturePixelMode pixelMode, int x, int y, int width, int height)
     {
         using var scope = nativeLock.EnterScope();

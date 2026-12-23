@@ -342,6 +342,58 @@ public sealed class HwAccelPictureTests
         }
     }
 
+    [TestMethod]
+    public void BatchMixtureWithMajorityResidentPicturesAvoidsDownloads()
+    {
+        using var cpu1 = Picture(10);
+        using var cpu2 = Picture(20);
+        using var cpu3 = Picture(30);
+        using var gpu1 = device.Upload(cpu1);
+        using var gpu2 = device.Upload(cpu2);
+        Assert.AreEqual(2, device.Uploads);
+        Assert.AreEqual(0, device.Downloads);
+
+        var layers = new MixtureLayer[]
+        {
+            new(gpu1, new projectFrameCut.Shared.ClipPositionTuple(0, 0, 1, 1, false, Rotation: 15f, Opacity: 0.8f)),
+            new(gpu2, new projectFrameCut.Shared.ClipPositionTuple(0, 0, 1, 1, false)),
+            new(cpu3, new projectFrameCut.Shared.ClipPositionTuple(0, 0, 1, 1, false)),
+        };
+
+        var mixture = new FakeBatchMixture();
+        using var result = EffectPictureProcessing.Mix(mixture, null, layers, IPicture.PicturePixelMode.BytePicture, 1, 1);
+        Assert.IsInstanceOfType<IHwAccelPicture>(result);
+        Assert.AreEqual(3, device.Uploads); // only minority cpu3 uploaded
+        Assert.AreEqual(0, device.Downloads); // zero downloads during compositing
+        Assert.AreEqual(3, mixture.ReceivedLayers);
+        using var downloaded = ((IHwAccelPicture)result).Download();
+        Assert.AreEqual(1, device.Downloads);
+    }
+
+    private sealed class FakeBatchMixture : IHwAccelMixture
+    {
+        public int ReceivedLayers { get; private set; }
+        public bool IsDeterministic => true;
+        public string FromPlugin => "test";
+        public string TypeName => "FakeBatchMixture";
+        public projectFrameCut.Shared.EffectImplementType ImplementType => projectFrameCut.Shared.EffectImplementType.HwAcceleration;
+        public string Name { get; set; } = "FakeBatchMixture";
+        public string Id { get; set; } = "fake-batch-mixture";
+        public Dictionary<string, object> Parameters { get; } = [];
+        public bool IsReorderable => true;
+        public string? BindedEffectProvidingSystemID { get; set; }
+        public IEffect WithParameters(Dictionary<string, object> parameters) => this;
+        public object? Compute(EffectExecutionContext context) => throw new NotSupportedException();
+        public void Initialize() { }
+        public IPicture Mix(IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode targetPPB, int targetWidth, int targetHeight)
+            => throw new InvalidOperationException("CPU path should not be used.");
+        public IHwAccelPicture MixHwAccel(IHwAccelPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode pixelMode, int targetWidth, int targetHeight)
+        {
+            ReceivedLayers = layers.Count;
+            return ((IHwAccelPicture)layers[^1].Picture).Retain();
+        }
+    }
+
     private sealed class FakePicture : IHwAccelPicture
     {
         internal readonly Image Storage;

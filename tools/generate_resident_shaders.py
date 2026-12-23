@@ -34,7 +34,7 @@ glsl = glsl.replace("Channel(src, second, p, ", "Channel(")
 glsl = glsl.replace(", ArrayView<float> p", "").replace(", c, p)", ", c)").replace("HalfParameter(p, ", "HalfParameter(")
 glsl = glsl.replace("void Kernel(Index1D index, " + view + " src, " + view + " second, " + view + " dst)", "void main()")
 glsl = glsl.replace("int i = index;", "int i = int(gl_GlobalInvocationID.x);")
-for name in ["Sample", "SampleHalf", "SamplePremultiplied", "SampleHalfPremultiplied", "Read", "ReadHalf", "Luminance"]:
+for name in ["Sample", "SampleHalf", "SamplePremultiplied", "SampleHalfPremultiplied", "SampleLayer", "SampleHalfLayer", "SamplePremultipliedLayer", "SampleHalfPremultipliedLayer", "Read", "ReadHalf", "Luminance", "LuminanceLayer"]:
     glsl = glsl.replace(name + "(src,", name + "(0,").replace(name + "(second,", name + "(1,")
 glsl = re.sub(r"\bGpuHalf\b|\bH(?=\()", "float16_t", glsl)
 glsl = "float16_t HalfParameter(int index) { return unpackFloat2x16(floatBitsToUint(p[index])).x; }\n" + glsl

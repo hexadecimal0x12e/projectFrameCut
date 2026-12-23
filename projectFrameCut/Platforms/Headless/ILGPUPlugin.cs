@@ -1,3 +1,4 @@
+#if !ANDROID_WORKER
 using projectFrameCut.Render.HwAccelEngine;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
@@ -51,3 +52,4 @@ internal sealed class ILGPUPlugin : IPluginBase
         Log("Headless ILGPU resources released.");
     }
 }
+#endif

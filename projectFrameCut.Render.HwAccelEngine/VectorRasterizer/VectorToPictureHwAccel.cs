@@ -36,7 +36,27 @@ namespace projectFrameCut.Render.HwAccelEngine.VectorRasterizer
             int renderWidth = width * scaleFactor;
             int renderHeight = height * scaleFactor;
 
-#if WINDOWS || HEADLESS
+#if ANDROID_WORKER
+            // Build flat GPU primitives from the vector picture
+            var build = PrimitiveBuilder.Build(VectorPictureRasterization.ScaleStrokes(canvas, scaleFactor), renderWidth, renderHeight);
+            var primitives = build.Primitives;
+            if (primitives.Count == 0)
+            {
+                Logger.Log("Trying to render a blank rect.", "error");
+                return PictureFP16.GenerateSolidColor(width, height, (Half)(128 / 255f), Half.Zero, (Half)(128 / 255f), Half.One);
+            }
+
+            IPicture result = projectFrameCut.Platforms.Headless.AndroidGpu.AndroidWorkerExecutionHelper.UseVulkanBackend
+                ? Platforms.Android.Native.HeadlessVulkanVectorRasterizer.Render(primitives, build.Edges, renderWidth, renderHeight, transparentBackground)
+                : Platforms.Android.Native.HeadlessOpenGLVectorRasterizer.Render(primitives, build.Edges, renderWidth, renderHeight, transparentBackground);
+
+            if (scaleFactor > 1)
+            {
+                using (result)
+                    return VectorPictureRasterization.Downsample((PictureFP16)result, width, height, scaleFactor, ct);
+            }
+            return result;
+#elif WINDOWS || HEADLESS
 #if WINDOWS
             // Preferred path: Win2D (Direct2D) offscreen rendering. Direct2D has
             // high-quality per-primitive antialiasing, so we render at the target
@@ -94,11 +114,11 @@ namespace projectFrameCut.Render.HwAccelEngine.VectorRasterizer
             IPicture result;
             if (projectFrameCut.Render.HwAccelEngine.Platforms.Android.AndroidExecutionHelper.UseVulkanBackend)
             {
-                result = Platforms.Android.VulkanVectorRasterizer.Render(primitives, build.Edges, renderWidth, renderHeight, transparentBackground);
+                result = Platforms.Android.Native.HeadlessVulkanVectorRasterizer.Render(primitives, build.Edges, renderWidth, renderHeight, transparentBackground);
             }
             else
             {
-                result = Platforms.Android.OpenGLVectorRasterizer.Render(primitives, build.Edges, renderWidth, renderHeight, transparentBackground);
+                result = Platforms.Android.Native.HeadlessOpenGLVectorRasterizer.Render(primitives, build.Edges, renderWidth, renderHeight, transparentBackground);
             }
 
             if (scaleFactor > 1)

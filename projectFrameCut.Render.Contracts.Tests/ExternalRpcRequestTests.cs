@@ -3,6 +3,7 @@ using System.Text.Json;
 using projectFrameCut.Editing;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.EncodeAndDecode;
+using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RPCProtocol;
 using projectFrameCut.Render.Sources;
 using projectFrameCut.Rpc;
@@ -92,7 +93,7 @@ public sealed class ExternalRpcRequestTests
                 await external.RegisterExternalMaskSourcesAsync(new() { Sources = maskProvider.MaskSources.ToList() }, lifetime.Token);
                 Assert.IsFalse((await owner.ListExternalVideoSourceClientsAsync(lifetime.Token)).Clients.Single().Loaded);
                 await owner.ManageExternalVideoSourceClientAsync(new() { ClientId = clientId, Action = ExternalVideoSourceClientAction.Load }, lifetime.Token);
-                using var restored = MaskSources.Create(mask.TypeName).Process(backdrop, new Dictionary<string, object>(), 1, lifetime.Token);
+                using var restored = PluginManager.CreateMaskSource(mask.TypeName).Process(backdrop, new Dictionary<string, object>(), 1, lifetime.Token);
                 Assert.AreEqual((byte)2, ((projectFrameCut.Drawing.Base.IPicture<byte>)restored).r[0]);
             }
             await external.RegisterExternalAudioSourcesAsync(new() { Sources = audioProvider.AudioSources.ToList() }, lifetime.Token);

@@ -1,4 +1,5 @@
 using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.PluginIsolation;
 using projectFrameCut.Render.RPCProtocol;
 using projectFrameCut.Render.Sources;
@@ -70,8 +71,8 @@ public sealed class ProjectExternalSourceWorkerTests
             Assert.AreEqual(1, catalog.Sources.Single().MaskSources.Count);
             Assert.AreEqual(asset.ImportId, ProjectExternalSourceDatabase.Read(root).Assets.Single().MaskSources.Single().ClientId);
             using var sourceScope = ProjectExternalSourceRuntime.Use(host);
-            var source = MaskSources.Create(ProjectExternalMaskSource.CreatePath(asset.ImportId, catalog.Sources.Single().MaskSources.Single()));
-            Assert.IsTrue(MaskSources.GetAvailable().Any(x => x.TypeName == source.TypeName));
+            var source = PluginManager.CreateMaskSource(ProjectExternalMaskSource.CreatePath(asset.ImportId, catalog.Sources.Single().MaskSources.Single()));
+            Assert.IsTrue(PluginManager.GetAvailableMaskSources().Any(x => x.TypeName == source.TypeName));
             using var backdrop = new projectFrameCut.Drawing.Base.Picture.Picture8bpp(2, 1);
             await using var other = new ProjectExternalSourceHost();
             using (ProjectExternalSourceRuntime.Use(other))

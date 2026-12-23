@@ -47,7 +47,7 @@ using System.Data;
 
 
 
-#if WINDOWS || HEADLESS
+#if WINDOWS || (HEADLESS && !ANDROID_WORKER)
 using projectFrameCut.Render.WindowsRender;
 using ILGPU;
 #if WINDOWS
@@ -363,7 +363,7 @@ namespace projectFrameCut
                 return SuccessExitCode;
             }
 
-#if WINDOWS || LINUX || HEADLESS
+#if WINDOWS || LINUX || (HEADLESS && !ANDROID_WORKER)
             if (command.Equals("accels", StringComparison.OrdinalIgnoreCase))
             {
                 Context context = Context.Create(builder => builder.Default().EnableAlgorithms());
@@ -871,7 +871,7 @@ Configure auto-run behavior through the OS's Setting.
             if (editing is null) ExternalRpcPipeSettings.EnsureAllowed(dataRoot);
 #endif
             InitializeRenderRuntime(dataRoot);
-#if WINDOWS || LINUX || HEADLESS
+#if WINDOWS || LINUX || (HEADLESS && !ANDROID_WORKER)
             if (!string.IsNullOrWhiteSpace(previewAcceleratorDeviceName))
             {
                 var accelerators = AcceleratorsManager.GetConfiguration();
@@ -1131,7 +1131,7 @@ Configure auto-run behavior through the OS's Setting.
         private static void InitializeCliRenderRuntime(string dataRoot, ConcurrentDictionary<string, string> switches)
         {
             InitializeRenderRuntime(dataRoot, switches.GetValueOrDefault("FFmpegLibraryPath", string.Empty));
-#if WINDOWS || LINUX || HEADLESS
+#if WINDOWS || LINUX || (HEADLESS && !ANDROID_WORKER)
             if (switches.ContainsKey("acceleratorDeviceName") || switches.ContainsKey("acceleratorDeviceNames") || switches.ContainsKey("multiAccelerator"))
             {
                 var accelerators = AcceleratorsManager.GetConfiguration();
@@ -2262,6 +2262,8 @@ Configure auto-run behavior through the OS's Setting.
 #endif
 #if WINDOWS || ANDROID || iDevices || LINUX
                     new projectFrameCut.Render.HwAccelEngine.HwAccelEnginePlugin(),
+#elif ANDROID_WORKER
+                    new Platforms.Headless.AndroidGpu.AndroidWorkerGpuPlugin(),
 #elif HEADLESS
                     new Platforms.Headless.ILGPUPlugin(),
 #endif
@@ -2469,7 +2471,9 @@ Configure auto-run behavior through the OS's Setting.
         }
 
         private static string GetUiVersionInfo() =>
-#if HEADLESS
+#if ANDROID_WORKER
+            "Android worker (Vulkan/OpenGL ES)";
+#elif HEADLESS
             "Headless client (ILGPU)";
 #else
     $".NET MAUI version:    {typeof(View).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version ?? "10.0.?"}";

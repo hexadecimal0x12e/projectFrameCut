@@ -17,6 +17,7 @@ internal sealed class ILGPUResidentPictureContext : ResidentPictureContext, IHwA
     private readonly Action<AcceleratorStream, Index1D, ArrayView<ResidentKernelPixel>, ArrayView<ResidentKernelPixel>, ArrayView<ResidentKernelPixel>, ArrayView<float>> kernel;
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Accelerator, Action<AcceleratorStream, Index1D, ArrayView<ResidentKernelPixel>, ArrayView<ResidentKernelPixel>, ArrayView<ResidentKernelPixel>, ArrayView<float>>> kernels = new();
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Accelerator, Action<AcceleratorStream, Index1D, ArrayView<ResidentKernelPixel>, ArrayView<GpuHalf>, int, int, float>> scRgbKernels = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Accelerator, Action<AcceleratorStream, Index1D, ArrayView<ResidentKernelPixel>, ArrayView<int>, int, int>> opaqueBoundsKernels = new();
 
     private sealed class DeviceLease(AcceleratorsManager.ExecutionLease execution) : IDisposable
     {
@@ -58,6 +59,24 @@ internal sealed class ILGPUResidentPictureContext : ResidentPictureContext, IHwA
     {
         private GCHandle pin = GCHandle.Alloc(values, GCHandleType.Pinned);
         public void Dispose() { if (pin.IsAllocated) pin.Free(); }
+    }
+
+    internal override bool SupportsBufferPack => true;
+
+    protected override void CopyBuffer(ResidentBuffer source, ResidentBuffer destination, int destinationByteOffset)
+    {
+        BeginSubmission();
+        var src = ((Buffer)source).Data.View;
+        var dst = ((Buffer)destination).Data.View.SubView(destinationByteOffset, source.Length);
+        if (ILGPUExecutionHelper.SyncOverride ?? accelerator.AcceleratorType == AcceleratorType.OpenCL)
+        {
+            using var scope = ILGPUExecutionHelper.locker.EnterScope();
+            src.CopyTo(stream, dst);
+        }
+        else
+        {
+            src.CopyTo(stream, dst);
+        }
     }
 
     protected override ResidentBuffer CreateBuffer(int length) => new Buffer(accelerator.Allocate1D<byte>(length));
@@ -125,6 +144,72 @@ internal sealed class ILGPUResidentPictureContext : ResidentPictureContext, IHwA
             else Download();
         }
         return pixels;
+    }
+
+    internal override bool TryDetectOpaqueBounds(ResidentPicture picture, out int minX, out int minY, out int maxX, out int maxY, out bool fullyOpaque)
+    {
+        if (!picture.HasAlphaChannel)
+        {
+            minX = 0; minY = 0; maxX = picture.Width; maxY = picture.Height;
+            fullyOpaque = true;
+            return true;
+        }
+        if (picture.Storage.TryGetCachedOpaqueBounds(out minX, out minY, out maxX, out maxY, out fullyOpaque))
+            return true;
+        int[] stats = [picture.Width, picture.Height, -1, -1, 0];
+        lock (Gate)
+        {
+            var reduce = opaqueBoundsKernels.GetValue(accelerator, static a =>
+                a.LoadAutoGroupedKernel<Index1D, ArrayView<ResidentKernelPixel>, ArrayView<int>, int, int>(DetectOpaqueBoundsKernel));
+            BeginSubmission();
+            using var statsBuffer = accelerator.Allocate1D(stats);
+            if (ILGPUExecutionHelper.SyncOverride ?? accelerator.AcceleratorType == AcceleratorType.OpenCL)
+            {
+                using var scope = ILGPUExecutionHelper.locker.EnterScope();
+                reduce(stream, picture.Pixels, ((Buffer)picture.Storage.Buffer).Data.View.BaseView.Cast<ResidentKernelPixel>(), statsBuffer.View, picture.Width, picture.Height);
+                stream.Synchronize();
+            }
+            else
+            {
+                reduce(stream, picture.Pixels, ((Buffer)picture.Storage.Buffer).Data.View.BaseView.Cast<ResidentKernelPixel>(), statsBuffer.View, picture.Width, picture.Height);
+                stream.Synchronize();
+            }
+            statsBuffer.CopyToCPU(stats);
+        }
+        if (stats[2] < stats[0] || stats[3] < stats[1])
+        {
+            minX = minY = maxX = maxY = 0;
+            fullyOpaque = false;
+            picture.Storage.SetCachedOpaqueBounds(minX, minY, maxX, maxY, fullyOpaque);
+            return true;
+        }
+        minX = stats[0];
+        minY = stats[1];
+        maxX = stats[2] + 1;
+        maxY = stats[3] + 1;
+        fullyOpaque = stats[4] == 0;
+        picture.Storage.SetCachedOpaqueBounds(minX, minY, maxX, maxY, fullyOpaque);
+        return true;
+    }
+
+    private static void DetectOpaqueBoundsKernel(Index1D index, ArrayView<ResidentKernelPixel> pixels, ArrayView<int> stats, int width, int height)
+    {
+        int i = index;
+        if (i >= width * height) return;
+        float a = (float)pixels[i].Alpha;
+        if (a >= 0.999f)
+        {
+            int x = i % width;
+            int y = i / width;
+            Atomic.Min(ref stats[0], x);
+            Atomic.Min(ref stats[1], y);
+            Atomic.Max(ref stats[2], x);
+            Atomic.Max(ref stats[3], y);
+        }
+        else
+        {
+            Atomic.Add(ref stats[4], 1);
+        }
     }
 
     protected override void Synchronize() => stream.Synchronize();

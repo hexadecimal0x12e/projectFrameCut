@@ -151,28 +151,48 @@ public static class TextLayoutPipeline
         TextLayoutContext ctx,
         int targetWidth,
         int targetHeight)
+        => LayoutForRenderCore(pixelEntries, ctx, targetWidth, targetHeight, primaryFontOverride: null, fallbackFontsOverride: null);
+
+    internal static VectorPicture LayoutForRender(
+        IReadOnlyList<TextEntry> pixelEntries,
+        TextLayoutContext ctx,
+        int targetWidth,
+        int targetHeight,
+        FontFace? primaryFontOverride,
+        List<FontFace>? fallbackFontsOverride)
+        => LayoutForRenderCore(pixelEntries, ctx, targetWidth, targetHeight, primaryFontOverride, fallbackFontsOverride);
+
+    private static VectorPicture LayoutForRenderCore(
+        IReadOnlyList<TextEntry> pixelEntries,
+        TextLayoutContext ctx,
+        int targetWidth,
+        int targetHeight,
+        FontFace? primaryFontOverride,
+        List<FontFace>? fallbackFontsOverride)
     {
         var canvas = new VectorPicture();
         if (pixelEntries.Count == 0)
             return canvas;
+
+        var effectiveFallbackFonts = fallbackFontsOverride ?? TextClipFontRegistry.FallbackFonts;
 
         foreach (var pixelEntry in pixelEntries)
         {
             if (pixelEntry is null || string.IsNullOrEmpty(pixelEntry.Text))
                 continue;
 
-            var primaryFont = ResolveFont(pixelEntry);
+            var primaryFont = primaryFontOverride ?? ResolveFont(pixelEntry);
             if (primaryFont is null) continue;
 
             var prepared = PrepareForTypesetting(pixelEntry, ctx, primaryFont);
             var engineEntry = ToEngineSpace(prepared.PixelEntry, ctx);
-            engineEntry = ApplyLineBreakIfNeeded(engineEntry, primaryFont, prepared.PixelEntry, ctx);
+            engineEntry = ApplyLineBreakIfNeeded(engineEntry, primaryFont, prepared.PixelEntry, ctx, effectiveFallbackFonts);
 
             float baselineOffsetPx = 0f;
             float verticalShiftPx = 0f;
             if (!prepared.PixelEntry.GetUseVerticalLayout())
             {
-                var inkBounds = MeasureHorizontalInkBoundsInEngineSpace(engineEntry, primaryFont);
+                var inkBounds = MeasureHorizontalInkBoundsInEngineSpace(engineEntry, primaryFont, effectiveFallbackFonts);
                 if (inkBounds.HasVisual)
                 {
                     var measuredHeightPx = (inkBounds.MaxY - inkBounds.MinY) * ctx.UnitLength;
@@ -186,7 +206,7 @@ public static class TextLayoutPipeline
 
             if (prepared.PixelEntry.GetVerticalAlignment() != ClipVerticalAlignment.Top && verticalShiftPx <= 0f)
             {
-                var (_, heightEng) = MeasureInEngineSpace(engineEntry, primaryFont);
+                var (_, heightEng) = MeasureInEngineSpace(engineEntry, primaryFont, effectiveFallbackFonts);
                 var measuredHeightPx = heightEng * ctx.UnitLength;
                 verticalShiftPx = ComputeVerticalAlignmentShiftPx(prepared.PixelEntry, measuredHeightPx, ctx);
             }
@@ -200,7 +220,7 @@ public static class TextLayoutPipeline
             {
                 var verticalEngine = new VerticalTypesettingEngine
                 {
-                    FallbackFonts = TextClipFontRegistry.FallbackFonts,
+                    FallbackFonts = effectiveFallbackFonts,
                 };
                 var verticalEngineEntry = engineEntry with
                 {
@@ -215,7 +235,7 @@ public static class TextLayoutPipeline
             {
                 var horizontalEngine = new NormalTypesettingEngine
                 {
-                    FallbackFonts = TextClipFontRegistry.FallbackFonts,
+                    FallbackFonts = effectiveFallbackFonts,
                     FontResolver = TextClipFontRegistry.ResolveFont,
                     DebugMode = TextClip.DiagMode,
                 };
@@ -354,11 +374,11 @@ public static class TextLayoutPipeline
         return new PreparedEntry(pixelEntry);
     }
 
-    internal static (float widthEng, float heightEng) MeasureInEngineSpace(TextEntry engineEntry, FontFace primaryFont)
+    internal static (float widthEng, float heightEng) MeasureInEngineSpace(TextEntry engineEntry, FontFace primaryFont, List<FontFace>? fallbackFonts = null)
     {
         var engine = new NormalTypesettingEngine
         {
-            FallbackFonts = TextClipFontRegistry.FallbackFonts,
+            FallbackFonts = fallbackFonts ?? TextClipFontRegistry.FallbackFonts,
             FontResolver = TextClipFontRegistry.ResolveFont,
         };
         return engine.Measure(engineEntry, primaryFont);
@@ -369,16 +389,18 @@ public static class TextLayoutPipeline
         public bool HasVisual => MaxX > MinX && MaxY > MinY;
     }
 
-    private static HorizontalInkBounds MeasureHorizontalInkBoundsInEngineSpace(TextEntry engineEntry, FontFace primaryFont)
+    private static HorizontalInkBounds MeasureHorizontalInkBoundsInEngineSpace(TextEntry engineEntry, FontFace primaryFont, List<FontFace>? fallbackFonts = null)
     {
         if (string.IsNullOrEmpty(engineEntry.Text))
             return default;
+
+        var effectiveFallbackFonts = fallbackFonts ?? TextClipFontRegistry.FallbackFonts;
 
         if (engineEntry is RichTextEntry)
         {
             var bounds = new NormalTypesettingEngine
             {
-                FallbackFonts = TextClipFontRegistry.FallbackFonts,
+                FallbackFonts = effectiveFallbackFonts,
                 FontResolver = TextClipFontRegistry.ResolveFont
             }.MeasureInkBounds(engineEntry, primaryFont);
             return new(bounds.MinX, bounds.MinY, bounds.MaxX, bounds.MaxY);
@@ -418,7 +440,7 @@ public static class TextLayoutPipeline
                 }
                 else
                 {
-                    var (resolvedFont, resolvedGlyphIndex) = ResolveCharForMeasurement(c, primaryFont);
+                    var (resolvedFont, resolvedGlyphIndex) = ResolveCharForMeasurement(c, primaryFont, effectiveFallbackFonts);
                     resolvedFonts[i] = resolvedFont;
                     resolvedIndices[i] = resolvedGlyphIndex;
                     advance = ComputeCharacterAdvanceForMeasurement(
@@ -478,13 +500,13 @@ public static class TextLayoutPipeline
             : default;
     }
 
-    private static (FontFace font, ushort glyphIndex) ResolveCharForMeasurement(char c, FontFace primaryFont)
+    private static (FontFace font, ushort glyphIndex) ResolveCharForMeasurement(char c, FontFace primaryFont, List<FontFace> fallbackFonts)
     {
         ushort idx = primaryFont.GetGlyphIndex(c);
         if (idx != 0)
             return (primaryFont, idx);
 
-        foreach (var fallbackFont in TextClipFontRegistry.FallbackFonts)
+        foreach (var fallbackFont in fallbackFonts)
         {
             if (fallbackFont is null || ReferenceEquals(fallbackFont, primaryFont))
                 continue;
@@ -521,7 +543,8 @@ public static class TextLayoutPipeline
         TextEntry engineEntry,
         FontFace primaryFont,
         TextEntry pixelEntryForWrapping,
-        TextLayoutContext ctx)
+        TextLayoutContext ctx,
+        List<FontFace>? fallbackFonts = null)
     {
         if (engineEntry.GetUseVerticalLayout())
             return engineEntry;
@@ -536,7 +559,7 @@ public static class TextLayoutPipeline
         if (engineEntry is RichTextEntry rich)
             return new NormalTypesettingEngine
             {
-                FallbackFonts = TextClipFontRegistry.FallbackFonts,
+                FallbackFonts = fallbackFonts ?? TextClipFontRegistry.FallbackFonts,
                 FontResolver = TextClipFontRegistry.ResolveFont
             }.Wrap(rich, primaryFont, engineWW);
 

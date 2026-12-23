@@ -1,5 +1,6 @@
 using projectFrameCut.Drawing.Base;
 using projectFrameCut.Drawing.Base.Picture;
+using projectFrameCut.Drawing.Processing.Converting;
 using projectFrameCut.Drawing.Processing.Resizing;
 using projectFrameCut.Drawing.Text.Entry;
 using projectFrameCut.Drawing.Text.FontHelper;
@@ -20,6 +21,8 @@ namespace projectFrameCut.Render.RPCProtocol;
 
 public sealed partial class EditingEffectRuntime : IAssetMediaRuntime
 {
+    private const int MaxImageThumbnailSize = 320;
+
     public void ProbeAsset(AssetItem asset)
     {
         var path = asset.Path!;
@@ -134,7 +137,7 @@ public sealed partial class EditingEffectRuntime : IAssetMediaRuntime
                 try
                 {
                     using var image = PictureFP16.Load(temporary.Path);
-                    image.SaveToPng(destination);
+                    SaveImageThumbnail(image, destination);
                     return;
                 }
                 catch (Exception ex) when (ex is InvalidDataException or NotSupportedException)
@@ -178,14 +181,75 @@ public sealed partial class EditingEffectRuntime : IAssetMediaRuntime
         {
             using var video = PluginManager.CreateVideoSourceFromStream(openStream(), length, Path.GetExtension(asset.Name));
             video.Initialize();
-            using var frame = video.GetFrame(0U);
-            frame.SaveToPng(destination);
+            using var frame = video.Width > 0 && video.Height > 0
+                && ComputeThumbnailSize(video.Width, video.Height) is var size
+                ? video.GetFrame(0U, size.Width, size.Height)
+                : video.GetFrame(0U);
+            SaveImageThumbnail(frame, destination);
             return true;
         }
         catch (Exception ex)
         {
             Logger.Log(ex, $"Generate payload image thumbnail '{asset.Name}'");
             return false;
+        }
+    }
+
+    private static (int Width, int Height) ComputeThumbnailSize(int width, int height)
+    {
+        int maxDimension = Math.Max(width, height);
+        if (maxDimension <= MaxImageThumbnailSize) return (width, height);
+        double scale = (double)MaxImageThumbnailSize / maxDimension;
+        return (Math.Max(1, (int)Math.Round(width * scale)), Math.Max(1, (int)Math.Round(height * scale)));
+    }
+
+    private static void SaveImageThumbnail(IPicture image, string destination)
+    {
+        IPicture? resized = null;
+        IPicture? sdr = null;
+        try
+        {
+            var output = image;
+            var (width, height) = ComputeThumbnailSize(image.Width, image.Height);
+            if (width != image.Width || height != image.Height)
+            {
+                var candidate = image.Resize(width, height, false);
+                if (!ReferenceEquals(candidate, image)) resized = candidate;
+                output = candidate;
+            }
+            if (output is IHDRPicture<Half> hdr)
+            {
+                sdr = hdr.DegradeToSDR(HDRImageDegradeToSDRMode.NormalizeBrightnessToRGB);
+                output = sdr;
+            }
+            output.SaveToPng(destination);
+        }
+        finally
+        {
+            sdr?.Dispose();
+            resized?.Dispose();
+        }
+    }
+
+    private void WriteImageThumbnail(AssetItem asset, string destination)
+    {
+        try
+        {
+            using var image = PictureFP16.Load(asset.Path!);
+            SaveImageThumbnail(image, destination);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException)
+        {
+            // The drawing library only decodes PNG/VFD directly. Decode JPEG and
+            // other image formats through the bundled FFmpeg build instead.
+            if (!Ensured()) throw;
+            using var video = PluginManager.CreateVideoSource(asset.Path!);
+            video.Initialize();
+            using var frame = video.Width > 0 && video.Height > 0
+                && ComputeThumbnailSize(video.Width, video.Height) is var size
+                ? video.GetFrame(0U, size.Width, size.Height)
+                : video.GetFrame(0U);
+            SaveImageThumbnail(frame, destination);
         }
     }
 
@@ -216,6 +280,9 @@ public sealed partial class EditingEffectRuntime : IAssetMediaRuntime
     {
         switch (asset.AssetType)
         {
+            case AssetType.Image:
+                WriteImageThumbnail(asset, destination);
+                break;
             case AssetType.Video:
                 using (var video = PluginManager.CreateVideoSource(asset.Path!))
                 {

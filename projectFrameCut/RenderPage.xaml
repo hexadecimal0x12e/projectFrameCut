@@ -179,6 +179,30 @@
                                     <Label Text="{l:SettingLocalized Key=Render_GpuBufferPoolMiB}" />
                                     <Entry x:Name="GpuBufferPoolMiBEntry" Keyboard="Numeric"
                                            IsEnabled="{Binding IsChecked, Source={x:Reference EnableGpuBufferPoolLimitCheckBox}, x:DataType=CheckBox}" />
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <CheckBox x:Name="ChunkResumeCheckBox" />
+                                        <Label Grid.Column="1" Text="{l:SettingLocalized Key=Render_ChunkRender_Resume}" VerticalOptions="Center" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <CheckBox x:Name="EnableChunkRenderCheckBox" />
+                                        <Label Grid.Column="1" Text="{l:SettingLocalized Key=Render_ChunkRender_Enable}" VerticalOptions="Center" />
+                                    </Grid>
+                                    <VerticalStackLayout Spacing="8"
+                                                         IsVisible="{Binding IsChecked, Source={x:Reference EnableChunkRenderCheckBox}, x:DataType=CheckBox}">
+                                        <Picker x:Name="ChunkSizeModePicker"
+                                                Title="{l:SettingLocalized Key=Render_ChunkRender_SizeMode}"
+                                                SelectedIndexChanged="ChunkSizeModePicker_SelectedIndexChanged" />
+                                        <Label Text="{l:SettingLocalized Key=Render_ChunkRender_Frames}" />
+                                        <Entry x:Name="ChunkFramesEntry" Keyboard="Numeric"
+                                               Placeholder="{l:SettingLocalized Key=Render_ChunkRender_Frames_Desc}" />
+                                        <Label Text="{l:SettingLocalized Key=Render_ChunkRender_Seconds}" />
+                                        <Entry x:Name="ChunkSecondsEntry" Keyboard="Numeric"
+                                               Placeholder="{l:SettingLocalized Key=Render_ChunkRender_Seconds_Desc}" />
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                            <CheckBox x:Name="ChunkKeepFilesCheckBox" />
+                                            <Label Grid.Column="1" Text="{l:SettingLocalized Key=Render_ChunkRender_KeepFiles}" VerticalOptions="Center" />
+                                        </Grid>
+                                    </VerticalStackLayout>
                                 </VerticalStackLayout>
                             </VerticalStackLayout>
                             <Button Text="{l:Localized Key=RenderPage_ToolBar_ExportVideoWithAlpha}" x:Name="ExportAlphaHdr" Clicked="ExportAlphaHdr_Clicked" />

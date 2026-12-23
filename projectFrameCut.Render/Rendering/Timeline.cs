@@ -164,7 +164,7 @@ namespace projectFrameCut.Render.Rendering
                 {
                     ProjectReferenceClip or ReferenceLayerClip or ReferencePartClip => false,
                     VirtualSourceVideoClip virtualClip => virtualClip.VirtualSource?.IsDeterministic == true,
-                    MaskClip mask => Sources.MaskSources.Create(mask.SourceType).IsDeterministic,
+                    MaskClip mask => PluginManager.CreateMaskSource(mask.SourceType).IsDeterministic,
                     VideoClip video => video.HasCurrentDecoder
                         && video.Decoder is { Disposed: false, IsDeterministic: true, AllowCachingResult: true },
                     _ => clip.FromPlugin == Plugin.InternalPluginBase.InternalPluginBaseID,

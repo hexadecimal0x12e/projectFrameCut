@@ -309,12 +309,12 @@ internal sealed partial class AssetLibraryService
         ct.ThrowIfCancellationRequested();
         if (!File.Exists(asset.Path)) throw new FileNotFoundException("Asset source was not found.", asset.Path);
         media?.ProbeAsset(asset);
-        if (asset.AssetType == AssetType.Image)
+        if (asset.AssetType == AssetType.Image && media is null)
         {
             asset.ThumbnailPath = asset.Path;
             return;
         }
-        if (media is null || asset.AssetType is not (AssetType.Video or AssetType.Audio or AssetType.Font)) return;
+        if (media is null || asset.AssetType is not (AssetType.Video or AssetType.Audio or AssetType.Font or AssetType.Image)) return;
         var directory = ThumbnailDirectory(root, project);
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, $"{FileKey(asset.AssetId!)}.{Guid.NewGuid():N}.png");
@@ -327,7 +327,8 @@ internal sealed partial class AssetLibraryService
         {
             DeleteFile(path);
             Logger.Log(ex, $"Generate thumbnail for '{asset.Name}'");
-            if (asset.AssetType != AssetType.Audio || asset.ThumbnailPath is not null) throw;
+            if (asset.AssetType == AssetType.Image) asset.ThumbnailPath = asset.Path;
+            else if (asset.AssetType != AssetType.Audio || asset.ThumbnailPath is not null) throw;
         }
     }
 

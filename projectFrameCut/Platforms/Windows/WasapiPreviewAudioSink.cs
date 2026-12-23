@@ -1,8 +1,10 @@
 using projectFrameCut.Render.PreviewAudio;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 
 namespace projectFrameCut.Platforms.Windows;
 
+[SupportedOSPlatform("windows")]
 internal sealed class WasapiPreviewAudioSink : IAudioPreviewSink
 {
     private const uint StreamFlags = 0x80000000 | 0x08000000;

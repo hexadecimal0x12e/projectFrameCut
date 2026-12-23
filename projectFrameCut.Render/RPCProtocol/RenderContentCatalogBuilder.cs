@@ -105,7 +105,7 @@ public static class RenderContentCatalogBuilder
 
     private static void BuildMasks(ContentCatalog catalog)
     {
-        foreach (var mask in MaskSources.GetAvailable())
+        foreach (var mask in PluginManager.GetAvailableMaskSources())
         {
             if (mask is RemoteRpcMaskSource or ProjectExternalMaskSource) continue;
             try

@@ -1,0 +1,212 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+
+layout(local_size_x = 256) in;
+
+struct ResidentKernelPixel
+{
+    float16_t Red;
+    float16_t Green;
+    float16_t Blue;
+    float16_t Alpha;
+    float16_t Brightness;
+    float16_t Padding;
+};
+
+layout(push_constant) uniform RasterizerParams
+{
+    uint pixelCount;
+    uint width;
+    uint height;
+    uint transparentBg;
+    uint tilesX;
+    uint tileSize;
+    uint floatsPerPrimitive;
+} pc;
+
+layout(set = 0, binding = 0, std430) readonly buffer PrimInfoBuf { float primInfo[]; };
+layout(set = 0, binding = 1, std430) readonly buffer PrimDataBuf { float primData[]; };
+layout(set = 0, binding = 2, std430) readonly buffer TileOffsetsBuf { float tileOffsets[]; };
+layout(set = 0, binding = 3, std430) readonly buffer TileIndicesBuf { float tileIndices[]; };
+layout(set = 0, binding = 4, std430) readonly buffer EdgesBuf { float edges[]; };
+layout(set = 0, binding = 5, std430) writeonly buffer OutBuf { ResidentKernelPixel outPacked[]; };
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= pc.pixelCount)
+        return;
+
+    int x = int(i % pc.width);
+    int y = int(i / pc.width);
+    float cx = float(x) + 0.5;
+    float cy = float(y) + 0.5;
+
+    // Accumulated premultiplied colour + coverage.
+    float accR = 0.0, accG = 0.0, accB = 0.0;
+    float16_t accA = float16_t(0.0);
+
+    // Only test primitives that overlap this pixel's tile instead of every
+    // primitive in the scene.
+    int tileX = x / int(pc.tileSize);
+    int tileY = y / int(pc.tileSize);
+    int tileIdx = tileY * int(pc.tilesX) + tileX;
+    int tileStart = int(tileOffsets[tileIdx]);
+    int tileEnd = int(tileOffsets[tileIdx + 1]);
+
+    // Front-to-back traversal (tile lists are painter's-algorithm ordered,
+    // so walk in reverse) with "under" compositing.
+    for (int ti = tileEnd - 1; ti >= tileStart; ti--)
+    {
+        int p = int(tileIndices[ti]);
+        int type = int(primInfo[p * 2]);
+        int dataBase = p * int(pc.floatsPerPrimitive);
+
+        float sr = primData[dataBase + 0];
+        float sg = primData[dataBase + 1];
+        float sb = primData[dataBase + 2];
+        float16_t sa = unpackFloat2x16(floatBitsToUint(primData[dataBase + 3])).x;
+        if (sa <= float16_t(0.0))
+            continue;
+
+        float bbMinX = primData[dataBase + 10];
+        float bbMinY = primData[dataBase + 11];
+        float bbMaxX = primData[dataBase + 12];
+        float bbMaxY = primData[dataBase + 13];
+        if (cx < bbMinX || cx > bbMaxX || cy < bbMinY || cy > bbMaxY)
+            continue;
+
+        bool covered = false;
+
+        if (type == 2)
+        {
+            // Polygon fill - non-zero winding over the edge buffer.
+            int edgeStart = int(primData[dataBase + 4]);
+            int edgeCount = int(primData[dataBase + 5]);
+            int winding = 0;
+            for (int e = 0; e < edgeCount; e++)
+            {
+                int eb = (edgeStart + e) * 4;
+                float ex0 = edges[eb + 0];
+                float ey0 = edges[eb + 1];
+                float ex1 = edges[eb + 2];
+                float ey1 = edges[eb + 3];
+
+                if (ey0 < ey1)
+                {
+                    if (cy >= ey0 && cy < ey1)
+                    {
+                        float xInt = ex0 + (cy - ey0) * (ex1 - ex0) / (ey1 - ey0);
+                        if (cx >= xInt) winding += 1;
+                    }
+                }
+                else if (ey0 > ey1)
+                {
+                    if (cy >= ey1 && cy < ey0)
+                    {
+                        float xInt = ex1 + (cy - ey1) * (ex0 - ex1) / (ey0 - ey1);
+                        if (cx >= xInt) winding -= 1;
+                    }
+                }
+            }
+            covered = winding != 0;
+        }
+        else if (type == 0)
+        {
+            float v0x = primData[dataBase + 4];
+            float v0y = primData[dataBase + 5];
+            float v1x = primData[dataBase + 6];
+            float v1y = primData[dataBase + 7];
+            float v2x = primData[dataBase + 8];
+            float v2y = primData[dataBase + 9];
+
+            float dX = cx - v0x, dY = cy - v0y;
+            float dX1 = v1x - v0x, dY1 = v1y - v0y;
+            float dX2 = v2x - v0x, dY2 = v2y - v0y;
+            float dot00 = dX1 * dX1 + dY1 * dY1;
+            float dot01 = dX1 * dX2 + dY1 * dY2;
+            float dot02 = dX1 * dX + dY1 * dY;
+            float dot11 = dX2 * dX2 + dY2 * dY2;
+            float dot12 = dX2 * dX + dY2 * dY;
+            float invDen = dot00 * dot11 - dot01 * dot01;
+            if (invDen != 0.0)
+            {
+                float invDet = 1.0 / invDen;
+                float u = (dot11 * dot02 - dot01 * dot12) * invDet;
+                float v = (dot00 * dot12 - dot01 * dot02) * invDet;
+                covered = u >= 0.0 && v >= 0.0 && u + v <= 1.0;
+            }
+        }
+        else if (type == 1)
+        {
+            float x0 = primData[dataBase + 4];
+            float y0 = primData[dataBase + 5];
+            float x1 = primData[dataBase + 6];
+            float y1 = primData[dataBase + 7];
+            float thickness = primData[dataBase + 8];
+
+            float dx = x1 - x0;
+            float dy = y1 - y0;
+            float lenSq = dx * dx + dy * dy;
+            if (lenSq >= 1e-6)
+            {
+                float t = ((cx - x0) * dx + (cy - y0) * dy) / lenSq;
+                t = clamp(t, 0.0, 1.0);
+                float nx = x0 + t * dx;
+                float ny = y0 + t * dy;
+                float dist = sqrt((cx - nx) * (cx - nx) + (cy - ny) * (cy - ny));
+                covered = dist <= thickness * 0.5;
+            }
+        }
+
+        if (!covered)
+            continue;
+
+        // "Under" compositing: this primitive is behind everything
+        // accumulated so far.
+        float16_t contrib = sa * (float16_t(1.0) - accA);
+        accR += sr * float(contrib);
+        accG += sg * float(contrib);
+        accB += sb * float(contrib);
+        accA += contrib;
+
+        // Coverage saturated - nothing below can contribute.
+        if (accA >= float16_t(1.0))
+            break;
+    }
+
+    float pr, pg, pb;
+    float16_t pa;
+    if (pc.transparentBg != 0u)
+    {
+        if (accA > float16_t(0.0))
+        {
+            pr = accR / float(accA);
+            pg = accG / float(accA);
+            pb = accB / float(accA);
+        }
+        else
+        {
+            pr = 0.0;
+            pg = 0.0;
+            pb = 0.0;
+        }
+        pa = accA;
+    }
+    else
+    {
+        float16_t rem = float16_t(1.0) - accA;
+        pr = accR + 65535.0 * float(rem);
+        pg = accG + 65535.0 * float(rem);
+        pb = accB + 65535.0 * float(rem);
+        pa = float16_t(1.0);
+    }
+
+    outPacked[i].Red = float16_t(pr / 65535.0);
+    outPacked[i].Green = float16_t(pg / 65535.0);
+    outPacked[i].Blue = float16_t(pb / 65535.0);
+    outPacked[i].Alpha = pa;
+    outPacked[i].Brightness = float16_t(1.0);
+    outPacked[i].Padding = float16_t(0.0);
+}

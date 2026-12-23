@@ -112,6 +112,68 @@ float16_t HalfParameter(int index) { return unpackFloat2x16(floatBitsToUint(p[in
         return ClampHalf(float16_t(Sample(data, w, h, 0, x, y) / maximum) * float16_t(0.2627) + float16_t(Sample(data, w, h, 1, x, y) / maximum) * float16_t(0.6780) + float16_t(Sample(data, w, h, 2, x, y) / maximum) * float16_t(0.0593));
     }
 
+    float SampleLayer(int data, int offset, int w, int h, int c, float x, float y)
+    {
+        if (x < 0.0 || y < 0.0 || x >= float(w) || y >= float(h))
+            return 0.0;
+        int x0 = int(x), y0 = int(y), x1 = IMin(x0 + 1, w - 1), y1 = IMin(y0 + 1, h - 1);
+        float fx = x - float(x0), fy = y - float(y0);
+        return Read(data, offset + y0 * w + x0, c) * (1.0 - fx) * (1.0 - fy) + Read(data, offset + y0 * w + x1, c) * fx * (1.0 - fy) + Read(data, offset + y1 * w + x0, c) * (1.0 - fx) * fy + Read(data, offset + y1 * w + x1, c) * fx * fy;
+    }
+
+    float16_t SampleHalfLayer(int data, int offset, int w, int h, int c, float x, float y)
+    {
+        if (x < 0.0 || y < 0.0 || x >= float(w) || y >= float(h))
+            return float16_t(0.0);
+        int x0 = int(x), y0 = int(y), x1 = IMin(x0 + 1, w - 1), y1 = IMin(y0 + 1, h - 1);
+        float16_t fx = float16_t(x - float(x0)), fy = float16_t(y - float(y0));
+        return ReadHalf(data, offset + y0 * w + x0, c) * (float16_t(1.0) - fx) * (float16_t(1.0) - fy) + ReadHalf(data, offset + y0 * w + x1, c) * fx * (float16_t(1.0) - fy) + ReadHalf(data, offset + y1 * w + x0, c) * (float16_t(1.0) - fx) * fy + ReadHalf(data, offset + y1 * w + x1, c) * fx * fy;
+    }
+
+    float SamplePremultipliedLayer(int data, int offset, int w, int h, int c, float x, float y)
+    {
+        int x0 = int(floor(x)), y0 = int(floor(y));
+        float16_t fx = float16_t(x - float(x0)), fy = float16_t(y - float(y0)), alpha = float16_t(0.0);
+        float color = 0.0;
+        for (int j = 0; j < 2; j++)
+            for (int k = 0; k < 2; k++)
+            {
+                int px = x0 + k, py = y0 + j;
+                if (px < 0 || py < 0 || px >= w || py >= h)
+                    continue;
+                int idx = offset + py * w + px;
+                float16_t weight = (k == 0 ? float16_t(1.0) - fx : fx) * (j == 0 ? float16_t(1.0) - fy : fy) * ReadHalf(data, idx, 3);
+                alpha += weight;
+                color += Read(data, idx, c) * float(weight);
+            }
+
+        return alpha > float16_t(0.0) ? color / float(alpha) : 0.0;
+    }
+
+    float16_t SampleHalfPremultipliedLayer(int data, int offset, int w, int h, int c, float x, float y)
+    {
+        int x0 = int(floor(x)), y0 = int(floor(y));
+        float16_t fx = float16_t(x - float(x0)), fy = float16_t(y - float(y0)), alpha = float16_t(0.0), brightness = float16_t(0.0);
+        for (int j = 0; j < 2; j++)
+            for (int k = 0; k < 2; k++)
+            {
+                int px = x0 + k, py = y0 + j;
+                if (px < 0 || py < 0 || px >= w || py >= h)
+                    continue;
+                int idx = offset + py * w + px;
+                float16_t weight = (k == 0 ? float16_t(1.0) - fx : fx) * (j == 0 ? float16_t(1.0) - fy : fy) * ReadHalf(data, idx, 3);
+                alpha += weight;
+                brightness += ReadHalf(data, idx, 4) * weight;
+            }
+
+        return c == 3 ? alpha : alpha > float16_t(0.0) ? brightness / alpha : float16_t(0.0);
+    }
+
+    float16_t LuminanceLayer(int data, int offset, int w, int h, float x, float y, float maximum)
+    {
+        return ClampHalf(float16_t(SampleLayer(data, offset, w, h, 0, x, y) / maximum) * float16_t(0.2627) + float16_t(SampleLayer(data, offset, w, h, 1, x, y) / maximum) * float16_t(0.6780) + float16_t(SampleLayer(data, offset, w, h, 2, x, y) / maximum) * float16_t(0.0593));
+    }
+
     float16_t Channel(int i, int c, float sx, float sy)
     {
         int op = int(p[0]), sw = int(p[1]), sh = int(p[2]), w = int(p[3]), tw = int(p[7]), th = int(p[8]);
@@ -136,10 +198,11 @@ float16_t HalfParameter(int index) { return unpackFloat2x16(floatBitsToUint(p[in
             float16_t bottom = value, top = c == 4 && p[13] < 0.5 ? float16_t(1.0) : SampleHalf(1, tw, th, c, tx, ty);
             if (c == 4)
             {
+                float bottomMax = p[5], topMax = p[9];
                 if (p[12] < 0.5)
-                    bottom = Luminance(0, sw, sh, x, y, p[5]);
+                    bottom = Luminance(0, sw, sh, x, y, bottomMax);
                 if (p[13] < 0.5)
-                    top = Luminance(1, tw, th, tx, ty, p[9]);
+                    top = Luminance(1, tw, th, tx, ty, topMax);
             }
 
             if (int(p[17]) == 0 && p[18] > 0.0 && ta <= float16_t(0.05))
@@ -165,7 +228,10 @@ float16_t HalfParameter(int index) { return unpackFloat2x16(floatBitsToUint(p[in
         }
 
         if (op == 14 && c == 4)
-            value = Luminance(0, sw, sh, x, y, p[5]);
+        {
+            float srcMax = p[5];
+            value = Luminance(0, sw, sh, x, y, srcMax);
+        }
         return c == 3 ? ClampHalf(value) : value;
     }
 
@@ -345,6 +411,358 @@ float16_t HalfParameter(int index) { return unpackFloat2x16(floatBitsToUint(p[in
 
         int x = i % w, y = i / w;
         float fx = float(x), fy = float(y), fw = float(w), fh = float(h), fsw = float(sw), fsh = float(sh), sx = fx, sy = fy;
+        if (op == 17)
+        {
+            int layerCount = int(p[15]);
+            bool hasBottom = p[16] > 0.5;
+            int mode = int(p[17]);
+            bool approx = p[18] > 0.5;
+            bool frontToBack = p[19] > 0.5;
+            float bmax = p[5], maxOutLocal = p[6];
+            bool bottomHdr = p[12] > 0.5, outHdr = p[14] > 0.5;
+            if (frontToBack)
+            {
+                float pmR = 0.0, pmG = 0.0, pmB = 0.0, pmBr = 0.0, accA = 0.0;
+                for (int k = layerCount - 1; k >= 0; k--)
+                {
+                    int b = 20 + k * 18;
+                    if (fx < p[b + 12] || fy < p[b + 13] || fx >= p[b + 14] || fy >= p[b + 15])
+                        continue;
+                    int offset = int(p[b]);
+                    int ltw = int(p[b + 1]), lth = int(p[b + 2]);
+                    bool topHdr = p[b + 3] > 0.5;
+                    float destX = p[b + 4], destY = p[b + 5], destW = p[b + 6], destH = p[b + 7];
+                    float cosA = p[b + 8], sinA = p[b + 9], opacity = p[b + 10];
+                    bool transformed = p[b + 11] > 0.5;
+                    float tmax = p[b + 16];
+                    bool rotated = abs(sinA) > 1e-6 || cosA < 0.999999;
+                    float tx = fx - destX, ty = fy - destY;
+                    bool inRect = true;
+                    if (transformed)
+                    {
+                        float cx = destX + destW * 0.5, cy = destY + destH * 0.5;
+                        float dx = fx + 0.5 - cx, dy = fy + 0.5 - cy;
+                        float lx = dx * cosA + dy * sinA + destW * 0.5;
+                        float ly = -dx * sinA + dy * cosA + destH * 0.5;
+                        if (rotated)
+                        {
+                            tx = lx * float(ltw) / destW - 0.5;
+                            ty = ly * float(lth) / destH - 0.5;
+                            inRect = tx > -1.0 && ty > -1.0 && tx < float(ltw) && ty < float(lth);
+                        }
+                        else
+                        {
+                            inRect = lx >= 0.0 && ly >= 0.0 && lx < destW && ly < destH;
+                            tx = Clamp(lx * float(ltw) / destW - 0.5, 0.0, float(ltw) - 1.0);
+                            ty = Clamp(ly * float(lth) / destH - 0.5, 0.0, float(lth) - 1.0);
+                        }
+                    }
+                    else
+                    {
+                        inRect = tx >= 0.0 && ty >= 0.0 && tx < float(ltw) && ty < float(lth);
+                    }
+                    if (!inRect)
+                        continue;
+                    float16_t ta = ClampHalf((rotated ? SampleHalfPremultipliedLayer(1, offset, ltw, lth, 3, tx, ty) : SampleHalfLayer(1, offset, ltw, lth, 3, tx, ty)) * float16_t(opacity));
+                    if (ta <= float16_t(0.05))
+                        continue;
+                    float fta = ta >= float16_t(0.999) ? 1.0 : float(ta);
+                    float rem = 1.0 - accA;
+                    float wLayer = rem * fta;
+                    float tr = (rotated ? SamplePremultipliedLayer(1, offset, ltw, lth, 0, tx, ty) : SampleLayer(1, offset, ltw, lth, 0, tx, ty)) * maxOutLocal / tmax;
+                    float tg = (rotated ? SamplePremultipliedLayer(1, offset, ltw, lth, 1, tx, ty) : SampleLayer(1, offset, ltw, lth, 1, tx, ty)) * maxOutLocal / tmax;
+                    float tb = (rotated ? SamplePremultipliedLayer(1, offset, ltw, lth, 2, tx, ty) : SampleLayer(1, offset, ltw, lth, 2, tx, ty)) * maxOutLocal / tmax;
+                    pmR += tr * wLayer;
+                    pmG += tg * wLayer;
+                    pmB += tb * wLayer;
+                    if (outHdr)
+                    {
+                        float tbr = V(topHdr ? (rotated ? SampleHalfPremultipliedLayer(1, offset, ltw, lth, 4, tx, ty) : SampleHalfLayer(1, offset, ltw, lth, 4, tx, ty)) : LuminanceLayer(1, offset, ltw, lth, tx, ty, tmax));
+                        pmBr += tbr * wLayer;
+                    }
+                    accA += wLayer;
+                    if (accA >= 0.999)
+                    {
+                        accA = 1.0;
+                        break;
+                    }
+                }
+                if (hasBottom && accA < 0.999)
+                {
+                    float ba = V(ClampHalf(SampleHalf(0, sw, sh, 3, fx, fy)));
+                    float remB = (1.0 - accA) * ba;
+                    if (remB > 0.0)
+                    {
+                        pmR += Sample(0, sw, sh, 0, fx, fy) * maxOutLocal / bmax * remB;
+                        pmG += Sample(0, sw, sh, 1, fx, fy) * maxOutLocal / bmax * remB;
+                        pmB += Sample(0, sw, sh, 2, fx, fy) * maxOutLocal / bmax * remB;
+                        if (outHdr)
+                        {
+                            float bbr = V(bottomHdr ? SampleHalf(0, sw, sh, 4, fx, fy) : Luminance(0, sw, sh, fx, fy, bmax));
+                            pmBr += bbr * remB;
+                        }
+                        accA += remB;
+                    }
+                }
+                if (accA > 1e-6)
+                {
+                    Store(i, 0, Clamp(pmR / accA, 0.0, maxOutLocal));
+                    Store(i, 1, Clamp(pmG / accA, 0.0, maxOutLocal));
+                    Store(i, 2, Clamp(pmB / accA, 0.0, maxOutLocal));
+                    StoreHalf(i, 3, ClampHalf(float16_t(accA)));
+                    StoreHalf(i, 4, outHdr ? float16_t(pmBr / accA) : float16_t(1.0));
+                }
+                else
+                {
+                    Store(i, 0, 0.0);
+                    Store(i, 1, 0.0);
+                    Store(i, 2, 0.0);
+                    StoreHalf(i, 3, float16_t(0.0));
+                    StoreHalf(i, 4, outHdr ? float16_t(0.0) : float16_t(1.0));
+                }
+                return;
+            }
+            float curR = hasBottom ? Sample(0, sw, sh, 0, fx, fy) * maxOutLocal / bmax : 0.0;
+            float curG = hasBottom ? Sample(0, sw, sh, 1, fx, fy) * maxOutLocal / bmax : 0.0;
+            float curB = hasBottom ? Sample(0, sw, sh, 2, fx, fy) * maxOutLocal / bmax : 0.0;
+            float16_t curA = hasBottom ? ClampHalf(SampleHalf(0, sw, sh, 3, fx, fy)) : float16_t(0.0);
+            float16_t curBr = outHdr ? (hasBottom ? (bottomHdr ? SampleHalf(0, sw, sh, 4, fx, fy) : Luminance(0, sw, sh, fx, fy, bmax)) : float16_t(0.0)) : float16_t(1.0);
+            for (int k = 0; k < layerCount; k++)
+            {
+                int b = 20 + k * 18;
+                if (fx < p[b + 12] || fy < p[b + 13] || fx >= p[b + 14] || fy >= p[b + 15])
+                    continue;
+                int offset = int(p[b]);
+                int ltw = int(p[b + 1]), lth = int(p[b + 2]);
+                bool topHdr = p[b + 3] > 0.5;
+                float destX = p[b + 4], destY = p[b + 5], destW = p[b + 6], destH = p[b + 7];
+                float cosA = p[b + 8], sinA = p[b + 9], opacity = p[b + 10];
+                bool transformed = p[b + 11] > 0.5;
+                float tmax = p[b + 16];
+                bool rotated = abs(sinA) > 1e-6 || cosA < 0.999999;
+                float tx = fx - destX, ty = fy - destY;
+                bool inRect = true;
+                if (transformed)
+                {
+                    float cx = destX + destW * 0.5, cy = destY + destH * 0.5;
+                    float dx = fx + 0.5 - cx, dy = fy + 0.5 - cy;
+                    float lx = dx * cosA + dy * sinA + destW * 0.5;
+                    float ly = -dx * sinA + dy * cosA + destH * 0.5;
+                    if (rotated)
+                    {
+                        tx = lx * float(ltw) / destW - 0.5;
+                        ty = ly * float(lth) / destH - 0.5;
+                        inRect = tx > -1.0 && ty > -1.0 && tx < float(ltw) && ty < float(lth);
+                    }
+                    else
+                    {
+                        inRect = lx >= 0.0 && ly >= 0.0 && lx < destW && ly < destH;
+                        tx = Clamp(lx * float(ltw) / destW - 0.5, 0.0, float(ltw) - 1.0);
+                        ty = Clamp(ly * float(lth) / destH - 0.5, 0.0, float(lth) - 1.0);
+                    }
+                }
+                else
+                {
+                    inRect = tx >= 0.0 && ty >= 0.0 && tx < float(ltw) && ty < float(lth);
+                }
+                if (!inRect)
+                    continue;
+                float16_t ta = ClampHalf((rotated ? SampleHalfPremultipliedLayer(1, offset, ltw, lth, 3, tx, ty) : SampleHalfLayer(1, offset, ltw, lth, 3, tx, ty)) * float16_t(opacity));
+                if ((mode == 0 && approx && ta <= float16_t(0.05)) || ta <= float16_t(0.0))
+                    continue;
+                float topR = (rotated ? SamplePremultipliedLayer(1, offset, ltw, lth, 0, tx, ty) : SampleLayer(1, offset, ltw, lth, 0, tx, ty)) * maxOutLocal / tmax;
+                float topG = (rotated ? SamplePremultipliedLayer(1, offset, ltw, lth, 1, tx, ty) : SampleLayer(1, offset, ltw, lth, 1, tx, ty)) * maxOutLocal / tmax;
+                float topB = (rotated ? SamplePremultipliedLayer(1, offset, ltw, lth, 2, tx, ty) : SampleLayer(1, offset, ltw, lth, 2, tx, ty)) * maxOutLocal / tmax;
+                float16_t tbr = outHdr ? (topHdr ? (rotated ? SampleHalfPremultipliedLayer(1, offset, ltw, lth, 4, tx, ty) : SampleHalfLayer(1, offset, ltw, lth, 4, tx, ty)) : LuminanceLayer(1, offset, ltw, lth, tx, ty, tmax)) : float16_t(1.0);
+                if (mode == 0 && approx && ta >= float16_t(0.999))
+                {
+                    curR = topR; curG = topG; curB = topB; curA = float16_t(1.0); curBr = tbr;
+                    continue;
+                }
+                float16_t weight = curA * (float16_t(1.0) - ta), alpha = ta + weight;
+                float blendR = topR, blendG = topG, blendB = topB;
+                if (mode == 1)
+                {
+                    blendR = FMin(topR + curR, maxOutLocal);
+                    blendG = FMin(topG + curG, maxOutLocal);
+                    blendB = FMin(topB + curB, maxOutLocal);
+                }
+                if (mode == 2)
+                {
+                    blendR = FMax(curR - topR, 0.0);
+                    blendG = FMax(curG - topG, 0.0);
+                    blendB = FMax(curB - topB, 0.0);
+                }
+                if (mode == 3)
+                {
+                    blendR = topR * curR / maxOutLocal;
+                    blendG = topG * curG / maxOutLocal;
+                    blendB = topB * curB / maxOutLocal;
+                }
+                if (mode == 4)
+                {
+                    blendR = maxOutLocal - (maxOutLocal - topR) * (maxOutLocal - curR) / maxOutLocal;
+                    blendG = maxOutLocal - (maxOutLocal - topG) * (maxOutLocal - curG) / maxOutLocal;
+                    blendB = maxOutLocal - (maxOutLocal - topB) * (maxOutLocal - curB) / maxOutLocal;
+                }
+                if (mode == 5)
+                {
+                    blendR = curR < maxOutLocal * 0.5 ? 2.0 * topR * curR / maxOutLocal : maxOutLocal - 2.0 * (maxOutLocal - topR) * (maxOutLocal - curR) / maxOutLocal;
+                    blendG = curG < maxOutLocal * 0.5 ? 2.0 * topG * curG / maxOutLocal : maxOutLocal - 2.0 * (maxOutLocal - topG) * (maxOutLocal - curG) / maxOutLocal;
+                    blendB = curB < maxOutLocal * 0.5 ? 2.0 * topB * curB / maxOutLocal : maxOutLocal - 2.0 * (maxOutLocal - topB) * (maxOutLocal - curB) / maxOutLocal;
+                }
+                if (mode == 6)
+                {
+                    blendR = FMin(topR, curR);
+                    blendG = FMin(topG, curG);
+                    blendB = FMin(topB, curB);
+                }
+                if (mode == 7)
+                {
+                    blendR = FMax(topR, curR);
+                    blendG = FMax(topG, curG);
+                    blendB = FMax(topB, curB);
+                }
+                if (mode == 8)
+                {
+                    blendR = abs(curR - topR);
+                    blendG = abs(curG - topG);
+                    blendB = abs(curB - topB);
+                }
+                curR = alpha > float16_t(1e-6) ? (blendR * float(ta) + curR * float(weight)) / float(alpha) : 0.0;
+                curG = alpha > float16_t(1e-6) ? (blendG * float(ta) + curG * float(weight)) / float(alpha) : 0.0;
+                curB = alpha > float16_t(1e-6) ? (blendB * float(ta) + curB * float(weight)) / float(alpha) : 0.0;
+                curBr = outHdr ? (alpha > float16_t(0.0) ? (tbr * ta + curBr * weight) / alpha : float16_t(0.0)) : float16_t(1.0);
+                curA = ClampHalf(alpha);
+            }
+            Store(i, 0, Clamp(curR, 0.0, maxOutLocal));
+            Store(i, 1, Clamp(curG, 0.0, maxOutLocal));
+            Store(i, 2, Clamp(curB, 0.0, maxOutLocal));
+            StoreHalf(i, 3, ClampHalf(curA));
+            StoreHalf(i, 4, curBr);
+            return;
+        }
+        if (op == 16)
+        {
+            bool hasBottom = p[29] > 0.5;
+            float bmax = p[5], tmax = p[9], maxOutLocal = p[6];
+            bool bottomHdr = p[12] > 0.5, topHdr = p[13] > 0.5, outHdr = p[14] > 0.5;
+            bool insideAabb = fx >= p[25] && fy >= p[26] && fx < p[27] && fy < p[28];
+            if (!insideAabb)
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    float bv = hasBottom ? Sample(0, sw, sh, c, fx, fy) * maxOutLocal / bmax : 0.0;
+                    Store(i, c, Clamp(bv, 0.0, maxOutLocal));
+                }
+                float16_t baOut = hasBottom ? ClampHalf(SampleHalf(0, sw, sh, 3, fx, fy)) : float16_t(0.0);
+                float16_t bbOut = outHdr ? (hasBottom ? (bottomHdr ? SampleHalf(0, sw, sh, 4, fx, fy) : Luminance(0, sw, sh, fx, fy, bmax)) : float16_t(0.0)) : float16_t(1.0);
+                StoreHalf(i, 3, baOut);
+                StoreHalf(i, 4, bbOut);
+                return;
+            }
+
+            float destX = p[15], destY = p[16], destW = p[17], destH = p[18];
+            float cosA = p[19], sinA = p[20], opacity = p[21];
+            int mode = int(p[22]);
+            bool approx = p[23] > 0.5;
+            bool transformed = p[24] > 0.5;
+            bool rotated = abs(sinA) > 1e-6 || cosA < 0.999999;
+            float tx = fx - destX, ty = fy - destY;
+            bool inRect = true;
+            if (transformed)
+            {
+                float cx = destX + destW * 0.5, cy = destY + destH * 0.5;
+                float dx = fx + 0.5 - cx, dy = fy + 0.5 - cy;
+                float lx = dx * cosA + dy * sinA + destW * 0.5;
+                float ly = -dx * sinA + dy * cosA + destH * 0.5;
+                if (rotated)
+                {
+                    tx = lx * float(tw) / destW - 0.5;
+                    ty = ly * float(th) / destH - 0.5;
+                    inRect = tx > -1.0 && ty > -1.0 && tx < float(tw) && ty < float(th);
+                }
+                else
+                {
+                    inRect = lx >= 0.0 && ly >= 0.0 && lx < destW && ly < destH;
+                    tx = Clamp(lx * float(tw) / destW - 0.5, 0.0, float(tw) - 1.0);
+                    ty = Clamp(ly * float(th) / destH - 0.5, 0.0, float(th) - 1.0);
+                }
+            }
+            else
+            {
+                inRect = tx >= 0.0 && ty >= 0.0 && tx < float(tw) && ty < float(th);
+            }
+
+            float16_t ba = hasBottom ? ClampHalf(SampleHalf(0, sw, sh, 3, fx, fy)) : float16_t(0.0);
+            float16_t ta = float16_t(0.0);
+            if (inRect)
+            {
+                ta = rotated ? SampleHalfPremultiplied(1, tw, th, 3, tx, ty) : SampleHalf(1, tw, th, 3, tx, ty);
+                ta = ClampHalf(ta * float16_t(opacity));
+            }
+            if (!inRect || (mode == 0 && approx && ta <= float16_t(0.05)) || (mode != 0 && ta <= float16_t(0.0)))
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    float bv = hasBottom ? Sample(0, sw, sh, c, fx, fy) * maxOutLocal / bmax : 0.0;
+                    Store(i, c, Clamp(bv, 0.0, maxOutLocal));
+                }
+                float16_t bbSkip = outHdr ? (hasBottom ? (bottomHdr ? SampleHalf(0, sw, sh, 4, fx, fy) : Luminance(0, sw, sh, fx, fy, bmax)) : float16_t(0.0)) : float16_t(1.0);
+                StoreHalf(i, 3, ba);
+                StoreHalf(i, 4, bbSkip);
+                return;
+            }
+
+            if (mode == 0 && approx && ta >= float16_t(0.999))
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    float tv = (rotated ? SamplePremultiplied(1, tw, th, c, tx, ty) : Sample(1, tw, th, c, tx, ty)) * maxOutLocal / tmax;
+                    Store(i, c, Clamp(tv, 0.0, maxOutLocal));
+                }
+                float16_t tbRep = outHdr ? (topHdr ? (rotated ? SampleHalfPremultiplied(1, tw, th, 4, tx, ty) : SampleHalf(1, tw, th, 4, tx, ty)) : Luminance(1, tw, th, tx, ty, tmax)) : float16_t(1.0);
+                StoreHalf(i, 3, float16_t(1.0));
+                StoreHalf(i, 4, tbRep);
+                return;
+            }
+
+            float16_t weight = ba * (float16_t(1.0) - ta), alpha = ta + weight;
+            for (int c = 0; c < 3; c++)
+            {
+                float bottom = hasBottom ? Sample(0, sw, sh, c, fx, fy) * maxOutLocal / bmax : 0.0;
+                float top = (rotated ? SamplePremultiplied(1, tw, th, c, tx, ty) : Sample(1, tw, th, c, tx, ty)) * maxOutLocal / tmax;
+                float blend = top;
+                if (mode == 1)
+                    blend = FMin(top + bottom, maxOutLocal);
+                if (mode == 2)
+                    blend = FMax(bottom - top, 0.0);
+                if (mode == 3)
+                    blend = top * bottom / maxOutLocal;
+                if (mode == 4)
+                    blend = maxOutLocal - (maxOutLocal - top) * (maxOutLocal - bottom) / maxOutLocal;
+                if (mode == 5)
+                    blend = bottom < maxOutLocal * 0.5 ? 2.0 * top * bottom / maxOutLocal : maxOutLocal - 2.0 * (maxOutLocal - top) * (maxOutLocal - bottom) / maxOutLocal;
+                if (mode == 6)
+                    blend = FMin(top, bottom);
+                if (mode == 7)
+                    blend = FMax(top, bottom);
+                if (mode == 8)
+                    blend = abs(bottom - top);
+                float val = alpha > float16_t(1e-6) ? (blend * float(ta) + bottom * float(weight)) / float(alpha) : 0.0;
+                Store(i, c, Clamp(val, 0.0, maxOutLocal));
+            }
+            float16_t bbOutMix = float16_t(1.0);
+            if (outHdr)
+            {
+                float16_t bottomB = hasBottom ? (bottomHdr ? SampleHalf(0, sw, sh, 4, fx, fy) : Luminance(0, sw, sh, fx, fy, bmax)) : float16_t(0.0);
+                float16_t topB = topHdr ? (rotated ? SampleHalfPremultiplied(1, tw, th, 4, tx, ty) : SampleHalf(1, tw, th, 4, tx, ty)) : Luminance(1, tw, th, tx, ty, tmax);
+                bbOutMix = alpha > float16_t(0.0) ? (topB * ta + bottomB * weight) / alpha : float16_t(0.0);
+            }
+            StoreHalf(i, 3, ClampHalf(alpha));
+            StoreHalf(i, 4, bbOutMix);
+            return;
+        }
         if (op == 1)
         {
             sx = Clamp((fx + 0.5) * fsw / fw - 0.5, 0.0, fsw - 1.0);
@@ -551,6 +969,68 @@ half HalfParameter(device const float* p, int index) { return reinterpret_cast<d
         return ClampHalf(half(Sample(data, w, h, 0, x, y) / maximum) * half(0.2627f) + half(Sample(data, w, h, 1, x, y) / maximum) * half(0.6780f) + half(Sample(data, w, h, 2, x, y) / maximum) * half(0.0593f));
     }
 
+    float SampleLayer(device const ResidentKernelPixel* data, int offset, int w, int h, int c, float x, float y)
+    {
+        if (x < 0.0f || y < 0.0f || x >= float(w) || y >= float(h))
+            return 0.0f;
+        int x0 = int(x), y0 = int(y), x1 = IMin(x0 + 1, w - 1), y1 = IMin(y0 + 1, h - 1);
+        float fx = x - float(x0), fy = y - float(y0);
+        return Read(data, offset + y0 * w + x0, c) * (1.0f - fx) * (1.0f - fy) + Read(data, offset + y0 * w + x1, c) * fx * (1.0f - fy) + Read(data, offset + y1 * w + x0, c) * (1.0f - fx) * fy + Read(data, offset + y1 * w + x1, c) * fx * fy;
+    }
+
+    half SampleHalfLayer(device const ResidentKernelPixel* data, int offset, int w, int h, int c, float x, float y)
+    {
+        if (x < 0.0f || y < 0.0f || x >= float(w) || y >= float(h))
+            return half(0.0f);
+        int x0 = int(x), y0 = int(y), x1 = IMin(x0 + 1, w - 1), y1 = IMin(y0 + 1, h - 1);
+        half fx = half(x - float(x0)), fy = half(y - float(y0));
+        return ReadHalf(data, offset + y0 * w + x0, c) * (half(1.0f) - fx) * (half(1.0f) - fy) + ReadHalf(data, offset + y0 * w + x1, c) * fx * (half(1.0f) - fy) + ReadHalf(data, offset + y1 * w + x0, c) * (half(1.0f) - fx) * fy + ReadHalf(data, offset + y1 * w + x1, c) * fx * fy;
+    }
+
+    float SamplePremultipliedLayer(device const ResidentKernelPixel* data, int offset, int w, int h, int c, float x, float y)
+    {
+        int x0 = int(floor(x)), y0 = int(floor(y));
+        half fx = half(x - float(x0)), fy = half(y - float(y0)), alpha = half(0.0f);
+        float color = 0.0f;
+        for (int j = 0; j < 2; j++)
+            for (int k = 0; k < 2; k++)
+            {
+                int px = x0 + k, py = y0 + j;
+                if (px < 0 || py < 0 || px >= w || py >= h)
+                    continue;
+                int idx = offset + py * w + px;
+                half weight = (k == 0 ? half(1.0f) - fx : fx) * (j == 0 ? half(1.0f) - fy : fy) * ReadHalf(data, idx, 3);
+                alpha += weight;
+                color += Read(data, idx, c) * float(weight);
+            }
+
+        return alpha > half(0.0f) ? color / float(alpha) : 0.0f;
+    }
+
+    half SampleHalfPremultipliedLayer(device const ResidentKernelPixel* data, int offset, int w, int h, int c, float x, float y)
+    {
+        int x0 = int(floor(x)), y0 = int(floor(y));
+        half fx = half(x - float(x0)), fy = half(y - float(y0)), alpha = half(0.0f), brightness = half(0.0f);
+        for (int j = 0; j < 2; j++)
+            for (int k = 0; k < 2; k++)
+            {
+                int px = x0 + k, py = y0 + j;
+                if (px < 0 || py < 0 || px >= w || py >= h)
+                    continue;
+                int idx = offset + py * w + px;
+                half weight = (k == 0 ? half(1.0f) - fx : fx) * (j == 0 ? half(1.0f) - fy : fy) * ReadHalf(data, idx, 3);
+                alpha += weight;
+                brightness += ReadHalf(data, idx, 4) * weight;
+            }
+
+        return c == 3 ? alpha : alpha > half(0.0f) ? brightness / alpha : half(0.0f);
+    }
+
+    half LuminanceLayer(device const ResidentKernelPixel* data, int offset, int w, int h, float x, float y, float maximum)
+    {
+        return ClampHalf(half(SampleLayer(data, offset, w, h, 0, x, y) / maximum) * half(0.2627f) + half(SampleLayer(data, offset, w, h, 1, x, y) / maximum) * half(0.6780f) + half(SampleLayer(data, offset, w, h, 2, x, y) / maximum) * half(0.0593f));
+    }
+
     half Channel(device const ResidentKernelPixel* src, device const ResidentKernelPixel* second, device const float* p, int i, int c, float sx, float sy)
     {
         int op = int(p[0]), sw = int(p[1]), sh = int(p[2]), w = int(p[3]), tw = int(p[7]), th = int(p[8]);
@@ -575,10 +1055,11 @@ half HalfParameter(device const float* p, int index) { return reinterpret_cast<d
             half bottom = value, top = c == 4 && p[13] < 0.5f ? half(1.0f) : SampleHalf(second, tw, th, c, tx, ty);
             if (c == 4)
             {
+                float bottomMax = p[5], topMax = p[9];
                 if (p[12] < 0.5f)
-                    bottom = Luminance(src, sw, sh, x, y, p[5]);
+                    bottom = Luminance(src, sw, sh, x, y, bottomMax);
                 if (p[13] < 0.5f)
-                    top = Luminance(second, tw, th, tx, ty, p[9]);
+                    top = Luminance(second, tw, th, tx, ty, topMax);
             }
 
             if (int(p[17]) == 0 && p[18] > 0.0f && ta <= half(0.05f))
@@ -604,7 +1085,10 @@ half HalfParameter(device const float* p, int index) { return reinterpret_cast<d
         }
 
         if (op == 14 && c == 4)
-            value = Luminance(src, sw, sh, x, y, p[5]);
+        {
+            float srcMax = p[5];
+            value = Luminance(src, sw, sh, x, y, srcMax);
+        }
         return c == 3 ? ClampHalf(value) : value;
     }
 
@@ -784,6 +1268,358 @@ half HalfParameter(device const float* p, int index) { return reinterpret_cast<d
 
         int x = i % w, y = i / w;
         float fx = float(x), fy = float(y), fw = float(w), fh = float(h), fsw = float(sw), fsh = float(sh), sx = fx, sy = fy;
+        if (op == 17)
+        {
+            int layerCount = int(p[15]);
+            bool hasBottom = p[16] > 0.5f;
+            int mode = int(p[17]);
+            bool approx = p[18] > 0.5f;
+            bool frontToBack = p[19] > 0.5f;
+            float bmax = p[5], maxOutLocal = p[6];
+            bool bottomHdr = p[12] > 0.5f, outHdr = p[14] > 0.5f;
+            if (frontToBack)
+            {
+                float pmR = 0.0f, pmG = 0.0f, pmB = 0.0f, pmBr = 0.0f, accA = 0.0f;
+                for (int k = layerCount - 1; k >= 0; k--)
+                {
+                    int b = 20 + k * 18;
+                    if (fx < p[b + 12] || fy < p[b + 13] || fx >= p[b + 14] || fy >= p[b + 15])
+                        continue;
+                    int offset = int(p[b]);
+                    int ltw = int(p[b + 1]), lth = int(p[b + 2]);
+                    bool topHdr = p[b + 3] > 0.5f;
+                    float destX = p[b + 4], destY = p[b + 5], destW = p[b + 6], destH = p[b + 7];
+                    float cosA = p[b + 8], sinA = p[b + 9], opacity = p[b + 10];
+                    bool transformed = p[b + 11] > 0.5f;
+                    float tmax = p[b + 16];
+                    bool rotated = abs(sinA) > 1e-6f || cosA < 0.999999f;
+                    float tx = fx - destX, ty = fy - destY;
+                    bool inRect = true;
+                    if (transformed)
+                    {
+                        float cx = destX + destW * 0.5f, cy = destY + destH * 0.5f;
+                        float dx = fx + 0.5f - cx, dy = fy + 0.5f - cy;
+                        float lx = dx * cosA + dy * sinA + destW * 0.5f;
+                        float ly = -dx * sinA + dy * cosA + destH * 0.5f;
+                        if (rotated)
+                        {
+                            tx = lx * float(ltw) / destW - 0.5f;
+                            ty = ly * float(lth) / destH - 0.5f;
+                            inRect = tx > -1.0f && ty > -1.0f && tx < float(ltw) && ty < float(lth);
+                        }
+                        else
+                        {
+                            inRect = lx >= 0.0f && ly >= 0.0f && lx < destW && ly < destH;
+                            tx = Clamp(lx * float(ltw) / destW - 0.5f, 0.0f, float(ltw) - 1.0f);
+                            ty = Clamp(ly * float(lth) / destH - 0.5f, 0.0f, float(lth) - 1.0f);
+                        }
+                    }
+                    else
+                    {
+                        inRect = tx >= 0.0f && ty >= 0.0f && tx < float(ltw) && ty < float(lth);
+                    }
+                    if (!inRect)
+                        continue;
+                    half ta = ClampHalf((rotated ? SampleHalfPremultipliedLayer(second, offset, ltw, lth, 3, tx, ty) : SampleHalfLayer(second, offset, ltw, lth, 3, tx, ty)) * half(opacity));
+                    if (ta <= half(0.05f))
+                        continue;
+                    float fta = ta >= half(0.999f) ? 1.0f : float(ta);
+                    float rem = 1.0f - accA;
+                    float wLayer = rem * fta;
+                    float tr = (rotated ? SamplePremultipliedLayer(second, offset, ltw, lth, 0, tx, ty) : SampleLayer(second, offset, ltw, lth, 0, tx, ty)) * maxOutLocal / tmax;
+                    float tg = (rotated ? SamplePremultipliedLayer(second, offset, ltw, lth, 1, tx, ty) : SampleLayer(second, offset, ltw, lth, 1, tx, ty)) * maxOutLocal / tmax;
+                    float tb = (rotated ? SamplePremultipliedLayer(second, offset, ltw, lth, 2, tx, ty) : SampleLayer(second, offset, ltw, lth, 2, tx, ty)) * maxOutLocal / tmax;
+                    pmR += tr * wLayer;
+                    pmG += tg * wLayer;
+                    pmB += tb * wLayer;
+                    if (outHdr)
+                    {
+                        float tbr = V(topHdr ? (rotated ? SampleHalfPremultipliedLayer(second, offset, ltw, lth, 4, tx, ty) : SampleHalfLayer(second, offset, ltw, lth, 4, tx, ty)) : LuminanceLayer(second, offset, ltw, lth, tx, ty, tmax));
+                        pmBr += tbr * wLayer;
+                    }
+                    accA += wLayer;
+                    if (accA >= 0.999f)
+                    {
+                        accA = 1.0f;
+                        break;
+                    }
+                }
+                if (hasBottom && accA < 0.999f)
+                {
+                    float ba = V(ClampHalf(SampleHalf(src, sw, sh, 3, fx, fy)));
+                    float remB = (1.0f - accA) * ba;
+                    if (remB > 0.0f)
+                    {
+                        pmR += Sample(src, sw, sh, 0, fx, fy) * maxOutLocal / bmax * remB;
+                        pmG += Sample(src, sw, sh, 1, fx, fy) * maxOutLocal / bmax * remB;
+                        pmB += Sample(src, sw, sh, 2, fx, fy) * maxOutLocal / bmax * remB;
+                        if (outHdr)
+                        {
+                            float bbr = V(bottomHdr ? SampleHalf(src, sw, sh, 4, fx, fy) : Luminance(src, sw, sh, fx, fy, bmax));
+                            pmBr += bbr * remB;
+                        }
+                        accA += remB;
+                    }
+                }
+                if (accA > 1e-6f)
+                {
+                    Store(dst, i, 0, Clamp(pmR / accA, 0.0f, maxOutLocal));
+                    Store(dst, i, 1, Clamp(pmG / accA, 0.0f, maxOutLocal));
+                    Store(dst, i, 2, Clamp(pmB / accA, 0.0f, maxOutLocal));
+                    StoreHalf(dst, i, 3, ClampHalf(half(accA)));
+                    StoreHalf(dst, i, 4, outHdr ? half(pmBr / accA) : half(1.0f));
+                }
+                else
+                {
+                    Store(dst, i, 0, 0.0f);
+                    Store(dst, i, 1, 0.0f);
+                    Store(dst, i, 2, 0.0f);
+                    StoreHalf(dst, i, 3, half(0.0f));
+                    StoreHalf(dst, i, 4, outHdr ? half(0.0f) : half(1.0f));
+                }
+                return;
+            }
+            float curR = hasBottom ? Sample(src, sw, sh, 0, fx, fy) * maxOutLocal / bmax : 0.0f;
+            float curG = hasBottom ? Sample(src, sw, sh, 1, fx, fy) * maxOutLocal / bmax : 0.0f;
+            float curB = hasBottom ? Sample(src, sw, sh, 2, fx, fy) * maxOutLocal / bmax : 0.0f;
+            half curA = hasBottom ? ClampHalf(SampleHalf(src, sw, sh, 3, fx, fy)) : half(0.0f);
+            half curBr = outHdr ? (hasBottom ? (bottomHdr ? SampleHalf(src, sw, sh, 4, fx, fy) : Luminance(src, sw, sh, fx, fy, bmax)) : half(0.0f)) : half(1.0f);
+            for (int k = 0; k < layerCount; k++)
+            {
+                int b = 20 + k * 18;
+                if (fx < p[b + 12] || fy < p[b + 13] || fx >= p[b + 14] || fy >= p[b + 15])
+                    continue;
+                int offset = int(p[b]);
+                int ltw = int(p[b + 1]), lth = int(p[b + 2]);
+                bool topHdr = p[b + 3] > 0.5f;
+                float destX = p[b + 4], destY = p[b + 5], destW = p[b + 6], destH = p[b + 7];
+                float cosA = p[b + 8], sinA = p[b + 9], opacity = p[b + 10];
+                bool transformed = p[b + 11] > 0.5f;
+                float tmax = p[b + 16];
+                bool rotated = abs(sinA) > 1e-6f || cosA < 0.999999f;
+                float tx = fx - destX, ty = fy - destY;
+                bool inRect = true;
+                if (transformed)
+                {
+                    float cx = destX + destW * 0.5f, cy = destY + destH * 0.5f;
+                    float dx = fx + 0.5f - cx, dy = fy + 0.5f - cy;
+                    float lx = dx * cosA + dy * sinA + destW * 0.5f;
+                    float ly = -dx * sinA + dy * cosA + destH * 0.5f;
+                    if (rotated)
+                    {
+                        tx = lx * float(ltw) / destW - 0.5f;
+                        ty = ly * float(lth) / destH - 0.5f;
+                        inRect = tx > -1.0f && ty > -1.0f && tx < float(ltw) && ty < float(lth);
+                    }
+                    else
+                    {
+                        inRect = lx >= 0.0f && ly >= 0.0f && lx < destW && ly < destH;
+                        tx = Clamp(lx * float(ltw) / destW - 0.5f, 0.0f, float(ltw) - 1.0f);
+                        ty = Clamp(ly * float(lth) / destH - 0.5f, 0.0f, float(lth) - 1.0f);
+                    }
+                }
+                else
+                {
+                    inRect = tx >= 0.0f && ty >= 0.0f && tx < float(ltw) && ty < float(lth);
+                }
+                if (!inRect)
+                    continue;
+                half ta = ClampHalf((rotated ? SampleHalfPremultipliedLayer(second, offset, ltw, lth, 3, tx, ty) : SampleHalfLayer(second, offset, ltw, lth, 3, tx, ty)) * half(opacity));
+                if ((mode == 0 && approx && ta <= half(0.05f)) || ta <= half(0.0f))
+                    continue;
+                float topR = (rotated ? SamplePremultipliedLayer(second, offset, ltw, lth, 0, tx, ty) : SampleLayer(second, offset, ltw, lth, 0, tx, ty)) * maxOutLocal / tmax;
+                float topG = (rotated ? SamplePremultipliedLayer(second, offset, ltw, lth, 1, tx, ty) : SampleLayer(second, offset, ltw, lth, 1, tx, ty)) * maxOutLocal / tmax;
+                float topB = (rotated ? SamplePremultipliedLayer(second, offset, ltw, lth, 2, tx, ty) : SampleLayer(second, offset, ltw, lth, 2, tx, ty)) * maxOutLocal / tmax;
+                half tbr = outHdr ? (topHdr ? (rotated ? SampleHalfPremultipliedLayer(second, offset, ltw, lth, 4, tx, ty) : SampleHalfLayer(second, offset, ltw, lth, 4, tx, ty)) : LuminanceLayer(second, offset, ltw, lth, tx, ty, tmax)) : half(1.0f);
+                if (mode == 0 && approx && ta >= half(0.999f))
+                {
+                    curR = topR; curG = topG; curB = topB; curA = half(1.0f); curBr = tbr;
+                    continue;
+                }
+                half weight = curA * (half(1.0f) - ta), alpha = ta + weight;
+                float blendR = topR, blendG = topG, blendB = topB;
+                if (mode == 1)
+                {
+                    blendR = FMin(topR + curR, maxOutLocal);
+                    blendG = FMin(topG + curG, maxOutLocal);
+                    blendB = FMin(topB + curB, maxOutLocal);
+                }
+                if (mode == 2)
+                {
+                    blendR = FMax(curR - topR, 0.0f);
+                    blendG = FMax(curG - topG, 0.0f);
+                    blendB = FMax(curB - topB, 0.0f);
+                }
+                if (mode == 3)
+                {
+                    blendR = topR * curR / maxOutLocal;
+                    blendG = topG * curG / maxOutLocal;
+                    blendB = topB * curB / maxOutLocal;
+                }
+                if (mode == 4)
+                {
+                    blendR = maxOutLocal - (maxOutLocal - topR) * (maxOutLocal - curR) / maxOutLocal;
+                    blendG = maxOutLocal - (maxOutLocal - topG) * (maxOutLocal - curG) / maxOutLocal;
+                    blendB = maxOutLocal - (maxOutLocal - topB) * (maxOutLocal - curB) / maxOutLocal;
+                }
+                if (mode == 5)
+                {
+                    blendR = curR < maxOutLocal * 0.5f ? 2.0f * topR * curR / maxOutLocal : maxOutLocal - 2.0f * (maxOutLocal - topR) * (maxOutLocal - curR) / maxOutLocal;
+                    blendG = curG < maxOutLocal * 0.5f ? 2.0f * topG * curG / maxOutLocal : maxOutLocal - 2.0f * (maxOutLocal - topG) * (maxOutLocal - curG) / maxOutLocal;
+                    blendB = curB < maxOutLocal * 0.5f ? 2.0f * topB * curB / maxOutLocal : maxOutLocal - 2.0f * (maxOutLocal - topB) * (maxOutLocal - curB) / maxOutLocal;
+                }
+                if (mode == 6)
+                {
+                    blendR = FMin(topR, curR);
+                    blendG = FMin(topG, curG);
+                    blendB = FMin(topB, curB);
+                }
+                if (mode == 7)
+                {
+                    blendR = FMax(topR, curR);
+                    blendG = FMax(topG, curG);
+                    blendB = FMax(topB, curB);
+                }
+                if (mode == 8)
+                {
+                    blendR = abs(curR - topR);
+                    blendG = abs(curG - topG);
+                    blendB = abs(curB - topB);
+                }
+                curR = alpha > half(1e-6f) ? (blendR * float(ta) + curR * float(weight)) / float(alpha) : 0.0f;
+                curG = alpha > half(1e-6f) ? (blendG * float(ta) + curG * float(weight)) / float(alpha) : 0.0f;
+                curB = alpha > half(1e-6f) ? (blendB * float(ta) + curB * float(weight)) / float(alpha) : 0.0f;
+                curBr = outHdr ? (alpha > half(0.0f) ? (tbr * ta + curBr * weight) / alpha : half(0.0f)) : half(1.0f);
+                curA = ClampHalf(alpha);
+            }
+            Store(dst, i, 0, Clamp(curR, 0.0f, maxOutLocal));
+            Store(dst, i, 1, Clamp(curG, 0.0f, maxOutLocal));
+            Store(dst, i, 2, Clamp(curB, 0.0f, maxOutLocal));
+            StoreHalf(dst, i, 3, ClampHalf(curA));
+            StoreHalf(dst, i, 4, curBr);
+            return;
+        }
+        if (op == 16)
+        {
+            bool hasBottom = p[29] > 0.5f;
+            float bmax = p[5], tmax = p[9], maxOutLocal = p[6];
+            bool bottomHdr = p[12] > 0.5f, topHdr = p[13] > 0.5f, outHdr = p[14] > 0.5f;
+            bool insideAabb = fx >= p[25] && fy >= p[26] && fx < p[27] && fy < p[28];
+            if (!insideAabb)
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    float bv = hasBottom ? Sample(src, sw, sh, c, fx, fy) * maxOutLocal / bmax : 0.0f;
+                    Store(dst, i, c, Clamp(bv, 0.0f, maxOutLocal));
+                }
+                half baOut = hasBottom ? ClampHalf(SampleHalf(src, sw, sh, 3, fx, fy)) : half(0.0f);
+                half bbOut = outHdr ? (hasBottom ? (bottomHdr ? SampleHalf(src, sw, sh, 4, fx, fy) : Luminance(src, sw, sh, fx, fy, bmax)) : half(0.0f)) : half(1.0f);
+                StoreHalf(dst, i, 3, baOut);
+                StoreHalf(dst, i, 4, bbOut);
+                return;
+            }
+
+            float destX = p[15], destY = p[16], destW = p[17], destH = p[18];
+            float cosA = p[19], sinA = p[20], opacity = p[21];
+            int mode = int(p[22]);
+            bool approx = p[23] > 0.5f;
+            bool transformed = p[24] > 0.5f;
+            bool rotated = abs(sinA) > 1e-6f || cosA < 0.999999f;
+            float tx = fx - destX, ty = fy - destY;
+            bool inRect = true;
+            if (transformed)
+            {
+                float cx = destX + destW * 0.5f, cy = destY + destH * 0.5f;
+                float dx = fx + 0.5f - cx, dy = fy + 0.5f - cy;
+                float lx = dx * cosA + dy * sinA + destW * 0.5f;
+                float ly = -dx * sinA + dy * cosA + destH * 0.5f;
+                if (rotated)
+                {
+                    tx = lx * float(tw) / destW - 0.5f;
+                    ty = ly * float(th) / destH - 0.5f;
+                    inRect = tx > -1.0f && ty > -1.0f && tx < float(tw) && ty < float(th);
+                }
+                else
+                {
+                    inRect = lx >= 0.0f && ly >= 0.0f && lx < destW && ly < destH;
+                    tx = Clamp(lx * float(tw) / destW - 0.5f, 0.0f, float(tw) - 1.0f);
+                    ty = Clamp(ly * float(th) / destH - 0.5f, 0.0f, float(th) - 1.0f);
+                }
+            }
+            else
+            {
+                inRect = tx >= 0.0f && ty >= 0.0f && tx < float(tw) && ty < float(th);
+            }
+
+            half ba = hasBottom ? ClampHalf(SampleHalf(src, sw, sh, 3, fx, fy)) : half(0.0f);
+            half ta = half(0.0f);
+            if (inRect)
+            {
+                ta = rotated ? SampleHalfPremultiplied(second, tw, th, 3, tx, ty) : SampleHalf(second, tw, th, 3, tx, ty);
+                ta = ClampHalf(ta * half(opacity));
+            }
+            if (!inRect || (mode == 0 && approx && ta <= half(0.05f)) || (mode != 0 && ta <= half(0.0f)))
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    float bv = hasBottom ? Sample(src, sw, sh, c, fx, fy) * maxOutLocal / bmax : 0.0f;
+                    Store(dst, i, c, Clamp(bv, 0.0f, maxOutLocal));
+                }
+                half bbSkip = outHdr ? (hasBottom ? (bottomHdr ? SampleHalf(src, sw, sh, 4, fx, fy) : Luminance(src, sw, sh, fx, fy, bmax)) : half(0.0f)) : half(1.0f);
+                StoreHalf(dst, i, 3, ba);
+                StoreHalf(dst, i, 4, bbSkip);
+                return;
+            }
+
+            if (mode == 0 && approx && ta >= half(0.999f))
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    float tv = (rotated ? SamplePremultiplied(second, tw, th, c, tx, ty) : Sample(second, tw, th, c, tx, ty)) * maxOutLocal / tmax;
+                    Store(dst, i, c, Clamp(tv, 0.0f, maxOutLocal));
+                }
+                half tbRep = outHdr ? (topHdr ? (rotated ? SampleHalfPremultiplied(second, tw, th, 4, tx, ty) : SampleHalf(second, tw, th, 4, tx, ty)) : Luminance(second, tw, th, tx, ty, tmax)) : half(1.0f);
+                StoreHalf(dst, i, 3, half(1.0f));
+                StoreHalf(dst, i, 4, tbRep);
+                return;
+            }
+
+            half weight = ba * (half(1.0f) - ta), alpha = ta + weight;
+            for (int c = 0; c < 3; c++)
+            {
+                float bottom = hasBottom ? Sample(src, sw, sh, c, fx, fy) * maxOutLocal / bmax : 0.0f;
+                float top = (rotated ? SamplePremultiplied(second, tw, th, c, tx, ty) : Sample(second, tw, th, c, tx, ty)) * maxOutLocal / tmax;
+                float blend = top;
+                if (mode == 1)
+                    blend = FMin(top + bottom, maxOutLocal);
+                if (mode == 2)
+                    blend = FMax(bottom - top, 0.0f);
+                if (mode == 3)
+                    blend = top * bottom / maxOutLocal;
+                if (mode == 4)
+                    blend = maxOutLocal - (maxOutLocal - top) * (maxOutLocal - bottom) / maxOutLocal;
+                if (mode == 5)
+                    blend = bottom < maxOutLocal * 0.5f ? 2.0f * top * bottom / maxOutLocal : maxOutLocal - 2.0f * (maxOutLocal - top) * (maxOutLocal - bottom) / maxOutLocal;
+                if (mode == 6)
+                    blend = FMin(top, bottom);
+                if (mode == 7)
+                    blend = FMax(top, bottom);
+                if (mode == 8)
+                    blend = abs(bottom - top);
+                float val = alpha > half(1e-6f) ? (blend * float(ta) + bottom * float(weight)) / float(alpha) : 0.0f;
+                Store(dst, i, c, Clamp(val, 0.0f, maxOutLocal));
+            }
+            half bbOutMix = half(1.0f);
+            if (outHdr)
+            {
+                half bottomB = hasBottom ? (bottomHdr ? SampleHalf(src, sw, sh, 4, fx, fy) : Luminance(src, sw, sh, fx, fy, bmax)) : half(0.0f);
+                half topB = topHdr ? (rotated ? SampleHalfPremultiplied(second, tw, th, 4, tx, ty) : SampleHalf(second, tw, th, 4, tx, ty)) : Luminance(second, tw, th, tx, ty, tmax);
+                bbOutMix = alpha > half(0.0f) ? (topB * ta + bottomB * weight) / alpha : half(0.0f);
+            }
+            StoreHalf(dst, i, 3, ClampHalf(alpha));
+            StoreHalf(dst, i, 4, bbOutMix);
+            return;
+        }
         if (op == 1)
         {
             sx = Clamp((fx + 0.5f) * fsw / fw - 0.5f, 0.0f, fsw - 1.0f);

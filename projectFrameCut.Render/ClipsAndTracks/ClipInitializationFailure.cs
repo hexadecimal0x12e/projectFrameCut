@@ -197,7 +197,7 @@ public static class ClipInitializationFailure
         width = Math.Max(1, width);
         height = Math.Max(1, height);
         string key = $"{width}:{height}:{pixelMode.Value}:{IVectorContentClip.GlobalDefaultAntiAliasMode}:" +
-            $"{RuntimeHelpers.GetHashCode(IVectorContentClip.GlobalDefaultRasterizer)}:{stage?.Length ?? 0}:{stage}:{description}";
+            $"{RuntimeHelpers.GetHashCode(IVectorContentClip.GlobalDefaultRasterizer)}:{TextClipFontRegistry.RegistryVersion}:{stage?.Length ?? 0}:{stage}:{description}";
         lock (FallbackFrameGate)
         {
             if (FallbackFrames.TryRead(key, out var cached) && cached is IPicture picture) return picture;
@@ -317,12 +317,22 @@ public static class ClipInitializationFailure
             float maxTextWidth = MathF.Max(64f, targetWidth * TextMaxWidthScale);
 
             TextClipFontRegistry.Initialize();
+            var (primaryFont, fallbackFonts) = TextClipFontRegistry.ResolveBestFontsForText(description, "HarmonyOS Sans SC", "Regular");
+            if (primaryFont is null)
+            {
+                Log($"Clip initialization fallback text has no usable font with displayable glyphs (canvas: {targetWidth}x{targetHeight}).", "warning");
+                return null;
+            }
 
             var entry = new TextEntry
             {
                 Text = description,
-                FontName = "HarmonyOS Sans SC",
-                FontStyle = "Regular",
+                FontName = string.IsNullOrWhiteSpace(primaryFont.FamilyName)
+                    ? (primaryFont.UniqueName ?? "HarmonyOS Sans SC")
+                    : primaryFont.FamilyName,
+                FontStyle = string.IsNullOrWhiteSpace(primaryFont.SubfamilyName)
+                    ? "Regular"
+                    : primaryFont.SubfamilyName,
                 FontSize = fontSize,
                 X = targetWidth * 0.5f,        // 水平居中
                 Y = targetHeight * TextVerticalAnchor,
@@ -343,7 +353,7 @@ public static class ClipInitializationFailure
             entry.SetWrappingWidth(maxTextWidth);
 
             var ctx = TextLayoutContext.FromCanvas(targetWidth, targetHeight);
-            var vectorCanvas = TextLayoutPipeline.LayoutForRender([entry], ctx, targetWidth, targetHeight);
+            var vectorCanvas = TextLayoutPipeline.LayoutForRender([entry], ctx, targetWidth, targetHeight, primaryFont, fallbackFonts);
             if (vectorCanvas.Elements.Count == 0)
             {
                 Log($"Clip initialization fallback text layout is empty (font: {entry.FontName}, canvas: {targetWidth}x{targetHeight}).", "warning");

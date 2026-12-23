@@ -171,6 +171,18 @@ internal sealed class ReferenceMixture(ProjectReferenceRuntime runtime, IClip so
     public Dictionary<string, object> Parameters => Mixer.Parameters;
     public string? BindedEffectProvidingSystemID { get; set; }
     public IEffect WithParameters(Dictionary<string, object> parameters) => throw new NotSupportedException();
+    public IPicture Mix(IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode ppb, int width, int height)
+    {
+        uint frame = mapFrame((uint)Convert.ToSingle(ValueProviderFrameContext.Get(ValueProviderFrameContext.BuiltInFrameProviderId) ?? 0f));
+        using var clip = ValueProviderFrameContext.PushClip(source);
+        using var context = ValueProviderFrameContext.PushFrame(frame,
+            Math.Clamp((float)((long)frame - source.StartFrame) / Math.Max(1u, source.GetEffectiveDuration()), 0, 1));
+        using var audio = EffectProcessing.OpenAudioFrame(runtime.Audio);
+        using var endpoints = ClipValuePassThrough.Open(runtime.Visual, frame, width, height,
+            runtime.Project.RelativeWidth, runtime.Project.RelativeHeight, ppb, ValueProviderFrameContext.CancellationToken, forceNew: true);
+        return EffectPictureProcessing.Mix(Mixer, basePicture, layers, ppb, width, height);
+    }
+
     public IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode ppb)
         => Mix(bottom, top, ppb, 0, 0, bottom.Width, bottom.Height);
     public IPicture Mix(IPicture bottom, IPicture top, IPicture.PicturePixelMode ppb, int x, int y, int width, int height)

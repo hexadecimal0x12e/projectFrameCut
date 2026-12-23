@@ -23,8 +23,64 @@ public static class TextClipFontRegistry
     private static readonly ConcurrentDictionary<string, byte> ScannedPaths = new(StringComparer.OrdinalIgnoreCase);
 
     private static bool _scanned;
+    private static int _registryVersion;
     private static readonly Lock ScanLock = new();
     private static string? _fallbackFamilyName;
+
+    private const int MaxPendingFontProbes = 24;
+
+    private static readonly string[] PreferredFallbackFamilies =
+    [
+        "HarmonyOS Sans SC",
+        "HarmonyOS Sans",
+        "HarmonyOS Sans TC",
+        "Microsoft YaHei",
+        "Microsoft YaHei UI",
+        "Noto Sans CJK SC",
+        "Noto Sans SC",
+        "Source Han Sans SC",
+        "Source Han Sans CN",
+        "PingFang SC",
+        "MiSans",
+        "OPPO Sans",
+        "vivo Sans",
+        "Honor Sans",
+        "DengXian",
+        "SimHei",
+        "SimSun",
+        "FangSong",
+        "Droid Sans Fallback",
+        "WenQuanYi Micro Hei",
+        "Noto Sans CJK TC",
+        "Noto Sans TC",
+        "Microsoft JhengHei",
+        "Segoe UI",
+        "Roboto",
+        "SF Pro Text",
+        "Arial",
+        "DejaVu Sans",
+        "Liberation Sans",
+    ];
+
+    private static readonly string[] IconOrSymbolNameTokens =
+    [
+        "materialsymbols",
+        "materialicons",
+        "fluenticons",
+        "mdl2",
+        "wingdings",
+        "webdings",
+        "marlett",
+        "hololens",
+        "emoji",
+        "zapfdingbats",
+        "fontawesome",
+        "codicon",
+        "icomoon",
+        "iconfont",
+    ];
+
+    internal static int RegistryVersion => Volatile.Read(ref _registryVersion);
 
     /// <summary>
     /// 后备字体列表（仅从已加载字体的条目中填充，保持与旧版一致的行为）。
@@ -58,11 +114,15 @@ public static class TextClipFontRegistry
         // 外部已加载的字体始终接纳（可在初次扫描之后追加）
         if (sysFonts?.Any() ?? false)
         {
+            bool addedAny = false;
             foreach (var font in sysFonts.Where(f => f is not null))
             {
                 var fontKey = font.UniqueName ?? $"{font.FamilyName} {font.SubfamilyName}";
-                LoadedFonts.TryAdd(fontKey, font);
+                if (LoadedFonts.TryAdd(fontKey, font))
+                    addedAny = true;
             }
+            if (addedAny)
+                Interlocked.Increment(ref _registryVersion);
         }
 
         // 目录扫描仅一次
@@ -129,6 +189,7 @@ public static class TextClipFontRegistry
         if (string.IsNullOrWhiteSpace(path)) return;
         if (!ScannedPaths.TryAdd(path, 0)) return;
         RegisterPendingFont(path);
+        Interlocked.Increment(ref _registryVersion);
     }
 
     /// <summary>
@@ -151,6 +212,7 @@ public static class TextClipFontRegistry
                     existing.Dispose();
                 return fontFace;
             });
+        Interlocked.Increment(ref _registryVersion);
     }
 
     /// <summary>
@@ -258,7 +320,322 @@ public static class TextClipFontRegistry
             _fallbackFamilyName = null;
             _scanned = false;
             FallbackFonts.Clear();
+            Interlocked.Increment(ref _registryVersion);
         }
+    }
+
+    /// <summary>
+    /// 为指定文本选择最合适的主字体与回退字体列表。
+    /// 优先检查已加载字体（<see cref="LoadedFonts"/>），仅在没有已加载字体能完整显示时
+    /// 才按优先级惰性探测 <see cref="PendingFonts"/> 中的候选字体，并过滤掉无法显示任何字形的字体。
+    /// </summary>
+    internal static (FontFace? PrimaryFont, List<FontFace> FallbackFonts) ResolveBestFontsForText(
+        string text,
+        string? preferredFamilyName = null,
+        string preferredStyle = "Regular")
+    {
+        Initialize();
+
+        var requiredChars = CollectRequiredChars(text);
+        var loadedSnapshot = LoadedFonts.Values.ToArray();
+
+        if (requiredChars.Count == 0)
+        {
+            var emptyTextFont = (!string.IsNullOrWhiteSpace(preferredFamilyName)
+                    ? ResolveFont(preferredFamilyName, preferredStyle)
+                    : null)
+                ?? loadedSnapshot
+                    .Where(f => f is not null && !IsLikelyIconOrSymbolFont(f.FamilyName))
+                    .OrderBy(f => GetFontPreferenceRank(f.FamilyName, f.SubfamilyName, preferredFamilyName, preferredStyle))
+                    .FirstOrDefault()
+                ?? FallbackFonts.FirstOrDefault()
+                ?? loadedSnapshot.FirstOrDefault();
+            return (emptyTextFont, BuildFallbackFonts(emptyTextFont, loadedSnapshot, requiredChars, preferredFamilyName, preferredStyle));
+        }
+
+        FontFace? bestFont = null;
+        int bestCoverage = 0;
+        bool bestIsIcon = true;
+        int bestRank = int.MaxValue;
+
+        void EvaluateCandidate(FontFace? candidate)
+        {
+            if (candidate is null) return;
+            bool isIcon = IsLikelyIconOrSymbolFont(candidate.FamilyName);
+            int coverage = CountDisplayableGlyphs(candidate, requiredChars);
+            if (coverage <= 0) return;
+
+            int rank = GetFontPreferenceRank(candidate.FamilyName, candidate.SubfamilyName, preferredFamilyName, preferredStyle);
+            bool isBetter = bestFont is null
+                || (isIcon != bestIsIcon && !isIcon && (coverage >= bestCoverage || bestCoverage == 0))
+                || (isIcon == bestIsIcon && (coverage > bestCoverage || (coverage == bestCoverage && rank < bestRank)));
+
+            if (isBetter)
+            {
+                bestFont = candidate;
+                bestCoverage = coverage;
+                bestIsIcon = isIcon;
+                bestRank = rank;
+            }
+        }
+
+        // 1. 优先复用已加载字体（零磁盘 IO），优先按偏好顺序检查
+        foreach (var font in loadedSnapshot
+                     .Where(f => f is not null)
+                     .OrderBy(f => IsLikelyIconOrSymbolFont(f.FamilyName) ? 1 : 0)
+                     .ThenBy(f => GetFontPreferenceRank(f.FamilyName, f.SubfamilyName, preferredFamilyName, preferredStyle)))
+        {
+            EvaluateCandidate(font);
+            if (bestCoverage == requiredChars.Count && !bestIsIcon)
+                return (bestFont, BuildFallbackFonts(bestFont, loadedSnapshot, requiredChars, preferredFamilyName, preferredStyle));
+        }
+
+        // 2. 若已加载字体无法完整覆盖目标字符，则按优先级惰性加载并探测 PendingFonts
+        if (PendingFonts.Count > 0 && (bestCoverage < requiredChars.Count || bestIsIcon))
+        {
+            var scriptHints = DetectScriptHints(requiredChars);
+            var candidates = PendingFonts
+                .Select(kvp => (
+                    Key: kvp.Key,
+                    Info: kvp.Value,
+                    IsIcon: IsLikelyIconOrSymbolFont(kvp.Value.FamilyName),
+                    Score: ScorePendingCandidate(kvp.Value, scriptHints, preferredFamilyName, preferredStyle)))
+                .Where(c => !c.IsIcon)
+                .OrderBy(c => c.Score)
+                .ThenBy(c => c.Info.FamilyName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => GetStyleRank(c.Info.SubfamilyName, preferredStyle))
+                .Take(MaxPendingFontProbes)
+                .ToArray();
+
+            var loadedDuringProbe = new List<FontFace>(loadedSnapshot.Length + candidates.Length);
+            loadedDuringProbe.AddRange(loadedSnapshot);
+
+            foreach (var candidate in candidates)
+            {
+                var loaded = LoadPendingFont(candidate.Key);
+                if (loaded is null) continue;
+                loadedDuringProbe.Add(loaded);
+                EvaluateCandidate(loaded);
+                if (bestCoverage == requiredChars.Count && !bestIsIcon)
+                    return (bestFont, BuildFallbackFonts(bestFont, loadedDuringProbe, requiredChars, preferredFamilyName, preferredStyle));
+            }
+
+            if (bestFont is not null && bestCoverage > 0)
+                return (bestFont, BuildFallbackFonts(bestFont, loadedDuringProbe, requiredChars, preferredFamilyName, preferredStyle));
+        }
+
+        if (bestFont is null || bestCoverage <= 0)
+            return (null, []);
+
+        return (bestFont, BuildFallbackFonts(bestFont, loadedSnapshot, requiredChars, preferredFamilyName, preferredStyle));
+    }
+
+    private static List<FontFace> BuildFallbackFonts(
+        FontFace? primaryFont,
+        IReadOnlyList<FontFace> candidateFonts,
+        HashSet<char> requiredChars,
+        string? preferredFamilyName,
+        string preferredStyle)
+    {
+        var result = new List<FontFace>();
+        if (primaryFont is not null && requiredChars.Count > 0)
+        {
+            var missing = new HashSet<char>();
+            foreach (var c in requiredChars)
+            {
+                if (!SafeCanDisplayChar(primaryFont, c))
+                    missing.Add(c);
+            }
+
+            if (missing.Count > 0)
+            {
+                var rankedComplements = candidateFonts
+                    .Where(f => f is not null && !ReferenceEquals(f, primaryFont))
+                    .Distinct()
+                    .Select(f => (
+                        Font: f,
+                        IsIcon: IsLikelyIconOrSymbolFont(f.FamilyName),
+                        Covered: CountDisplayableGlyphs(f, missing),
+                        Rank: GetFontPreferenceRank(f.FamilyName, f.SubfamilyName, preferredFamilyName, preferredStyle)))
+                    .Where(x => x.Covered > 0)
+                    .OrderBy(x => x.IsIcon ? 1 : 0)
+                    .ThenByDescending(x => x.Covered)
+                    .ThenBy(x => x.Rank);
+
+                foreach (var entry in rankedComplements)
+                {
+                    result.Add(entry.Font);
+                    missing.RemoveWhere(c => SafeCanDisplayChar(entry.Font, c));
+                    if (missing.Count == 0)
+                        break;
+                }
+            }
+        }
+
+        foreach (var fallback in FallbackFonts)
+        {
+            if (fallback is null || ReferenceEquals(fallback, primaryFont) || result.Contains(fallback))
+                continue;
+            result.Add(fallback);
+        }
+
+        return result;
+    }
+
+    private static HashSet<char> CollectRequiredChars(string text)
+    {
+        var chars = new HashSet<char>();
+        if (string.IsNullOrEmpty(text))
+            return chars;
+
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (rune.Value > char.MaxValue)
+                continue;
+            char c = (char)rune.Value;
+            if (char.IsWhiteSpace(c) || char.IsControl(c))
+                continue;
+            chars.Add(c);
+        }
+
+        return chars;
+    }
+
+    private static int CountDisplayableGlyphs(FontFace font, HashSet<char> chars)
+    {
+        int count = 0;
+        foreach (var c in chars)
+        {
+            if (SafeCanDisplayChar(font, c))
+                count++;
+        }
+        return count;
+    }
+
+    private static bool SafeCanDisplayChar(FontFace font, char c)
+    {
+        try
+        {
+            return font.CanDisplayTheChar(c);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private readonly record struct ScriptHints(bool HasCjk, bool HasKana, bool HasHangul, bool HasCyrillic, bool HasArabic, bool HasThai);
+
+    private static ScriptHints DetectScriptHints(HashSet<char> chars)
+    {
+        bool hasCjk = false, hasKana = false, hasHangul = false, hasCyrillic = false, hasArabic = false, hasThai = false;
+        foreach (var c in chars)
+        {
+            if (!hasCjk && ((c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF) || (c >= 0x3000 && c <= 0x303F) || (c >= 0xFF00 && c <= 0xFFEF)))
+                hasCjk = true;
+            else if (!hasKana && c >= 0x3040 && c <= 0x30FF)
+                hasKana = true;
+            else if (!hasHangul && c >= 0xAC00 && c <= 0xD7AF)
+                hasHangul = true;
+            else if (!hasCyrillic && c >= 0x0400 && c <= 0x052F)
+                hasCyrillic = true;
+            else if (!hasArabic && c >= 0x0600 && c <= 0x077F)
+                hasArabic = true;
+            else if (!hasThai && c >= 0x0E00 && c <= 0x0E7F)
+                hasThai = true;
+        }
+        return new ScriptHints(hasCjk, hasKana, hasHangul, hasCyrillic, hasArabic, hasThai);
+    }
+
+    private static int ScorePendingCandidate(PendingFontInfo info, ScriptHints hints, string? preferredFamilyName, string preferredStyle)
+    {
+        int familyRank = GetFamilyRank(info.FamilyName, preferredFamilyName);
+        int styleRank = GetStyleRank(info.SubfamilyName, preferredStyle);
+        if (familyRank < 100)
+            return familyRank * 10 + styleRank;
+
+        int score = 2000;
+        var lower = (info.FamilyName ?? string.Empty).ToLowerInvariant();
+        if (hints.HasCjk)
+        {
+            if (HasLocalePrefix(info.LocalizedNames, "zh")) score -= 600;
+            if (lower.Contains("cjk") || lower.Contains("sc") || lower.Contains("cn") || lower.Contains("zh")
+                || lower.Contains("han") || lower.Contains("yahei") || lower.Contains("pingfang")
+                || lower.Contains("hei") || lower.Contains("song") || lower.Contains("fang")
+                || lower.Contains("kai") || lower.Contains("fallback") || lower.Contains("harmony")
+                || lower.Contains("misans") || lower.Contains("noto") || lower.Contains("dengxian"))
+                score -= 400;
+        }
+        if (hints.HasKana && (HasLocalePrefix(info.LocalizedNames, "ja") || lower.Contains("jp") || lower.Contains("ja") || lower.Contains("gothic") || lower.Contains("mincho") || lower.Contains("meiryo")))
+            score -= 500;
+        if (hints.HasHangul && (HasLocalePrefix(info.LocalizedNames, "ko") || lower.Contains("kr") || lower.Contains("ko") || lower.Contains("malgun") || lower.Contains("nanum")))
+            score -= 500;
+        if (hints.HasCyrillic && HasLocalePrefix(info.LocalizedNames, "ru"))
+            score -= 300;
+        if (hints.HasArabic && (HasLocalePrefix(info.LocalizedNames, "ar") || lower.Contains("arabic") || lower.Contains("naskh")))
+            score -= 500;
+        if (hints.HasThai && (HasLocalePrefix(info.LocalizedNames, "th") || lower.Contains("thai")))
+            score -= 500;
+
+        if (lower.Contains("sans") || lower.Contains("segoe") || lower.Contains("roboto") || lower.Contains("noto") || lower.Contains("system"))
+            score -= 100;
+
+        return score * 10 + styleRank;
+    }
+
+    private static bool HasLocalePrefix(Dictionary<string, string> localizedNames, string prefix)
+    {
+        foreach (var key in localizedNames.Keys)
+        {
+            if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static int GetFontPreferenceRank(string? familyName, string? subfamilyName, string? preferredFamilyName, string preferredStyle)
+        => GetFamilyRank(familyName, preferredFamilyName) * 10 + GetStyleRank(subfamilyName, preferredStyle);
+
+    private static int GetFamilyRank(string? familyName, string? preferredFamilyName)
+    {
+        if (string.IsNullOrWhiteSpace(familyName))
+            return 1000;
+        if (!string.IsNullOrWhiteSpace(preferredFamilyName)
+            && string.Equals(familyName, preferredFamilyName, StringComparison.OrdinalIgnoreCase))
+            return 0;
+
+        for (int i = 0; i < PreferredFallbackFamilies.Length; i++)
+        {
+            if (string.Equals(familyName, PreferredFallbackFamilies[i], StringComparison.OrdinalIgnoreCase))
+                return i + 1;
+        }
+
+        return 100;
+    }
+
+    private static int GetStyleRank(string? subfamilyName, string preferredStyle)
+    {
+        static string Normalize(string value) => value.Replace(" ", "").Replace("-", "").ToLowerInvariant();
+        string actual = Normalize(subfamilyName ?? string.Empty);
+        string requested = Normalize(preferredStyle);
+        if (!string.IsNullOrEmpty(requested) && actual == requested) return 0;
+        if (actual is "regular" or "normal" or "book" or "") return 1;
+        if (actual is "medium") return 2;
+        if (actual is "light" or "semibold" or "demibold" or "bold") return 3;
+        return 4;
+    }
+
+    private static bool IsLikelyIconOrSymbolFont(string? familyName)
+    {
+        if (string.IsNullOrWhiteSpace(familyName))
+            return false;
+        var normalized = familyName.Replace(" ", "").Replace("-", "").Replace("_", "").ToLowerInvariant();
+        foreach (var token in IconOrSymbolNameTokens)
+        {
+            if (normalized.Contains(token, StringComparison.Ordinal))
+                return true;
+        }
+        return string.Equals(normalized, "symbol", StringComparison.Ordinal);
     }
 
     // ════════════════════════════════════════════════════════════════

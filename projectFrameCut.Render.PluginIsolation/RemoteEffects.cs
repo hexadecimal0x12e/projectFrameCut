@@ -635,6 +635,99 @@ internal sealed class RemoteContinuousEffect : RemoteEffectBase, IContinuousEffe
 
 internal sealed class RemoteMixture(IPluginIsolationSession session, IsolationEffectDescriptor descriptor) : RemoteEffectBase(session, descriptor), IMixture
 {
+    public IPicture Mix(IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode targetPPB, int targetWidth, int targetHeight)
+    {
+        IPicture current = basePicture is null
+            ? projectFrameCut.Drawing.Base.Picture.PictureFP16.GenerateSolidColor(targetWidth, targetHeight, Half.Zero, Half.Zero, Half.Zero, Half.Zero)
+            : EffectPictureProcessing.Copy(basePicture);
+        try
+        {
+            for (int i = 0; i < layers.Count; i++)
+            {
+                var layer = layers[i];
+                var pos = layer.Position;
+                var top = layer.Picture;
+                IPicture? resized = null;
+                IPicture? opApplied = null;
+                try
+                {
+                    if (pos.TargetWidth > 0 && pos.TargetHeight > 0 && (top.Width != pos.TargetWidth || top.Height != pos.TargetHeight))
+                    {
+                        resized = EffectPictureProcessing.Resize(top, pos.TargetWidth, pos.TargetHeight, layer.PreserveAspect);
+                        top = resized;
+                    }
+                    float opacity = float.IsNaN(pos.Opacity) ? 1f : Math.Clamp(pos.Opacity, 0f, 1f);
+                    if (opacity < 1f)
+                    {
+                        opApplied = ApplyOpacity(top, (Half)opacity);
+                        top = opApplied;
+                    }
+                    var next = Mix(current, top, targetPPB, pos.TargetX, pos.TargetY, targetWidth, targetHeight);
+                    current.Dispose();
+                    current = next;
+                }
+                finally
+                {
+                    opApplied?.Dispose();
+                    resized?.Dispose();
+                }
+            }
+            var result = current;
+            current = null!;
+            return result;
+        }
+        finally
+        {
+            current?.Dispose();
+        }
+    }
+
+    private static IPicture ApplyOpacity(IPicture source, Half opacity)
+    {
+        var copy = EffectPictureProcessing.Copy(source);
+        if (copy is IHwAccelPicture gpu)
+        {
+            using (gpu) copy = gpu.Download();
+        }
+        if (copy is IPicture<Half> fp)
+        {
+            var src = new PictureReadChannels<Half>(fp);
+            var alpha = new Half[fp.Pixels];
+            if (fp.HasAlphaChannel && !src.Alpha.IsEmpty)
+                for (int i = 0; i < alpha.Length; i++) alpha[i] = src.Alpha[i] * opacity;
+            else
+                Array.Fill(alpha, opacity);
+            fp.a = alpha;
+            fp.HasAlphaChannel = true;
+            return fp;
+        }
+        if (copy is IPicture<ushort> p16)
+        {
+            var src = new PictureReadChannels<ushort>(p16);
+            var alpha = new Half[p16.Pixels];
+            if (p16.HasAlphaChannel && !src.Alpha.IsEmpty)
+                for (int i = 0; i < alpha.Length; i++) alpha[i] = src.Alpha[i] * opacity;
+            else
+                Array.Fill(alpha, opacity);
+            p16.a = alpha;
+            p16.HasAlphaChannel = true;
+            return p16;
+        }
+        if (copy is IPicture<byte> p8)
+        {
+            var src = new PictureReadChannels<byte>(p8);
+            var alpha = new Half[p8.Pixels];
+            if (p8.HasAlphaChannel && !src.Alpha.IsEmpty)
+                for (int i = 0; i < alpha.Length; i++) alpha[i] = src.Alpha[i] * opacity;
+            else
+                Array.Fill(alpha, opacity);
+            p8.a = alpha;
+            p8.HasAlphaChannel = true;
+            return p8;
+        }
+        return copy;
+    }
+
     public IPicture Mix(IPicture basePicture, IPicture topPicture, IPicture.PicturePixelMode targetPPB)
     {
         var request = IsolationEffectFrameRequestFactory.Create(basePicture, basePicture.Width, basePicture.Height, topPicture);

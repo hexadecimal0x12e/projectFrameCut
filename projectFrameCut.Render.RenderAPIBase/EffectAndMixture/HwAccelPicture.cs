@@ -47,7 +47,10 @@ public interface IHwAccelPictureEffect : IEffect
 
 public interface IHwAccelMixture : IMixture
 {
-    IHwAccelPicture MixHwAccel(IHwAccelPicture bottom, IHwAccelPicture top, IPicture.PicturePixelMode pixelMode, int x, int y, int width, int height);
+    IHwAccelPicture MixHwAccel(IHwAccelPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode pixelMode, int targetWidth, int targetHeight);
+
+    IHwAccelPicture MixHwAccel(IHwAccelPicture bottom, IHwAccelPicture top, IPicture.PicturePixelMode pixelMode, int x, int y, int width, int height)
+        => MixHwAccel(bottom, [new MixtureLayer(top, new projectFrameCut.Shared.ClipPositionTuple(x, y, top.Width, top.Height, false))], pixelMode, width, height);
 }
 
 public interface IHwAccelTransform : ITransform
@@ -276,32 +279,80 @@ public static class EffectPictureProcessing
         }
     }
 
-    public static IPicture Mix(IMixture mixture, IPicture bottom, IPicture top, IPicture.PicturePixelMode pixelMode, int x, int y, int width, int height)
+    public static IPicture Mix(IMixture mixture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode pixelMode, int targetWidth, int targetHeight)
+        => Mix(mixture, null, layers, pixelMode, targetWidth, targetHeight);
+
+    public static IPicture Mix(IMixture mixture, IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode pixelMode, int targetWidth, int targetHeight)
     {
         if (mixture is IHwAccelMixture accelerated)
         {
-            using var a = Upload(bottom);
-            using var b = Upload(top);
-            return Track(accelerated.MixHwAccel(a, b, pixelMode, x, y, width, height), a, b);
+            int totalCount = (basePicture is null ? 0 : 1) + layers.Count;
+            int residentCount = (basePicture is IHwAccelPicture ? 1 : 0);
+            for (int i = 0; i < layers.Count; i++)
+                if (layers[i].Picture is IHwAccelPicture) residentCount++;
+
+            bool useGpu = HwAccelPictureScope.Current is not null || totalCount == 0 || residentCount * 2 >= totalCount;
+            if (useGpu)
+            {
+                var temporary = new List<IHwAccelPicture>();
+                IHwAccelPicture? gpuBase = null;
+                IHwAccelPicture? gpuResult = null;
+                try
+                {
+                    if (basePicture is not null)
+                    {
+                        gpuBase = Upload(basePicture);
+                        if (!ReferenceEquals(gpuBase, basePicture)) temporary.Add(gpuBase);
+                    }
+                    // Keep existing IHwAccelPicture layers untouched without downloading them.
+                    var gpuLayers = new MixtureLayer[layers.Count];
+                    for (int i = 0; i < layers.Count; i++)
+                    {
+                        var layer = layers[i];
+                        var gpuLayer = Upload(layer.Picture);
+                        if (!ReferenceEquals(gpuLayer, layer.Picture)) temporary.Add(gpuLayer);
+                        gpuLayers[i] = new MixtureLayer(gpuLayer, layer.Position, layer.PreserveAspect);
+                    }
+                    gpuResult = accelerated.MixHwAccel(gpuBase, gpuLayers, pixelMode, targetWidth, targetHeight);
+                    return Track(gpuResult, gpuBase);
+                }
+                finally
+                {
+                    foreach (var temp in temporary)
+                        if (!ReferenceEquals(temp, gpuResult)) temp.Dispose();
+                }
+            }
         }
 
         if (mixture.AcceptsHwAccelPictures)
-            return mixture.Mix(bottom, top, pixelMode, x, y, width, height);
-        var left = Materialize(bottom);
-        var right = Materialize(top);
+            return mixture.Mix(basePicture, layers, pixelMode, targetWidth, targetHeight);
+
+        var cpuBase = basePicture is null ? null : Materialize(basePicture);
+        var cpuLayers = new MixtureLayer[layers.Count];
+        var cpuTemps = new List<IPicture>();
+        if (cpuBase is not null && !ReferenceEquals(cpuBase, basePicture)) cpuTemps.Add(cpuBase);
         IPicture? result = null;
         try
         {
-            return result = RequireFP16(mixture.Mix(left, right, pixelMode, x, y, width, height), $"Plugin {mixture.FromPlugin}, mixture {mixture.TypeName}/{mixture.Id}");
+            for (int i = 0; i < layers.Count; i++)
+            {
+                var layer = layers[i];
+                var mat = Materialize(layer.Picture);
+                if (!ReferenceEquals(mat, layer.Picture)) cpuTemps.Add(mat);
+                cpuLayers[i] = new MixtureLayer(mat, layer.Position, layer.PreserveAspect);
+            }
+            return result = RequireFP16(mixture.Mix(cpuBase, cpuLayers, pixelMode, targetWidth, targetHeight),
+                $"Plugin {mixture.FromPlugin}, mixture {mixture.TypeName}/{mixture.Id}");
         }
         finally
         {
-            if (!ReferenceEquals(left, bottom) && !ReferenceEquals(left, result))
-                left.Dispose();
-            if (!ReferenceEquals(right, top) && !ReferenceEquals(right, result))
-                right.Dispose();
+            foreach (var temp in cpuTemps)
+                if (!ReferenceEquals(temp, result)) temp.Dispose();
         }
     }
+
+    public static IPicture Mix(IMixture mixture, IPicture bottom, IPicture top, IPicture.PicturePixelMode pixelMode, int x, int y, int width, int height)
+        => Mix(mixture, bottom, [new MixtureLayer(top, new projectFrameCut.Shared.ClipPositionTuple(x, y, top.Width, top.Height, false))], pixelMode, width, height);
 
     public static IPicture Transform(ITransform transform, IPicture left, IPicture? right, float progress, TransformSide side, int width, int height)
     {

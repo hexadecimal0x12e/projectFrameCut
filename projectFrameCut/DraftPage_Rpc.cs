@@ -974,7 +974,7 @@ public partial class DraftPage
     {
         if (a.Has("MaskSourceType"))
         {
-            _ = MaskSources.Create(a.String("MaskSourceType")!);
+            _ = PluginManager.CreateMaskSource(a.String("MaskSourceType")!);
             clip.ExtraData[MaskClip.SourceTypeKey] = a.String("MaskSourceType")!;
         }
         if (a.Has("SourceArguments"))
@@ -986,7 +986,7 @@ public partial class DraftPage
     private async Task<object?> ExecuteGuiClipConfigurationAsync(GuiProjectOperation operation, GuiEditArgs a)
     {
         if (operation == GuiProjectOperation.GetMaskSourceType)
-            return MaskSources.GetAvailable().Where(s => !a.Has("TypeName") || s.TypeName.Equals(a.String("TypeName"), StringComparison.OrdinalIgnoreCase))
+            return PluginManager.GetAvailableMaskSources().Where(s => !a.Has("TypeName") || s.TypeName.Equals(a.String("TypeName"), StringComparison.OrdinalIgnoreCase))
                 .Select(s => new { s.TypeName, s.Fields }).ToArray();
         var current = GuiEditableClip(a.Guid("ClipId"));
         if (operation == GuiProjectOperation.GetClipProperties) return GuiClipProperties(current);
@@ -1178,7 +1178,7 @@ public partial class DraftPage
         }
         else if (operation == GuiProjectOperation.AddMaskClip)
         {
-            _ = MaskSources.Create(a.String("SourceType")!);
+            _ = PluginManager.CreateMaskSource(a.String("SourceType")!);
             dto.MetaData![MaskClip.SourceTypeKey] = a.String("SourceType")!;
             dto.MetaData["AllowFreeScaleResize"] = true;
         }

@@ -17,7 +17,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../projectFrameCut.Render.PluginIsolation/projectFrameCut.Render.PluginIsolation.csproj" />
-    <ProjectReference Include="../../projectFrameCut/projectFrameCut.csproj" AdditionalProperties="ProjectFrameCutWorkerHeadless=true" />
+    <ProjectReference Include="../../projectFrameCut/projectFrameCut.csproj" AdditionalProperties="ProjectFrameCutWorkerHeadless=true;ProjectFrameCutAndroidWorker=true" />
     <PackageReference Include="FFmpeg_droidFix.AutoGen" Version="8.1.0.2" />
   </ItemGroup>
 

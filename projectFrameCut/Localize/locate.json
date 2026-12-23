@@ -4042,6 +4042,50 @@
         "DontTranslate": false
       },
       {
+        "Id": "DraftPage_SessionUnconnected",
+        "Value": "\u8FDC\u7A0B\u670D\u52A1\u5668\u300C{server}\u300D\u76EE\u524D\u4E0D\u53EF\u8FBE\uFF0C\u60A8\u7684\u66F4\u6539\u65E0\u6CD5\u88AB\u63D0\u4EA4\u3002\r\u8BF7\u68C0\u67E5\u60A8\u7684\u7F51\u7EDC\u8FDE\u63A5\uFF0C\u7136\u540E\u518D\u8BD5\u4E00\u6B21\u3002\r\r\u9519\u8BEF\u6D88\u606F\uFF1A{message}",
+        "Mode": "InterpolationString",
+        "Args": [
+          {
+            "Key": "string",
+            "Value": "server"
+          },
+          {
+            "Key": "string",
+            "Value": "message"
+          }
+        ],
+        "ArgsComment": [
+          {
+            "Key": "server",
+            "Value": ""
+          },
+          {
+            "Key": "message",
+            "Value": ""
+          }
+        ],
+        "DontTranslate": false
+      },
+      {
+        "Id": "DraftPage_SessionUnconnected_Daemon",
+        "Value": "\u5B88\u62A4\u7A0B\u5E8F\u76EE\u524D\u6682\u65F6\u4E0D\u53EF\u8FBE\uFF0C\u60A8\u7684\u66F4\u6539\u65E0\u6CD5\u88AB\u63D0\u4EA4\u3002\r\u6B64\u95EE\u9898\u901A\u5E38\u4F1A\u81EA\u52A8\u89E3\u51B3\uFF0C\u4F60\u4E5F\u53EF\u4EE5\u9000\u51FA\u7136\u540E\u91CD\u65B0\u8FDB\u5165\u9879\u76EE\u6765\u4FEE\u590D\u6B64\u95EE\u9898\u3002\r\r\u9519\u8BEF\u6D88\u606F\uFF1A{message}",
+        "Mode": "InterpolationString",
+        "Args": [
+          {
+            "Key": "string",
+            "Value": "message"
+          }
+        ],
+        "ArgsComment": [
+          {
+            "Key": "message",
+            "Value": ""
+          }
+        ],
+        "DontTranslate": false
+      },
+      {
         "Id": "DraftPage_Tasks_CancelWarn",
         "Value": "\u4F60\u786E\u8BA4\u8981\u53D6\u6D88\u4EFB\u52A1\u300C{name}\u300D\u5417\uFF1F\r\u8FD9\u53EF\u80FD\u4F1A\u5BFC\u81F4\u65E0\u6CD5\u633D\u56DE\u7684\u635F\u5931\uFF01",
         "Mode": "InterpolationString",
@@ -8918,7 +8962,7 @@
       },
       {
         "Id": "InteractableEditor_RealtimePreviewMode",
-        "Value": "\u5B9E\u65F6\u6A21\u5F0F\uFF08\u5355\u6B21\u8986\u76D6\uFF09",
+        "Value": "\u4F7F\u7528\u5B9E\u65F6\u6A21\u5F0F",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -14019,50 +14063,6 @@
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "DraftPage_SessionUnconnected",
-        "Value": "\u8FDC\u7A0B\u670D\u52A1\u5668\u300C{server}\u300D\u76EE\u524D\u4E0D\u53EF\u8FBE\uFF0C\u60A8\u7684\u66F4\u6539\u65E0\u6CD5\u88AB\u63D0\u4EA4\u3002\r\u8BF7\u68C0\u67E5\u60A8\u7684\u7F51\u7EDC\u8FDE\u63A5\uFF0C\u7136\u540E\u518D\u8BD5\u4E00\u6B21\u3002\r\r\u9519\u8BEF\u6D88\u606F\uFF1A{message}",
-        "Mode": "InterpolationString",
-        "Args": [
-          {
-            "Key": "string",
-            "Value": "server"
-          },
-          {
-            "Key": "string",
-            "Value": "message"
-          }
-        ],
-        "ArgsComment": [
-          {
-            "Key": "server",
-            "Value": ""
-          },
-          {
-            "Key": "message",
-            "Value": ""
-          }
-        ],
-        "DontTranslate": false
-      },
-      {
-        "Id": "DraftPage_SessionUnconnected_Daemon",
-        "Value": "\u5B88\u62A4\u7A0B\u5E8F\u76EE\u524D\u6682\u65F6\u4E0D\u53EF\u8FBE\uFF0C\u60A8\u7684\u66F4\u6539\u65E0\u6CD5\u88AB\u63D0\u4EA4\u3002\r\u6B64\u95EE\u9898\u901A\u5E38\u4F1A\u81EA\u52A8\u89E3\u51B3\uFF0C\u4F60\u4E5F\u53EF\u4EE5\u9000\u51FA\u7136\u540E\u91CD\u65B0\u8FDB\u5165\u9879\u76EE\u6765\u4FEE\u590D\u6B64\u95EE\u9898\u3002\r\r\u9519\u8BEF\u6D88\u606F\uFF1A{message}",
-        "Mode": "InterpolationString",
-        "Args": [
-          {
-            "Key": "string",
-            "Value": "message"
-          }
-        ],
-        "ArgsComment": [
-          {
-            "Key": "message",
-            "Value": ""
-          }
-        ],
         "DontTranslate": false
       }
     ],

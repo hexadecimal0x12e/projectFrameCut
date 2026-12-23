@@ -38,7 +38,7 @@ internal sealed class AndroidProjectWorker(string root, string logPath) : IAsync
     internal static AndroidProjectWorkerMode ConfiguredMode =>
         Enum.TryParse<AndroidProjectWorkerMode>(SettingsManager.GetSetting(ModeSetting), out var mode) && Enum.IsDefined(mode)
             ? mode
-            : AndroidProjectWorkerMode.InProcess;
+            : AndroidProjectWorkerMode.MultiProcess;
 
     internal static AndroidWorkerLaunchMethod ConfiguredLaunchMethod =>
         Enum.TryParse<AndroidWorkerLaunchMethod>(SettingsManager.GetSetting(LaunchMethodSetting), out var method) && Enum.IsDefined(method)

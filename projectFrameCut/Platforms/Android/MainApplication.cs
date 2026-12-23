@@ -43,11 +43,19 @@ namespace projectFrameCut.Platforms.Android
                     }
                 }
             }
-#if !DEBUG
-            // use https://github.com/Kyant0/Fishnet to capture Android crashes
-            Com.Kyant.Fishnet.Fishnet.Init(this, loggingDir ?? FileSystem.AppDataDirectory);
-#endif
 
+            if (DeviceInfo.DeviceType != DeviceType.Virtual)
+            {
+                try
+                {
+                    // use https://github.com/Kyant0/Fishnet to capture Android crashes
+                    Com.Kyant.Fishnet.Fishnet.Init(this, loggingDir ?? FileSystem.AppDataDirectory);
+                }
+                catch (Exception ex) when (ex is Java.Lang.UnsatisfiedLinkError or DllNotFoundException)
+                {
+                    Log(ex, "Initialize Fishnet crash handler");
+                }
+            }
         }
 
         protected override MauiApp CreateMauiApp() => MauiProgram.CreateMauiApp();

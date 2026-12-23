@@ -247,7 +247,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
                 startInfo.ArgumentList.Add($"--projectRoot={_projectRoot}");
             }
             startInfo.ArgumentList.Add($"--ffmpegRoot={ffmpeg.RootPath}");
-#if WINDOWS || LINUX || HEADLESS
+#if WINDOWS || LINUX || (HEADLESS && !ANDROID_WORKER)
             startInfo.ArgumentList.Add($"--previewAcceleratorDeviceName={AcceleratorsManager.GetConfiguration().MainAcceleratorName}");
 #endif
             startInfo.ArgumentList.Add($"--locale={Localized._LocaleId_}");
@@ -466,7 +466,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
                 Add("target", options.WriteToVoid ? "void" : "all");
                 Add("userDataRoot", options.UserDataRoot);
                 Add("dataRoot", MauiProgram.BasicDataPath);
-#if WINDOWS || LINUX || HEADLESS
+#if WINDOWS || LINUX || (HEADLESS && !ANDROID_WORKER)
                 var accelerators = AcceleratorsManager.GetConfiguration();
                 Add("acceleratorDeviceName", accelerators.MainAcceleratorName);
                 Add("acceleratorDeviceNames", string.Join(",", accelerators.RenderingAcceleratorNames));

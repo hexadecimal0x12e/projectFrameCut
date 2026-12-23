@@ -6,6 +6,8 @@ using projectFrameCut.Render.RenderAPIBase.Plugins;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.RPCProtocol;
+using projectFrameCut.Render.Sources;
 using projectFrameCut.Shared;
 using System;
 using System.Collections.Concurrent;
@@ -510,6 +512,49 @@ namespace projectFrameCut.Render.Plugin
             Logger.Log($"Created virtual audio source '{typeName}' from plugin '{plugin.PluginID}'.");
             return source;
         }
+
+        /// <summary>
+        /// Create a registered mask source, or open an external RPC / project external mask source path.
+        /// When <paramref name="pluginId"/> is omitted, the type name must be unique across loaded plugins.
+        /// </summary>
+        public static IMaskSource CreateMaskSource(string typeName, string? pluginId = null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(typeName);
+            IPluginBase plugin;
+            if (!string.IsNullOrWhiteSpace(pluginId))
+            {
+                plugin = LoadedPlugins.GetValueOrDefault(pluginId)
+                    ?? throw new KeyNotFoundException($"Plugin '{pluginId}' was not found.");
+            }
+            else
+            {
+                if (RemoteRpcMaskSource.IsPath(typeName)) return RemoteRpcMaskSource.Open(typeName);
+                if (ProjectExternalMaskSource.IsPath(typeName)) return ProjectExternalMaskSource.Open(typeName);
+                var providers = LoadedPlugins.Values.Where(p => p.MaskSourceProvider.ContainsKey(typeName)).ToArray();
+                if (providers.Length == 0) throw new NotSupportedException($"No mask source registered for '{typeName}'.");
+                if (providers.Length > 1)
+                    throw new InvalidOperationException($"Multiple plugins provide mask source '{typeName}': {string.Join(", ", providers.Select(p => p.PluginID))}. Specify the plugin ID.");
+                plugin = providers[0];
+            }
+            if (!plugin.MaskSourceProvider.TryGetValue(typeName, out var factory))
+                throw new NotSupportedException($"Mask source '{typeName}' is not provided by plugin '{plugin.PluginID}'.");
+            var source = factory() ?? throw new InvalidOperationException($"Mask source factory '{typeName}' returned null.");
+            if (!string.Equals(source.TypeName, typeName, StringComparison.Ordinal))
+                throw new InvalidOperationException($"Mask source factory '{typeName}' returned '{source.TypeName}'.");
+            return source;
+        }
+
+        /// <summary>
+        /// Lists all available mask sources from loaded plugins, external RPC clients, and project external source hosts.
+        /// </summary>
+        public static IEnumerable<IMaskSource> GetAvailableMaskSources() =>
+            LoadedPlugins.Values.SelectMany(p => p.MaskSourceProvider)
+                .Where(p => !RemoteRpcMaskSource.IsPath(p.Key) && !ProjectExternalMaskSource.IsPath(p.Key))
+                .DistinctBy(p => p.Key, StringComparer.Ordinal)
+                .OrderBy(p => p.Key, StringComparer.Ordinal)
+                .Select(p => p.Value())
+            .Concat(ExternalMaskSourceRegistry.List().Sources.Select(s => new RemoteRpcMaskSource(s)))
+            .Concat(ProjectExternalSourceRuntime.Current.GetMaskSources().Select(s => new ProjectExternalMaskSource(s.ClientId, s)));
 
         public static IVideoWriter CreateVideoWriter(string codec)
         {

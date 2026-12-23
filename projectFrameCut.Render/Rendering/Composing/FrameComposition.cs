@@ -41,6 +41,34 @@ internal static class FrameComposition
             if (!ReferenceEquals(source, picture)) Release(source);
             return picture;
         }
+        var pendingLayers = new List<MixtureLayer>();
+        var pendingClips = new List<IClip>();
+        IMixture? batchMixture = null;
+
+        void FlushBatch()
+        {
+            if (pendingLayers.Count == 0) return;
+            var activeMixture = batchMixture ?? ClassicOverlayMixture.Default;
+            using var blendTiming = RenderFrameDiagnostics.Current?.Measure($"Blend ({activeMixture.GetType().Name}, {pendingLayers.Count} layers)");
+            IPicture? baseInput = result;
+            if (baseInput is null && PreviewRenderComposer.RequiresBackdrop(pendingClips[0]))
+                baseInput = blankFrame;
+            var mixed = Track(EffectPictureProcessing.Mix(activeMixture, baseInput, pendingLayers,
+                IPicture.PicturePixelMode.Float16Picture, options.TargetWidth, options.TargetHeight));
+            if (result is not null && !ReferenceEquals(result, mixed)) Release(result);
+            for (int i = 0; i < pendingLayers.Count; i++)
+            {
+                var lp = pendingLayers[i].Picture;
+                if (!ReferenceEquals(lp, mixed)) Release(lp);
+            }
+            for (int i = 0; i < pendingClips.Count; i++)
+                pendingClips[i].EffectStagePlan?.Complete(pendingClips[i], EffectStage.Composition, frameIndex);
+            result = mixed;
+            pendingLayers.Clear();
+            pendingClips.Clear();
+            batchMixture = null;
+        }
+
         try
         {
             foreach (var (activeClip, content) in activeClips)
@@ -50,6 +78,7 @@ internal static class FrameComposition
                 {
                     if (options.RenderOutputs is { } outputs && outputs.Contains(marker.Id))
                     {
+                        FlushBatch();
                         var lower = result ?? blankFrame;
                         outputs.Capture(marker, frameIndex, lower, token);
                     }
@@ -64,42 +93,60 @@ internal static class FrameComposition
                 IPicture frame;
                 using (RenderFrameDiagnostics.Current?.Measure("Copy picture"))
                     frame = Track(DynamicEffectGraph.CopyPicture(content.Picture));
-                frame = Replace(frame, EffectRuntimeDefaults.ApplyOpacity(frame, content.Position.Opacity));
-                int x = 0, y = 0;
-                if (!content.IsCanvas)
+
+                if (clipLocalOutput && !content.IsCanvas)
                 {
+                    FlushBatch();
+                    frame = Replace(frame, EffectRuntimeDefaults.ApplyOpacity(frame, content.Position.Opacity));
                     using var layoutTiming = RenderFrameDiagnostics.Current?.Measure("Layout, resize and rotation");
                     var pos = content.Position;
                     if (pos.TargetWidth > 0 && pos.TargetHeight > 0 && (frame.Width != pos.TargetWidth || frame.Height != pos.TargetHeight))
                         frame = Replace(frame, Resize(frame, pos.TargetWidth, pos.TargetHeight, content.PreserveAspect));
-                    x = ScaleCoordinateToTarget(pos.TargetX, options.ProjectRelativeWidth, options.TargetWidth);
-                    y = ScaleCoordinateToTarget(pos.TargetY, options.ProjectRelativeHeight, options.TargetHeight);
-                    if (options.AutoCenterImplicitClip && (content.CenterImplicit ?? ShouldAutoCenterImplicitClip(content.Clip)) && y == 0 && frame.Height < options.TargetHeight)
-                        y += (options.TargetHeight - frame.Height) / 2;
                     frame = Replace(frame, VideoClipRotation.Rotate(frame, pos.Rotation));
-                    if (clipLocalOutput)
-                    {
-                        output = keepHwAccelPicture ? frame : EffectPictureProcessing.Materialize(frame);
-                        return output;
-                    }
-                    x += (int)Math.Round((pos.TargetWidth - frame.Width) / 2d);
-                    y += (int)Math.Round((pos.TargetHeight - frame.Height) / 2d);
+                    output = keepHwAccelPicture ? frame : EffectPictureProcessing.Materialize(frame);
+                    return output;
                 }
-                if (result is null && !PreviewRenderComposer.RequiresBackdrop(content.Clip)
-                    && !frame.HasAlphaChannel
-                    && x == 0 && y == 0 && frame.Width == options.TargetWidth && frame.Height == options.TargetHeight)
-                    result = frame;
+
+                var posEff = content.Position;
+                ClipPositionTuple layerPos;
+                if (content.IsCanvas)
+                {
+                    layerPos = new ClipPositionTuple(0, 0, frame.Width, frame.Height, false, 0, posEff.Opacity);
+                }
                 else
                 {
-                    using var blendTiming = RenderFrameDiagnostics.Current?.Measure($"Blend ({(content.Clip.MixtureInstance ?? ClassicOverlayMixture.Default).GetType().Name})");
-                    var mixed = Track(EffectPictureProcessing.Mix(content.Clip.MixtureInstance ?? ClassicOverlayMixture.Default,
-                        result ?? blankFrame, frame, IPicture.PicturePixelMode.Float16Picture, x, y, options.TargetWidth, options.TargetHeight));
-                    if (result is not null && !ReferenceEquals(result, mixed)) Release(result);
-                    if (!ReferenceEquals(frame, mixed)) Release(frame);
-                    result = mixed;
+                    int targetW = posEff.TargetWidth > 0 ? posEff.TargetWidth : frame.Width;
+                    int targetH = posEff.TargetHeight > 0 ? posEff.TargetHeight : frame.Height;
+                    if (content.PreserveAspect && posEff.TargetWidth > 0 && posEff.TargetHeight > 0)
+                    {
+                        if ((double)frame.Width / frame.Height > (double)targetW / targetH)
+                            targetH = Math.Max(1, (int)Math.Round((double)targetW * frame.Height / frame.Width, MidpointRounding.AwayFromZero));
+                        else
+                            targetW = Math.Max(1, (int)Math.Round((double)targetH * frame.Width / frame.Height, MidpointRounding.AwayFromZero));
+                    }
+                    int x = ScaleCoordinateToTarget(posEff.TargetX, options.ProjectRelativeWidth, options.TargetWidth);
+                    int y = ScaleCoordinateToTarget(posEff.TargetY, options.ProjectRelativeHeight, options.TargetHeight);
+                    if (options.AutoCenterImplicitClip && (content.CenterImplicit ?? ShouldAutoCenterImplicitClip(content.Clip)) && y == 0 && targetH < options.TargetHeight)
+                        y += (options.TargetHeight - targetH) / 2;
+                    // Align rotation center to the original posEff target box when resized/rotated.
+                    if (posEff.TargetWidth > 0 && posEff.TargetHeight > 0 && (targetW != posEff.TargetWidth || targetH != posEff.TargetHeight))
+                    {
+                        x += (int)Math.Round((posEff.TargetWidth - targetW) / 2d);
+                        y += (int)Math.Round((posEff.TargetHeight - targetH) / 2d);
+                    }
+                    layerPos = new ClipPositionTuple(x, y, targetW, targetH, false, posEff.Rotation, posEff.Opacity);
                 }
-                content.Clip.EffectStagePlan?.Complete(content.Clip, EffectStage.Composition, frameIndex);
+
+                var clipMixture = content.Clip.MixtureInstance ?? ClassicOverlayMixture.Default;
+                if (pendingLayers.Count > 0 && !ReferenceEquals(batchMixture, clipMixture))
+                {
+                    FlushBatch();
+                }
+                batchMixture = clipMixture;
+                pendingLayers.Add(new MixtureLayer(frame, layerPos, content.PreserveAspect));
+                pendingClips.Add(content.Clip);
             }
+            FlushBatch();
             if (result is not null && (result.Width != options.TargetWidth || result.Height != options.TargetHeight))
             {
                 using var resizeTiming = RenderFrameDiagnostics.Current?.Measure("Resize output");

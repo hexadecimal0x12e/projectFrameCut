@@ -282,7 +282,7 @@ internal sealed class FrameHashAnalysis(IReadOnlyList<IClip> clips, Cancellation
 
     private static object DescribeMaskSource(MaskClip clip)
     {
-        var source = MaskSources.Create(clip.SourceType);
+        var source = PluginManager.CreateMaskSource(clip.SourceType);
         if (!source.IsDeterministic) throw new UnhashableInputException();
         return new { source.TypeName, Module = source.GetType().Module.ModuleVersionId, clip.SourceArguments,
             Identity = SourceFingerprint(clip.SourceType) };

@@ -60,7 +60,7 @@ public sealed class MaskClip : IRotatableClip
         var copy = (MaskClip)ClipArgumentHandler.Handle(this,
             arguments.Where(p => !p.Key.StartsWith(ArgumentPrefix, StringComparison.Ordinal)).ToDictionary());
         copy.SourceArguments = new(SourceArguments);
-        var source = MaskSources.Create(SourceType);
+        var source = PluginManager.CreateMaskSource(SourceType);
         foreach (var (key, value) in arguments.Where(p => p.Key.StartsWith(ArgumentPrefix, StringComparison.Ordinal)))
         {
             copy.SourceArguments[key[ArgumentPrefix.Length..]] = source.ReadArgument(key[ArgumentPrefix.Length..], value);
@@ -72,7 +72,7 @@ public sealed class MaskClip : IRotatableClip
 
     public static IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> SourceFields(Dictionary<string, object> data)
     {
-        var source = MaskSources.Create(data.GetValueOrDefault(SourceTypeKey)?.ToString() ?? "Blur");
+        var source = PluginManager.CreateMaskSource(data.GetValueOrDefault(SourceTypeKey)?.ToString() ?? "Blur");
         return source.Fields.ToDictionary(f => ArgumentPrefix + f.Id, f => new ClipArgumentFieldDescriptor
         {
             Id = ArgumentPrefix + f.Id,
@@ -131,7 +131,7 @@ public sealed class MaskClip : IRotatableClip
     public void ReInit(IPicture.PicturePixelMode pixelMode)
     {
         ClipInitializationFailure.Clear(this);
-        Source = MaskSources.Create(SourceType);
+        Source = PluginManager.CreateMaskSource(SourceType);
         SourceArguments = Source.Fields.ToDictionary(f => f.Id, f => Source.ReadArgument(f.Id,
             ExtraData.GetValueOrDefault(SourceArgumentKeyPrefix + f.Id)));
         EffectHelper.ResolveClipEffects(this);

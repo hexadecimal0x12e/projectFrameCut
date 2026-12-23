@@ -31,6 +31,21 @@ internal sealed class MetalResidentPictureContext : ResidentPictureContext
         return MetalExecutionHelper.Device.CreateComputePipelineState(function, out error) ?? throw new InvalidOperationException(error?.LocalizedDescription);
     }
 
+    internal override bool SupportsBufferPack => true;
+
+    protected override void CopyBuffer(ResidentBuffer source, ResidentBuffer destination, int destinationByteOffset)
+    {
+        BeginSubmission();
+        var cb = queue.CommandBuffer() ?? throw new InvalidOperationException("Could not create picture command buffer.");
+        KeepUntilComplete(cb);
+        using var blit = cb.BlitCommandEncoder ?? throw new InvalidOperationException("Could not create picture blit encoder.");
+        blit.CopyFromBuffer(((Buffer)source).Data, 0, ((Buffer)destination).Data, (nuint)destinationByteOffset, (nuint)source.Length);
+        blit.EndEncoding();
+        commands.EnsureCapacity(commands.Count + 1);
+        cb.Commit();
+        commands.Add(cb);
+    }
+
     protected override ResidentBuffer CreateBuffer(int length) => new Buffer(MetalExecutionHelper.Device.CreateBuffer((nuint)length, MTLResourceOptions.StorageModeShared) ?? throw new InvalidOperationException("Could not allocate GPU image."), length);
     protected override void WriteBuffer(ResidentBuffer buffer, byte[] values) => Marshal.Copy(values, 0, ((Buffer)buffer).Data.Contents, values.Length);
     protected override byte[] Read(ResidentBuffer buffer)

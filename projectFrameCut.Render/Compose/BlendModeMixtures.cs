@@ -24,6 +24,37 @@ namespace projectFrameCut.Render.Compose
         public Dictionary<string, object> Parameters { get; set; }
         public string? BindedEffectProvidingSystemID { get; set; }
 
+        public virtual IPicture Mix(IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode targetPPB, int targetWidth, int targetHeight)
+        {
+            if (targetWidth <= 0 || targetHeight <= 0)
+                throw new ArgumentException("targetWidth and targetHeight must be positive.");
+
+            long started = Stopwatch.GetTimestamp();
+            var step = new OverlayedPictureProcessStack
+            {
+                BaseSteps = basePicture?.ProcessStack ?? [],
+                TopSteps = layers.Count > 0 ? layers[^1].Picture.ProcessStack : [],
+                OperationDisplayName = "Blend mode effect",
+                Operator = GetType(),
+                ProcessingFuncStackTrace = ClassicOverlayMixture.CaptureStackTraces ? new(true) : null,
+            };
+            var type = GetType();
+            if (type.IsGenericType) type = type.GetGenericTypeDefinition();
+            CompositionMode? mode = type == typeof(AddMixture) || type == typeof(AddMixture<>) ? CompositionMode.Add
+                : type == typeof(SubtractMixture) || type == typeof(SubtractMixture<>) ? CompositionMode.Subtract
+                : type == typeof(MultiplyMixture) || type == typeof(MultiplyMixture<>) ? CompositionMode.Multiply
+                : type == typeof(ScreenMixture) || type == typeof(ScreenMixture<>) ? CompositionMode.Screen
+                : type == typeof(OverlayBlendMixture) || type == typeof(OverlayBlendMixture<>) ? CompositionMode.Overlay
+                : type == typeof(DarkenMixture) || type == typeof(DarkenMixture<>) ? CompositionMode.Darken
+                : type == typeof(LightenMixture) || type == typeof(LightenMixture<>) ? CompositionMode.Lighten
+                : type == typeof(DifferenceMixture) || type == typeof(DifferenceMixture<>) ? CompositionMode.Difference : null;
+            var result = PictureCompositor.MixBatch(basePicture, layers, targetPPB, targetWidth, targetHeight,
+                mode ?? CompositionMode.Add, useApproximatePath: false, mode is null ? BlendChannels : null);
+            result.ProcessStack = [step];
+            step.Elapsed = Stopwatch.GetElapsedTime(started);
+            return result;
+        }
+
         public virtual IPicture Mix(IPicture basePicture, IPicture topPicture, IPicture.PicturePixelMode targetPPB) => MixInternal(basePicture, topPicture, targetPPB, resizeTopWhenDimensionMismatch: true, topStartX: 0, topStartY: 0, targetWidth: basePicture.Width, targetHeight: basePicture.Height);
         public virtual IPicture Mix(IPicture basePicture, IPicture topPicture, IPicture.PicturePixelMode targetPPB, int topStartX, int topStartY, int targetWidth, int targetHeight)
         {

@@ -1003,6 +1003,14 @@
         "DontTranslate": false
       },
       {
+        "Id": "Edit_PreviewRealtimeMode",
+        "Value": "\u5B9E\u65F6\u9884\u89C8\u6A21\u5F0F",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "Edit_PreviewWarmupEnabled",
         "Value": "\u9884\u89C8\u9884\u70ED",
         "Mode": "ConstString",
@@ -1359,6 +1367,14 @@
         "DontTranslate": false
       },
       {
+        "Id": "General_UserData_Open",
+        "Value": "\u6253\u5F00\u7528\u6237\u6570\u636E\u76EE\u5F55",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
         "Id": "General_UserData_Open_Android",
         "Value": "\u5982\u679C\u6CA1\u6709\u4EFB\u4F55\u7A0B\u5E8F\u88AB\u6253\u5F00\uFF0C\u4F60\u53EF\u4EE5\u6253\u5F00\u8BBE\u5907\u4E0A\u7684\u6587\u4EF6\u7BA1\u7406\u5668 \uFF0C\u8F6C\u5230 \u5185\u90E8\u5B58\u50A8-\u003EAndroid-\u003Edata-\u003E{pfm}\uFF0C\u5373\u53EF\u627E\u5230\u7528\u6237\u6570\u636E\u3002\r\u5982\u679C\u4F60\u4ECD\u7136\u627E\u4E0D\u5230\u7528\u6237\u6570\u636E\uFF0C\u8BF7\u53C2\u9605\u652F\u6301\u6587\u6863\u3002",
         "Mode": "InterpolationString",
@@ -1392,6 +1408,14 @@
             "Value": ""
           }
         ],
+        "DontTranslate": false
+      },
+      {
+        "Id": "General_UserData_OpenCache",
+        "Value": "\u6253\u5F00\u7F13\u5B58\u76EE\u5F55",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
         "DontTranslate": false
       },
       {
@@ -3890,30 +3914,6 @@
       {
         "Id": "Security_Script_EnableScript",
         "Value": "\u542F\u7528 PowerShell \u811A\u672C\u5F15\u64CE",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "General_UserData_OpenCache",
-        "Value": "\u6253\u5F00\u7F13\u5B58\u76EE\u5F55",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "General_UserData_Open",
-        "Value": "\u6253\u5F00\u7528\u6237\u6570\u636E\u76EE\u5F55",
-        "Mode": "ConstString",
-        "Args": [],
-        "ArgsComment": [],
-        "DontTranslate": false
-      },
-      {
-        "Id": "Edit_PreviewRealtimeMode",
-        "Value": "\u5B9E\u65F6\u9884\u89C8\u6A21\u5F0F\uFF08\u4E0D\u7F13\u51B2\u3001\u4E0D\u7F13\u5B58\uFF09",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],

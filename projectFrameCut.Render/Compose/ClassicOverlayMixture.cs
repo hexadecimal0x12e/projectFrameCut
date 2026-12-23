@@ -35,6 +35,29 @@ namespace projectFrameCut.Render.Compose
             _ => EnableApproximatePath,
         };
 
+        public virtual IPicture Mix(IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode targetPPB, int targetWidth, int targetHeight)
+        {
+            if (targetWidth <= 0 || targetHeight <= 0)
+                throw new ArgumentException("targetWidth and targetHeight must be positive.");
+
+            long started = Stopwatch.GetTimestamp();
+            var step = new OverlayedPictureProcessStack
+            {
+                BaseSteps = basePicture?.ProcessStack ?? [],
+                TopSteps = layers.Count > 0 ? layers[^1].Picture.ProcessStack : [],
+                OperationDisplayName = "Overlay effect",
+                Operator = GetType(),
+                ProcessingFuncStackTrace = CaptureStackTraces ? new(true) : null,
+            };
+            bool custom = GetType() != typeof(ClassicOverlayMixture) && !(GetType().IsGenericType && GetType().GetGenericTypeDefinition() == typeof(ClassicOverlayMixture<>));
+            PictureCompositor.ChannelBlend? blend = custom ? ((int)targetPPB == 8 ? Blend8 : Blend16) : null;
+            var result = PictureCompositor.MixBatch(basePicture, layers, targetPPB, targetWidth, targetHeight,
+                CompositionMode.Normal, UseApproximatePath, blend, custom ? BlendBrightness : null);
+            result.ProcessStack = [step];
+            step.Elapsed = Stopwatch.GetElapsedTime(started);
+            return result;
+        }
+
         public virtual IPicture Mix(IPicture basePicture, IPicture topPicture, IPicture.PicturePixelMode targetPPB) => MixInternal(basePicture, topPicture, targetPPB, true, 0, 0, basePicture.Width, basePicture.Height);
         public virtual IPicture Mix(IPicture basePicture, IPicture topPicture, IPicture.PicturePixelMode targetPPB, int topStartX, int topStartY, int targetWidth, int targetHeight)
         {

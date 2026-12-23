@@ -3,6 +3,9 @@ using projectFrameCut.Render.Effect;
 using projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders;
 using projectFrameCut.DraftStuff;
 using projectFrameCut.Render.HwAccelEngine;
+#if ANDROID
+using projectFrameCut.Render.HwAccelEngine.Platforms.Android.Native;
+#endif
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.Rendering;
@@ -26,6 +29,10 @@ public partial class RenderSettingPage : ContentPage
 #if WINDOWS || LINUX
     AcceleratorDeviceInfo[] AcceleratorDevices = Array.Empty<AcceleratorDeviceInfo>();
     Task<AcceleratorDeviceInfo[]>? acceleratorDiscovery;
+#elif ANDROID
+    AndroidGpuBackendStatus? androidVulkanStatus;
+    AndroidGpuBackendStatus? androidOpenGLStatus;
+    Task? androidGpuProbeTask;
 #endif
 
     Dictionary<EffectImplementType, string> LocalizedImplementTypes = new Dictionary<EffectImplementType, string>
@@ -130,6 +137,12 @@ public partial class RenderSettingPage : ContentPage
         AcceleratorDevices = (await (acceleratorDiscovery ??= Task.Run(AcceleratorsManager.DiscoverDevices)))
             .Where(IsSelectableAccelerator)
             .ToArray();
+#elif ANDROID
+        await (androidGpuProbeTask ??= Task.Run(() =>
+        {
+            androidVulkanStatus = AndroidGpuCapabilities.ProbeVulkan(requireSpirv: true);
+            androidOpenGLStatus = AndroidGpuCapabilities.ProbeOpenGL(compileShader: true);
+        }));
 #endif
         BuildPPB();
     }
@@ -233,7 +246,16 @@ public partial class RenderSettingPage : ContentPage
 #elif ANDROID
         rootPPB
             .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.Render_AccelOptsTitle, SettingLocalizedResources.Render_AccelOptsSubTitle))
-            .AddPicker("render_AndroidHWAccelType", SettingLocalizedResources.Render_AndroidHwAccleImpType, AndroidHWAccelImpTypeMapping.Keys.ToArray(), AndroidHWAccelImpTypeMapping.ReverseLookup(GetSetting("render_AndroidHWAccelType", "vulkan"), SettingLocalizedResources.Render_AndroidHwAccleImpType_Vulkan));
+            .AddPicker("render_AndroidHWAccelType", SettingLocalizedResources.Render_AndroidHwAccleImpType, AndroidHWAccelImpTypeMapping.Keys.ToArray(), AndroidHWAccelImpTypeMapping.ReverseLookup(GetSetting("render_AndroidHWAccelType", "vulkan"), SettingLocalizedResources.Render_AndroidHwAccleImpType_Vulkan))
+            .AppendWhen(androidVulkanStatus.HasValue || androidOpenGLStatus.HasValue, p =>
+            {
+                var statusLines = new List<string>();
+                if (androidVulkanStatus is { } vk)
+                    statusLines.Add(vk.Supported ? $"Vulkan: ✓ {vk.DeviceInfo}" : $"Vulkan: ✗ {vk.Reason}");
+                if (androidOpenGLStatus is { } gl)
+                    statusLines.Add(gl.Supported ? $"OpenGL ES: ✓ {gl.DeviceInfo}" : $"OpenGL ES: ✗ {gl.Reason}");
+                p.AddText(string.Join("\n", statusLines), fontSize: 12);
+            });
 #endif
 
         if (showMoreOpts)
@@ -434,6 +456,17 @@ public partial class RenderSettingPage : ContentPage
                 case "render_AndroidHWAccelType":
                     {
                         var type = AndroidHWAccelImpTypeMapping.TryGetValue(args.Value as string, out var hwt) ? hwt : "vulkan";
+#if ANDROID
+                        var status = type == "vulkan"
+                            ? (androidVulkanStatus ??= AndroidGpuCapabilities.ProbeVulkan(requireSpirv: true))
+                            : (androidOpenGLStatus ??= AndroidGpuCapabilities.ProbeOpenGL(compileShader: true));
+                        if (!status.Supported)
+                        {
+                            await DisplayAlertAsync(Localized._Error, status.Reason ?? $"The '{type}' GPU backend is not supported on this device.", Localized._OK);
+                            BuildPPB();
+                            return;
+                        }
+#endif
                         WriteSetting("render_AndroidHWAccelType", type);
                         await MainSettingsPage.RebootApp(this);
                         return;

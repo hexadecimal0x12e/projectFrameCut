@@ -119,6 +119,21 @@ public static class EffectRuntimeDefaults
     {
         public bool AcceptsHwAccelPictures => true;
 
+        public override IPicture Mix(IPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode targetPPB, int targetWidth, int targetHeight) => Execute(
+            "Mixture", "ClassicOverlayMixture", EffectImplementType.HwAcceleration, [],
+            e =>
+            {
+                bool hasResident = basePicture is IHwAccelPicture;
+                if (!hasResident)
+                {
+                    for (int i = 0; i < layers.Count; i++)
+                        if (layers[i].Picture is IHwAccelPicture) { hasResident = true; break; }
+                }
+                return HwAccelPictureScope.Current is null && !hasResident
+                    ? ((IMixture)e).Mix(basePicture, layers, targetPPB, targetWidth, targetHeight)
+                    : EffectPictureProcessing.Mix((IMixture)e, basePicture, layers, targetPPB, targetWidth, targetHeight);
+            });
+
         public override IPicture Mix(IPicture basePicture, IPicture topPicture, IPicture.PicturePixelMode targetPPB) => Execute(
             "Mixture", "ClassicOverlayMixture", EffectImplementType.HwAcceleration, [],
             e =>

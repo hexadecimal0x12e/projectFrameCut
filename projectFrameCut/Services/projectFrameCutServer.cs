@@ -418,7 +418,7 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
         var editingToken = GetPrivateToken("PJFC_MANAGED_RENDER_TOKEN");
         var reader = new EditingPipeEndpoint(Option("renderPipe"), editingToken);
         CLIProgram.InitializeRenderRuntime(dataRoot, CLIProgram.GetOption(args, "ffmpegRoot", required: false) ?? "", requireFFmpeg: true);
-#if WINDOWS || LINUX || HEADLESS
+#if WINDOWS || LINUX || (HEADLESS && !ANDROID_WORKER)
         AcceleratorsManager.IsRendering = false;
 #endif
         await using var state = new EditingStateClient(EditingClient.Connect(reader, "managed-render-state"));

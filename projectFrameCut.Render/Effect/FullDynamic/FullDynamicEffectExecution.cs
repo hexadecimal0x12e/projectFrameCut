@@ -483,14 +483,24 @@ internal sealed class FullDynamicEffectExecution : IDisposable
                 var up = parameters.GetValueOrDefault(MixtureProviderBase.ContentPositionKey) is ClipPositionTuple contentPosition
                     ? contentPosition : execution.ReadInput(node, MixtureProviderBase.UpperInputKey, scope).Position;
                 var lo = execution.ReadInput(node, MixtureProviderBase.LowerInputKey, scope).Position;
-                upper = execution.Track(EffectRuntimeDefaults.ApplyOpacity(upper, up.Opacity));
-                lower = execution.Track(EffectRuntimeDefaults.ApplyOpacity(lower, lo.Opacity));
-                if (lo.TargetX != 0 || lo.TargetY != 0 || lower.Width != context.TargetWidth || lower.Height != context.TargetHeight)
-                    lower = execution.Track(EffectPictureProcessing.Mix(ClassicOverlayMixture.Default,
-                        execution.Track(PictureFP16.GenerateSolidColor(context.TargetWidth, context.TargetHeight, Half.Zero, Half.Zero, Half.Zero, Half.Zero)),
-                        lower, execution.pixelMode ?? lower.BitPerPixel, lo.TargetX, lo.TargetY, context.TargetWidth, context.TargetHeight));
-                computed = EffectPictureProcessing.Mix(mixture, lower, upper, execution.pixelMode ?? lower.BitPerPixel,
-                    up.TargetX, up.TargetY, context.TargetWidth, context.TargetHeight);
+                var pixelMode = execution.pixelMode ?? lower.BitPerPixel;
+                if (mixture is ClassicOverlayMixture)
+                {
+                    computed = EffectPictureProcessing.Mix(mixture, null,
+                        [new MixtureLayer(lower, lo), new MixtureLayer(upper, up)],
+                        pixelMode, context.TargetWidth, context.TargetHeight);
+                }
+                else
+                {
+                    if (lo.TargetX != 0 || lo.TargetY != 0 || lower.Width != context.TargetWidth || lower.Height != context.TargetHeight
+                        || lo.Rotation != 0 || lo.Opacity < 1f)
+                    {
+                        lower = execution.Track(EffectPictureProcessing.Mix(ClassicOverlayMixture.Default, null,
+                            [new MixtureLayer(lower, lo)], pixelMode, context.TargetWidth, context.TargetHeight));
+                    }
+                    computed = EffectPictureProcessing.Mix(mixture, lower, [new MixtureLayer(upper, up)],
+                        pixelMode, context.TargetWidth, context.TargetHeight);
+                }
                 invocation.Position = new(0, 0, context.TargetWidth, context.TargetHeight, false);
             }
             else computed = EffectPictureProcessing.Compute(effect, new EffectExecutionContext

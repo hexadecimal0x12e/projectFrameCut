@@ -25,7 +25,7 @@ public unsafe partial class VulkanComputeView
             {
                 SType = StructureType.BufferCreateInfo,
                 Size = checked((ulong)count),
-                Usage = (BufferUsageFlags)StorageBufferUsageFlag,
+                Usage = (BufferUsageFlags)StorageBufferUsageFlag | BufferUsageFlags.TransferSrcBit | BufferUsageFlags.TransferDstBit,
                 SharingMode = SharingMode.Exclusive,
             };
             Check(_vk.CreateBuffer(_device, in createInfo, null, out VulkanBuffer buffer), "create resident image");
@@ -103,7 +103,7 @@ public unsafe partial class VulkanComputeView
                 var command = pending.Command;
                 _vk.FreeCommandBuffers(_device, _commandPool, 1, in command);
                 _vk.DestroyFence(_device, pending.Fence, null);
-                _vk.DestroyDescriptorPool(_device, pending.Pool, null);
+                if (pending.Pool.Handle != 0) _vk.DestroyDescriptorPool(_device, pending.Pool, null);
             }
             residentCommands.Clear();
             if (error is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
@@ -144,6 +144,56 @@ public unsafe partial class VulkanComputeView
             }
 
             return result;
+        }
+    }
+
+    internal void CopyResident(ResidentBuffer source, ResidentBuffer destination, int destinationByteOffset)
+    {
+        lock (_sync)
+        {
+            var srcBuf = ((ResidentStorage)source).Buffer.Buffer;
+            var dstBuf = ((ResidentStorage)destination).Buffer.Buffer;
+            CommandBuffer command = default;
+            Fence fence = default;
+            try
+            {
+                var allocate = new CommandBufferAllocateInfo
+                {
+                    SType = StructureType.CommandBufferAllocateInfo,
+                    CommandPool = _commandPool,
+                    Level = CommandBufferLevel.Primary,
+                    CommandBufferCount = 1,
+                };
+                Check(_vk.AllocateCommandBuffers(_device, in allocate, out command), "allocate resident copy command");
+                var fenceInfo = new FenceCreateInfo { SType = StructureType.FenceCreateInfo };
+                Check(_vk.CreateFence(_device, in fenceInfo, null, out fence), "create resident copy fence");
+                var begin = new CommandBufferBeginInfo { SType = StructureType.CommandBufferBeginInfo, Flags = CommandBufferUsageFlags.OneTimeSubmitBit };
+                Check(_vk.BeginCommandBuffer(command, in begin), "begin resident copy command");
+                var barrier = new MemoryBarrier
+                {
+                    SType = StructureType.MemoryBarrier,
+                    SrcAccessMask = AccessFlags.ShaderWriteBit | AccessFlags.HostWriteBit | AccessFlags.TransferWriteBit,
+                    DstAccessMask = AccessFlags.TransferReadBit | AccessFlags.TransferWriteBit,
+                };
+                _vk.CmdPipelineBarrier(command, PipelineStageFlags.ComputeShaderBit | PipelineStageFlags.HostBit | PipelineStageFlags.TransferBit, PipelineStageFlags.TransferBit, 0, 1, in barrier, 0, null, 0, null);
+                var region = new BufferCopy { SrcOffset = 0, DstOffset = checked((ulong)destinationByteOffset), Size = checked((ulong)source.Length) };
+                _vk.CmdCopyBuffer(command, srcBuf, dstBuf, 1, in region);
+                barrier.SrcAccessMask = AccessFlags.TransferWriteBit;
+                barrier.DstAccessMask = AccessFlags.ShaderReadBit;
+                _vk.CmdPipelineBarrier(command, PipelineStageFlags.TransferBit, PipelineStageFlags.ComputeShaderBit, 0, 1, in barrier, 0, null, 0, null);
+                Check(_vk.EndCommandBuffer(command), "end resident copy command");
+                var submit = new SubmitInfo { SType = StructureType.SubmitInfo, CommandBufferCount = 1, PCommandBuffers = &command };
+                var pending = new ResidentCommand(default, command, fence);
+                residentCommands.EnsureCapacity(residentCommands.Count + 1);
+                Check(_vk.QueueSubmit(_queue, 1, in submit, fence), "submit resident copy command");
+                residentCommands.Add(pending);
+            }
+            catch
+            {
+                if (command.Handle != 0) _vk.FreeCommandBuffers(_device, _commandPool, 1, in command);
+                if (fence.Handle != 0) _vk.DestroyFence(_device, fence, null);
+                throw;
+            }
         }
     }
 
@@ -243,6 +293,13 @@ internal sealed class VulkanResidentPictureContext : ResidentPictureContext
             view.ReleaseResidentResources();
             throw new NotSupportedException("Vulkan resident images are unavailable.");
         }
+    }
+
+    internal override bool SupportsBufferPack => true;
+    protected override void CopyBuffer(ResidentBuffer source, ResidentBuffer destination, int destinationByteOffset)
+    {
+        BeginSubmission();
+        view.CopyResident(source, destination, destinationByteOffset);
     }
 
     protected override ResidentBuffer CreateBuffer(int length) => view.AllocateResident(length);

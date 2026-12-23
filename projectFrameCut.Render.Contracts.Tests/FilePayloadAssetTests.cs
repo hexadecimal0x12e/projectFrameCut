@@ -1,7 +1,10 @@
 using System.Security.Cryptography;
+using projectFrameCut.Drawing.Base;
+using projectFrameCut.Drawing.Base.Picture;
 using projectFrameCut.Editing;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RenderAPIBase.Project;
+using projectFrameCut.Render.RPCProtocol;
 using projectFrameCut.Shared;
 
 namespace projectFrameCut.Render.Contracts.Tests;
@@ -74,6 +77,90 @@ public sealed class FilePayloadAssetTests
 
             var listed = await client.ManageAssetsAsync(new AssetLibraryRequest { Operation = AssetLibraryOperation.List });
             StringAssert.Contains(listed.Json, descriptor.Id);
+        }
+        finally
+        {
+            EditingClient.DefaultFilePayloadProvider = null;
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public async Task ImportImageAssetsGeneratesResizedThumbnail()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pjfc-image-thumb-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var largeSource = Path.Combine(root, "large.png");
+            var smallSource = Path.Combine(root, "small.png");
+            using (var large = PictureFP16.GenerateSolidColor(1200, 600, Half.One, Half.Zero, Half.Zero, null))
+                large.SaveToPng(largeSource);
+            using (var small = PictureFP16.GenerateSolidColor(100, 80, Half.Zero, Half.One, Half.Zero, null))
+                small.SaveToPng(smallSource);
+
+            var payloadBytes = await File.ReadAllBytesAsync(largeSource);
+            var provider = new MemoryFilePayloadProvider("large-payload.png", payloadBytes);
+            await using var host = new EditingServerHost(userDataRoot: root, effects: EditingEffectRuntime.Instance);
+            EditingClient.DefaultFilePayloadProvider = provider;
+            await using var client = host.ConnectGui("image-thumb-test");
+
+            // 1. Copy import of a large image should generate a downscaled thumbnail instead of pointing to original.
+            var largeResponse = await client.ManageAssetsAsync(new AssetLibraryRequest
+            {
+                Operation = AssetLibraryOperation.Import,
+                Name = "large",
+                AssetType = AssetType.Image,
+                SourcePath = largeSource,
+                Copy = true,
+            });
+            var largeAsset = LocalDecode(largeResponse.Json);
+            Assert.IsNotNull(largeAsset.ThumbnailPath);
+            Assert.AreNotEqual(largeAsset.Path, largeAsset.ThumbnailPath);
+            Assert.IsTrue(File.Exists(largeAsset.ThumbnailPath));
+            using (var thumb = PictureFP16.Load(largeAsset.ThumbnailPath!))
+            {
+                Assert.AreEqual(320, thumb.Width);
+                Assert.AreEqual(160, thumb.Height);
+            }
+
+            // 2. Small image should not be upscaled.
+            var smallResponse = await client.ManageAssetsAsync(new AssetLibraryRequest
+            {
+                Operation = AssetLibraryOperation.Import,
+                Name = "small",
+                AssetType = AssetType.Image,
+                SourcePath = smallSource,
+                Copy = false,
+            });
+            var smallAsset = LocalDecode(smallResponse.Json);
+            Assert.IsNotNull(smallAsset.ThumbnailPath);
+            Assert.AreNotEqual(smallAsset.Path, smallAsset.ThumbnailPath);
+            Assert.IsTrue(File.Exists(smallAsset.ThumbnailPath));
+            using (var thumb = PictureFP16.Load(smallAsset.ThumbnailPath!))
+            {
+                Assert.AreEqual(100, thumb.Width);
+                Assert.AreEqual(80, thumb.Height);
+            }
+
+            // 3. File payload reference import of a large image should also generate a downscaled thumbnail.
+            var picked = await client.PickFilePayloadsAsync(new FilePayloadPickRequest { AllowMultiple = false });
+            var payloadResponse = await client.ManageAssetsAsync(new AssetLibraryRequest
+            {
+                Operation = AssetLibraryOperation.Import,
+                Name = "large-payload",
+                AssetType = AssetType.Image,
+                FilePayloadId = picked.Files[0].Id,
+                Copy = false,
+            });
+            var payloadAsset = LocalDecode(payloadResponse.Json);
+            Assert.IsNotNull(payloadAsset.ThumbnailPath);
+            Assert.IsTrue(File.Exists(payloadAsset.ThumbnailPath));
+            using (var thumb = PictureFP16.Load(payloadAsset.ThumbnailPath!))
+            {
+                Assert.AreEqual(320, thumb.Width);
+                Assert.AreEqual(160, thumb.Height);
+            }
         }
         finally
         {

@@ -61,6 +61,15 @@ internal abstract class ResidentPictureContext : IHwAccelPictureContext, IHwAcce
     protected abstract ResidentBuffer Dispatch(ResidentBuffer source, ResidentBuffer second, float[] parameters, int count);
     protected abstract void Synchronize();
     protected abstract void Release();
+    internal virtual bool SupportsBufferPack => false;
+    protected virtual void CopyBuffer(ResidentBuffer source, ResidentBuffer destination, int destinationByteOffset)
+        => throw new NotSupportedException("Device-to-device buffer copy is not supported on this backend.");
+    internal virtual bool TryDetectOpaqueBounds(ResidentPicture picture, out int minX, out int minY, out int maxX, out int maxY, out bool fullyOpaque)
+    {
+        minX = 0; minY = 0; maxX = picture.Width; maxY = picture.Height;
+        fullyOpaque = !picture.HasAlphaChannel;
+        return !picture.HasAlphaChannel;
+    }
     public virtual IEnumerable<IHwAccelPictureContext> CreateSiblingContexts() => [];
 
     public void SetBufferPoolLimit(bool enabled, long maxBytes)
@@ -307,6 +316,60 @@ internal abstract class ResidentPictureContext : IHwAccelPictureContext, IHwAcce
             return new(new Image(this, Dispatch(source.Storage.Buffer, second?.Storage.Buffer ?? source.Storage.Buffer, parameters, count)), width, height, IPicture.PicturePixelMode.Float16Picture, alpha ?? source.HasAlphaChannel, outputHdr, peak ?? source.MaximumBrightness, source.Tag, source.ProcessStack.ToList());
     }
 
+    internal ResidentPicture RunPackedBatch(ResidentPicture? basePicture, IReadOnlyList<ResidentPicture> layers, int width, int height, float[] args, bool alpha, int bits, bool hdr, Half peak)
+    {
+        if (width <= 0 || height <= 0)
+            throw new ArgumentOutOfRangeException(nameof(width));
+        if (layers.Count == 0)
+            throw new ArgumentException("At least one layer is required.", nameof(layers));
+        if (basePicture is not null)
+        {
+            ObjectDisposedException.ThrowIf(basePicture.Disposed, basePicture);
+            if (!ReferenceEquals(basePicture.Context, this))
+                throw new ArgumentException("Device contexts must match.");
+        }
+        int totalBytes = 0;
+        for (int i = 0; i < layers.Count; i++)
+        {
+            var layer = layers[i];
+            ObjectDisposedException.ThrowIf(layer.Disposed, layer);
+            if (!ReferenceEquals(layer.Context, this))
+                throw new ArgumentException("Device contexts must match.");
+            totalBytes = checked(totalBytes + layer.Storage.Buffer.Length);
+        }
+        var parameters = new float[Math.Max(32, 15 + args.Length)];
+        parameters[0] = (int)ResidentOperation.CompositeBatch;
+        parameters[1] = basePicture?.Width ?? width;
+        parameters[2] = basePicture?.Height ?? height;
+        parameters[3] = width;
+        parameters[4] = height;
+        parameters[5] = 1;
+        parameters[6] = 1;
+        parameters[7] = 0;
+        parameters[8] = 0;
+        parameters[9] = 1;
+        parameters[10] = (float)(basePicture?.MaximumBrightness ?? (Half)203);
+        parameters[11] = 203;
+        parameters[12] = basePicture?.IsHdr == true ? 1 : 0;
+        parameters[13] = 0;
+        parameters[14] = hdr ? 1 : 0;
+        args.CopyTo(parameters, 15);
+        var template = basePicture ?? layers[0];
+        lock (Gate)
+        {
+            using var packed = RentBuffer(totalBytes);
+            int offset = 0;
+            for (int i = 0; i < layers.Count; i++)
+            {
+                var buf = layers[i].Storage.Buffer;
+                CopyBuffer(buf, packed, offset);
+                offset += buf.Length;
+            }
+            var outBuf = Dispatch(basePicture?.Storage.Buffer ?? packed, packed, parameters, checked(width * height));
+            return new(new Image(this, outBuf), width, height, IPicture.PicturePixelMode.Float16Picture, alpha, hdr, peak, template.Tag, template.ProcessStack.ToList());
+        }
+    }
+
     internal sealed class Image
     {
         internal readonly ResidentPictureContext Context;
@@ -314,6 +377,26 @@ internal abstract class ResidentPictureContext : IHwAccelPictureContext, IHwAcce
         private int references = 1;
         private readonly object gate = new();
         private IPicture? cpu;
+        private bool hasOpaqueBounds;
+        private int opaqueMinX, opaqueMinY, opaqueMaxX, opaqueMaxY;
+        private bool isFullyOpaque;
+        internal bool TryGetCachedOpaqueBounds(out int minX, out int minY, out int maxX, out int maxY, out bool fullyOpaque)
+        {
+            lock (gate)
+            {
+                if (!hasOpaqueBounds) { minX = minY = maxX = maxY = 0; fullyOpaque = false; return false; }
+                minX = opaqueMinX; minY = opaqueMinY; maxX = opaqueMaxX; maxY = opaqueMaxY; fullyOpaque = isFullyOpaque;
+                return true;
+            }
+        }
+        internal void SetCachedOpaqueBounds(int minX, int minY, int maxX, int maxY, bool fullyOpaque)
+        {
+            lock (gate)
+            {
+                opaqueMinX = minX; opaqueMinY = minY; opaqueMaxX = maxX; opaqueMaxY = maxY; isFullyOpaque = fullyOpaque;
+                hasOpaqueBounds = true;
+            }
+        }
         internal Image(ResidentPictureContext context, ResidentBuffer buffer)
         {
             Context = context;

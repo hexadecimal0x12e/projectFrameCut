@@ -93,6 +93,8 @@ public abstract class TypedPictureEffect(IEffect inner) : IEffect, IDisposable
     private sealed class TransportMixture<TPicture>(IEffect effect) : TypedPictureEffect(effect), IMixture<TPicture> where TPicture : IPicture
     {
         public override IEffect WithParameters(Dictionary<string, object> parameters) => CreateTransport<TPicture>(Inner.WithParameters(parameters));
+        public IPicture Mix(TPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+            ((IMixture)Inner).Mix(basePicture, layers, mode, width, height);
         public IPicture Mix(TPicture bottom, TPicture top, IPicture.PicturePixelMode mode) => ((IMixture)Inner).Mix(bottom, top, mode);
         public IPicture Mix(TPicture bottom, TPicture top, IPicture.PicturePixelMode mode, int x, int y, int width, int height) =>
             ((IMixture)Inner).Mix(bottom, top, mode, x, y, width, height);
@@ -157,6 +159,10 @@ public abstract class TypedPictureEffect(IEffect inner) : IEffect, IDisposable
         }
         public IPicture Mix(TPicture bottom, TPicture top, IPicture.PicturePixelMode mode, int x, int y, int width, int height) =>
             Download(EffectPictureProcessing.Mix((IMixture)Inner, bottom, top, mode, x, y, width, height));
+        public IPicture Mix(TPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+            Download(EffectPictureProcessing.Mix((IMixture)Inner, basePicture, layers, mode, width, height));
+        public IHwAccelPicture MixHwAccel(IHwAccelPicture? basePicture, IReadOnlyList<MixtureLayer> layers, IPicture.PicturePixelMode mode, int width, int height) =>
+            ((IHwAccelMixture)Inner).MixHwAccel(basePicture, layers, mode, width, height);
         public IHwAccelPicture MixHwAccel(IHwAccelPicture bottom, IHwAccelPicture top, IPicture.PicturePixelMode mode, int x, int y, int width, int height) =>
             ((IHwAccelMixture)Inner).MixHwAccel(bottom, top, mode, x, y, width, height);
     }

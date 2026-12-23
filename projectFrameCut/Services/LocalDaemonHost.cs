@@ -30,11 +30,13 @@ internal static class LocalDaemonHost
         await using (lockFile)
         {
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+#if !ANDROID && !iDevices
             Console.CancelKeyPress += (_, e) =>
             {
                 e.Cancel = true;
                 lifetime.Cancel();
             };
+#endif
             var descriptor = new DaemonDescriptor
             {
                 ProtocolVersion = DaemonDescriptor.CurrentProtocolVersion,
