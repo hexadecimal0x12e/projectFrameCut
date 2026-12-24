@@ -86,11 +86,11 @@
                         StrokeShape="RoundRectangle 8">
                     <Grid RowDefinitions="*,Auto" Padding="8">
                         <VerticalStackLayout Spacing="3">
-                            <Label Text="{Binding Name}" FontAttributes="Bold" LineBreakMode="TailTruncation" MaxLines="1"/>
+                            <Label Text="{Binding Name}" ToolTipProperties.Text="{Binding Name}" FontAttributes="Bold" LineBreakMode="TailTruncation" MaxLines="1"/>
                             <Label Text="{Binding ClientName}" ToolTipProperties.Text="{Binding ClientName}" FontSize="11" Opacity="0.75" LineBreakMode="TailTruncation" MaxLines="1"/>
                             <Label Text="{Binding Status}" ToolTipProperties.Text="{Binding Status}" FontSize="11" LineBreakMode="TailTruncation" MaxLines="1"/>
-                            <Label Text="{Binding SourceInfoDisplay}" FontSize="11"/>
-                            <Label Text="{Binding Capabilities}" FontSize="11" IsVisible="{Binding IsMediaSource}"/>
+                            <Label Text="{Binding SourceInfoDisplay}" ToolTipProperties.Text="{Binding SourceInfoDisplay}" FontSize="11" LineBreakMode="TailTruncation" MaxLines="1"/>
+                            <Label Text="{Binding Capabilities}" ToolTipProperties.Text="{Binding Capabilities}" FontSize="11" LineBreakMode="TailTruncation" MaxLines="1" IsVisible="{Binding IsMediaSource}"/>
                         </VerticalStackLayout>
                         <Grid Grid.Row="1" ColumnDefinitions="*,44">
                             <Label Text="{Binding Duration}" FontSize="12" VerticalOptions="Center" IsVisible="{Binding IsMediaSource}"/>

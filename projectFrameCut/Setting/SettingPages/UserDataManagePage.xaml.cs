@@ -2,6 +2,7 @@ using LocalizedResources;
 using projectFrameCut.Asset;
 using projectFrameCut.DraftStuff;
 using projectFrameCut.Editing;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 using projectFrameCut.Services;
 using projectFrameCut.Shared;
 using projectFrameCut.Setting.SettingManager;

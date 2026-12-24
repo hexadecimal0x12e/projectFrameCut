@@ -2,6 +2,8 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using projectFrameCut.Editing;
+using projectFrameCut.Render.Plugin;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 
 namespace projectFrameCut.ViewModels;
 
@@ -21,6 +23,8 @@ public sealed class ProjectResourceFolderViewModel : INotifyPropertyChanged
     public string DisplayName { get; init; } = "";
     public string Icon { get; init; } = "";
     public string Description { get; init; } = "";
+    public bool IsCustom { get; init; }
+    public string SourceBadge { get; init; } = "";
     public int Count
     {
         get => count;
@@ -51,6 +55,7 @@ public sealed class ProjectResourceItemViewModel : INotifyPropertyChanged
     public string KindName => ProjectResourceKindDisplay.DisplayName(Record.Kind);
     public string Icon => ProjectResourceKindDisplay.Icon(Record.Kind);
     public string ActionHint => ProjectResourceKindDisplay.ActionHint(Record.Kind);
+    public bool CanOpen => ProjectResourceKindDisplay.CanOpen(Record.Kind);
     public string SizeDisplay => Record.Size switch
     {
         < 1024 => $"{Record.Size} B",
@@ -73,47 +78,90 @@ public static class ProjectResourceKindDisplay
 {
     public static readonly (string Kind, string Name)[] Names =
     [
-        (projectFrameCut.Editing.ProjectResourceKinds.Template, "模板"),
-        (projectFrameCut.Editing.ProjectResourceKinds.VectorComposition, "矢量组合"),
-        (projectFrameCut.Editing.ProjectResourceKinds.EffectGroup, "Effect 组"),
-        (projectFrameCut.Editing.ProjectResourceKinds.TextStyle, "文本样式"),
-        (projectFrameCut.Editing.ProjectResourceKinds.AssemblySource, "Assembly 源")
+        (ProjectResourceKinds.Template, "模板"),
+        (ProjectResourceKinds.VectorComposition, "矢量组合"),
+        (ProjectResourceKinds.EffectGroup, "Effect 组"),
+        (ProjectResourceKinds.TextStyle, "文本样式"),
+        (ProjectResourceKinds.AssemblySource, "Assembly 源")
     ];
 
-    public static string DisplayName(string kind) => Names.FirstOrDefault(item => item.Kind == kind).Name ?? kind;
+    public static bool IsKnownKind(string kind) =>
+        ProjectResourceKinds.IsBuiltIn(kind) || ProjectResourceKindRegistry.Shared.TryGet(kind, out _);
+
+    public static bool CanOpen(string kind)
+    {
+        if (ProjectResourceKinds.IsBuiltIn(kind)) return true;
+        return ProjectResourceKindRegistry.Shared.TryGet(kind, out var descriptor) && descriptor?.SupportsOpen == true;
+    }
+
+    public static string DisplayName(string kind)
+    {
+        var builtIn = Names.FirstOrDefault(item => string.Equals(item.Kind, kind, StringComparison.OrdinalIgnoreCase)).Name;
+        if (builtIn is not null) return builtIn;
+        if (ProjectResourceKindRegistry.Shared.TryGet(kind, out var descriptor) && descriptor is not null)
+        {
+            return string.IsNullOrWhiteSpace(descriptor.DisplayNameKey)
+                ? (string.IsNullOrWhiteSpace(descriptor.DisplayName) ? descriptor.Kind : descriptor.DisplayName)
+                : PluginManager.GetLocalizationItem(descriptor.DisplayNameKey,
+                    string.IsNullOrWhiteSpace(descriptor.DisplayName) ? descriptor.Kind : descriptor.DisplayName);
+        }
+        return "未知类型";
+    }
 
     public static string Icon(string kind) => kind switch
     {
-        projectFrameCut.Editing.ProjectResourceKinds.Template => "▤",
-        projectFrameCut.Editing.ProjectResourceKinds.VectorComposition => "◆",
-        projectFrameCut.Editing.ProjectResourceKinds.EffectGroup => "ƒ",
-        projectFrameCut.Editing.ProjectResourceKinds.TextStyle => "T",
-        projectFrameCut.Editing.ProjectResourceKinds.AssemblySource => "⚙",
-        _ => "□"
+        ProjectResourceKinds.Template => "▤",
+        ProjectResourceKinds.VectorComposition => "◆",
+        ProjectResourceKinds.EffectGroup => "ƒ",
+        ProjectResourceKinds.TextStyle => "T",
+        ProjectResourceKinds.AssemblySource => "⚙",
+        _ => ProjectResourceKindRegistry.Shared.TryGet(kind, out var descriptor) && descriptor is not null
+            ? (string.IsNullOrWhiteSpace(descriptor.Icon) ? "□" : descriptor.Icon)
+            : "?"
     };
 
-    public static string Description(string kind) => kind switch
+    public static string Description(string kind)
     {
-        projectFrameCut.Editing.ProjectResourceKinds.Template => "双击用模板创建项目",
-        projectFrameCut.Editing.ProjectResourceKinds.VectorComposition => "双击打开矢量组合预览",
-        projectFrameCut.Editing.ProjectResourceKinds.EffectGroup => "双击查看效果绑定连接",
-        projectFrameCut.Editing.ProjectResourceKinds.TextStyle => "双击打开可交互的文本预览",
-        projectFrameCut.Editing.ProjectResourceKinds.AssemblySource => "外置程序集源（仅查看信息）",
-        _ => ""
-    };
+        switch (kind)
+        {
+            case ProjectResourceKinds.Template: return "双击用模板创建项目";
+            case ProjectResourceKinds.VectorComposition: return "双击打开矢量组合预览";
+            case ProjectResourceKinds.EffectGroup: return "双击查看效果绑定连接";
+            case ProjectResourceKinds.TextStyle: return "双击打开可交互的文本预览";
+            case ProjectResourceKinds.AssemblySource: return "外置程序集源（仅查看信息）";
+        }
+        if (ProjectResourceKindRegistry.Shared.TryGet(kind, out var descriptor) && descriptor is not null)
+        {
+            return string.IsNullOrWhiteSpace(descriptor.DescriptionKey)
+                ? descriptor.Description
+                : PluginManager.GetLocalizationItem(descriptor.DescriptionKey, descriptor.Description);
+        }
+        return "未加载对应插件的资源";
+    }
 
-    public static string ActionHint(string kind) => kind switch
+    public static string ActionHint(string kind)
     {
-        projectFrameCut.Editing.ProjectResourceKinds.Template => "双击创建项目",
-        projectFrameCut.Editing.ProjectResourceKinds.EffectGroup => "双击查看连接",
-        projectFrameCut.Editing.ProjectResourceKinds.TextStyle => "双击自定义预览文本",
-        projectFrameCut.Editing.ProjectResourceKinds.VectorComposition => "双击预览矢量组合",
-        _ => "双击查看详情"
-    };
+        switch (kind)
+        {
+            case ProjectResourceKinds.Template: return "双击创建项目";
+            case ProjectResourceKinds.EffectGroup: return "双击查看连接";
+            case ProjectResourceKinds.TextStyle: return "双击自定义预览文本";
+            case ProjectResourceKinds.VectorComposition: return "双击预览矢量组合";
+            case ProjectResourceKinds.AssemblySource: return "双击查看详情";
+        }
+        if (ProjectResourceKindRegistry.Shared.TryGet(kind, out var descriptor) && descriptor is not null)
+        {
+            if (!descriptor.SupportsOpen) return "此类型不支持打开";
+            return string.IsNullOrWhiteSpace(descriptor.ActionHint) ? "双击打开资源" : descriptor.ActionHint;
+        }
+        return "此类型不支持打开";
+    }
 }
 
 public sealed class ProjectResourceBrowserViewModel : INotifyPropertyChanged
 {
+    public const string UnknownKindsFilter = "__unknown__";
+
     private readonly ProjectResourceClient client;
     private ProjectResourceLibraryViewModel? selectedLibrary;
     private ProjectResourceFolderViewModel? currentFolder;
@@ -130,17 +178,61 @@ public sealed class ProjectResourceBrowserViewModel : INotifyPropertyChanged
     public ProjectResourceBrowserViewModel(ProjectResourceClient client)
     {
         this.client = client;
+        RebuildFolders();
+    }
+
+    public void RebuildFolders(bool includeUnknown = false, int unknownCount = 0)
+    {
+        var previousKind = currentFolder?.Kind;
+        Folders.Clear();
         Folders.Add(new()
         {
             Kind = "", DisplayName = "全部资源", Icon = "◈", Description = "浏览所有大类的资源"
         });
         foreach (var (kind, name) in ProjectResourceKindDisplay.Names)
+        {
             Folders.Add(new()
             {
                 Kind = kind, DisplayName = name,
                 Icon = ProjectResourceKindDisplay.Icon(kind),
                 Description = ProjectResourceKindDisplay.Description(kind)
             });
+        }
+        foreach (var descriptor in ProjectResourceKindRegistry.Shared.GetAll())
+        {
+            var ownerId = ProjectResourceKindRegistry.Shared.GetOwnerPluginId(descriptor.Kind) ?? "";
+            var sourceBadge = !string.IsNullOrEmpty(ownerId)
+                && PluginManager.LoadedPlugins.TryGetValue(ownerId, out var plugin)
+                && !string.IsNullOrWhiteSpace(plugin.Name)
+                    ? plugin.Name
+                    : (string.IsNullOrEmpty(ownerId) ? "插件" : ownerId);
+            Folders.Add(new()
+            {
+                Kind = descriptor.Kind,
+                DisplayName = ProjectResourceKindDisplay.DisplayName(descriptor.Kind),
+                Icon = ProjectResourceKindDisplay.Icon(descriptor.Kind),
+                Description = ProjectResourceKindDisplay.Description(descriptor.Kind),
+                IsCustom = true,
+                SourceBadge = sourceBadge
+            });
+        }
+        if (includeUnknown || unknownCount > 0)
+        {
+            Folders.Add(new()
+            {
+                Kind = UnknownKindsFilter,
+                DisplayName = "未知类型",
+                Icon = "?",
+                Description = "未加载对应插件的资源",
+                IsCustom = true,
+                SourceBadge = "未知",
+                Count = unknownCount
+            });
+        }
+        if (previousKind is not null)
+        {
+            currentFolder = Folders.FirstOrDefault(item => string.Equals(item.Kind, previousKind, StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     public int SortIndex { get; set; }
@@ -170,9 +262,16 @@ public sealed class ProjectResourceBrowserViewModel : INotifyPropertyChanged
     public ProjectResourceItemViewModel? SelectedResource
     {
         get => selectedResource;
-        set { selectedResource = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasSelection)); }
+        set
+        {
+            selectedResource = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasSelection));
+            OnPropertyChanged(nameof(CanOpenSelectedResource));
+        }
     }
     public bool HasSelection => selectedResource is not null;
+    public bool CanOpenSelectedResource => selectedResource?.CanOpen == true;
     public bool CanWrite => selectedLibrary?.Info.CanWrite == true && !IsBusy;
     public string WriteHint => selectedLibrary is null ? "" : selectedLibrary.Info.CanWrite ? "" : selectedLibrary.Info.ReadOnlyReason;
     public string Revision => selectedLibrary?.Info.Revision.ToString() ?? "";
@@ -183,6 +282,7 @@ public sealed class ProjectResourceBrowserViewModel : INotifyPropertyChanged
         try
         {
             var kind = currentFolder?.Kind;
+            RebuildFolders();
             var libraries = await client.ListLibrariesAsync();
             Libraries.Clear();
             foreach (var library in libraries) Libraries.Add(new(library));
@@ -238,19 +338,38 @@ public sealed class ProjectResourceBrowserViewModel : INotifyPropertyChanged
     public async Task LoadFolderCountsAsync()
     {
         if (SelectedLibrary is not { } library) return;
+        RebuildFolders();
+        int totalCount = 0;
+        int knownSum = 0;
         foreach (var folder in Folders)
         {
             try
             {
                 var page = await client.QueryAsync(new() { Scope = library.Scope, Kind = folder.Kind, Limit = 1 });
                 folder.Count = page.Total;
+                if (string.IsNullOrEmpty(folder.Kind)) totalCount = page.Total;
+                else knownSum += page.Total;
             }
             catch (Exception ex)
             {
                 Shared.Logger.Log(ex, $"Count project resources for '{folder.DisplayName}'");
             }
         }
-        Status = $"{library.DisplayName} · {Folders[0].Count} 个资源";
+        var unknownCount = Math.Max(0, totalCount - knownSum);
+        if (unknownCount > 0)
+        {
+            Folders.Add(new()
+            {
+                Kind = UnknownKindsFilter,
+                DisplayName = "未知类型",
+                Icon = "?",
+                Description = "未加载对应插件的资源",
+                IsCustom = true,
+                SourceBadge = "未知",
+                Count = unknownCount
+            });
+        }
+        Status = $"{library.DisplayName} · {totalCount} 个资源";
     }
 
     public async Task LoadItemsAsync()
@@ -258,15 +377,21 @@ public sealed class ProjectResourceBrowserViewModel : INotifyPropertyChanged
         if (SelectedLibrary is not { } library) return;
         try
         {
+            bool isUnknownFolder = currentFolder?.Kind == UnknownKindsFilter;
             var page = await client.QueryAsync(new()
             {
-                Scope = library.Scope, Search = SearchText, Kind = currentFolder?.Kind ?? "",
+                Scope = library.Scope, Search = SearchText,
+                Kind = isUnknownFolder ? "" : (currentFolder?.Kind ?? ""),
                 Sort = SortIndex switch { 1 => "modified", 2 => "size", _ => "name" }, Limit = 200
             });
             Items.Clear();
-            foreach (var item in page.Items) Items.Add(new(item));
+            var filtered = isUnknownFolder
+                ? page.Items.Where(item => !ProjectResourceKindDisplay.IsKnownKind(item.Kind)).ToList()
+                : page.Items;
+            foreach (var item in filtered) Items.Add(new(item));
             library.Info.Revision = page.Revision;
-            Status = page.Total == 0 ? "这里还没有资源" : $"{page.Total} 个资源" + (page.HasMore ? "（仅显示前 200 个）" : "");
+            var count = isUnknownFolder ? filtered.Count : page.Total;
+            Status = count == 0 ? "这里还没有资源" : $"{count} 个资源" + (!isUnknownFolder && page.HasMore ? "（仅显示前 200 个）" : "");
             SelectedResource = null;
         }
         catch (Exception ex)

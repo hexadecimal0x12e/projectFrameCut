@@ -34,8 +34,58 @@ namespace projectFrameCut.Render.Rendering
         public RenderClipSession? ClipSession { get; set; }
         public AudioSampleSource? AudioSamples { get; set; }
         public double FrameRate { get; set; } = 30;
+        /// <summary>
+        /// Source timeline frame rate (project TargetFrameRate). When positive and different from the output frame rate,
+        /// the renderer resamples frames by skipping or duplicating source frames to preserve total playback duration.
+        /// </summary>
+        public double SourceFrameRate { get; set; }
+        /// <summary>
+        /// Explicit output frame rate. Nonpositive values fall back to <c>builder?.Writer?.FramePerSecond</c> and then <see cref="FrameRate"/>.
+        /// </summary>
+        public double OutputFrameRate { get; set; }
+        /// <summary>
+        /// When output FPS is lower than <see cref="SourceFrameRate"/>, keeps scheduling and rendering skipped source frames
+        /// without submitting or writing them to the output.
+        /// </summary>
+        public bool RenderSkippedFrames { get; set; }
         public uint Duration;
         public uint StartFrame = 0;
+
+        private double EffectiveOutputFrameRate =>
+            OutputFrameRate > 0 && double.IsFinite(OutputFrameRate) ? OutputFrameRate
+            : builder?.Writer?.FramePerSecond > 0 ? builder.Writer.FramePerSecond
+            : FrameRate > 0 && double.IsFinite(FrameRate) ? FrameRate : 30;
+
+        private double EffectiveSourceFrameRate =>
+            SourceFrameRate > 0 && double.IsFinite(SourceFrameRate) ? SourceFrameRate
+            : EffectiveOutputFrameRate;
+
+        private bool IsFrameRateResampling =>
+            Duration > 0 && Math.Abs(EffectiveOutputFrameRate - EffectiveSourceFrameRate) > 1e-6;
+
+        /// <summary>
+        /// Total output frame count produced for <see cref="Duration"/> source frames at the effective output frame rate.
+        /// </summary>
+        public uint OutputDuration => CalculateOutputDuration(Duration, StartFrame, EffectiveSourceFrameRate, EffectiveOutputFrameRate);
+
+        private static uint CalculateOutputDuration(uint sourceDuration, uint startFrame, double sourceFps, double outputFps)
+        {
+            if (sourceDuration == 0) return 0;
+            if (Math.Abs(outputFps - sourceFps) <= 1e-6) return sourceDuration;
+            double maxCount = (double)uint.MaxValue - startFrame;
+            double scaled = Math.Round(sourceDuration * (outputFps / sourceFps), MidpointRounding.AwayFromZero);
+            return (uint)Math.Clamp(scaled, 1d, Math.Max(1d, maxCount));
+        }
+
+        private uint MapOutputToSourceFrame(uint outputFrame)
+        {
+            if (!IsFrameRateResampling) return outputFrame;
+            ulong offset = outputFrame - StartFrame;
+            long sourceOffset = (long)Math.Floor(offset * EffectiveSourceFrameRate / EffectiveOutputFrameRate);
+            long minFrame = StartFrame;
+            long maxFrame = (long)StartFrame + Duration - 1;
+            return (uint)Math.Clamp(minFrame + sourceOffset, minFrame, maxFrame);
+        }
         /// <summary>
         /// Zero-based chunk ordinal when this renderer is used by a chunked render job.
         /// </summary>
@@ -164,12 +214,12 @@ namespace projectFrameCut.Render.Rendering
         }
 
         public double CurrentSecondPerFrame => 1 / CurrentFps;
-        public double CurrentFinishedPercentage => Duration > 0 ? (double)Volatile.Read(ref Finished) / Duration : 0;
+        public double CurrentFinishedPercentage => OutputDuration > 0 ? (double)Volatile.Read(ref Finished) / OutputDuration : 0;
         public int CurrentFinished => Volatile.Read(ref Finished);
 
         public bool AutoSetupRenderContext { get; set; } = true;
-        public double Progress => EnableDeferredComposition && Duration > 0
-            ? (Volatile.Read(ref preparedFrames) + (double)Volatile.Read(ref Finished)) / (2d * Duration)
+        public double Progress => EnableDeferredComposition && OutputDuration > 0
+            ? (Volatile.Read(ref preparedFrames) + (double)Volatile.Read(ref Finished)) / (2d * OutputDuration)
             : CurrentFinishedPercentage;
         public string? AudioFilePath = null;
         public IAudioSource ComposedAudio { get { if (field is not null) return field; field = PluginManager.CreateAudioSource(AudioFilePath ?? throw new FileNotFoundException("Audio is not set.")); return field; } private set { field = value; } }
@@ -356,6 +406,8 @@ namespace projectFrameCut.Render.Rendering
                     throw new InvalidOperationException("Deferred composition and chunk rendering cannot be enabled together.");
                 if (Duration == 0 || (ulong)StartFrame + Duration > (ulong)uint.MaxValue)
                     throw new ArgumentOutOfRangeException(nameof(Duration));
+                if ((ulong)StartFrame + OutputDuration > (ulong)uint.MaxValue)
+                    throw new ArgumentOutOfRangeException(nameof(OutputDuration));
                 _ppb = IPicture.PicturePixelMode.Float16Picture;
                 if (LogRenderSummary) Log($"[Render] Working picture format: {(UseHDR ? "HDR FP16" : "FP16")}, RGB/alpha stored as Half.");
                 if (builder is not null)
@@ -368,7 +420,12 @@ namespace projectFrameCut.Render.Rendering
                 ProjectRelativeHeight = ProjectRelativeHeight > 0 ? ProjectRelativeHeight : TargetHeight;
                 SDRClipsBrightnessInHDRMode = Math.Min(SDRClipsBrightnessInHDRMode, MaximumHDRBrightness);
                 _dynamicPreviewHashClips = Clips.ToArray();
-                if (LogRenderSummary) Log($"[Render] Preparing {Duration} frames, project={ProjectRelativeWidth}x{ProjectRelativeHeight}, output={TargetWidth}x{TargetHeight}.");
+                if (LogRenderSummary)
+                {
+                    if (IsFrameRateResampling)
+                        Log($"[Render] Frame rate resampling: {EffectiveSourceFrameRate:0.###} -> {EffectiveOutputFrameRate:0.###} fps ({Duration} source frames -> {OutputDuration} output frames, renderSkippedFrames={RenderSkippedFrames}).");
+                    Log($"[Render] Preparing {OutputDuration} frames, project={ProjectRelativeWidth}x{ProjectRelativeHeight}, output={TargetWidth}x{TargetHeight}.");
+                }
                 foreach (var clip in Clips)
                 {
                     token.ThrowIfCancellationRequested();
@@ -1036,8 +1093,8 @@ namespace projectFrameCut.Render.Rendering
             bool useDiskCapture = !EnableDeferredComposition && !ComposeInTimelineOrder;
             var options = new RenderOutputRenderOptions(
                 StartFrame,
-                Duration,
-                TotalProjectFrames > 0 ? TotalProjectFrames : Duration,
+                OutputDuration,
+                TotalProjectFrames > 0 ? TotalProjectFrames : OutputDuration,
                 TargetWidth,
                 TargetHeight,
                 baseDirectory,
@@ -1061,7 +1118,7 @@ namespace projectFrameCut.Render.Rendering
         private RenderComposerOptions CompositionOptions => new()
         {
             StartFrame = StartFrame,
-            Duration = Duration,
+            Duration = OutputDuration,
             TargetWidth = TargetWidth,
             TargetHeight = TargetHeight,
             ProjectRelativeWidth = ProjectRelativeWidth,
@@ -1106,31 +1163,36 @@ namespace projectFrameCut.Render.Rendering
 
         private void RenderFrames(CancellationToken token)
         {
+            uint outputDuration = OutputDuration;
+            bool resampling = IsFrameRateResampling;
+            bool renderSkipped = resampling && RenderSkippedFrames && EffectiveOutputFrameRate < EffectiveSourceFrameRate;
+            var sourceFrameRefs = resampling ? new Dictionary<uint, int>() : null;
+            object sourceFrameRefGate = new();
             CompleteClipJobs(StartFrame);
             var lastLog = Stopwatch.StartNew();
             bool realtime = RealtimeMode;
             long realtimeDeadline = Stopwatch.GetTimestamp();
             long realtimePeriodTicks = realtime ? Math.Max(1, (long)Math.Round(Stopwatch.Frequency / TargetFps)) : 0;
-            for (ulong i = StartFrame, end = (ulong)StartFrame + Duration; i < end; i++)
+
+            void ScheduleSingleFrame(uint frame, uint sourceFrame, bool emitToComposer, ulong nextScheduledSource)
             {
                 token.ThrowIfCancellationRequested();
-                if (realtime) WaitForRealtimeDeadline(realtimeDeadline, token);
+                if (emitToComposer && realtime) WaitForRealtimeDeadline(realtimeDeadline, token);
                 if (serialRendering) Monitor.Enter(serialGate);
                 using var serial = serialRendering ? new RenderInputLease(() => Monitor.Exit(serialGate)) : null;
-                uint frame = (uint)i;
-                SetThreadWorking(frame, true);
-                ClipRequest[] requests = Composer is DeferredRenderComposer deferred && deferred.TryRestoreFrame(frame, token)
-                    ? [] : GetFrameRequests(frame);
+                SetThreadWorking(emitToComposer ? frame : sourceFrame, true);
+                ClipRequest[] requests = emitToComposer && Composer is DeferredRenderComposer deferred && deferred.TryRestoreFrame(frame, token)
+                    ? [] : GetFrameRequests(sourceFrame);
                 RenderOutputClip[] activeMarkers = [];
-                if (renderOutputClips.Length > 0)
+                if (emitToComposer && renderOutputClips.Length > 0)
                 {
                     var active = new List<RenderOutputClip>();
                     foreach (var markerClip in renderOutputClips)
-                        if (markerClip.IsActiveAtFrame(frame)) active.Add(markerClip);
+                        if (markerClip.IsActiveAtFrame(sourceFrame)) active.Add(markerClip);
                     if (active.Count > 0) activeMarkers = [.. active];
                 }
                 Guid[] frameClipIds;
-                if (requests.Length == 0 && activeMarkers.Length == 0) frameClipIds = [];
+                if (!emitToComposer || (requests.Length == 0 && activeMarkers.Length == 0)) frameClipIds = [];
                 else
                 {
                     HashSet<Guid>? markerIds = activeMarkers.Length > 0 ? activeMarkers.Select(c => c.Id).ToHashSet() : null;
@@ -1144,8 +1206,8 @@ namespace projectFrameCut.Render.Rendering
                     }
                     frameClipIds = [.. ids];
                 }
-                bool logTimings = DiagnosticRender || LogFrameTimings;
-                var diagnostic = Diagnostics?.CaptureFrameStages == true
+                bool logTimings = emitToComposer && (DiagnosticRender || LogFrameTimings);
+                var diagnostic = emitToComposer && Diagnostics?.CaptureFrameStages == true
                     ? Diagnostics.CreateFrameDiagnostic(frame, logTimings)
                     : logTimings ? new RenderFrameDiagnostics(frame, logTimings: true) : null;
                 var context = new FrameHashContext(HashOptions, token, nodeCache, gpuSession) { Diagnostics = diagnostic, Clips = Clips };
@@ -1154,33 +1216,93 @@ namespace projectFrameCut.Render.Rendering
                 var inputs = new RenderInputLease(() =>
                 {
                     foreach (var entry in entries) ReleaseFrame(entry);
-                    pendingHashContexts.TryRemove(frame, out _);
-                    lock (workerGate)
+                    bool releaseSourceFrame = true;
+                    if (sourceFrameRefs is not null)
                     {
-                        if (frame == currentRenderFrame) currentRenderFrame = pendingHashContexts.Keys.DefaultIfEmpty(frame + 1).Min();
-                        Monitor.PulseAll(workerGate);
+                        lock (sourceFrameRefGate)
+                        {
+                            if (sourceFrameRefs.TryGetValue(sourceFrame, out int refs))
+                            {
+                                if (refs <= 1) sourceFrameRefs.Remove(sourceFrame);
+                                else
+                                {
+                                    sourceFrameRefs[sourceFrame] = refs - 1;
+                                    releaseSourceFrame = false;
+                                }
+                            }
+                        }
                     }
-                    clipArgumentFrames.RemoveFrame(frame);
+                    if (releaseSourceFrame)
+                    {
+                        pendingHashContexts.TryRemove(sourceFrame, out _);
+                        lock (workerGate)
+                        {
+                            if (sourceFrame == currentRenderFrame) currentRenderFrame = pendingHashContexts.Keys.DefaultIfEmpty(sourceFrame + 1).Min();
+                            Monitor.PulseAll(workerGate);
+                        }
+                        clipArgumentFrames.RemoveFrame(sourceFrame);
+                    }
                 });
-                var output = new RenderCompositionFrame(frame, frameClipIds, Math.Max(1, requests.Sum(r => EstimateClipBytes(r.Clip))), inputs, context)
-                {
-                    Elapsed = elapsed,
-                    Diagnostics = diagnostic
-                };
+                var output = emitToComposer
+                    ? new RenderCompositionFrame(frame, frameClipIds, Math.Max(1, requests.Sum(r => EstimateClipBytes(r.Clip))), inputs, context)
+                    {
+                        SourceFrameIndex = sourceFrame,
+                        Elapsed = elapsed,
+                        Diagnostics = diagnostic
+                    }
+                    : null;
                 bool registered = false;
                 try
                 {
-                    pendingHashContexts[frame] = context;
+                    if (sourceFrameRefs is not null)
+                    {
+                        lock (sourceFrameRefGate)
+                            sourceFrameRefs[sourceFrame] = sourceFrameRefs.GetValueOrDefault(sourceFrame) + 1;
+                    }
+                    pendingHashContexts[sourceFrame] = context;
                     lock (workerGate)
                     {
-                        if (frame < currentRenderFrame || pendingHashContexts.Count == 1) currentRenderFrame = frame;
+                        if (sourceFrame < currentRenderFrame || pendingHashContexts.Count == 1) currentRenderFrame = sourceFrame;
                         Monitor.PulseAll(workerGate);
                     }
                     foreach (var request in requests) entries.Add(AcquireFrame(request, token, context));
+                    if (!emitToComposer)
+                    {
+                        if (entries.Count == 0)
+                        {
+                            inputs.Dispose();
+                            context.Dispose();
+                        }
+                        else if (serialRendering)
+                        {
+                            foreach (var entry in entries) ReadContent(entry);
+                            inputs.Dispose();
+                            context.Dispose();
+                        }
+                        else
+                        {
+                            QueueClipJobs(entries.ToArray(), token);
+                            int remaining = entries.Count;
+                            foreach (var entry in entries)
+                            {
+                                Subscribe(entry, _ =>
+                                {
+                                    if (Interlocked.Decrement(ref remaining) == 0)
+                                    {
+                                        inputs.Dispose();
+                                        context.Dispose();
+                                    }
+                                });
+                            }
+                        }
+                        registered = true;
+                        CompleteClipJobs(nextScheduledSource);
+                        return;
+                    }
                     diagnostic?.BeginWorkers();
                     if (entries.Count == 0) RecordPreparation();
                     long started = Stopwatch.GetTimestamp();
-                    Composer!.RegisterFrame(output, token);
+                    Composer!.RegisterFrame(output!, token);
                     registered = true;
                     foreach (var marker in activeMarkers)
                         Composer.Submit(frame, marker.Id, null);
@@ -1209,14 +1331,22 @@ namespace projectFrameCut.Render.Rendering
                             if (serialRendering) ReadContent(entry);
                         }
                     }
-                    CompleteClipJobs(i + 1);
+                    CompleteClipJobs(nextScheduledSource);
                     CompleteThreadFrame(frame);
                 }
                 finally
                 {
-                    if (!registered) output.Dispose();
+                    if (!registered)
+                    {
+                        if (output is not null) output.Dispose();
+                        else
+                        {
+                            inputs.Dispose();
+                            context.Dispose();
+                        }
+                    }
                 }
-                if (realtime) realtimeDeadline = Math.Max(realtimeDeadline + realtimePeriodTicks, Stopwatch.GetTimestamp());
+                if (emitToComposer && realtime) realtimeDeadline = Math.Max(realtimeDeadline + realtimePeriodTicks, Stopwatch.GetTimestamp());
                 if (LogStaticsData && lastLog.Elapsed.TotalSeconds >= 10)
                 {
                     Log(GetRendererStatusInfo(), "STAT");
@@ -1239,6 +1369,39 @@ namespace projectFrameCut.Render.Rendering
                         diag.RecordFramePrepared(frame, clipTimings, time);
                     }
                     TrackPrepareElapsed(time);
+                }
+            }
+
+            if (renderSkipped)
+            {
+                ulong outputOffset = 0;
+                for (ulong s = StartFrame, sEnd = (ulong)StartFrame + Duration; s < sEnd; s++)
+                {
+                    uint sourceFrame = (uint)s;
+                    bool emitted = false;
+                    while (outputOffset < outputDuration && MapOutputToSourceFrame((uint)(StartFrame + outputOffset)) == sourceFrame)
+                    {
+                        uint outputFrame = (uint)(StartFrame + outputOffset);
+                        outputOffset++;
+                        emitted = true;
+                        ScheduleSingleFrame(outputFrame, sourceFrame, emitToComposer: true, nextScheduledSource: s + 1);
+                    }
+                    if (!emitted)
+                    {
+                        ScheduleSingleFrame(sourceFrame, sourceFrame, emitToComposer: false, nextScheduledSource: s + 1);
+                    }
+                }
+            }
+            else
+            {
+                for (ulong i = StartFrame, end = (ulong)StartFrame + outputDuration; i < end; i++)
+                {
+                    uint frame = (uint)i;
+                    uint sourceFrame = resampling ? MapOutputToSourceFrame(frame) : frame;
+                    ulong nextScheduledSource = i + 1 < end
+                        ? (resampling ? MapOutputToSourceFrame((uint)(i + 1)) : i + 1)
+                        : (ulong)StartFrame + Duration;
+                    ScheduleSingleFrame(frame, sourceFrame, emitToComposer: true, nextScheduledSource: nextScheduledSource);
                 }
             }
             Composer!.CompleteAsync(token).GetAwaiter().GetResult();
@@ -1267,14 +1430,14 @@ namespace projectFrameCut.Render.Rendering
                 _renderTotalStopwatch.Start();
                 ResetProgress(writing: true);
             }
-            var tracker = new RenderThreadTracker(name, StartFrame, (ulong)StartFrame + Duration, true)
+            var tracker = new RenderThreadTracker(name, StartFrame, (ulong)StartFrame + OutputDuration, true)
             { ThreadId = Environment.CurrentManagedThreadId };
             threadProgress[tracker.ThreadId] = tracker;
             tracker.Start();
             return new RenderInputLease(() =>
             {
                 tracker.Stop(writing || !EnableDeferredComposition
-                    ? Composer?.WrittenFrames >= Duration : Composer?.PreparedFrames >= Duration);
+                    ? Composer?.WrittenFrames >= OutputDuration : Composer?.PreparedFrames >= OutputDuration);
                 if (writing)
                 {
                     _renderTotalStopwatch.Stop();
@@ -1300,7 +1463,7 @@ namespace projectFrameCut.Render.Rendering
             TrackRenderElapsed(progress.Elapsed);
             Diagnostics?.RecordFrameWritten(progress);
             InvokeProgress();
-            if (Finished >= Duration) _renderTotalStopwatch.Stop();
+            if (Finished >= OutputDuration) _renderTotalStopwatch.Stop();
         }
 
         private static void Subscribe(CachedClipFrame entry, Action<RenderClipContent?> submit)
@@ -1811,12 +1974,14 @@ namespace projectFrameCut.Render.Rendering
                 token.ThrowIfCancellationRequested();
                 _ = worker.Initialization.Value;
             }
-            long totalHashes = Duration + clipWorkers.Values.Sum(w => Math.Max(0L, (long)w.EndFrame - w.FirstFrame));
+            uint outputDuration = OutputDuration;
+            bool resampling = IsFrameRateResampling;
+            long totalHashes = outputDuration + clipWorkers.Values.Sum(w => Math.Max(0L, (long)w.EndFrame - w.FirstFrame));
             long completedHashes = 0;
             int hashThreads = MaxHashThreads;
             var progressTimer = Stopwatch.StartNew();
             OnHashPreparationProgressChanged?.Invoke(0, totalHashes);
-            Log($"[Render] Preparing {totalHashes} deferred hashes for {Duration} frames with {hashThreads} workers.");
+            Log($"[Render] Preparing {totalHashes} deferred hashes for {outputDuration} frames with {hashThreads} workers.");
             void ReportHashProgress()
             {
                 lock (progressTimer)
@@ -1830,7 +1995,7 @@ namespace projectFrameCut.Render.Rendering
             FrameHashResult PrepareHash(FrameHashResult identity) => identity.CanReuse
                 ? identity with { Hash = FrameHashHelper.HashValue(new { identity.Hash, EnableEffectAutoRetry, ReuseDynamicPreviewCache }) }
                 : identity;
-            Parallel.For((long)StartFrame, (long)StartFrame + Duration, new ParallelOptions
+            Parallel.For((long)StartFrame, (long)StartFrame + outputDuration, new ParallelOptions
             {
                 MaxDegreeOfParallelism = hashThreads,
                 CancellationToken = token,
@@ -1838,12 +2003,13 @@ namespace projectFrameCut.Render.Rendering
             }, i =>
             {
                 uint frame = (uint)i;
+                uint sourceFrame = resampling ? MapOutputToSourceFrame(frame) : frame;
                 token.ThrowIfCancellationRequested();
-                deferredFrameHashes[frame] = PrepareHash(FrameHashHelper.GetFrameHash(Clips, frame, HashOptions, token));
+                deferredFrameHashes[frame] = PrepareHash(FrameHashHelper.GetFrameHash(Clips, sourceFrame, HashOptions, token));
                 ReportHashProgress();
-                foreach (var clip in orderedClips.Where(c => frame >= clipWorkers[c.Id].FirstFrame && frame < clipWorkers[c.Id].EndFrame))
+                foreach (var clip in orderedClips.Where(c => sourceFrame >= clipWorkers[c.Id].FirstFrame && sourceFrame < clipWorkers[c.Id].EndFrame))
                 {
-                    deferredClipHashes[(clip.Id, frame)] = PrepareHash(FrameHashHelper.GetClipOutputHash(Clips, clip, frame, HashOptions, token));
+                    deferredClipHashes[(clip.Id, sourceFrame)] = PrepareHash(FrameHashHelper.GetClipOutputHash(Clips, clip, sourceFrame, HashOptions, token));
                     ReportHashProgress();
                 }
             });
@@ -1941,41 +2107,42 @@ namespace projectFrameCut.Render.Rendering
 
         private TimeSpan CalculateEstimatedRemaining(double fps)
         {
-            double remaining = Duration - (double)ProgressFinished;
+            double remaining = OutputDuration - (double)ProgressFinished;
             // Until encoding starts, its throughput is unknown; use preparation speed as an initial estimate.
             if (EnableDeferredComposition && !writingDeferredVideo)
-                remaining += Duration - (double)Volatile.Read(ref Finished);
+                remaining += OutputDuration - (double)Volatile.Read(ref Finished);
             return GetEstimatedRemaining(remaining, fps);
         }
 
         private void InvokeProgress()
         {
+            uint outputDuration = OutputDuration;
             int finished;
             double prog;
             TimeSpan eta;
             lock (progressGate)
             {
                 int completed = ProgressFinished;
-                if (completed >= Duration) progressStopwatch.Stop();
+                if (completed >= outputDuration) progressStopwatch.Stop();
                 var elapsed = progressStopwatch.Elapsed;
                 progressSamples.Enqueue((elapsed, completed));
                 double fps = CalculateCurrentFps();
-                if (completed < Duration && elapsed - lastProgressReport < TimeSpan.FromMilliseconds(250)) return;
+                if (completed < outputDuration && elapsed - lastProgressReport < TimeSpan.FromMilliseconds(250)) return;
                 lastProgressReport = elapsed;
                 finished = Volatile.Read(ref Finished);
                 prog = Progress;
                 eta = CalculateEstimatedRemaining(fps);
             }
             OnProgressChanged?.Invoke(prog, eta);
-            uint projectFrames = TotalProjectFrames > 0 ? TotalProjectFrames : AudioSamples?.TotalProjectFrames ?? Duration;
+            uint projectFrames = TotalProjectFrames > 0 ? TotalProjectFrames : AudioSamples?.TotalProjectFrames ?? outputDuration;
             double globalProgress = projectFrames > 0
-                ? Math.Clamp((CompletedFramesBeforeChunk + prog * Duration) / projectFrames, 0, 1)
+                ? Math.Clamp((CompletedFramesBeforeChunk + prog * outputDuration) / projectFrames, 0, 1)
                 : prog;
             OnChunkProgressChanged?.Invoke(new ChunkRenderProgress(
                 ChunkIndex,
                 Math.Max(1, ChunkCount),
                 finished,
-                Duration,
+                outputDuration,
                 prog,
                 globalProgress,
                 eta));
@@ -2017,7 +2184,7 @@ namespace projectFrameCut.Render.Rendering
         {
             int cached;
             lock (cacheGate) cached = frameCache.Count;
-            return $"Finished {CurrentFinished}/{Duration} ({Progress:p2}), ETA: {EstimatedRemaining}, {CurrentFps:n2} FPS, " +
+            return $"Finished {CurrentFinished}/{OutputDuration} ({Progress:p2}), ETA: {EstimatedRemaining}, {CurrentFps:n2} FPS, " +
                 (serialRendering ? $"serial render threads: {Volatile.Read(ref ThreadWorking)}/1, "
                     : $"workers: {Volatile.Read(ref ThreadWorking)} running, {Volatile.Read(ref liveWorkers)} alive, {(AllowWorkerOversubscription ? "soft limit" : "limit")}: {workerLimit}, ") +
                 $"cached clips: {cached}, estimated buffers: {(Composer?.BufferedBytes ?? 0) / 1024 / 1024} MiB, " +

@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace projectFrameCut.Editing;
+namespace projectFrameCut.Render.RenderAPIBase.Resources;
 
 public static class ProjectResourceKinds
 {
@@ -39,20 +39,41 @@ public static class ProjectResourceKinds
         ("AssemblySource", "My AssemblySource")
     ];
 
+    public static bool IsBuiltIn(string kind)
+    {
+        if (string.IsNullOrWhiteSpace(kind)) return false;
+        foreach (var (candidate, _) in Categories)
+            if (string.Equals(candidate, kind, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
     public static bool IsTemplateArchivePayload(string path)
     {
         if (string.Equals(path, TemplatePayload, StringComparison.OrdinalIgnoreCase)) return true;
         return Path.GetExtension(path).Equals(".pjfcTemplate", StringComparison.OrdinalIgnoreCase);
     }
 
-    public static string CategoryFor(string kind)
+    public static string DefaultCategoryFor(string kind)
     {
-        foreach (var (candidate, directory) in Categories)
-            if (string.Equals(candidate, kind, StringComparison.OrdinalIgnoreCase)) return directory;
         var segment = kind.Split('.', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
         var sanitized = new string(segment.Where(char.IsLetterOrDigit).ToArray());
         return sanitized.Length == 0 ? "Other" : sanitized;
     }
+
+    public static string CategoryFor(string kind)
+    {
+        foreach (var (candidate, directory) in Categories)
+            if (string.Equals(candidate, kind, StringComparison.OrdinalIgnoreCase)) return directory;
+        if (ProjectResourceKindRegistry.Shared.TryGet(kind, out var descriptor) && descriptor is not null)
+            return descriptor.ResolveCategoryDirectory();
+        return DefaultCategoryFor(kind);
+    }
+}
+
+public sealed class ProjectResourcePackageContent
+{
+    public ProjectResourcePackageManifest Manifest { get; init; } = new();
+    public Dictionary<string, byte[]> Files { get; init; } = new(StringComparer.Ordinal);
 }
 
 public sealed class ProjectResourceRecord

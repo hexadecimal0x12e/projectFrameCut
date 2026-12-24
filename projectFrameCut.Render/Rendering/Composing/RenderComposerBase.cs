@@ -251,7 +251,7 @@ public abstract class RenderComposerBase : IRenderComposer
             using var diagnostic = frame.Diagnostics?.Enter();
             using (frame.Context?.Enter())
             using (EffectProcessing.OpenAudioFrame(Options.AudioSamples))
-            using (ClipValuePassThrough.Open(Options.Clips, frame.FrameIndex, Options.TargetWidth, Options.TargetHeight,
+            using (ClipValuePassThrough.Open(Options.Clips, frame.EffectiveSourceFrameIndex, Options.TargetWidth, Options.TargetHeight,
                 Options.ProjectRelativeWidth, Options.ProjectRelativeHeight, IPicture.PicturePixelMode.Float16Picture, token,
                 source => throw new InvalidOperationException($"Clip dependency {source.Id} was not prepared for composition.")))
             {
@@ -325,7 +325,7 @@ public abstract class RenderComposerBase : IRenderComposer
             using var diagnostic = frame.Diagnostics?.Enter();
             using var context = frame.PreviewClips is not null ? frame.Context?.Enter() : null;
             using var audio = EffectProcessing.OpenAudioFrame(Options.AudioSamples);
-            using var endpoints = frame.PreviewClips is not null ? ClipValuePassThrough.Open(Options.Clips, frame.FrameIndex,
+            using var endpoints = frame.PreviewClips is not null ? ClipValuePassThrough.Open(Options.Clips, frame.EffectiveSourceFrameIndex,
                 Options.TargetWidth, Options.TargetHeight, Options.ProjectRelativeWidth, Options.ProjectRelativeHeight,
                 IPicture.PicturePixelMode.Float16Picture, token,
                 source => throw new InvalidOperationException($"Clip dependency {source.Id} was not prepared for output.")) : null;
@@ -413,7 +413,7 @@ public abstract class RenderComposerBase : IRenderComposer
         var clipById = Options.Clips.ToDictionary(c => c.Id);
         var active = frame.Clips.Select(id => clipById.GetValueOrDefault(id))
             .Where(c => c is not null).Cast<IClip>().ToArray();
-        return FrameComposition.Compose(active, clips, frame.FrameIndex, Options, blank, token);
+        return FrameComposition.Compose(active, clips, frame.EffectiveSourceFrameIndex, Options, blank, token);
     }
     // Takes ownership of the picture and frame, including when output fails.
     protected abstract void StoreFrame(RenderCompositionFrame frame, IPicture? picture, CancellationToken token);

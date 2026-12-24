@@ -1,6 +1,7 @@
 using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Shared;
 using System.Text.Json.Serialization;
@@ -18,6 +19,7 @@ public sealed class VirtualSourceAudioClip : SoundTrackToClipWrapper
     public const string PluginKey = nameof(VirtualSourcePlugin);
     public const string SamplePerSecondKey = nameof(VirtualSamplePerSecond);
     public const string ChannelCountKey = nameof(VirtualChannelCount);
+    public const string BoundResourceKey = nameof(BoundResource);
 
     public override string TypeName => nameof(VirtualSourceAudioClip);
     public override bool NeedFilePath => false;
@@ -26,6 +28,7 @@ public sealed class VirtualSourceAudioClip : SoundTrackToClipWrapper
     public string VirtualSourcePlugin { get; set; } = "";
     public int VirtualSamplePerSecond { get; set; } = 48000;
     public int VirtualChannelCount { get; set; } = 2;
+    public ProjectResourceBinding? BoundResource { get; set; }
 
     private IVirtualAudioSource? virtualSource;
 
@@ -39,6 +42,8 @@ public sealed class VirtualSourceAudioClip : SoundTrackToClipWrapper
             if (value is null) return;
             if (string.IsNullOrWhiteSpace(VirtualSourceType)) VirtualSourceType = value.TypeName;
             if (string.IsNullOrWhiteSpace(VirtualSourcePlugin)) VirtualSourcePlugin = value.FromPlugin;
+            if (value is IResourceBoundVirtualSource resourceSource && BoundResource is null && resourceSource.BoundResource is not null)
+                BoundResource = resourceSource.BoundResource;
         }
     }
 
@@ -120,6 +125,13 @@ public sealed class VirtualSourceAudioClip : SoundTrackToClipWrapper
         data[PluginKey] = clip.VirtualSourcePlugin;
         data[SamplePerSecondKey] = clip.VirtualSamplePerSecond;
         data[ChannelCountKey] = clip.VirtualChannelCount;
+        var binding = clip.BoundResource is { IsValid: true } direct
+            ? direct
+            : clip.ExtraData is not null && clip.ExtraData.TryGetValue(BoundResourceKey, out var raw)
+                && ProjectResourceBinding.TryParse(raw, out var parsed)
+                ? parsed
+                : null;
+        if (binding is not null) data[BoundResourceKey] = binding;
     }
 
     internal static IReadOnlyDictionary<string, object> ReadSourceArguments(IClip clip, bool initialization)

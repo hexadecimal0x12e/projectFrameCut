@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using projectFrameCut.Render.PluginIsolation;
 using projectFrameCut.Render.RenderAPIBase.Project;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 using projectFrameCut.Shared;
 
 namespace projectFrameCut.Editing;

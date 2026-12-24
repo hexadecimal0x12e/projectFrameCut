@@ -397,6 +397,7 @@ namespace projectFrameCut.StandaloneRender
                         [-maxPendingWriteFrames=<number>]
                         [-enableThreadAffinity=<true|false>]
                         [-reuseDynamicPreviewCache=<true|false>]
+                        [-renderSkippedFrames=<true|false>]             (default: false; when output FPS < project FPS, still render skipped frames without writing them)
                         [--incrementalRendering=<true|false>]
                         [--projectCacheRoot=<cache folder for all projects>]
                         [-vfdCompression=<None|Deflate|GZip|Brotli|Zstandard|Lzma2>] (default: Zstandard)
@@ -1053,6 +1054,7 @@ namespace projectFrameCut.StandaloneRender
             int[]? renderWorkerAffinityCpuIndexes = null;
 
             bool reuseDynamicPreviewCache = bool.TryParse(switches.GetOrAdd("reuseDynamicPreviewCache", "false"), out var reusePreview) && reusePreview;
+            bool renderSkippedFrames = bool.TryParse(switches.GetOrAdd("renderSkippedFrames", "false"), out var keepSkippedFrames) && keepSkippedFrames;
             bool deferredComposition = bool.TryParse(switches.GetValueOrDefault("incrementalRendering",
                 switches.GetValueOrDefault("deferredComposition", "false")), out var deferred) && deferred;
             if (!int.TryParse(switches.GetValueOrDefault("renderAheadFrames", "0"), out var renderAheadFrames) || renderAheadFrames < 0
@@ -1189,6 +1191,8 @@ namespace projectFrameCut.StandaloneRender
 
             var (timeline, projectAssets) = ProjectSnapshotStore.ReadForRender(workingPath, project, savingOpts,
                 switches.GetValueOrDefault("timelineSource", "timeline"));
+            if (project.TargetFrameRate > 0 && fps > project.TargetFrameRate)
+                Log("输出帧率大于目标帧率，部分帧可能被重复渲染，可能会导致不可预料的问题", "warn");
             foreach (var asset in projectAssets.Where(a => !string.IsNullOrWhiteSpace(a.AssetId))) assets[asset.AssetId!] = asset;
             var sourceProjectRoot = Path.GetFullPath(workingPath);
             Environment.CurrentDirectory = workingPath;
@@ -1281,6 +1285,9 @@ namespace projectFrameCut.StandaloneRender
                     ProjectRelativeHeight = project.RelativeHeight,
                     StartFrame = startFrame,
                     Duration = frameCount,
+                    SourceFrameRate = Math.Max(1u, project.TargetFrameRate),
+                    OutputFrameRate = fps,
+                    RenderSkippedFrames = renderSkippedFrames,
                     ChunkIndex = chunkIndex,
                     ChunkCount = Math.Max(1, chunkCount),
                     CompletedFramesBeforeChunk = startFrame,

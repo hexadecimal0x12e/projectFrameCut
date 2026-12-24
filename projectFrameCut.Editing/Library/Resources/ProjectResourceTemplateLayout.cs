@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 
 namespace projectFrameCut.Editing;
 

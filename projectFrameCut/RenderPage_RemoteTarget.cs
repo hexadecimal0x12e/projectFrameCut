@@ -18,6 +18,9 @@ public partial class RenderPage
     private RemoteSource? _remoteRenderTarget;
     private RenderTargetKind _renderTargetKind = RenderTargetKind.Local;
 
+    /// <summary>True for a project opened from a remote server rather than this machine's local daemon.</summary>
+    private bool IsRemoteServerProject => _isRemoteProject && RemoteSession is { IsLocalDaemon: false };
+
     /// <summary>
     /// Lists the render targets. Local projects offer this machine plus every configured server
     /// that advertises remote rendering; remote projects offer their own server (no upload) plus
@@ -45,7 +48,7 @@ public partial class RenderPage
     private void BuildRenderTargets(List<RemoteSource> sources)
     {
         var options = new List<RenderTargetOption>();
-        if (_isRemoteProject && RemoteSession is { } session)
+        if (IsRemoteServerProject && RemoteSession is { } session)
         {
             bool canSwitch = session.LocalRenderRoot is not null
                 || (CanSwitchRenderMode && session.ServerId is not null && session.Connection is not null
@@ -74,8 +77,8 @@ public partial class RenderPage
         }
 
         // Remote projects always default to their own server; local projects remember the last pick.
-        string selected = _isRemoteProject ? string.Empty : SettingsManager.GetSetting(RenderTargetSettingKey, "");
-        int index = _isRemoteProject
+        string selected = IsRemoteServerProject ? string.Empty : SettingsManager.GetSetting(RenderTargetSettingKey, "");
+        int index = IsRemoteServerProject
             ? options.FindIndex(option => option.Kind == RenderTargetKind.CurrentServer)
             : selected.Length == 0 ? 0 : options.FindIndex(option => option.Source is { } source && source.Id.ToString("N") == selected);
         if (index < 0) index = 0;
@@ -95,7 +98,7 @@ public partial class RenderPage
     {
         if (RenderTargetPicker.SelectedIndex < 0 || RenderTargetPicker.SelectedIndex >= _renderTargetOptions.Count) return;
         ApplyRenderTarget(RenderTargetPicker.SelectedIndex);
-        if (!_isRemoteProject)
+        if (!IsRemoteServerProject)
             SettingsManager.WriteSetting(RenderTargetSettingKey, _remoteRenderTarget?.Id.ToString("N") ?? "");
     }
 
@@ -113,7 +116,7 @@ public partial class RenderPage
     /// </summary>
     private async Task ApplyRemoteRenderModeAsync(CancellationToken ct)
     {
-        if (!_isRemoteProject || RemoteSession is not { } session) return;
+        if (!IsRemoteServerProject || RemoteSession is not { } session) return;
         bool local = _renderTargetKind == RenderTargetKind.Local;
         if (local == (session.LocalRenderRoot is not null)) return;
         if (session.Connection is not { } connection || string.IsNullOrEmpty(session.ProjectId))

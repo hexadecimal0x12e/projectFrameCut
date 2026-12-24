@@ -3464,7 +3464,7 @@
       },
       {
         "Id": "Render_SchedulingOverride_Desc",
-        "Value": "\u4EC5\u7528\u4E8E\u672C\u6B21\u6E32\u67D3\u53CA\u751F\u6210\u7684 CLI \u547D\u4EE4\uFF1B\u5173\u95ED\u540E\u4F7F\u7528\u5168\u5C40\u8BBE\u7F6E\u3002",
+        "Value": "\u4EC5\u7528\u4E8E\u672C\u6B21\u6E32\u67D3\u53CA\u751F\u6210\u7684 CLI \u547D\u4EE4\uFF0C\u5173\u95ED\u540E\u4F7F\u7528\u5728\u8BBE\u7F6E\u4E2D\u914D\u7F6E\u7684\u5168\u5C40\u8BBE\u7F6E\u3002",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],

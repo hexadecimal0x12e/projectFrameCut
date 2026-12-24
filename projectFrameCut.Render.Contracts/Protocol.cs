@@ -178,6 +178,9 @@ public enum RenderOperation
     [ProtoEnum] IsolationListProjectExternalMaskSources = 2066,
     [ProtoEnum] IsolationEditKeyFrames = 2067,
     [ProtoEnum] IsolationFullDynamicEffect = 2068,
+    [ProtoEnum] IsolationCreateVirtualVideoSource = 2069,
+    [ProtoEnum] IsolationInitVirtualVideoSource = 2070,
+    [ProtoEnum] IsolationGenerateVirtualVideoFrame = 2071,
 
     [ProtoEnum] ForceCollect = int.MaxValue - 1,
     [ProtoEnum] TestingBackendCrash = int.MaxValue,
@@ -737,6 +740,8 @@ public sealed class RenderProjectRequest
     [ProtoMember(19)] public bool ReuseDynamicPreviewCache { get; set; }
     [ProtoMember(20)] public int MaxParallelWorkers { get; set; }
     [ProtoMember(21)] public List<RenderOutputRequest> Outputs { get; set; } = [];
+    [ProtoMember(22)] public bool EnablePreview { get; set; }
+    [ProtoMember(23)] public string PreviewPath { get; set; } = string.Empty;
 }
 
 [ProtoContract]
@@ -763,6 +768,8 @@ public sealed class RenderJob
     [ProtoMember(19)] public long CompletedFrames { get; set; }
     [ProtoMember(20)] public long TotalFrames { get; set; }
     [ProtoMember(21)] public bool SuppressNotifications { get; set; }
+    [ProtoMember(22), System.Text.Json.Serialization.JsonIgnore] public byte[]? PreviewPng { get; set; }
+    [ProtoMember(23), System.Text.Json.Serialization.JsonIgnore] public long PreviewVersion { get; set; }
 }
 
 [ProtoContract]

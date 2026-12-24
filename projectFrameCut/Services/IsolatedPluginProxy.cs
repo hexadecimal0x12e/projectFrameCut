@@ -16,6 +16,7 @@ using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Plugins;
 using projectFrameCut.Render.RenderAPIBase.Project;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Render.RenderAPIBase.VectorContent;
 using projectFrameCut.Shared;
@@ -58,6 +59,7 @@ internal class IsolatedPluginProxy : IPluginBase
     public Dictionary<string, Dictionary<string, string>> LocalizationProvider => Inner.LocalizationProvider;
     public Dictionary<string, Func<IEffectProvider>> EffectProviderProvider { get; }
     public Dictionary<string, Func<ITextClipStyleProvider>> TextClipStyleProvider => Inner.TextClipStyleProvider;
+    public IReadOnlyList<ProjectResourceKindDescriptor> ResourceKindCapabilities => Inner.ResourceKindCapabilities;
     public IReadOnlyDictionary<EffectImplementationKey, Func<IEffect>> EffectImplementationProvider { get; }
     public Dictionary<string, Func<string, string, ISoundTrack>> SoundTrackProvider { get; }
     public Dictionary<string, IVideoSource> VideoSourceProvider { get; }
@@ -66,6 +68,8 @@ internal class IsolatedPluginProxy : IPluginBase
     public Dictionary<string, string> Configuration { get => Inner.Configuration; set => Inner.Configuration = value; }
     public Dictionary<string, Dictionary<string, string>> ConfigurationDisplayString => Inner.ConfigurationDisplayString;
     public Dictionary<string, Func<IMaskSource>> MaskSourceProvider => Inner.MaskSourceProvider;
+    public Dictionary<string, Func<IVirtualVideoSource>> VirtualVideoSourceProvider => Inner.VirtualVideoSourceProvider;
+    public Dictionary<string, Func<IVirtualAudioSource>> VirtualAudioSourceProvider => Inner.VirtualAudioSourceProvider;
 
     public string? ReadLocalizationItem(string key, string locate) => Inner.ReadLocalizationItem(key, locate);
     public IClip ClipCreator(JsonElement element) => _client.CreateClip(element);
@@ -93,6 +97,8 @@ internal class IsolatedPluginProxy : IPluginBase
     public IVideoSource VideoSourceCreator(string filePath, string decoderName) => CreateVideoSource(filePath, decoderName);
     public IAudioSource AudioSourceCreator(string filePath) => Inner.AudioSourceCreator(filePath);
     public IAudioSource AudioSourceCreator(string filePath, string decoderName) => Inner.AudioSourceCreator(filePath, decoderName);
+    public IVirtualVideoSource VirtualVideoSourceCreator(string typeName) => Inner.VirtualVideoSourceCreator(typeName);
+    public IVirtualAudioSource VirtualAudioSourceCreator(string typeName) => Inner.VirtualAudioSourceCreator(typeName);
     public bool OnLoaded(out string failedReason) { failedReason = string.Empty; return true; }
     public ProjectJSONStructure? OnProjectLoad(ProjectJSONStructure project) => Inner.OnProjectLoad(project);
     public ProjectJSONStructure? OnProjectSave(ProjectJSONStructure project) => Inner.OnProjectSave(project);
@@ -155,6 +161,8 @@ internal sealed class ExternalPluginProxy : IPluginBase
         if (descriptor.VideoWriters.Count > 0) capabilities |= ExternalPluginCapabilities.VideoWriters;
         if (descriptor.ProvidesClips) capabilities |= ExternalPluginCapabilities.Clips;
         if (descriptor.ProvidesVectorComponents) capabilities |= ExternalPluginCapabilities.VectorComponents;
+        if (descriptor.ResourceKinds.Count > 0) capabilities |= ExternalPluginCapabilities.ResourceKinds;
+        if (descriptor.VirtualVideoSources.Count > 0) capabilities |= ExternalPluginCapabilities.VirtualVideoSources;
         if (capabilities != metadata.ExternalBackend!.Capabilities)
             throw new InvalidDataException($"The external backend capabilities '{capabilities}' do not match the signed declaration '{metadata.ExternalBackend.Capabilities}'.");
         Properties = descriptor.Properties;
@@ -167,6 +175,8 @@ internal sealed class ExternalPluginProxy : IPluginBase
         AudioSourceProvider = client.CreateAudioSources();
         VideoWriterProvider = client.CreateVideoWriters();
         SoundTrackProvider = client.CreateSoundTracks();
+        ResourceKindCapabilities = client.CreateResourceKinds();
+        VirtualVideoSourceProvider = client.CreateVirtualVideoSources();
     }
 
     public string PluginID => _metadata.PluginID;
@@ -186,7 +196,9 @@ internal sealed class ExternalPluginProxy : IPluginBase
     public Dictionary<string, IVideoSource> VideoSourceProvider { get; }
     public Dictionary<string, Func<string, IAudioSource>> AudioSourceProvider { get; }
     public Dictionary<string, Func<string, IVideoWriter>> VideoWriterProvider { get; }
-    public Dictionary<string, Func<IMaskSource>> MaskSourceProvider { get; }
+    public Dictionary<string, Func<IMaskSource>> MaskSourceProvider { get; } = new();
+    public IReadOnlyList<ProjectResourceKindDescriptor> ResourceKindCapabilities { get; }
+    public Dictionary<string, Func<IVirtualVideoSource>> VirtualVideoSourceProvider { get; }
     public Dictionary<string, string> Configuration
     {
         get => _configuration;

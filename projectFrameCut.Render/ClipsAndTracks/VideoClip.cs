@@ -1,4 +1,5 @@
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.Plugin;
@@ -675,11 +676,17 @@ namespace projectFrameCut.Render.ClipsAndTracks
         [JsonIgnore]
         public bool NeedFilePath => false;
 
+        /// <summary>Key used to store <see cref="BoundResource"/> in <see cref="ExtraData"/>.</summary>
+        public const string BoundResourceKey = nameof(BoundResource);
+
         /// <summary>Plugin that provides <see cref="VirtualSourceType"/>. Empty searches all loaded plugins.</summary>
         public string VirtualSourcePlugin { get; set; } = "";
 
         /// <summary>The registered type name of the virtual video source.</summary>
         public string VirtualSourceType { get; set; } = "";
+
+        /// <summary>Optional resource library binding for <see cref="IResourceBoundVirtualSource"/> implementations.</summary>
+        public ProjectResourceBinding? BoundResource { get; set; }
 
         private IVirtualVideoSource? virtualSource;
 
@@ -693,6 +700,8 @@ namespace projectFrameCut.Render.ClipsAndTracks
                 if (value is null) return;
                 if (string.IsNullOrWhiteSpace(VirtualSourceType)) VirtualSourceType = value.TypeName;
                 if (string.IsNullOrWhiteSpace(VirtualSourcePlugin)) VirtualSourcePlugin = value.FromPlugin;
+                if (value is IResourceBoundVirtualSource resourceSource && BoundResource is null && resourceSource.BoundResource is not null)
+                    BoundResource = resourceSource.BoundResource;
             }
         }
 
@@ -820,6 +829,15 @@ namespace projectFrameCut.Render.ClipsAndTracks
             return VirtualSource = PluginManager.CreateVirtualVideoSource(VirtualSourceType, VirtualSourcePlugin);
         }
 
+        private ProjectResourceBinding? ResolveBoundResource()
+        {
+            if (BoundResource is { IsValid: true } direct) return direct;
+            if (ExtraData is not null && ExtraData.TryGetValue(BoundResourceKey, out var raw)
+                && ProjectResourceBinding.TryParse(raw, out var parsed))
+                return parsed;
+            return null;
+        }
+
         /// <summary>
         /// Initialize (or re-initialize) the virtual source with the clip's native resolution,
         /// frame rate, duration, and target pixel format.
@@ -828,6 +846,8 @@ namespace projectFrameCut.Render.ClipsAndTracks
         {
             ClipInitializationFailure.Clear(this);
             var source = EnsureVirtualSource();
+            if (source is IResourceBoundVirtualSource resourceSource)
+                ProjectResourceSourceRuntime.ApplyBinding(resourceSource, ResolveBoundResource());
 
             EffectHelper.ResolveClipEffects(this);
             var arguments = ClipArgumentBinding.GetInitializationArguments(this);

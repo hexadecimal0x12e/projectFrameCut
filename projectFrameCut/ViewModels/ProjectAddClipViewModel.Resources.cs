@@ -3,6 +3,7 @@ using System.Text;
 using projectFrameCut.DraftStuff;
 using projectFrameCut.Editing;
 using projectFrameCut.Render.RenderAPIBase.Project;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 using projectFrameCut.Services;
 using projectFrameCut.Template;
 

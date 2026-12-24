@@ -1359,6 +1359,9 @@ Configure auto-run behavior through the OS's Setting.
                     ProjectRelativeHeight = project.RelativeHeight,
                     StartFrame = startFrame,
                     Duration = frameCount,
+                    SourceFrameRate = Math.Max(1u, project.TargetFrameRate),
+                    OutputFrameRate = fps,
+                    RenderSkippedFrames = bool.TryParse(switches.GetValueOrDefault("renderSkippedFrames"), out var renderSkippedFrames) && renderSkippedFrames,
                     ChunkIndex = chunkIndex,
                     ChunkCount = Math.Max(1, chunkCount),
                     CompletedFramesBeforeChunk = startFrame,
@@ -1391,8 +1394,9 @@ Configure auto-run behavior through the OS's Setting.
                 };
                 renderer.OnProgressChanged += (value, eta) =>
                 {
+                    uint totalOutputFrames = renderer.OutputDuration;
                     rangeProgress?.Invoke(value, eta, renderer.CurrentFps,
-                        Math.Clamp((long)renderer.CurrentFinished, 0, frameCount), frameCount);
+                        Math.Clamp((long)renderer.CurrentFinished, 0, totalOutputFrames), totalOutputFrames);
                 };
                 if (hashPreparationProgress is not null)
                     renderer.OnHashPreparationProgressChanged += hashPreparationProgress;

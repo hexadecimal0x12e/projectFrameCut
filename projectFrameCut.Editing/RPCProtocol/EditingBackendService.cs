@@ -61,7 +61,8 @@ internal sealed class EditingBackendService(
         if (readOnlyEndpoint && operation is not (EditingOperation.GetRenderProjectState or EditingOperation.GetProjectHistory
             or EditingOperation.GetAssetLibraries or EditingOperation.ListTemplates or EditingOperation.GetTemplate
             or EditingOperation.ListTextStyles or EditingOperation.GetFilePayloadCapability or EditingOperation.StatFilePayload
-            or EditingOperation.ReadFilePayload or EditingOperation.ReleaseFilePayload))
+            or EditingOperation.ReadFilePayload or EditingOperation.ReleaseFilePayload
+            or EditingOperation.ProjectResources))
             return Error(RenderErrorCode.Unsupported, "The render endpoint allows only project state, history and library queries.");
 
         try
@@ -125,7 +126,14 @@ internal sealed class EditingBackendService(
                     await _filePayloads.ReleaseAsync(Read<FilePayloadReleaseRequest>().Id, request.ClientId, cancellationToken).ConfigureAwait(false);
                     return Reply(new EmptyResponse());
                 case EditingOperation.ProjectResources:
-                    return Reply(await resources.HandleAsync(Read<ProjectResourceRequest>(), cancellationToken).ConfigureAwait(false));
+                {
+                    var resourceRequest = Read<ProjectResourceRequest>();
+                    if (readOnlyEndpoint && resourceRequest.Operation is not (ProjectResourceOperation.ListLibraries
+                        or ProjectResourceOperation.Query or ProjectResourceOperation.Get
+                        or ProjectResourceOperation.ReadPackage or ProjectResourceOperation.GetPreview))
+                        return Error(RenderErrorCode.Unsupported, "The render endpoint allows only read-only resource queries.");
+                    return Reply(await resources.HandleAsync(resourceRequest, cancellationToken).ConfigureAwait(false));
+                }
             }
             await state.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try

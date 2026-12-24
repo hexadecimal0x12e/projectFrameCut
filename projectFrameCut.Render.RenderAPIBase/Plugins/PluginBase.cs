@@ -4,6 +4,7 @@ using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.Text;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Project;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Render.RenderAPIBase.VectorContent;
 using projectFrameCut.Shared;
@@ -33,6 +34,12 @@ namespace projectFrameCut.Render.RenderAPIBase.Plugins
         /// This registry is used to register effect implementations for conflicting effect implement types.
         /// </summary>
         public static EffectImplementationRegistry EffectImplementations => EffectImplementationRegistry.Shared;
+
+        /// <summary>
+        /// Get the custom resource kind registry.
+        /// Plugins declare custom resource types via <see cref="ResourceKindCapabilities"/>.
+        /// </summary>
+        public static ProjectResourceKindRegistry ResourceKinds => ProjectResourceKindRegistry.Shared;
 
         /// <summary>
         /// The unique identifier of the plugin. Must equal to the full name of the main class implementing IPluginBase.
@@ -117,6 +124,11 @@ namespace projectFrameCut.Render.RenderAPIBase.Plugins
         /// The render backend uses this to publish the authoritative content catalog.
         /// </summary>
         public virtual IReadOnlyList<VectorComponentCapability> VectorComponentCapabilities => Array.Empty<VectorComponentCapability>();
+
+        /// <summary>
+        /// Declares the custom resource library types provided by the plugin.
+        /// </summary>
+        public virtual IReadOnlyList<ProjectResourceKindDescriptor> ResourceKindCapabilities => Array.Empty<ProjectResourceKindDescriptor>();
 
         public virtual IReadOnlyDictionary<EffectImplementationKey, Func<IEffect>> EffectImplementationProvider
             => new Dictionary<EffectImplementationKey, Func<IEffect>>();
@@ -627,6 +639,16 @@ namespace projectFrameCut.Render.RenderAPIBase.Plugins
                 foreach (var item in pluginBase.VideoWriterProvider)
                 {
                     providedContent.AppendLine($"- {item.Key}");
+                }
+            }
+
+            // ----- Resource Kinds -----
+            if (pluginBase.ResourceKindCapabilities.Count > 0)
+            {
+                providedContent.AppendLine("ResourceKind:");
+                foreach (var kind in pluginBase.ResourceKindCapabilities)
+                {
+                    providedContent.AppendLine($"- {kind.Kind} ({kind.DisplayName})");
                 }
             }
 

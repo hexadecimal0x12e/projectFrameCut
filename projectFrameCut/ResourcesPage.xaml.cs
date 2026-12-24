@@ -1,8 +1,11 @@
 using projectFrameCut.Editing;
+using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 using projectFrameCut.Services;
 using projectFrameCut.Template;
 using projectFrameCut.ViewModels;
+using System.Diagnostics;
 using System.Text;
 using Path = System.IO.Path;
 
@@ -153,6 +156,7 @@ public partial class ResourcesPage : ContentPage
     {
         if (_viewModel is null || _client is null || _loading) return;
         if ((sender as BindableObject)?.BindingContext is not ProjectResourceItemViewModel item) return;
+        if (!item.CanOpen) return;
         await RunAsync(async () =>
         {
             _viewModel.SelectedResource = item;
@@ -163,7 +167,7 @@ public partial class ResourcesPage : ContentPage
 
     private async void OnOpenResourceClicked(object? sender, EventArgs e) => await RunAsync(async () =>
     {
-        if (_viewModel?.SelectedResource is not { } item) return;
+        if (_viewModel?.SelectedResource is not { } item || !item.CanOpen) return;
         await OpenResourceAsync(item);
     });
 
@@ -173,8 +177,86 @@ public partial class ResourcesPage : ContentPage
         ProjectResourceKinds.TextStyle => ShowTextStylePreviewAsync(item),
         ProjectResourceKinds.VectorComposition => ShowVectorCompositionPreviewAsync(item),
         ProjectResourceKinds.EffectGroup => ShowEffectGroupGraphAsync(item),
-        _ => ShowResourceDetailsAsync(item)
+        ProjectResourceKinds.AssemblySource => ShowResourceDetailsAsync(item),
+        _ => OpenCustomPluginResourceAsync(item)
     };
+
+    private async Task OpenCustomPluginResourceAsync(ProjectResourceItemViewModel item)
+    {
+        if (_viewModel?.SelectedLibrary is not { } library) return;
+        if (!ProjectResourceKindRegistry.Shared.TryGetEntry(item.Kind, out var pluginId, out var descriptor)
+            || descriptor?.OpenHandler is null)
+            return;
+
+        var package = await DownloadResourceAsync(item);
+        var extractDir = Path.Combine(MauiProgram.CachePath, "resource-open", $"{item.Id:N}-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(extractDir);
+        var fullExtractRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(extractDir)) + Path.DirectorySeparatorChar;
+        foreach (var (relativePath, content) in package.Files)
+        {
+            var destination = Path.GetFullPath(Path.Combine(extractDir, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+            if (!destination.StartsWith(fullExtractRoot, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"资源包包含非法路径：{relativePath}");
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            await File.WriteAllBytesAsync(destination, content);
+        }
+
+        var action = descriptor.OpenHandler(new ProjectResourceOpenContext(library.Scope, item.Record, extractDir));
+        if (action is null) return;
+
+        var packageRoot = PluginService.TryGetPluginPackageRoot(pluginId);
+        if (string.IsNullOrWhiteSpace(packageRoot) || !Directory.Exists(packageRoot))
+            throw new InvalidOperationException("找不到插件包目录，无法启动插件程序。");
+
+        var fullPackageRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(packageRoot)) + Path.DirectorySeparatorChar;
+        if (string.IsNullOrWhiteSpace(action.ExecutableRelativePath) || Path.IsPathRooted(action.ExecutableRelativePath))
+            throw new InvalidOperationException("插件返回的目标可执行文件路径无效（必须为插件包内的相对路径）。");
+
+        var fullExe = Path.GetFullPath(Path.Combine(packageRoot, action.ExecutableRelativePath));
+        if (!fullExe.StartsWith(fullPackageRoot, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("插件返回的目标可执行文件超出了插件包目录。");
+        if (!File.Exists(fullExe))
+            throw new FileNotFoundException($"找不到插件目标可执行文件：{action.ExecutableRelativePath}");
+
+        var workingDir = Path.GetDirectoryName(fullExe) ?? packageRoot;
+        if (!string.IsNullOrWhiteSpace(action.WorkingDirectoryRelativePath))
+        {
+            if (Path.IsPathRooted(action.WorkingDirectoryRelativePath))
+                throw new InvalidOperationException("插件返回的工作目录路径无效（必须为插件包内的相对路径）。");
+            var candidateDir = Path.GetFullPath(Path.Combine(packageRoot, action.WorkingDirectoryRelativePath));
+            if (!candidateDir.StartsWith(fullPackageRoot, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("插件返回的工作目录超出了插件包目录。");
+            if (Directory.Exists(candidateDir)) workingDir = candidateDir;
+        }
+
+        var pluginName = PluginManager.LoadedPlugins.TryGetValue(pluginId, out var plugin) && !string.IsNullOrWhiteSpace(plugin.Name)
+            ? plugin.Name
+            : pluginId;
+        var args = action.Arguments ?? [];
+        var argsDisplay = args.Count == 0 ? "（无）" : string.Join(" ", args);
+        var messageLines = new List<string>
+        {
+            $"插件「{pluginName}」请求启动其包内程序以打开资源「{item.Name}」：",
+            "",
+            $"程序：{action.ExecutableRelativePath}",
+            $"参数：{argsDisplay}"
+        };
+        if (!string.IsNullOrWhiteSpace(action.Description))
+            messageLines.Add($"说明：{action.Description}");
+
+        var confirmed = await DisplayAlertAsync("确认启动插件程序", string.Join(Environment.NewLine, messageLines), "允许启动", "取消");
+        if (!confirmed) return;
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = fullExe,
+            WorkingDirectory = workingDir,
+            UseShellExecute = false
+        };
+        foreach (var arg in args)
+            startInfo.ArgumentList.Add(arg);
+        Process.Start(startInfo);
+    }
 
     private async Task<ProjectResourcePackageContent> DownloadResourceAsync(ProjectResourceItemViewModel item)
     {
@@ -392,7 +474,32 @@ public partial class ResourcesPage : ContentPage
                 new Dictionary<string, byte[]> { [ProjectResourceKinds.EffectGroupPayload] = bytes });
             return new(package, ProjectResourceClient.ReadPackage(package));
         }
-        throw new InvalidDataException("请选择 .pjfcr 资源包、.json 资源文件或 Effect 组 .pjfcEBG 文件。");
+        var customMatches = ProjectResourceKindRegistry.Shared.GetAll()
+            .Where(descriptor => descriptor.ImportExtensions is not null
+                && descriptor.ImportExtensions.Any(ext =>
+                    string.Equals(ext.StartsWith('.') ? ext : "." + ext, extension, StringComparison.OrdinalIgnoreCase)))
+            .Where(descriptor => expectedKind is null || string.Equals(descriptor.Kind, expectedKind, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (customMatches.Count > 0)
+        {
+            ProjectResourceKindDescriptor? target = customMatches.Count == 1 ? customMatches[0] : null;
+            if (target is null)
+            {
+                var labels = customMatches.Select(d => ProjectResourceKindDisplay.DisplayName(d.Kind)).ToArray();
+                var chosen = await DisplayActionSheetAsync("选择要导入的自定义资源类型", "取消", null, labels);
+                var chosenIndex = Array.IndexOf(labels, chosen);
+                if (chosenIndex >= 0) target = customMatches[chosenIndex];
+            }
+            if (target is null) return null;
+            var payloadPath = string.IsNullOrWhiteSpace(target.CanonicalPayloadPath)
+                ? Path.GetFileName(file.FullPath)
+                : target.CanonicalPayloadPath;
+            var package = ProjectResourcePackageIO.BuildPackage(target.Kind, target.PayloadSchema,
+                Path.GetFileNameWithoutExtension(file.FullPath), target.Description,
+                new Dictionary<string, byte[]> { [payloadPath] = bytes });
+            return new(package, ProjectResourcePackageIO.ReadPackage(package));
+        }
+        throw new InvalidDataException("请选择 .pjfcr 资源包、.json 资源文件、Effect 组 .pjfcEBG 文件或已注册插件支持的文件。");
     }
 
     private async Task RefreshCurrentAsync()

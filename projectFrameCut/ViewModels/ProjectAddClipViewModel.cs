@@ -17,6 +17,8 @@ using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.EncodeAndDecode;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.Project;
+using projectFrameCut.Render.RenderAPIBase.Resources;
+using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Render.Rendering;
 using projectFrameCut.Render.Sources;
 using projectFrameCut.Render.Transform;
@@ -563,16 +565,80 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
             }
             catch (Exception ex) { Log(ex, "Load project external sources", this); }
         }
+        List<(string Type, string PluginId, string PluginName, bool Audio, string ResourceKind)> resourceBoundDescriptors = new();
         foreach (var plugin in PluginManager.LoadedPlugins.Values.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
         {
+            string[] videoTypes = [];
+            string[] audioTypes = [];
+            try { videoTypes = plugin.VirtualVideoSourceProvider.Keys.ToArray(); }
+            catch (Exception ex) { Log(ex, $"List virtual video sources of plugin {plugin.PluginID}", this); }
+            foreach (var type in videoTypes)
+            {
+                try
+                {
+                    using var instance = plugin.VirtualVideoSourceCreator(type);
+                    if (instance is IResourceBoundVirtualSource resourceBound)
+                        resourceBoundDescriptors.Add((type, plugin.PluginID, plugin.Name, false, resourceBound.ResourceKind));
+                    else
+                        sources.Add(new(this, type, plugin.PluginID, plugin.Name, audio: false));
+                }
+                catch (Exception ex) { Log(ex, $"Load virtual video source '{type}' of plugin {plugin.PluginID}", this); }
+            }
+            try { audioTypes = plugin.VirtualAudioSourceProvider.Keys.ToArray(); }
+            catch (Exception ex) { Log(ex, $"List virtual audio sources of plugin {plugin.PluginID}", this); }
+            foreach (var type in audioTypes)
+            {
+                try
+                {
+                    using var instance = plugin.VirtualAudioSourceCreator(type);
+                    if (instance is IResourceBoundVirtualSource resourceBound)
+                        resourceBoundDescriptors.Add((type, plugin.PluginID, plugin.Name, true, resourceBound.ResourceKind));
+                    else
+                        sources.Add(new(this, type, plugin.PluginID, plugin.Name, audio: true));
+                }
+                catch (Exception ex) { Log(ex, $"Load virtual audio source '{type}' of plugin {plugin.PluginID}", this); }
+            }
+        }
+        if (resourceBoundDescriptors.Count > 0)
+        {
+            EditingClient? resourceEditing = _draftPage.EditingClient;
+            if (resourceEditing is null)
+            {
+                try { resourceEditing = EditingRpcBootstrap.Client; }
+                catch (InvalidOperationException) { }
+            }
+            resourceEditing ??= LocalProjectResources.Editing;
+            if (!ProjectResourceSourceRuntime.IsAvailable)
+                ProjectResourceSourceRuntime.Attach(resourceEditing);
             try
             {
-                foreach (var type in plugin.VirtualVideoSourceProvider.Keys)
-                    sources.Add(new(this, type, plugin.PluginID, plugin.Name, audio: false));
-                foreach (var type in plugin.VirtualAudioSourceProvider.Keys)
-                    sources.Add(new(this, type, plugin.PluginID, plugin.Name, audio: true));
+                var resourceClient = new ProjectResourceClient(resourceEditing);
+                var libraries = await resourceClient.ListLibrariesAsync();
+                foreach (var library in libraries)
+                {
+                    var offset = 0;
+                    var records = new List<ProjectResourceRecord>();
+                    while (true)
+                    {
+                        var page = await resourceClient.QueryAsync(new() { Scope = library.Scope, Offset = offset, Limit = 200 });
+                        records.AddRange(page.Items);
+                        if (!page.HasMore || page.Items.Count == 0) break;
+                        offset += page.Items.Count;
+                    }
+                    foreach (var descriptor in resourceBoundDescriptors)
+                    {
+                        if (string.IsNullOrWhiteSpace(descriptor.ResourceKind)) continue;
+                        foreach (var record in records.Where(r => string.Equals(r.Kind, descriptor.ResourceKind, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            sources.Add(new(this, descriptor.Type, descriptor.PluginId, descriptor.PluginName, descriptor.Audio, library.Scope, record));
+                        }
+                    }
+                }
             }
-            catch (Exception ex) { Log(ex, $"Load virtual sources of plugin {plugin.PluginID}", this); }
+            catch (Exception ex)
+            {
+                Log(ex, "Load resource-bound virtual sources", this);
+            }
         }
         if (ProjectExternalSourceService.AllowRpcSources && RenderRpcBootstrap.TryGetClient(out var client) && client is not null)
         {
@@ -725,6 +791,8 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
                 clip.ExtraData[VirtualSourceAudioClip.PluginKey] = item.VirtualSourcePlugin!;
                 clip.ExtraData[VirtualSourceAudioClip.SamplePerSecondKey] = 48000;
                 clip.ExtraData[VirtualSourceAudioClip.ChannelCountKey] = 2;
+                if (item.BoundResource is { } boundResource)
+                    clip.ExtraData[VirtualSourceAudioClip.BoundResourceKey] = boundResource;
                 Log($"Created virtual audio clip {clip.Id}, source {item.VirtualSourcePlugin}/{item.VirtualSourceType}.");
                 return clip;
             }, useSubTrack: true, name: item.Name);
@@ -750,6 +818,8 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
                 clip.ExtraData["VirtualWidth"] = width;
                 clip.ExtraData["VirtualHeight"] = height;
                 clip.ExtraData["VirtualFps"] = (float)fps;
+                if (item.BoundResource is { } boundResource)
+                    clip.ExtraData[VirtualSourceVideoClip.BoundResourceKey] = boundResource;
                 Log($"Created virtual video clip {clip.Id}, source {item.VirtualSourcePlugin}/{item.VirtualSourceType}.");
                 return clip;
             }, name: item.Name);
@@ -1759,7 +1829,7 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
             localFiltered = localFiltered.OrderByDescending(a => a.OriginalAsset?.CreatedAt ?? DateTime.MinValue).ToList();
             sharedFiltered = sharedFiltered.OrderByDescending(a => a.OriginalAsset?.CreatedAt ?? DateTime.MinValue).ToList();
             reuseableFiltered = reuseableFiltered.OrderByDescending(a => a.OriginalAsset?.CreatedAt ?? DateTime.MinValue).ToList();
-            rpcFiltered = rpcFiltered.OrderByDescending(x => x.ProjectAsset?.CreatedAt ?? DateTime.MinValue).ToList();
+            rpcFiltered = rpcFiltered.OrderByDescending(x => x.SortTimestamp).ToList();
         }
         else if (state.Order == 1)
         {
@@ -2282,6 +2352,7 @@ public sealed class NonFileSourceItemViewModel
         ProjectSourceLoaded = status?.Loaded == true;
         ProjectSourceError = status?.Error ?? string.Empty;
         DecoderName = source.DecoderName;
+        SortTimestamp = projectAsset?.CreatedAt ?? DateTime.MinValue;
         canAdd = !string.IsNullOrWhiteSpace(source.SourceId)
             && (projectAsset is null
                 ? ProjectExternalSourceService.AllowRpcSources
@@ -2299,7 +2370,26 @@ public sealed class NonFileSourceItemViewModel
         ClientName = string.IsNullOrWhiteSpace(pluginName) ? pluginId : pluginName;
         Status = audio ? "虚拟音频源" : "虚拟视频源";
         DecoderName = virtualSourceType;
-        canAdd = !string.IsNullOrWhiteSpace(pluginId) && !parent.IsReadonly && !parent._draftPage.IsRemoteProject;
+        SortTimestamp = DateTime.MinValue;
+        canAdd = !string.IsNullOrWhiteSpace(pluginId) && !parent.IsReadonly && (parent._draftPage.CanReferenceLocalAssets || parent._draftPage.IsSplitRendering);
+        AddCommand = new Command(async () => await parent.AddRpcVideoSource(this));
+    }
+
+    public NonFileSourceItemViewModel(ProjectAddClipViewModel parent, string virtualSourceType, string pluginId,
+        string pluginName, bool audio, string resourceScope, ProjectResourceRecord resource)
+    {
+        Kind = audio ? NonFileSourceKind.VirtualAudio : NonFileSourceKind.VirtualVideo;
+        VirtualSourceType = virtualSourceType;
+        VirtualSourcePlugin = pluginId;
+        BoundResource = ProjectResourceBinding.FromRecord(resourceScope, resource);
+        Name = resource.Name;
+        var scopeLabel = resourceScope == "project" ? "当前项目" : "全局";
+        var pluginLabel = string.IsNullOrWhiteSpace(pluginName) ? pluginId : pluginName;
+        ClientName = $"{scopeLabel} · {pluginLabel}";
+        Status = $"{ProjectResourceKindDisplay.DisplayName(resource.Kind)} · {(audio ? "资源虚拟音频源" : "资源虚拟视频源")}";
+        DecoderName = virtualSourceType;
+        SortTimestamp = resource.ModifiedAtUtc != default ? resource.ModifiedAtUtc.UtcDateTime : resource.CreatedAtUtc.UtcDateTime;
+        canAdd = !string.IsNullOrWhiteSpace(pluginId) && resource.Id != Guid.Empty && !parent.IsReadonly && (parent._draftPage.CanReferenceLocalAssets || parent._draftPage.IsSplitRendering);
         AddCommand = new Command(async () => await parent.AddRpcVideoSource(this));
     }
 
@@ -2311,6 +2401,9 @@ public sealed class NonFileSourceItemViewModel
     public bool IsVirtual => Kind is NonFileSourceKind.VirtualVideo or NonFileSourceKind.VirtualAudio;
     public string? VirtualSourceType { get; }
     public string? VirtualSourcePlugin { get; }
+    public ProjectResourceBinding? BoundResource { get; }
+    public bool IsResourceBound => BoundResource is not null;
+    public DateTime SortTimestamp { get; }
     public bool IsMediaSource => MaskSource is null;
     public ProjectExternalSourceAsset? ProjectAsset { get; }
     public bool ProjectSourceLoaded { get; }
@@ -2325,10 +2418,13 @@ public sealed class NonFileSourceItemViewModel
     public string Duration => IsVirtual ? "--:--:--" : AudioSource is not null ? TimeSpan.FromSeconds(AudioSource.Duration).ToString("hh\\:mm\\:ss")
         : Source is { TotalFrames: > 0, Fps: > 0 } ? TimeSpan.FromSeconds(Source.TotalFrames / Source.Fps).ToString("hh\\:mm\\:ss") : "--:--:--";
 
-    public string Capabilities => IsVirtual ? (IsVirtualAudio ? "程序化音频" : "程序化视频")
+    public string Capabilities => IsResourceBound ? (IsVirtualAudio ? "资源绑定音频" : "资源绑定视频")
+        : IsVirtual ? (IsVirtualAudio ? "程序化音频" : "程序化视频")
         : AudioSource is not null ? $"{AudioSource.ChannelCount} ch · {AudioSource.SamplePerSecond} Hz"
         : Source is null ? "" : $"{(Source.HasKnownResultBitsPerPixel ? $"{Source.ResultBitsPerPixel}-bit" : "Variable bit depth")} RGB{(Source.SupportsAlpha ? "A" : "")}{(Source.SupportsHdr ? " (HDR)" : "")}";
-    public string SourceInfoDisplay => Source is null
+    public string SourceInfoDisplay => IsResourceBound
+        ? $"{DecoderName} ({(BoundResource?.Scope == "project" ? "当前项目" : "全局")})"
+        : Source is null
         ? (IsVirtual ? $"{Capabilities} ({Status})" : ClientName)
         : MaskSource is not null ? Localized.Mask_Title
         : AudioSource is not null ? $"{Capabilities} ({Duration})" : $"{Resolution} {FrameRate} ({Duration})";

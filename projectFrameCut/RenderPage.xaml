@@ -82,6 +82,17 @@
                         Keyboard="Numeric"
                         Text="{Binding Framerate, Mode=TwoWay}" />
                 </HorizontalStackLayout>
+                <HorizontalStackLayout Spacing="8" Margin="0,4,0,0"
+                                       IsVisible="{Binding IsOutputFpsLowerThanProject}">
+                    <CheckBox IsChecked="{Binding RenderSkippedFrames, Mode=TwoWay}" />
+                    <Label Text="{l:Localized Key=RenderPage_SelectFrameRate_RenderSkippedFrame}" VerticalOptions="Center" />
+                </HorizontalStackLayout>
+                <Label Margin="0,4,0,4"
+                       FontSize="12"
+                       TextColor="Orange"
+                       LineBreakMode="WordWrap"
+                       IsVisible="{Binding IsOutputFpsHigherThanProject}"
+                       Text="{l:Localized Key=RenderPage_SelectFrameRate_RenderDuplicateFrameWarn}" />
 
                 <Picker x:Name="BitRatePicker"
                         Title="{l:Localized Key=RenderPage_BitRate}"
@@ -98,11 +109,6 @@
                 Title="{l:Localized Key=RenderPage_PostRenderAction}"
                 ItemsSource="{Binding PostRenderActions}"
                 SelectedItem="{Binding SelectedPostRenderAction, Mode=TwoWay}" />
-                <Label x:Name="HDRHintLabel" Text="{l:Localized Key=RenderPage_HDREnabledNotAvailable}" FontSize="12" TextColor="Gray" IsVisible="False"/>
-                <HorizontalStackLayout Spacing="8" Margin="0,8,0,0">
-                    <CheckBox IsChecked="{Binding IncrementalRendering, Mode=TwoWay}" />
-                    <Label Text="{l:Localized Key=RenderPage_IncrementalRendering}" VerticalOptions="Center" />
-                </HorizontalStackLayout>
                 <Button Margin="0,8,0,8" x:Name="StartRender" Text="{l:Localized Key=RenderPage_StartRender}" Clicked="StartRender_Clicked" />
 
                 <Border Margin="0,8,0,0" Padding="12">
@@ -122,7 +128,12 @@
                                 </Label>
                             </Grid>
                         </toolkit:Expander.Header>
-                        <VerticalStackLayout Padding="0,12,0,0" Spacing="8">
+                        <VerticalStackLayout Padding="0,0,0,0" Spacing="8">
+                            <Label x:Name="HDRHintLabel" Margin="0,4,0,-4" Text="{l:Localized Key=RenderPage_HDREnabledNotAvailable}" TextColor="Gray" IsVisible="False"/>
+                            <HorizontalStackLayout Spacing="8" Margin="0,0,0,0">
+                                <CheckBox IsChecked="{Binding IncrementalRendering, Mode=TwoWay}" />
+                                <Label Text="{l:Localized Key=RenderPage_IncrementalRendering}" VerticalOptions="Center" />
+                            </HorizontalStackLayout>
                             <Picker
                                 x:Name="bitDepthPicker"
                                 Title="{l:Localized Key=RenderPage_SelectBitdepth}"
@@ -135,7 +146,7 @@
                                        Text="{Binding BitDepth, Mode=TwoWay}" />
                             </HorizontalStackLayout>
                             <Picker x:Name="EncodingPicker"
-                                    Title="{l:Localized Key=RenderPage_ToolBar_AdvancedEncodingOption}"
+                                    Title="{l:Localized Key=RenderPage_SelectEncoding}"
                                     ItemsSource="{Binding ExportOptions_Encoding}"
                                     SelectedItem="{Binding EncodingDisplay, Mode=TwoWay}" />
                             <Entry Placeholder="libx264 / hevc_nvenc"

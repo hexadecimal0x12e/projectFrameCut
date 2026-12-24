@@ -485,6 +485,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
                 Add("coreAffinityOverride", string.Join(",", options.WorkerCPUCoreIndexs));
                 Add("reuseDynamicPreviewCache", options.ReuseDynamicPreviewCache.ToString());
                 Add("incrementalRendering", options.EnableDeferredComposition.ToString());
+                Add("renderSkippedFrames", options.RenderSkippedFrames.ToString());
                 Add("preferHwAccelDecoder", options.UseHwAccelDecoder.ToString());
                 Add("preferHwAccelEncoder", options.UseHwAccelEncoder.ToString());
                 Add("chunkRender", options.ChunkRender.ToString());
@@ -904,6 +905,7 @@ internal sealed record CliRenderProcessOptions
 
     public bool ReuseDynamicPreviewCache { get; init; }
     public bool EnableDeferredComposition { get; init; }
+    public bool RenderSkippedFrames { get; init; }
     public bool ChunkRender { get; init; }
     public uint? ChunkFrames { get; init; }
     public double? ChunkSeconds { get; init; }

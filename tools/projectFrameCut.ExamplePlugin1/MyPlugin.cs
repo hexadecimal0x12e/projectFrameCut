@@ -1,6 +1,7 @@
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Plugins;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Shared;
 using System.Text.Json;
@@ -26,7 +27,7 @@ public class MyPlugin : IPluginBase
     public IReadOnlyDictionary<string, string> Properties => new Dictionary<string, string>
     {
         ["Example"] = "true",
-        ["ProviderCount"] = "7"
+        ["ProviderCount"] = "8"
     };
 
     public Dictionary<string, Dictionary<string, string>> LocalizationProvider => new()
@@ -35,13 +36,17 @@ public class MyPlugin : IPluginBase
         {
             ["_PluginBase_Name_"] = Name,
             ["_PluginBase_Description_"] = Description,
-            ["ExampleEnabled"] = "Enable example providers"
+            ["ExampleEnabled"] = "Enable example providers",
+            [ExampleResourceKind.DisplayNameKey] = "Example Preset",
+            [ExampleResourceKind.DescriptionKey] = "Custom preset resource provided by ExamplePlugin1."
         },
         ["zh-CN"] = new()
         {
             ["_PluginBase_Name_"] = "可用示例插件",
             ["_PluginBase_Description_"] = "为每一种渲染 provider 提供一个简单实现。",
-            ["ExampleEnabled"] = "启用示例 provider"
+            ["ExampleEnabled"] = "启用示例 provider",
+            [ExampleResourceKind.DisplayNameKey] = "示例预设",
+            [ExampleResourceKind.DescriptionKey] = "由示例插件提供的自定义预设资源。"
         }
     };
 
@@ -73,10 +78,22 @@ public class MyPlugin : IPluginBase
         ["ExampleAudioSource"] = path => new ExampleAudioSource(path)
     };
 
+    public Dictionary<string, Func<IVirtualVideoSource>> VirtualVideoSourceProvider => new()
+    {
+        [ExamplePresetVirtualVideoSource.SourceTypeName] = () => new ExamplePresetVirtualVideoSource()
+    };
+
+    public Dictionary<string, Func<IMaskSource>> MaskSourceProvider => new();
+
     public Dictionary<string, Func<string, IVideoWriter>> VideoWriterProvider => new()
     {
         ["ExampleFrameStream"] = path => new ExampleFrameWriter(path)
     };
+
+    public IReadOnlyList<ProjectResourceKindDescriptor> ResourceKindCapabilities =>
+    [
+        ExampleResourceKind.CreateDescriptor()
+    ];
 
     public Dictionary<string, string> Configuration { get; set; } = new()
     {

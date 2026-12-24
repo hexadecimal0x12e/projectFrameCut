@@ -65,6 +65,7 @@ namespace projectFrameCut.Render.Plugin
                 if (plugin.Properties.TryGetValue("IsInternalPlugin", out var value) && bool.TryParse(value, out var result) && result) plugin.OnLoaded(out _);
                 loadedPlugins.Add(plugin.PluginID, plugin);
                 IPluginBase.EffectImplementations.Register(plugin.PluginID, plugin.EffectImplementationProvider);
+                IPluginBase.ResourceKinds.Register(plugin.PluginID, plugin.ResourceKindCapabilities);
                 Logger.Log($"Plugin {plugin.PluginID} loaded.");
             }
 
@@ -82,6 +83,7 @@ namespace projectFrameCut.Render.Plugin
                 catch { }
                 loadedPlugins.Remove(id);
                 IPluginBase.EffectImplementations.Unregister(id);
+                IPluginBase.ResourceKinds.Unregister(id);
                 projectPluginIds.Remove(id);
                 Logger.Log($"Plugin {id} unloaded.");
             }
@@ -98,6 +100,7 @@ namespace projectFrameCut.Render.Plugin
                 }
                 catch { }
                 IPluginBase.EffectImplementations.Unregister(item.Key);
+                IPluginBase.ResourceKinds.Unregister(item.Key);
             }
             loadedPlugins.Clear();
             projectPluginIds.Clear();
@@ -115,11 +118,13 @@ namespace projectFrameCut.Render.Plugin
                         var old = loadedPlugins[pluginInstance.PluginID];
                         loadedPlugins[pluginInstance.PluginID] = pluginInstance;
                         IPluginBase.EffectImplementations.Register(pluginInstance.PluginID, pluginInstance.EffectImplementationProvider);
+                        IPluginBase.ResourceKinds.Register(pluginInstance.PluginID, pluginInstance.ResourceKindCapabilities);
                         try { old.OnClosing(); } catch { }
                     }
                     else
                     {
                         IPluginBase.EffectImplementations.Register(pluginInstance.PluginID, pluginInstance.EffectImplementationProvider);
+                        IPluginBase.ResourceKinds.Register(pluginInstance.PluginID, pluginInstance.ResourceKindCapabilities);
                     }
                 }
                 else
@@ -146,6 +151,7 @@ namespace projectFrameCut.Render.Plugin
                 throw new InvalidOperationException($"Plugin id '{pluginInstance.PluginID}' is already loaded.");
             loadedPlugins.Add(pluginInstance.PluginID, pluginInstance);
             IPluginBase.EffectImplementations.Register(pluginInstance.PluginID, pluginInstance.EffectImplementationProvider);
+            IPluginBase.ResourceKinds.Register(pluginInstance.PluginID, pluginInstance.ResourceKindCapabilities);
             projectPluginIds.Add(pluginInstance.PluginID);
             Logger.Log($"Project plugin {pluginInstance.PluginID} loaded.");
         }
@@ -164,6 +170,7 @@ namespace projectFrameCut.Render.Plugin
                 value.OnClosing();
                 loadedPlugins.Remove(id);
                 IPluginBase.EffectImplementations.Unregister(id);
+                IPluginBase.ResourceKinds.Unregister(id);
                 projectPluginIds.Remove(id);
                 Logger.Log($"Plugin {id} unloaded.");
             }

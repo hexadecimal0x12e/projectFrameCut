@@ -98,7 +98,10 @@ public enum ExternalPluginCapabilities
     VideoWriters = 1 << 6,
     Clips = 1 << 7,
     VectorComponents = 1 << 8,
-    All = Effects | VideoSources | AudioSources | SoundTracks | Transforms | VideoWriters | Clips | VectorComponents,
+    VirtualVideoSources = 1 << 9,
+    VirtualAudioSources = 1 << 10,
+    ResourceKinds = 1 << 11,
+    All = Effects | VideoSources | AudioSources | SoundTracks | Transforms | VideoWriters | Clips | VectorComponents | VirtualVideoSources | VirtualAudioSources | ResourceKinds,
 }
 
 public sealed class PluginPackageManifest

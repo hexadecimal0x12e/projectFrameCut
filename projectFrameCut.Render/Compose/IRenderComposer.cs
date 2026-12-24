@@ -61,6 +61,8 @@ public sealed class RenderCompositionFrame(uint frameIndex, Guid[] clips, long e
     private IDisposable? inputs = inputs ?? throw new ArgumentNullException(nameof(inputs));
     private int disposed;
     public uint FrameIndex { get; } = frameIndex;
+    public uint? SourceFrameIndex { get; init; }
+    internal uint EffectiveSourceFrameIndex => SourceFrameIndex ?? FrameIndex;
     public IReadOnlyList<Guid> Clips { get; } = clips.ToArray();
     public long EstimatedBytes { get; } = estimatedBytes;
     public FrameHashContext? Context { get; } = context;

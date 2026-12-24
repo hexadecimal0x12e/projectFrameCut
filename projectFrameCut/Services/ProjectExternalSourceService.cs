@@ -6,6 +6,7 @@ using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.PluginIsolation;
 using projectFrameCut.Render.RPCProtocol;
 using projectFrameCut.Editing;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 using System.Text.Json;
 
 namespace projectFrameCut.Services;

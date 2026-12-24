@@ -1,6 +1,7 @@
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Render.RenderAPIBase.VectorContent;
 using System.Text.Json;
@@ -58,6 +59,41 @@ public sealed class PluginIsolationClient : IAsyncDisposable
     {
         var plugin = _plugin ?? throw new InvalidOperationException("The remote plugin has not been loaded.");
         return plugin.VideoSources.ToDictionary(x => x.TypeName, x => RemoteVideoSource.CreatePrototype(_session, x));
+    }
+
+    public IReadOnlyList<ProjectResourceKindDescriptor> CreateResourceKinds()
+    {
+        var plugin = _plugin ?? throw new InvalidOperationException("The remote plugin has not been loaded.");
+        return plugin.ResourceKinds.Select(static k => new ProjectResourceKindDescriptor(
+            Kind: k.Kind,
+            DisplayName: k.DisplayName,
+            Icon: k.Icon,
+            Description: k.Description,
+            ActionHint: k.ActionHint,
+            CategoryDirectory: string.IsNullOrWhiteSpace(k.CategoryDirectory) ? null : k.CategoryDirectory,
+            DisplayNameKey: k.DisplayNameKey,
+            DescriptionKey: k.DescriptionKey,
+            PayloadSchema: k.PayloadSchema,
+            CanonicalPayloadPath: string.IsNullOrWhiteSpace(k.CanonicalPayloadPath) ? null : k.CanonicalPayloadPath,
+            ImportExtensions: k.ImportExtensions.Count == 0 ? null : [.. k.ImportExtensions],
+            OpenHandler: null)).ToArray();
+    }
+
+    public Dictionary<string, Func<IVirtualVideoSource>> CreateVirtualVideoSources()
+    {
+        var plugin = _plugin ?? throw new InvalidOperationException("The remote plugin has not been loaded.");
+        return plugin.VirtualVideoSources.ToDictionary(
+            x => x.TypeName,
+            x => (Func<IVirtualVideoSource>)(() =>
+            {
+                var descriptor = Invoke<IsolationCreateVirtualVideoSourceRequest, IsolationVirtualVideoSourceDescriptor>(
+                    RenderOperation.IsolationCreateVirtualVideoSource,
+                    new IsolationCreateVirtualVideoSourceRequest { TypeName = x.TypeName });
+                return descriptor.IsResourceBound
+                    ? new RemoteResourceBoundVirtualVideoSource(_session, descriptor)
+                    : new RemoteVirtualVideoSource(_session, descriptor);
+            }),
+            StringComparer.Ordinal);
     }
 
     public Dictionary<string, Func<string, IAudioSource>> CreateAudioSources()

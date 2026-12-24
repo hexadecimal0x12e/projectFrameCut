@@ -203,7 +203,10 @@ public partial class RenderPage : ContentPage
         var vm = new RenderPageViewModel(
             ProjectUsesHDR,
             Math.Max(1, projectInfo.RelativeWidth),
-            Math.Max(1, projectInfo.RelativeHeight));
+            Math.Max(1, projectInfo.RelativeHeight))
+        {
+            ProjectFrameRate = Math.Max(1u, projectInfo.TargetFrameRate),
+        };
         try
         {
             var defaultResolution = SettingsManager.GetSetting("render_DefaultResolution", vm.Resoultion);
@@ -1418,6 +1421,7 @@ public partial class RenderPage : ContentPage
             WorkerCPUCoreIndexs = _renderSchedulingOptions.WorkerCPUCoreIndexs,
             ReuseDynamicPreviewCache = SettingsManager.IsBoolSettingTrueOrDefault("render_reuseDynamicPreviewCache", false),
             EnableDeferredComposition = vm.IncrementalRendering,
+            RenderSkippedFrames = vm.RenderSkippedFrames,
             ChunkRender = chunkOptions.Enabled && !writeToVoid,
             ChunkFrames = chunkOptions.ChunkFrames,
             ChunkSeconds = chunkOptions.ChunkSeconds,
@@ -2127,6 +2131,9 @@ public partial class RenderPage : ContentPage
                 ProjectRelativeWidth = Math.Max(1, _project.RelativeWidth),
                 ProjectRelativeHeight = Math.Max(1, _project.RelativeHeight),
                 Duration = duration,
+                SourceFrameRate = Math.Max(1u, _project.TargetFrameRate),
+                OutputFrameRate = fps,
+                RenderSkippedFrames = vm.RenderSkippedFrames,
                 LogRenderState = false,
                 LogStaticsData = true,
                 GCOption = gcOption,
@@ -2182,7 +2189,7 @@ public partial class RenderPage : ContentPage
                     {
                         State = RenderJobState.Running,
                         Stage = "PrepareDraft",
-                        TotalFrames = renderer.Duration,
+                        TotalFrames = renderer.OutputDuration,
                         HashPreparationCompleted = completed,
                         HashPreparationTotal = total
                     });
@@ -2202,8 +2209,8 @@ public partial class RenderPage : ContentPage
                         Stage = "Render",
                         Progress = p,
                         CurrentFps = renderer.CurrentFps,
-                        CompletedFrames = Math.Clamp((long)renderer.CurrentFinished, 0, renderer.Duration),
-                        TotalFrames = renderer.Duration,
+                        CompletedFrames = Math.Clamp((long)renderer.CurrentFinished, 0, renderer.OutputDuration),
+                        TotalFrames = renderer.OutputDuration,
                         EstimatedRemainingTicks = etr.Ticks
                     });
                 string fpsStr = renderer.CurrentFps > 0 ? $"{renderer.CurrentFps:n2}" : "--";
@@ -2629,7 +2636,7 @@ public partial class RenderPage : ContentPage
             ScreenSaverOverlay.IsVisible = false;
             StopMovingHint();
             await FlushLogQueue();
-            SetRenderOptionsVisible(true);
+            SetRenderOptionsVisible(false);
             CancelRender.IsEnabled = false;
             MyLoggerExtensions.OnLog -= _WriteToLogBox;
 
@@ -3079,7 +3086,7 @@ public partial class RenderPage : ContentPage
         NavigationPage.SetHasNavigationBar(this, true);
         if (!completed || cancelled || _cts.IsCancellationRequested)
         {
-            SetRenderOptionsVisible(true);
+            SetRenderOptionsVisible(false);
             MoreOptions.IsEnabled = true;
             UpdateRenderLayoutForLogPanel();
             return;
@@ -3379,6 +3386,36 @@ public class RenderPageViewModel : INotifyPropertyChanged
         }
     }
 
+    double _projectFrameRate = 60;
+    public double ProjectFrameRate
+    {
+        get => _projectFrameRate;
+        set
+        {
+            if (SetProperty(ref _projectFrameRate, value))
+            {
+                OnPropertyChanged(nameof(IsOutputFpsLowerThanProject));
+                OnPropertyChanged(nameof(IsOutputFpsHigherThanProject));
+            }
+        }
+    }
+
+    bool _renderSkippedFrames;
+    public bool RenderSkippedFrames
+    {
+        get => _renderSkippedFrames;
+        set => SetProperty(ref _renderSkippedFrames, value);
+    }
+
+    private bool TryGetParsedFramerate(out double fps)
+        => double.TryParse(Framerate, NumberStyles.Float, CultureInfo.InvariantCulture, out fps) && double.IsFinite(fps) && fps > 0;
+
+    public bool IsOutputFpsLowerThanProject =>
+        ProjectFrameRate > 0 && TryGetParsedFramerate(out var fps) && fps < ProjectFrameRate - 1e-6;
+
+    public bool IsOutputFpsHigherThanProject =>
+        ProjectFrameRate > 0 && TryGetParsedFramerate(out var fps) && fps > ProjectFrameRate + 1e-6;
+
     string _framerate = "60";
     public string Framerate
     {
@@ -3393,6 +3430,8 @@ public class RenderPageViewModel : INotifyPropertyChanged
             {
                 OnPropertyChanged(nameof(FramerateDisplay));
                 OnPropertyChanged(nameof(IsCustomFramerateVisible));
+                OnPropertyChanged(nameof(IsOutputFpsLowerThanProject));
+                OnPropertyChanged(nameof(IsOutputFpsHigherThanProject));
             }
         }
     }

@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 using projectFrameCut.Shared;
 
 namespace projectFrameCut.Editing;
@@ -338,6 +339,14 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
         {
             var categoryDirectory = Path.Combine(root, category);
             if (Directory.Exists(categoryDirectory)) await ScanCategoryAsync(categoryDirectory, migrateLegacy: true).ConfigureAwait(false);
+        }
+        // Registered plugin resource kinds own category folders at the library root.
+        foreach (var descriptor in ProjectResourceKindRegistry.Shared.GetAll())
+        {
+            var category = descriptor.ResolveCategoryDirectory();
+            if (!known.Add(category)) continue;
+            var categoryDirectory = Path.Combine(root, category);
+            if (Directory.Exists(categoryDirectory)) await ScanCategoryAsync(categoryDirectory, migrateLegacy: false).ConfigureAwait(false);
         }
         // Custom kinds keep their own category folder; re-scan the categories the index already knows about.
         var extraCategories = index.Resources
@@ -1156,12 +1165,15 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
                 if (File.Exists(stored)) files[ProjectResourceKinds.TemplatePayload] = File.ReadAllBytes(stored);
             }
         }
-        // 文本样式 / Effect 组：历史迁移用的是原始文件名，这里映射回标准载荷键
+        // 文本样式 / Effect 组 / 插件自定义类型：历史迁移用的是原始文件名，这里映射回标准载荷键
         var canonical = manifest.Kind switch
         {
             ProjectResourceKinds.TextStyle => ProjectResourceKinds.TextStylePayload,
             ProjectResourceKinds.EffectGroup => ProjectResourceKinds.EffectGroupPayload,
-            _ => null
+            _ => ProjectResourceKindRegistry.Shared.TryGet(manifest.Kind, out var descriptor)
+                 && !string.IsNullOrWhiteSpace(descriptor?.CanonicalPayloadPath)
+                ? descriptor.CanonicalPayloadPath
+                : null
         };
         if (canonical is not null && !files.ContainsKey(canonical) && files.Count == 1)
         {

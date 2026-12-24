@@ -3,6 +3,7 @@ using projectFrameCut.ApplicationAPIBase.Views.PropertyPanelBuilders;
 using projectFrameCut.ApplicationPluginBase.Effect;
 using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 using projectFrameCut.Services;
 using projectFrameCut.Shared;
 using Rect = Microsoft.Maui.Graphics.Rect;
@@ -321,12 +322,12 @@ public partial class DraftEffectBindingView
             var name = template.Groups.Single(item => item.Id == template.RootGroupId).Name;
             await client.UploadAsync(new()
             {
-                Scope = "global", Kind = projectFrameCut.Editing.ProjectResourceKinds.EffectGroup,
+                Scope = "global", Kind = ProjectResourceKinds.EffectGroup,
                 Name = string.IsNullOrWhiteSpace(name) ? "Effect 组" : name, Description = "从效果绑定图保存",
                 ExpectedRevision = library.Revision, Origin = "effectBinding:save"
             }, projectFrameCut.Editing.ProjectResourceClient.BuildPackage(
-                projectFrameCut.Editing.ProjectResourceKinds.EffectGroup, 1, name, "从效果绑定图保存",
-                new Dictionary<string, byte[]> { [projectFrameCut.Editing.ProjectResourceKinds.EffectGroupPayload] = content }));
+                ProjectResourceKinds.EffectGroup, 1, name, "从效果绑定图保存",
+                new Dictionary<string, byte[]> { [ProjectResourceKinds.EffectGroupPayload] = content }));
             RefreshGroupLibrary();
             SetStatusText(Localized._Done);
         }
@@ -576,14 +577,14 @@ public partial class DraftEffectBindingView
                     {
                         var page = await client.QueryAsync(new()
                         {
-                            Scope = library.Scope, Kind = projectFrameCut.Editing.ProjectResourceKinds.EffectGroup,
+                            Scope = library.Scope, Kind = ProjectResourceKinds.EffectGroup,
                             Offset = offset, Limit = 200
                         });
                         foreach (var resource in page.Items)
                         {
                             var package = projectFrameCut.Editing.ProjectResourceClient.ReadPackage(
                                 await client.DownloadPackageAsync(library.Scope, resource.Id, resource.ContentHash));
-                            if (!package.Files.TryGetValue(projectFrameCut.Editing.ProjectResourceKinds.EffectGroupPayload, out var content)) continue;
+                            if (!package.Files.TryGetValue(ProjectResourceKinds.EffectGroupPayload, out var content)) continue;
                             var hash = EffectGroupStore.Hash(content);
                             EffectGroupTemplate? template = null;
                             string? error = null;

@@ -31,6 +31,15 @@ internal sealed class RemoteRenderStateRelay(RemoteServerConnection? server, str
                     return ProjectManagementService.Reply(request, state);
                 case EditingOperation.GetProjectHistory:
                     return ProjectManagementService.Reply(request, await editing.GetProjectHistoryAsync(cancellationToken).ConfigureAwait(false));
+                case EditingOperation.ProjectResources:
+                {
+                    var resourceRequest = RenderRpcSerializer.Deserialize<ProjectResourceRequest>(request.Payload);
+                    if (resourceRequest.Operation is not (ProjectResourceOperation.ListLibraries
+                        or ProjectResourceOperation.Query or ProjectResourceOperation.Get
+                        or ProjectResourceOperation.ReadPackage or ProjectResourceOperation.GetPreview))
+                        return ProjectManagementService.Error(request, RenderErrorCode.Unsupported, "This endpoint allows only read-only resource queries.");
+                    return ProjectManagementService.Reply(request, await editing.SendResourceAsync(resourceRequest, cancellationToken).ConfigureAwait(false));
+                }
                 case EditingOperation.CreateAdditionalPipe when allowAdditionalEditingPipes:
                     var forward = new RenderRequestEnvelope
                     {

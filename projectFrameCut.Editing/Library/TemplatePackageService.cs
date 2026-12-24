@@ -1,4 +1,5 @@
 using projectFrameCut.Render.RenderAPIBase.Project;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 using projectFrameCut.Shared;
 using System.IO.Compression;
 using System.Security.Cryptography;

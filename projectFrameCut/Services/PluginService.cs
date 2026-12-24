@@ -918,6 +918,18 @@ namespace projectFrameCut.Services
         private static string GetIsolationOptionsPath() =>
             Path.Combine(MauiProgram.BasicDataPath, IsolationOptionsFileName);
 
+        internal static string? TryGetPluginPackageRoot(string pluginId)
+        {
+            if (string.IsNullOrWhiteSpace(pluginId)) return null;
+            var localRoot = Path.Combine(MauiProgram.BasicDataPath, "Plugins", pluginId);
+            if (Directory.Exists(localRoot)) return localRoot;
+#if WINDOWS
+            var extensionRoot = WindowsAppExtensionService.GetLoadedPluginRoot(pluginId);
+            if (!string.IsNullOrWhiteSpace(extensionRoot) && Directory.Exists(extensionRoot)) return extensionRoot;
+#endif
+            return null;
+        }
+
         public static void EnablePlugin(string pluginID)
         {
             var path = Path.Combine(MauiProgram.BasicDataPath, "plugins.json");

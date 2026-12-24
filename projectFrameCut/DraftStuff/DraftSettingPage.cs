@@ -1,4 +1,5 @@
 using projectFrameCut.Editing;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 using LocalizedResources;
 using Microsoft.Maui.Controls.Shapes;
 using projectFrameCut.ApplicationAPIBase.Project;

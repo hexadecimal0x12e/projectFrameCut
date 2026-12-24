@@ -4,6 +4,7 @@ using projectFrameCut.Render.EncodeAndDecode;
 using projectFrameCut.Render.RPCProtocol;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.Sources;
@@ -364,6 +365,14 @@ namespace projectFrameCut.Render.ClipsAndTracks
                     }
                     initialization = init;
                     SourceArguments = runtime;
+                }
+                if (VirtualSource is IResourceBoundVirtualSource resourceSource)
+                {
+                    var binding = ExtraData.TryGetValue(VirtualSourceAudioClip.BoundResourceKey, out var raw)
+                        && ProjectResourceBinding.TryParse(raw, out var parsed)
+                        ? parsed
+                        : null;
+                    ProjectResourceSourceRuntime.ApplyBinding(resourceSource, binding);
                 }
                 VirtualSource.Init(virtualSamplePerSecond, channels, GetVirtualDurationSamples(virtualSamplePerSecond), initialization);
                 Logger.Log($"Initialized virtual audio source '{VirtualSource.TypeName}' for track '{Name}' ({Id}).");

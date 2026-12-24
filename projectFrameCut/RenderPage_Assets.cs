@@ -2,8 +2,10 @@
 using System.Globalization;
 using projectFrameCut.Editing;
 using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.Rendering;
 using projectFrameCut.Services;
 using projectFrameCut.Setting.SettingManager;
+using projectFrameCut.Shared;
 using projectFrameCut.ViewModels;
 
 namespace projectFrameCut;
@@ -30,7 +32,8 @@ public partial class RenderPage
         return await remote.Client.OpenProjectAsync(new()
         {
             SessionId = sessionId, ProjectRoot = remote.LocalRenderRoot ?? remote.ProjectRoot,
-            CacheRoot = remote.LocalRenderRoot ?? string.Empty, EditingSessionId = revision.SessionId,
+            CacheRoot = remote.LocalRenderRoot is { } root ? ProjectCachePaths.GetRoot(root) : string.Empty,
+            EditingSessionId = revision.SessionId,
             EditingRevision = revision.Revision,
             AllowedExternalSources = remote.GetExternalSourceApprovals(),
         }, ct);
@@ -46,6 +49,14 @@ public partial class RenderPage
     {
         var id = Guid.NewGuid();
         RenderJob? job = null;
+        string? localPreviewPath = null;
+        long lastPreviewVersion = 0;
+        if (remote.LocalRenderRoot is not null)
+        {
+            localPreviewPath = Path.Combine(RenderCacheDirectory, $"render-preview-{Guid.NewGuid():N}");
+            _activeCliPreviewPath = localPreviewPath;
+            _activeCliPreviewStateToken = null;
+        }
         try
         {
             await OpenRemoteRenderAsync(remote, id, ct);
@@ -61,10 +72,20 @@ public partial class RenderPage
                 ReuseDynamicPreviewCache = remote.LocalRenderRoot is not null && SettingsManager.IsBoolSettingTrue("render_reuseDynamicPreviewCache"),
                 MaxParallelWorkers = _renderSchedulingOptions.MaxParallelWorkers,
                 Outputs = outputs?.ToList() ?? [],
+                EnablePreview = true,
+                PreviewPath = localPreviewPath ?? string.Empty,
             }, ct);
             while (job.State is RenderJobState.Queued or RenderJobState.Running)
             {
                 await ApplyRenderJobStatusAsync(job);
+                if (localPreviewPath is not null)
+                    await RefreshCliPreviewAsync();
+                else if (job.PreviewVersion > lastPreviewVersion && job.PreviewPng is { Length: > 0 } png)
+                {
+                    lastPreviewVersion = job.PreviewVersion;
+                    await Dispatcher.DispatchAsync(() =>
+                        PreviewImage.Source = ImageSource.FromStream(() => new MemoryStream(png)));
+                }
                 await Task.Delay(500, ct);
                 job = await remote.Client.GetJobStatusAsync(job.JobId, ct);
             }
@@ -94,6 +115,22 @@ public partial class RenderPage
                 await remote.Client.CloseProjectAsync(id, cleanup.Token);
             }
             catch (Exception ex) { Log(ex, "Close remote export session", this); }
+            if (localPreviewPath is not null)
+            {
+                foreach (var previewFile in new[]
+                {
+                    VideoBuilder.GetPreviewStatePath(localPreviewPath),
+                    VideoBuilder.GetPreviewSlotPath(localPreviewPath, 'A'),
+                    VideoBuilder.GetPreviewSlotPath(localPreviewPath, 'B'),
+                    VideoBuilder.GetPreviewSlotPath(localPreviewPath, 'A') + ".tmp",
+                    VideoBuilder.GetPreviewSlotPath(localPreviewPath, 'B') + ".tmp",
+                    VideoBuilder.GetPreviewStatePath(localPreviewPath) + ".tmp"
+                })
+                {
+                    try { File.Delete(previewFile); } catch { }
+                }
+                if (_activeCliPreviewPath == localPreviewPath) _activeCliPreviewPath = null;
+            }
         }
     }
 

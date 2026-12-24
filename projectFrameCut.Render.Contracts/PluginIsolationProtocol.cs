@@ -125,6 +125,8 @@ public sealed class IsolationPluginDescriptor
     [ProtoMember(22)] public bool ProvidesClips { get; set; }
     [ProtoMember(23)] public bool ProvidesVectorComponents { get; set; }
     [ProtoMember(25)] public List<IsolationEffectImplementationCatalogItem> EffectImplementations { get; set; } = [];
+    [ProtoMember(26)] public List<IsolationResourceKindDescriptor> ResourceKinds { get; set; } = [];
+    [ProtoMember(27)] public List<IsolationVirtualVideoSourceCatalogItem> VirtualVideoSources { get; set; } = [];
 }
 
 [ProtoContract]
@@ -832,4 +834,104 @@ public sealed class IsolationEffectInvokeResponse
     [ProtoMember(8)] public bool IsDelta { get; set; }
     [ProtoMember(9)] public float Rotation { get; set; }
     [ProtoMember(10), System.ComponentModel.DefaultValue(1f)] public float Opacity { get; set; } = 1;
+}
+
+[ProtoContract]
+public sealed class IsolationResourceKindDescriptor
+{
+    [ProtoMember(1)] public string Kind { get; set; } = string.Empty;
+    [ProtoMember(2)] public string DisplayName { get; set; } = string.Empty;
+    [ProtoMember(3)] public string Icon { get; set; } = "□";
+    [ProtoMember(4)] public string Description { get; set; } = string.Empty;
+    [ProtoMember(5)] public string ActionHint { get; set; } = string.Empty;
+    [ProtoMember(6)] public string CategoryDirectory { get; set; } = string.Empty;
+    [ProtoMember(7)] public string DisplayNameKey { get; set; } = string.Empty;
+    [ProtoMember(8)] public string DescriptionKey { get; set; } = string.Empty;
+    [ProtoMember(9)] public int PayloadSchema { get; set; } = 1;
+    [ProtoMember(10)] public string CanonicalPayloadPath { get; set; } = string.Empty;
+    [ProtoMember(11)] public List<string> ImportExtensions { get; set; } = [];
+    [ProtoMember(12)] public bool SupportsOpen { get; set; }
+}
+
+[ProtoContract]
+public sealed class IsolationClipArgumentFieldDescriptor
+{
+    [ProtoMember(1)] public string Id { get; set; } = string.Empty;
+    [ProtoMember(2)] public string DisplayName { get; set; } = string.Empty;
+    [ProtoMember(3)] public string LocalizedNameKey { get; set; } = string.Empty;
+    [ProtoMember(4)] public string TypeName { get; set; } = string.Empty;
+    [ProtoMember(5)] public string FromPlugin { get; set; } = string.Empty;
+    [ProtoMember(6)] public ulong FieldType { get; set; }
+    [ProtoMember(7)] public string DefaultValue { get; set; } = string.Empty;
+    [ProtoMember(8)] public string MinValue { get; set; } = string.Empty;
+    [ProtoMember(9)] public string MaxValue { get; set; } = string.Empty;
+    [ProtoMember(10)] public List<string> PresetOptions { get; set; } = [];
+    [ProtoMember(11)] public string Remarks { get; set; } = string.Empty;
+    [ProtoMember(12)] public bool IsDynamic { get; set; }
+    [ProtoMember(13)] public int Evaluation { get; set; }
+    [ProtoMember(14)] public bool HasPresetOptions { get; set; }
+}
+
+[ProtoContract]
+public sealed class IsolationVirtualVideoSourceCatalogItem
+{
+    [ProtoMember(1)] public string TypeName { get; set; } = string.Empty;
+    [ProtoMember(2)] public string FromPlugin { get; set; } = string.Empty;
+    [ProtoMember(3)] public bool IsDeterministic { get; set; }
+    [ProtoMember(4)] public bool IsFrameIndependent { get; set; }
+    [ProtoMember(5)] public bool IsResourceBound { get; set; }
+    [ProtoMember(6)] public string ResourceKind { get; set; } = string.Empty;
+    [ProtoMember(7)] public List<IsolationClipArgumentFieldDescriptor> ArgumentFields { get; set; } = [];
+}
+
+[ProtoContract]
+public sealed class IsolationCreateVirtualVideoSourceRequest
+{
+    [ProtoMember(1)] public string TypeName { get; set; } = string.Empty;
+}
+
+[ProtoContract]
+public sealed class IsolationVirtualVideoSourceDescriptor
+{
+    [ProtoMember(1)] public long ObjectId { get; set; }
+    [ProtoMember(2)] public string TypeName { get; set; } = string.Empty;
+    [ProtoMember(3)] public string FromPlugin { get; set; } = string.Empty;
+    [ProtoMember(4)] public bool IsDeterministic { get; set; }
+    [ProtoMember(5)] public bool IsFrameIndependent { get; set; }
+    [ProtoMember(6)] public bool IsResourceBound { get; set; }
+    [ProtoMember(7)] public string ResourceKind { get; set; } = string.Empty;
+    [ProtoMember(8)] public List<IsolationClipArgumentFieldDescriptor> ArgumentFields { get; set; } = [];
+}
+
+[ProtoContract]
+public sealed class IsolationResourceBindingDto
+{
+    [ProtoMember(1)] public string Scope { get; set; } = "global";
+    [ProtoMember(2)] public string ResourceId { get; set; } = string.Empty;
+    [ProtoMember(3)] public string Kind { get; set; } = string.Empty;
+    [ProtoMember(4)] public string Name { get; set; } = string.Empty;
+    [ProtoMember(5)] public string ContentHash { get; set; } = string.Empty;
+}
+
+[ProtoContract]
+public sealed class IsolationInitVirtualVideoSourceRequest
+{
+    [ProtoMember(1)] public long ObjectId { get; set; }
+    [ProtoMember(2)] public int Width { get; set; }
+    [ProtoMember(3)] public int Height { get; set; }
+    [ProtoMember(4)] public int Fps { get; set; }
+    [ProtoMember(5)] public uint TargetDuration { get; set; }
+    [ProtoMember(6)] public int TargetPixelMode { get; set; }
+    [ProtoMember(7)] public Dictionary<string, IsolationValue> Arguments { get; set; } = [];
+    [ProtoMember(8)] public IsolationResourceBindingDto? BoundResource { get; set; }
+    [ProtoMember(9)] public IsolationPayloadReference? ResourcePackagePayload { get; set; }
+}
+
+[ProtoContract]
+public sealed class IsolationGenerateVirtualVideoFrameRequest
+{
+    [ProtoMember(1)] public long ObjectId { get; set; }
+    [ProtoMember(2)] public uint Index { get; set; }
+    [ProtoMember(3)] public bool HasAlpha { get; set; }
+    [ProtoMember(4)] public Dictionary<string, IsolationValue> Arguments { get; set; } = [];
 }

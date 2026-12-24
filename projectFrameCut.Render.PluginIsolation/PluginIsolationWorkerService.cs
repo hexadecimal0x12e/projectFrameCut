@@ -7,6 +7,7 @@ using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.Context;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Plugins;
+using projectFrameCut.Render.RenderAPIBase.Resources;
 using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Render.RenderAPIBase.VectorContent;
 using projectFrameCut.Shared;
@@ -83,6 +84,9 @@ internal sealed partial class PluginIsolationWorkerService(
                     RenderOperation.IsolationCreateVideoSource => CreateVideoSource(request),
                     RenderOperation.IsolationInitializeVideoSource => InitializeVideoSource(request),
                     RenderOperation.IsolationReadVideoFrame => await ReadVideoFrameAsync(request, cancellationToken).ConfigureAwait(false),
+                    RenderOperation.IsolationCreateVirtualVideoSource => CreateVirtualVideoSource(request),
+                    RenderOperation.IsolationInitVirtualVideoSource => await InitVirtualVideoSourceAsync(request, cancellationToken).ConfigureAwait(false),
+                    RenderOperation.IsolationGenerateVirtualVideoFrame => await GenerateVirtualVideoFrameAsync(request, cancellationToken).ConfigureAwait(false),
                     RenderOperation.IsolationInvokeProjectTool => await InvokeProjectToolAsync(request, cancellationToken).ConfigureAwait(false),
                     RenderOperation.IsolationUpdateProjectPluginConfiguration => UpdateProjectPluginConfiguration(request),
                     RenderOperation.IsolationCreatePluginChannel => await CreatePluginChannelAsync(request, cancellationToken).ConfigureAwait(false),
@@ -282,6 +286,22 @@ internal sealed partial class PluginIsolationWorkerService(
             VideoWriters = _plugin.VideoWriterProvider.Keys.ToList(),
             ProvidesClips = Implements(nameof(IPluginBase.ClipCreator)),
             ProvidesVectorComponents = Implements(nameof(IPluginBase.VectComponentCreator)),
+            ResourceKinds = _plugin.ResourceKindCapabilities.Select(static k => new IsolationResourceKindDescriptor
+            {
+                Kind = k.Kind,
+                DisplayName = k.DisplayName,
+                Icon = k.Icon,
+                Description = k.Description,
+                ActionHint = k.ActionHint,
+                CategoryDirectory = k.CategoryDirectory ?? string.Empty,
+                DisplayNameKey = k.DisplayNameKey,
+                DescriptionKey = k.DescriptionKey,
+                PayloadSchema = k.PayloadSchema,
+                CanonicalPayloadPath = k.CanonicalPayloadPath ?? string.Empty,
+                ImportExtensions = k.ImportExtensions is null ? [] : [.. k.ImportExtensions],
+                SupportsOpen = k.SupportsOpen,
+            }).ToList(),
+            VirtualVideoSources = _plugin.VirtualVideoSourceProvider.Keys.Select(DescribeVirtualVideoSourceCatalogItem).ToList(),
         });
 
         bool Implements(string name) => _plugin.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance).Any(x => x.Name == name);
@@ -851,6 +871,105 @@ internal sealed partial class PluginIsolationWorkerService(
             var lease = await PicturePayloadCodec.WriteAsync(EffectPictureProcessing.RequireFP16(picture, "Isolated plugin picture"), _payloads, _payloadKind, cancellationToken).ConfigureAwait(false);
             return Success(envelope, new IsolationPictureResponse { Picture = lease.Reference });
         }
+    }
+
+    private IsolationVirtualVideoSourceCatalogItem DescribeVirtualVideoSourceCatalogItem(string typeName)
+    {
+        using var probe = RequirePlugin().VirtualVideoSourceCreator(typeName);
+        var resourceBound = probe as IResourceBoundVirtualSource;
+        return new IsolationVirtualVideoSourceCatalogItem
+        {
+            TypeName = probe.TypeName,
+            FromPlugin = probe.FromPlugin,
+            IsDeterministic = probe.IsDeterministic,
+            IsFrameIndependent = probe.IsFrameIndependent,
+            IsResourceBound = resourceBound is not null,
+            ResourceKind = resourceBound?.ResourceKind ?? string.Empty,
+            ArgumentFields = probe.ArgumentFields.Values.Select(RemoteVirtualVideoSource.ToIsolationField).ToList(),
+        };
+    }
+
+    private RenderResponseEnvelope CreateVirtualVideoSource(RenderRequestEnvelope envelope)
+    {
+        var request = Read<IsolationCreateVirtualVideoSourceRequest>(envelope);
+        var source = RequirePlugin().VirtualVideoSourceCreator(request.TypeName);
+        var objectId = AddObject(source);
+        var resourceBound = source as IResourceBoundVirtualSource;
+        return Success(envelope, new IsolationVirtualVideoSourceDescriptor
+        {
+            ObjectId = objectId,
+            TypeName = source.TypeName,
+            FromPlugin = source.FromPlugin,
+            IsDeterministic = source.IsDeterministic,
+            IsFrameIndependent = source.IsFrameIndependent,
+            IsResourceBound = resourceBound is not null,
+            ResourceKind = resourceBound?.ResourceKind ?? string.Empty,
+            ArgumentFields = source.ArgumentFields.Values.Select(RemoteVirtualVideoSource.ToIsolationField).ToList(),
+        });
+    }
+
+    private async ValueTask<RenderResponseEnvelope> InitVirtualVideoSourceAsync(RenderRequestEnvelope envelope, CancellationToken cancellationToken)
+    {
+        var request = Read<IsolationInitVirtualVideoSourceRequest>(envelope);
+        var source = Require<IVirtualVideoSource>(request.ObjectId);
+        if (source is IResourceBoundVirtualSource resourceBound)
+        {
+            if (request.BoundResource is not null && Guid.TryParse(request.BoundResource.ResourceId, out var resourceId))
+            {
+                resourceBound.BoundResource = new ProjectResourceBinding
+                {
+                    Scope = request.BoundResource.Scope,
+                    ResourceId = resourceId,
+                    Kind = request.BoundResource.Kind,
+                    Name = request.BoundResource.Name,
+                    ContentHash = request.BoundResource.ContentHash,
+                };
+            }
+
+            if (request.ResourcePackagePayload is not null)
+            {
+                await using var stream = await _payloads.OpenReadAsync(request.ResourcePackagePayload, cancellationToken).ConfigureAwait(false);
+                using var ms = new MemoryStream();
+                await stream.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
+                resourceBound.ResourcePackage = ProjectResourcePackageIO.ReadPackage(ms.ToArray());
+            }
+        }
+
+        var args = ConvertIsolationArguments(request.Arguments);
+        source.Init(
+            request.Width,
+            request.Height,
+            request.Fps,
+            request.TargetDuration,
+            (IPicture.PicturePixelMode)request.TargetPixelMode,
+            args);
+        return Success(envelope, new EmptyResponse());
+    }
+
+    private async ValueTask<RenderResponseEnvelope> GenerateVirtualVideoFrameAsync(RenderRequestEnvelope envelope, CancellationToken cancellationToken)
+    {
+        var request = Read<IsolationGenerateVirtualVideoFrameRequest>(envelope);
+        var source = Require<IVirtualVideoSource>(request.ObjectId);
+        var args = ConvertIsolationArguments(request.Arguments);
+        using var picture = source.Generate(request.Index, request.HasAlpha, args);
+        var lease = await PicturePayloadCodec.WriteAsync(
+            picture,
+            _payloads,
+            _payloadKind,
+            cancellationToken).ConfigureAwait(false);
+        return Success(envelope, new IsolationPictureResponse { Picture = lease.Reference });
+    }
+
+    private static Dictionary<string, object> ConvertIsolationArguments(Dictionary<string, IsolationValue>? values)
+    {
+        var result = new Dictionary<string, object>(StringComparer.Ordinal);
+        if (values is null) return result;
+        foreach (var (key, value) in values)
+        {
+            var converted = IsolationValueConverter.ToObject(value);
+            if (converted is not null) result[key] = converted;
+        }
+        return result;
     }
 
     private RenderResponseEnvelope Shutdown(RenderRequestEnvelope envelope)

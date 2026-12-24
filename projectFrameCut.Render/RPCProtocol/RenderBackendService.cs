@@ -34,6 +34,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
     {
         if (state is null) return false;
         FilePayloadSourceRuntime.Attach(state.Client);
+        ProjectResourceSourceRuntime.Attach(state.Client);
         return true;
     }
     //FOR AGENTS: DO NOT change these configuration values.
@@ -56,10 +57,17 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
     public void AttachEditing(EditingStateClient? editingState)
     {
         if (_filePayloadAttached && Editing is { } previous && !ReferenceEquals(previous, editingState))
+        {
             FilePayloadSourceRuntime.Detach(previous.Client);
+            ProjectResourceSourceRuntime.Detach(previous.Client);
+        }
         Editing = editingState;
         _filePayloadAttached = editingState is not null;
-        if (editingState is not null) FilePayloadSourceRuntime.Attach(editingState.Client);
+        if (editingState is not null)
+        {
+            FilePayloadSourceRuntime.Attach(editingState.Client);
+            ProjectResourceSourceRuntime.Attach(editingState.Client);
+        }
     }
 
     /// <summary>Whether an editing state source is attached.</summary>
@@ -1153,26 +1161,23 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                 IncludeAudio = request.IncludeAudio,
             };
             var artifact = await RenderSegmentInternalAsync(session, segment, relativePath, isPreview: false, operation.Token,
-                (progress, eta) =>
-                {
-                    entry.Update(job =>
-                    {
-                        job.Progress = progress;
-                        job.EstimatedRemainingTicks = eta.Ticks;
-                    });
-                    ReportProgress(entry);
-                }, request.Encoder, request.PixelFormat, session.CachedMedia is null ? null : request,
-                request.Outputs).ConfigureAwait(false);
+                null, request.Encoder, request.PixelFormat, session.CachedMedia is null ? null : request,
+                request.Outputs, entry, request.EnablePreview, request.PreviewPath).ConfigureAwait(false);
             entry.Update(job =>
             {
                 job.State = RenderJobState.Completed;
                 job.Progress = 1;
                 job.Artifact = artifact;
+                job.PreviewPng = null;
             });
         }
         catch (OperationCanceledException)
         {
-            entry.Update(job => job.State = RenderJobState.Canceled);
+            entry.Update(job =>
+            {
+                job.State = RenderJobState.Canceled;
+                job.PreviewPng = null;
+            });
         }
         catch (Exception ex)
         {
@@ -1181,6 +1186,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
             {
                 job.State = RenderJobState.Failed;
                 job.Error = new RemoteError(ex);
+                job.PreviewPng = null;
             });
         }
         finally
@@ -1194,7 +1200,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         }
     }
 
-    private async ValueTask<RenderArtifact> RenderSegmentInternalAsync(BackendSession session, TimelineSegmentRequest request, string relativePath, bool isPreview, CancellationToken cancellationToken, Action<double, TimeSpan>? progress = null, string encoder = "libx264", string pixelFormat = "AV_PIX_FMT_YUV420P", RenderProjectRequest? localExport = null, IReadOnlyList<RenderOutputRequest>? renderOutputs = null)
+    private async ValueTask<RenderArtifact> RenderSegmentInternalAsync(BackendSession session, TimelineSegmentRequest request, string relativePath, bool isPreview, CancellationToken cancellationToken, Action<double, TimeSpan>? progress = null, string encoder = "libx264", string pixelFormat = "AV_PIX_FMT_YUV420P", RenderProjectRequest? localExport = null, IReadOnlyList<RenderOutputRequest>? renderOutputs = null, JobEntry? jobEntry = null, bool enablePreview = false, string? previewPath = null)
     {
         var width = Math.Max(2, request.Width + (request.Width & 1));
         var height = Math.Max(2, request.Height + (request.Height & 1));
@@ -1237,6 +1243,43 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                     : ProjectCachePaths.ResolvePath(session.ProjectRoot, "cache/render"), "RenderingCache");
                 builder.Duration = uint.MaxValue;
                 builder.BlockWrite = true;
+                if (enablePreview)
+                {
+                    builder.EnablePreview = true;
+                    if (localExport is not null && !string.IsNullOrWhiteSpace(previewPath))
+                    {
+                        builder.PreviewPath = previewPath;
+                    }
+                    else if (jobEntry is not null)
+                    {
+                        builder.OnPreviewGenerated += (_, frame) =>
+                        {
+                            try
+                            {
+                                var pngFrame = frame.BitPerPixel == IPicture.PicturePixelMode.BytePicture
+                                    ? frame
+                                    : frame.ToBitPerPixel(IPicture.PicturePixelMode.BytePicture);
+                                try
+                                {
+                                    using var ms = new MemoryStream();
+                                    pngFrame.SaveToPng(ms);
+                                    var png = ms.ToArray();
+                                    jobEntry.Update(job =>
+                                    {
+                                        job.PreviewPng = png;
+                                        job.PreviewVersion++;
+                                    });
+                                }
+                                finally
+                                {
+                                    if (!ReferenceEquals(pngFrame, frame)) pngFrame.Dispose(force: true);
+                                }
+                            }
+                            catch (Exception ex) { Log(ex, "Encode render job preview", this); }
+                            finally { frame.Dispose(force: true); }
+                        };
+                    }
+                }
                 var renderer = new Renderer
                 {
                     AudioSamples = new AudioSampleSource(session.Clips, session.SoundTracks, frameRate,
@@ -1261,11 +1304,28 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                     ProjectRelativeWidth = session.Width,
                     ProjectRelativeHeight = session.Height,
                 };
-                if (progress is not null) renderer.OnProgressChanged += progress;
+                Action<double, TimeSpan>? jobProgress = jobEntry is null ? null : (value, eta) =>
+                {
+                    var fps = renderer.CurrentFps;
+                    var total = Math.Max(0L, (long)renderer.Duration);
+                    var completed = Math.Clamp((long)renderer.CurrentFinished, 0L, total);
+                    jobEntry.Update(job =>
+                    {
+                        job.Progress = value;
+                        job.CurrentFps = Math.Max(0, fps);
+                        job.CompletedFrames = completed;
+                        job.TotalFrames = total;
+                        job.EstimatedRemainingTicks = Math.Max(0, eta.Ticks);
+                    });
+                    ReportProgress(jobEntry);
+                };
+                if (jobProgress is not null) renderer.OnProgressChanged += jobProgress;
+                else if (progress is not null) renderer.OnProgressChanged += progress;
                 foreach (var clip in renderer.Clips) _previewClipInitializations.Remove(clip);
                 renderer.PrepareRender(cancellationToken);
                 await renderer.GoRender(cancellationToken).ConfigureAwait(false);
-                if (progress is not null) renderer.OnProgressChanged -= progress;
+                if (jobProgress is not null) renderer.OnProgressChanged -= jobProgress;
+                else if (progress is not null) renderer.OnProgressChanged -= progress;
                 builder.Writer.Finish();
                 builder.Dispose();
                 builder = null;
@@ -1923,7 +1983,11 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
         }
         finally
         {
-            if (_filePayloadAttached && Editing is not null) FilePayloadSourceRuntime.Detach(Editing.Client);
+            if (_filePayloadAttached && Editing is not null)
+            {
+                FilePayloadSourceRuntime.Detach(Editing.Client);
+                ProjectResourceSourceRuntime.Detach(Editing.Client);
+            }
             _projectLifecycleGate.Release();
         }
     }
