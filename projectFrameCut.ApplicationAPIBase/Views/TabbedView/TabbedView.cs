@@ -11,7 +11,10 @@ namespace projectFrameCut.ApplicationAPIBase.Views.TabbedView
     public partial class TabbedView : ContentView
     {
         private readonly Dictionary<TabbedViewItem, View?> _pendingTabContents = new();
+        private readonly HashSet<TabbedViewItem> _observedTabItems = new();
+        private bool _isRebuildingHeaders;
         private Grid _contentHost;
+        private ScrollView _headersScroll;
         private View? _displayingContent;
 
         public HorizontalStackLayout HeadersPanel { get; private set; }
@@ -51,6 +54,7 @@ namespace projectFrameCut.ApplicationAPIBase.Views.TabbedView
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Never,
                 Content = HeadersPanel
             };
+            _headersScroll = headersScroll;
 #if WINDOWS
             headersScroll.HandlerChanging += (s, e) =>
             {
@@ -263,30 +267,73 @@ namespace projectFrameCut.ApplicationAPIBase.Views.TabbedView
 
         private void RebuildHeaders()
         {
-            HeadersPanel.Children.Clear();
-            var previousPendingContents = new Dictionary<TabbedViewItem, View?>(_pendingTabContents);
-            _pendingTabContents.Clear();
-            if (TabItems == null) return;
-
-            for (int i = 0; i < TabItems.Count; i++)
+            _isRebuildingHeaders = true;
+            try
             {
-                var item = TabItems[i];
-                var content = item.Content;
-                if (previousPendingContents.TryGetValue(item, out var previousPendingContent) && previousPendingContent != null)
+                foreach (var observed in _observedTabItems)
                 {
-                    content = previousPendingContent;
+                    observed.PropertyChanged -= OnTabItemPropertyChanged;
                 }
+                _observedTabItems.Clear();
 
-                _pendingTabContents[item] = content;
-                item.Content = null;
-                var headerView = CreateHeaderView(item, i);
-                HeadersPanel.Children.Add(headerView);
+                HeadersPanel.Children.Clear();
+                var previousPendingContents = new Dictionary<TabbedViewItem, View?>(_pendingTabContents);
+                _pendingTabContents.Clear();
+                if (TabItems == null) return;
+
+                for (int i = 0; i < TabItems.Count; i++)
+                {
+                    var item = TabItems[i];
+                    var content = item.Content;
+                    if (previousPendingContents.TryGetValue(item, out var previousPendingContent) && previousPendingContent != null)
+                    {
+                        content = previousPendingContent;
+                    }
+
+                    _pendingTabContents[item] = content;
+                    item.Content = null;
+                    item.PropertyChanged += OnTabItemPropertyChanged;
+                    _observedTabItems.Add(item);
+                    var headerView = CreateHeaderView(item, i);
+                    HeadersPanel.Children.Add(headerView);
+                }
+            }
+            finally
+            {
+                _isRebuildingHeaders = false;
             }
             UpdateSelection();
         }
 
+        private void OnTabItemPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (_isRebuildingHeaders || e.PropertyName != TabbedViewItem.ContentProperty.PropertyName)
+                return;
+            if (sender is not TabbedViewItem item || item.Content is not View newContent)
+                return;
+
+            _isRebuildingHeaders = true;
+            try
+            {
+                _pendingTabContents[item] = newContent;
+                item.Content = null;
+            }
+            finally
+            {
+                _isRebuildingHeaders = false;
+            }
+
+            if (ReferenceEquals(item, SelectedItem))
+            {
+                ShowContent(item, newContent);
+            }
+        }
+
         private View CreateHeaderView(TabbedViewItem item, int index)
         {
+            string prefix = !string.IsNullOrWhiteSpace(AutomationId) ? $"{AutomationId}_Tab_" : "Tab_";
+            string token = !string.IsNullOrWhiteSpace(item.Tag) ? item.Tag : $"Index{index}";
+
             View content;
             if (item.Header is View viewHeader)
             {
@@ -294,14 +341,26 @@ namespace projectFrameCut.ApplicationAPIBase.Views.TabbedView
             }
             else
             {
-                content = new Label
+                var headerButton = new Button
                 {
                     Text = item.Header?.ToString() ?? "Tab",
                     VerticalOptions = LayoutOptions.Center,
                     HorizontalOptions = LayoutOptions.Center,
-                    Margin = new Thickness(8, 4),
-                    TextColor = Colors.Black
+                    Margin = new Thickness(0),
+                    Padding = new Thickness(8, 4),
+                    MinimumHeightRequest = 0,
+                    MinimumWidthRequest = 0,
+                    BorderWidth = 0,
+                    CornerRadius = 0,
+                    BackgroundColor = Colors.Transparent,
+                    TextColor = Colors.Black,
+                    AutomationId = $"{prefix}{token}_Label"
                 };
+                headerButton.Clicked += (s, e) =>
+                {
+                    SelectedIndex = index;
+                };
+                content = headerButton;
             }
 
             var border = new Border
@@ -311,7 +370,8 @@ namespace projectFrameCut.ApplicationAPIBase.Views.TabbedView
                 StrokeThickness = 0,
                 BackgroundColor = Colors.Gray,
                 Margin = new Thickness(0, 2, 2, 0),
-                Padding = new Thickness(10, 6)
+                Padding = new Thickness(10, 6),
+                AutomationId = $"{prefix}{token}"
             };
 
             var tapGesture = new TapGestureRecognizer();
@@ -365,13 +425,20 @@ namespace projectFrameCut.ApplicationAPIBase.Views.TabbedView
                     {
                         border.BackgroundColor = Colors.LightGray;
                         if (border.Content is Label l) l.FontAttributes = FontAttributes.Bold;
+                        else if (border.Content is Button b) b.FontAttributes = FontAttributes.Bold;
                     }
                     else
                     {
                         border.BackgroundColor = Colors.Gray;
                         if (border.Content is Label l) l.FontAttributes = FontAttributes.None;
+                        else if (border.Content is Button b) b.FontAttributes = FontAttributes.None;
                     }
                 }
+            }
+
+            if (_headersScroll?.Handler is not null && SelectedIndex >= 0 && SelectedIndex < HeadersPanel.Children.Count && HeadersPanel.Children[SelectedIndex] is View selectedHeader)
+            {
+                _ = _headersScroll.ScrollToAsync(selectedHeader, ScrollToPosition.MakeVisible, false);
             }
 
             foreach (var item in TabItems)

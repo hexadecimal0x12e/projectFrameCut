@@ -142,11 +142,12 @@
         </ResourceDictionary>
     </ContentView.Resources>
 
-    <tv:TabbedView x:Name="MainTabView" x:FieldModifier="public">
+    <tv:TabbedView x:Name="MainTabView" AutomationId="AddClip_TabView" x:FieldModifier="public">
         <tv:TabbedView.HeaderRightContent>
             <HorizontalStackLayout Spacing="8" VerticalOptions="Center" Margin="0,2,0,2">
                 <Grid x:Name="OrderOptionContainer">
                     <Button x:Name="OrderOptionExpandButton"
+                            AutomationId="AddClip_OrderButton"
                             Text="⇅"
                             FontSize="18"
                             WidthRequest="38"
@@ -186,6 +187,7 @@
 
                 <Grid x:Name="SearchContainer">
                     <Button x:Name="SearchExpandButton"
+                            AutomationId="AddClip_SearchButton"
                             Text="⌕"
                             FontSize="20"
                             WidthRequest="38"
@@ -196,6 +198,7 @@
                             Clicked="OnSearchExpandButtonClicked"/>
                     <SearchBar Placeholder="{l:Localized Key=DraftPage_AddClipView_Search}"
                                x:Name="SearchInputEntry"
+                               AutomationId="AddClip_SearchEntry"
                                IsVisible="False"
                                Text="{Binding SearchText}"
                                PlaceholderColor="{AppThemeBinding Light=#6B7280, Dark=#9CA3AF}"
@@ -355,9 +358,9 @@
         <tv:TabbedViewItem Header="{l:Localized Key=DraftPage_AddClipView_CreateFromScratch}" Tag="Scratch" x:Name="CreateFromScratchTab" x:FieldModifier="public">
             <ScrollView Orientation="Horizontal">
                 <VerticalStackLayout Spacing="10" Padding="10">
-                    <Button Text="{l:Localized Key=DraftPage_AddClipView_EmptyVideoSource}" Command="{Binding AddEmptyVideoClipCommand}"/>
-                    <Button Text="{l:Localized Key=DraftPage_AddClipView_EmptyAudioSource}" Command="{Binding AddEmptyAudioClipCommand}"/>
-                    <Button Text="{l:Localized Key=DraftPage_AddClipView_EmptyVectorCanvas}" Command="{Binding AddEmptyVectorCanvasClipCommand}"/>
+                    <Button AutomationId="AddClip_EmptyVideoButton" Text="{l:Localized Key=DraftPage_AddClipView_EmptyVideoSource}" Command="{Binding AddEmptyVideoClipCommand}"/>
+                    <Button AutomationId="AddClip_EmptyAudioButton" Text="{l:Localized Key=DraftPage_AddClipView_EmptyAudioSource}" Command="{Binding AddEmptyAudioClipCommand}"/>
+                    <Button AutomationId="AddClip_EmptyVectorCanvasButton" Text="{l:Localized Key=DraftPage_AddClipView_EmptyVectorCanvas}" Command="{Binding AddEmptyVectorCanvasClipCommand}"/>
                 </VerticalStackLayout>
             </ScrollView>
         </tv:TabbedViewItem>
@@ -528,6 +531,7 @@
         <tv:TabbedViewItem Header="{l:Localized Key=DraftPage_AddClipView_AddText}" Tag="Text" x:Name="AddTextTab" x:FieldModifier="public">
             <Grid RowDefinitions="Auto,*" Padding="8" RowSpacing="8">
                 <Editor x:Name="TextToAddEditor"
+                        AutomationId="AddClip_TextEditor"
                         Grid.Row="0"
                         Placeholder="{l:Localized Key=DraftPage_AddClipView_AddText_InputPlaceholder}"
                         MinimumHeightRequest="76" MaximumHeightRequest="160" AutoSize="TextChanges"
@@ -540,6 +544,7 @@
                             <Label Text="{l:Localized Key=TextStyles_InputHint}" FontSize="12" Opacity="0.7"/>
                             <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
                                 <Button Grid.Column="0"
+                                        AutomationId="AddClip_TextPreviewButton"
                                         Text="{l:Localized Key=DraftPage_AddClipView_AddText_PreviewInput}"
                                         HeightRequest="34"
                                         CornerRadius="6"
@@ -585,7 +590,7 @@
                                     <Label Grid.Row="1" Text="{Binding Name}" FontAttributes="Bold" MaxLines="1" LineBreakMode="TailTruncation"/>
                                     <Label Grid.Row="2" Text="{Binding Description}" FontSize="11" MaxLines="1" LineBreakMode="TailTruncation" Opacity="0.7"/>
                                     <Grid Grid.Row="3" ColumnDefinitions="*,34" ColumnSpacing="6">
-                                        <Button Text="{l:Localized Key=TextStyles_Add}" Command="{Binding AddTextClipWithStyleProviderCommand}"
+                                        <Button AutomationId="AddClip_AddTextStyleButton" Text="{l:Localized Key=TextStyles_Add}" Command="{Binding AddTextClipWithStyleProviderCommand}"
                                                 IsEnabled="{Binding CanAdd}" Padding="4,0" HeightRequest="32" CornerRadius="6"/>
                                         <Button Grid.Column="1" Text="⋯" Command="{Binding MenuCommand}" Padding="0"
                                                 HeightRequest="32" CornerRadius="6"
@@ -605,7 +610,7 @@
             <ScrollView Orientation="Horizontal">
                 <VerticalStackLayout Padding="16" Spacing="12">
                     <Label Text="{l:Localized Key=Subtitle_Formats}" />
-                    <Button Text="{l:Localized Key=Subtitle_New}" Command="{Binding NewSubtitleCommand}" />
+                    <Button AutomationId="AddClip_NewSubtitleButton" Text="{l:Localized Key=Subtitle_New}" Command="{Binding NewSubtitleCommand}" />
                     <Button Text="{l:Localized Key=Subtitle_Import}" Command="{Binding ImportSubtitleCommand}" />
                     <Button Text="{Binding CanGenerateSubtitles, Converter={toolkit:BoolToObjectConverter TrueObject={l:Localized Key=Subtitle_AsrGenerate}, FalseObject={l:Localized Key=Subtitle_AsrGenerateDisabled}}}" Command="{Binding GenerateSubtitleCommand}" IsEnabled="{Binding CanGenerateSubtitles}" />
                     <Button Text="{l:Localized Key=Subtitle_TTS}" Command="{Binding AddTtsClipCommand}" IsVisible="{Binding CanAddTtsClip}"/>
@@ -615,7 +620,7 @@
         <tv:TabbedViewItem Header="{l:Localized Key=DraftPage_AddClipView_AddMore}" Tag="More" x:Name="AddMoreTab" x:FieldModifier="public">
             <ScrollView Orientation="Horizontal">
                 <VerticalStackLayout Spacing="10" Padding="10">
-                    <Button Text="{l:Localized Key=DraftPage_AddClipView_AddSolidColorClip}" Command="{Binding AddSolidColorClipCommand}"/>
+                    <Button AutomationId="AddClip_SolidColorButton" Text="{l:Localized Key=DraftPage_AddClipView_AddSolidColorClip}" Command="{Binding AddSolidColorClipCommand}"/>
                     <Button Text="{l:Localized Key=ProjectReference_Import}" Command="{Binding ImportProjectReferenceCommand}"/>
                     <Button Text="{l:Localized Key=DraftPage_AddClipView_AddFromAlternativeSrc}" Command="{Binding AddAlternativeSourceClipCommand}"/>
                 </VerticalStackLayout>

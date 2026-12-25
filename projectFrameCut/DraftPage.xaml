@@ -320,7 +320,7 @@
 
     </ContentPage.MenuBarItems>
     <ContentPage.ToolbarItems>
-        <ToolbarItem x:Name="CommandPanelToolbarItem" Text="{l:Localized Key=DraftPage_CommandPanel}" Command="{Binding ShowCommandPanelCommand}" />
+        <ToolbarItem x:Name="CommandPanelToolbarItem" AutomationId="Draft_CommandPanelButton" Text="{l:Localized Key=DraftPage_CommandPanel}" Command="{Binding ShowCommandPanelCommand}" />
     </ContentPage.ToolbarItems>
     <Grid>
         <Grid.RowDefinitions>
@@ -410,7 +410,7 @@
               RowDefinitions="*,Auto"
               IsVisible="{Binding IsPreviewForm}"
               BackgroundColor="{DynamicResource MultiWindowViewBackgroundColor}">
-            <editor:LightweightInteractableEditor x:Name="PreviewFormEditor" />
+            <editor:LightweightInteractableEditor x:Name="PreviewFormEditor" AutomationId="Draft_PreviewFormEditor" />
             <Grid Grid.Row="1" Padding="12,4,12,8" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="12">
                 <Slider x:Name="PreviewFormProgress"
                         Grid.ColumnSpan="5"
@@ -420,9 +420,11 @@
                         DragStarted="PreviewFormProgress_DragStarted"
                         DragCompleted="PreviewFormProgress_DragCompleted" />
                 <Button Grid.Row="1"
+                        AutomationId="Draft_PreviewFormBackButton"
                         Text="{l:Localized Key=_Back}"
                         Clicked="PreviewFormExitButton_Clicked" />
                 <Button x:Name="PreviewFormPlayPauseButton"
+                        AutomationId="Draft_PreviewFormPlayPauseButton"
                         Grid.Row="1"
                         Grid.Column="1"
                         FontFamily="Icons"
@@ -442,12 +444,14 @@
                             SemanticProperties.Description="{Binding PreviewVolumeLabel}" />
                 </Grid>
                 <Label x:Name="PreviewFormTimeLabel"
+                       AutomationId="Draft_PreviewFormTimeLabel"
                        Grid.Row="1"
                        Grid.Column="3"
                        Text="00:00.00 / 00:00.00"
                        HorizontalOptions="End"
                        VerticalOptions="Center" />
                 <Button x:Name="PreviewFormFullScreenButton"
+                        AutomationId="Draft_PreviewFormFullScreenButton"
                         Grid.Row="1"
                         Grid.Column="4"
                         Text="{l:Localized Key=DraftPage_Preview_FullScreen}"
@@ -526,7 +530,8 @@
                                 <Border Loaded="QuickCommandButton_Loaded"
                                         StrokeThickness="0"
                                         Padding="0">
-                                    <controls:ToggleButton Text="{Binding Text}"
+                                    <controls:ToggleButton AutomationId="{Binding AutomationId}"
+                                                           Text="{Binding Text}"
                                                            FontFamily="{Binding FontFamily}"
                                                            Padding="0"
                                                            WidthRequest="32"
@@ -547,10 +552,12 @@
 
                 <HorizontalStackLayout Grid.Column="1" HorizontalOptions="Center" Spacing="6">
                     <Label x:Name="CurrentPlayheadLabel"
+                       AutomationId="Draft_PlayheadLabel"
                        Text="00:00/??:??"
                        Margin="8,0,0,0"
                        VerticalOptions="Center" />
                     <Button x:Name="PlayPauseButton"
+                        AutomationId="Draft_PlayPauseButton"
                         Text="&#xe037;"
                         FontFamily="Icons"
                         FontSize="20"
@@ -561,9 +568,9 @@
                 </HorizontalStackLayout>
 
                 <HorizontalStackLayout Grid.Column="2" HorizontalOptions="End" Spacing="8">
-                    <Button x:Name="ZoomOutButton" Text="-" Margin="0" Clicked="ZoomOutButton_Clicked" />
-                    <Button x:Name="ZoomResetButton" Text="1x" Margin="0" Clicked="ZoomResetButton_Clicked"/>
-                    <Button x:Name="ZoomInButton" Text="+" Margin="0" Clicked="ZoomInButton_Clicked"/>
+                    <Button x:Name="ZoomOutButton" AutomationId="Draft_ZoomOutButton" Text="-" Margin="0" Clicked="ZoomOutButton_Clicked" />
+                    <Button x:Name="ZoomResetButton" AutomationId="Draft_ZoomResetButton" Text="1x" Margin="0" Clicked="ZoomResetButton_Clicked"/>
+                    <Button x:Name="ZoomInButton" AutomationId="Draft_ZoomInButton" Text="+" Margin="0" Clicked="ZoomInButton_Clicked"/>
                 </HorizontalStackLayout>
             </Grid>
 
@@ -573,7 +580,7 @@
                           BackgroundColor="{AppThemeBinding Light=#F2F2F2, Dark=#252525}"
                           SizeChanged="ClipPreviewViewport_SizeChanged" />
 
-            <ScrollView Grid.Row="2" x:Name="TracksAndClipsLayout" Orientation="Vertical" Scrolled="TracksAndClipsLayout_Scrolled" SizeChanged="ClipPreviewViewport_SizeChanged" HandlerChanging="TimelineScrollView_HandlerChanging" HandlerChanged="TimelineScrollView_HandlerChanged">
+            <ScrollView Grid.Row="2" x:Name="TracksAndClipsLayout" AutomationId="Draft_TimelineScroll" Orientation="Vertical" Scrolled="TracksAndClipsLayout_Scrolled" SizeChanged="ClipPreviewViewport_SizeChanged" HandlerChanging="TimelineScrollView_HandlerChanging" HandlerChanged="TimelineScrollView_HandlerChanged">
                 <Grid x:Name="TracksContentGrid" ColumnDefinitions="1*,8*" RowDefinitions="Auto,Auto">
                     <VerticalStackLayout Grid.Column="0">
                         <VerticalStackLayout x:Name="TrackHeadLayout" Padding="2" SizeChanged="ClipPreviewViewport_SizeChanged" />
@@ -591,6 +598,7 @@
                             Grid.Column="0"
                             Margin="0,8,0,0"
                             x:Name="AddTrackButton"
+                            AutomationId="Draft_AddTrackButton"
                             Text="+"
                             Clicked="AddTrackButton_Clicked"
                             HeightRequest="80" />
@@ -613,7 +621,7 @@
                 </HorizontalStackLayout>
 
                 <HorizontalStackLayout Grid.Column="1">
-                    <Label x:Name="StatusLabel" Margin="3,2,0,0" LineBreakMode="NoWrap" Text="" >
+                    <Label x:Name="StatusLabel" AutomationId="Draft_StatusLabel" Margin="3,2,0,0" LineBreakMode="NoWrap" Text="" >
                         <Label.GestureRecognizers>
                             <TapGestureRecognizer x:Name="StatusLabelTap" NumberOfTapsRequired="2" Command="{Binding ManageWindowCommand}" CommandParameter="messages" />
                         </Label.GestureRecognizers>

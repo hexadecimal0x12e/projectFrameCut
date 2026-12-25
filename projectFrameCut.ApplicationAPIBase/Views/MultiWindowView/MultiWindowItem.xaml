@@ -47,6 +47,8 @@
                                 with the navigation and window-control buttons.
                             -->
                             <Grid x:Name="TitleBarDragRegion"
+                                  AutomationId="MultiWindowItem_TitleBar"
+                                  SemanticProperties.Description="{TemplateBinding Title}"
                                   Grid.Column="1"
                                   BackgroundColor="Transparent">
                                 <!--
@@ -68,7 +70,7 @@
                                                    CascadeInputTransparent="False"
                                                    IsVisible="{TemplateBinding IsNavigationVisible}">
                                 <!-- Back Button -->
-                                <Border Style="{DynamicResource MultiWindowItemWindowButtonStyle}" x:Name="BackBtn" ToolTipProperties.Text="{l:Localized Key=MultiWindowView_GoBack}">
+                                <Border Style="{DynamicResource MultiWindowItemWindowButtonStyle}" x:Name="BackBtn" AutomationId="MultiWindowItem_BackButton" SemanticProperties.Description="{l:Localized Key=MultiWindowView_GoBack}" ToolTipProperties.Text="{l:Localized Key=MultiWindowView_GoBack}">
                                     <Border.GestureRecognizers>
                                         <TapGestureRecognizer Tapped="OnBackTapped"/>
                                     </Border.GestureRecognizers>
@@ -90,7 +92,7 @@
                                                    CascadeInputTransparent="False">
                                 
                                 <!-- Dock Button (Return to MDI) -->
-                                <Border Style="{DynamicResource MultiWindowItemWindowButtonStyle}" x:Name="DockBtn" IsVisible="False" ToolTipProperties.Text="Back to container">
+                                <Border Style="{DynamicResource MultiWindowItemWindowButtonStyle}" x:Name="DockBtn" AutomationId="MultiWindowItem_DockButton" SemanticProperties.Description="Back to container" IsVisible="False" ToolTipProperties.Text="Back to container">
                                     <Border.GestureRecognizers>
                                         <TapGestureRecognizer Tapped="OnDockTapped"/>
                                     </Border.GestureRecognizers>
@@ -98,7 +100,7 @@
                                 </Border>
 
                                 <!-- PopOut Button (Open in New Window) -->
-                                <Border Style="{DynamicResource MultiWindowItemWindowButtonStyle}" x:Name="PopOutBtn" IsVisible="False" ToolTipProperties.Text="{l:Localized Key=MultiWindowView_PopOut}">
+                                <Border Style="{DynamicResource MultiWindowItemWindowButtonStyle}" x:Name="PopOutBtn" AutomationId="MultiWindowItem_PopOutButton" SemanticProperties.Description="{l:Localized Key=MultiWindowView_PopOut}" IsVisible="False" ToolTipProperties.Text="{l:Localized Key=MultiWindowView_PopOut}">
                                     <Border.GestureRecognizers>
                                         <TapGestureRecognizer Tapped="OnPopOutTapped"/>
                                     </Border.GestureRecognizers>
@@ -106,7 +108,7 @@
                                 </Border>
 
                                 <!-- Minimize Button -->
-                                <Border Style="{DynamicResource MultiWindowItemWindowButtonStyle}" x:Name="MinimizeBtn" ToolTipProperties.Text="{l:Localized Key=MultiWindowView_Minimize}">
+                                <Border Style="{DynamicResource MultiWindowItemWindowButtonStyle}" x:Name="MinimizeBtn" AutomationId="MultiWindowItem_MinimizeButton" SemanticProperties.Description="{l:Localized Key=MultiWindowView_Minimize}" ToolTipProperties.Text="{l:Localized Key=MultiWindowView_Minimize}">
                                     <Border.GestureRecognizers>
                                         <TapGestureRecognizer Tapped="OnMinimizeTapped"/>
                                     </Border.GestureRecognizers>
@@ -114,7 +116,7 @@
                                 </Border>
 
                                 <!-- Maximize/Restore Button -->
-                                <Border Style="{DynamicResource MultiWindowItemWindowButtonStyle}" x:Name="MaximizeBtn" ToolTipProperties.Text="{l:Localized Key=MultiWindowView_Maximize}">
+                                <Border Style="{DynamicResource MultiWindowItemWindowButtonStyle}" x:Name="MaximizeBtn" AutomationId="MultiWindowItem_MaximizeButton" SemanticProperties.Description="{l:Localized Key=MultiWindowView_Maximize}" ToolTipProperties.Text="{l:Localized Key=MultiWindowView_Maximize}">
                                     <Border.GestureRecognizers>
                                         <TapGestureRecognizer Tapped="OnMaximizeTapped"/>
                                     </Border.GestureRecognizers>
@@ -122,7 +124,7 @@
                                 </Border>
 
                                 <!-- Close Button -->
-                                <Border Style="{DynamicResource MultiWindowItemWindowButtonStyle}" x:Name="CloseBtn" ToolTipProperties.Text="{l:Localized Key=MultiWindowView_Close}">
+                                <Border Style="{DynamicResource MultiWindowItemWindowButtonStyle}" x:Name="CloseBtn" AutomationId="MultiWindowItem_CloseButton" SemanticProperties.Description="{l:Localized Key=MultiWindowView_Close}" ToolTipProperties.Text="{l:Localized Key=MultiWindowView_Close}">
                                     <Border.GestureRecognizers>
                                         <TapGestureRecognizer Tapped="OnCloseTapped"/>
                                     </Border.GestureRecognizers>
@@ -209,23 +211,23 @@
                     </Grid.Resources>
 
                     <!-- Top Left -->
-                    <BoxView x:Name="ResizeTopLeft" Grid.Row="0" Grid.Column="0" BackgroundColor="{StaticResource HandleColor}" InputTransparent="False" />
+                    <BoxView x:Name="ResizeTopLeft" AutomationId="MultiWindowItem_ResizeTopLeft" SemanticProperties.Description="Resize Top Left" Grid.Row="0" Grid.Column="0" BackgroundColor="{StaticResource HandleColor}" InputTransparent="False" />
                     <!-- Top -->
-                    <BoxView x:Name="ResizeTop" Grid.Row="0" Grid.Column="1" BackgroundColor="{StaticResource HandleColor}" InputTransparent="False" />
+                    <BoxView x:Name="ResizeTop" AutomationId="MultiWindowItem_ResizeTop" SemanticProperties.Description="Resize Top" Grid.Row="0" Grid.Column="1" BackgroundColor="{StaticResource HandleColor}" InputTransparent="False" />
                     <!-- Top Right -->
-                    <BoxView x:Name="ResizeTopRight" Grid.Row="0" Grid.Column="2" BackgroundColor="{StaticResource HandleColor}" InputTransparent="False" />
+                    <BoxView x:Name="ResizeTopRight" AutomationId="MultiWindowItem_ResizeTopRight" SemanticProperties.Description="Resize Top Right" Grid.Row="0" Grid.Column="2" BackgroundColor="{StaticResource HandleColor}" InputTransparent="False" />
 
                     <!-- Left -->
-                    <BoxView x:Name="ResizeLeft" Grid.Row="1" Grid.Column="0" BackgroundColor="{StaticResource HandleColor}" InputTransparent="False" />
+                    <BoxView x:Name="ResizeLeft" AutomationId="MultiWindowItem_ResizeLeft" SemanticProperties.Description="Resize Left" Grid.Row="1" Grid.Column="0" BackgroundColor="{StaticResource HandleColor}" InputTransparent="False" />
                     <!-- Right -->
-                    <BoxView x:Name="ResizeRight" Grid.Row="1" Grid.Column="2" BackgroundColor="{StaticResource HandleColor}" InputTransparent="False" />
+                    <BoxView x:Name="ResizeRight" AutomationId="MultiWindowItem_ResizeRight" SemanticProperties.Description="Resize Right" Grid.Row="1" Grid.Column="2" BackgroundColor="{StaticResource HandleColor}" InputTransparent="False" />
 
                     <!-- Bottom Left -->
-                    <BoxView x:Name="ResizeBottomLeft" Grid.Row="2" Grid.Column="0" BackgroundColor="{StaticResource HandleColor}" InputTransparent="False" />
+                    <BoxView x:Name="ResizeBottomLeft" AutomationId="MultiWindowItem_ResizeBottomLeft" SemanticProperties.Description="Resize Bottom Left" Grid.Row="2" Grid.Column="0" BackgroundColor="{StaticResource HandleColor}" InputTransparent="False" />
                     <!-- Bottom -->
-                    <BoxView x:Name="ResizeBottom" Grid.Row="2" Grid.Column="1" BackgroundColor="{StaticResource HandleColor}" InputTransparent="False" />
+                    <BoxView x:Name="ResizeBottom" AutomationId="MultiWindowItem_ResizeBottom" SemanticProperties.Description="Resize Bottom" Grid.Row="2" Grid.Column="1" BackgroundColor="{StaticResource HandleColor}" InputTransparent="False" />
                     <!-- Bottom Right -->
-                    <BoxView x:Name="ResizeBottomRight" Grid.Row="2" Grid.Column="2" BackgroundColor="{StaticResource HandleColor}" InputTransparent="False" />
+                    <BoxView x:Name="ResizeBottomRight" AutomationId="MultiWindowItem_ResizeBottomRight" SemanticProperties.Description="Resize Bottom Right" Grid.Row="2" Grid.Column="2" BackgroundColor="{StaticResource HandleColor}" InputTransparent="False" />
 
                 </Grid>
 

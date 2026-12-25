@@ -18,7 +18,7 @@
 
                     <VerticalStackLayout VerticalOptions="Start" Padding="0,0,0,16">
                         <Label FontSize="72" Text="{l:Localized Key=AppBrand}" />
-                        <Label x:Name="AppVersionLabel" FontSize="32"
+                        <Label x:Name="AppVersionLabel" AutomationId="About_AppVersionLabel" FontSize="32"
                                Margin="0,0,0,8" Text="@Version" />
                         <Label x:Name="AppCopyrightLabel" FontSize="20"
                                Margin="0,0,0,4">
@@ -46,10 +46,10 @@
                                          VerticalOptions="Center">
                         <Label FontSize="36" Text="{l:Localized Key=AboutPage_PoweredBy}"
                                Margin="0,0,0,4" />
-                        <Label x:Name="AppRuntimeVersionLabel" FontSize="22"
+                        <Label x:Name="AppRuntimeVersionLabel" AutomationId="About_RuntimeVersionLabel" FontSize="22"
                                TextColor="{x:AppThemeBinding Dark=Gray,Light=#80000000}"
                                Text="Runtime: .NET 11.0.?" />
-                        <Label x:Name="AppMauiVersionLabel" FontSize="22"
+                        <Label x:Name="AppMauiVersionLabel" AutomationId="About_MauiVersionLabel" FontSize="22"
                                TextColor="{x:AppThemeBinding Dark=Gray,Light=#80000000}"
                                Text="MAUI: Microsoft.Maui.Controls 11.0.?" />
                     </VerticalStackLayout>

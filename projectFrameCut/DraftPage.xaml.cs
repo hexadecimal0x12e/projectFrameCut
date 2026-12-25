@@ -2817,7 +2817,8 @@ public partial class DraftPage : ContentPage, IDraftPage
             VerticalOptions = LayoutOptions.Center,
             LineBreakMode = LineBreakMode.TailTruncation,
             MaxLines = 1,
-            BindingContext = trackId
+            BindingContext = trackId,
+            AutomationId = $"Draft_TrackHeaderLabel_{trackId}"
         };
         var muteIcon = new FontImageSource { FontFamily = "Icons", Size = 18 };
         muteIcon.SetAppThemeColor(FontImageSource.ColorProperty, Colors.Black, Colors.White);
@@ -2825,13 +2826,15 @@ public partial class DraftPage : ContentPage, IDraftPage
         {
             Style = (Style)Resources["DraftTrackMuteButtonStyle"],
             Source = muteIcon,
-            IsEnabled = !IsReadonly
+            IsEnabled = !IsReadonly,
+            AutomationId = $"Draft_TrackMute_{trackId}"
         };
         var removeBtn = new ImageButton
         {
             Source = ImageHelper.LoadFromAsset("icon_remove"),
             WidthRequest = 16,
-            HeightRequest = 16
+            HeightRequest = 16,
+            AutomationId = $"Draft_TrackRemove_{trackId}"
         };
         if (!BetterAccessibilityMode)
         {
@@ -2856,7 +2859,8 @@ public partial class DraftPage : ContentPage, IDraftPage
         {
             Content = grid,
             HeightRequest = 60.0,
-            Margin = new Thickness(0.0, 0.0, 0.0, 2.0)
+            Margin = new Thickness(0.0, 0.0, 0.0, 2.0),
+            AutomationId = $"Draft_TrackHeader_{trackId}"
         };
         UpdateTrackMuteButton(muteBtn, trackId);
         muteBtn.Clicked += async (_, _) =>
@@ -5480,7 +5484,8 @@ public partial class DraftPage : ContentPage, IDraftPage
                 Text = Localized.DraftPage_CommandPanel_Invoke,
                 Padding = new Thickness(12, 6),
                 VerticalOptions = LayoutOptions.Center,
-                IsEnabled = item.IsEnabled
+                IsEnabled = item.IsEnabled,
+                AutomationId = $"CommandPanel_Invoke_{item.Key}"
             };
             invokeButton.Clicked += async (_, _) => await InvokeAsync(item);
 
@@ -5522,7 +5527,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             emptyLabel.IsVisible = visibleCount == 0;
         }
 
-        var search = new SearchBar { Placeholder = Localized.DraftPage_CommandPanel_Search };
+        var search = new SearchBar { Placeholder = Localized.DraftPage_CommandPanel_Search, AutomationId = "CommandPanel_Search" };
         search.TextChanged += (_, e) => Filter(e.NewTextValue);
         search.SearchButtonPressed += async (_, _) =>
         {
@@ -5778,7 +5783,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         }
 
         var emptyLabel = new Label { Text = Localized.DraftPage_CommandPanel_NoResults, HorizontalOptions = LayoutOptions.Center, Margin = new Thickness(12, 32), IsVisible = false };
-        var search = new SearchBar { Placeholder = Localized.DraftPage_CommandPanel_Search };
+        var search = new SearchBar { Placeholder = Localized.DraftPage_CommandPanel_Search, AutomationId = "QuickCommandPicker_Search" };
         search.TextChanged += (_, e) =>
         {
             var visible = 0;
@@ -11044,6 +11049,8 @@ public partial class DraftPage : ContentPage, IDraftPage
         }
 
         public int Index { get; }
+        public string AutomationId => $"Draft_QuickCommand_{Index}";
+        public string Key => Item?.Key ?? string.Empty;
         public QuickCommandItem? Item
         {
             get => _item;
@@ -11054,6 +11061,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 _item = value;
                 if (_item is not null) _item.PropertyChanged += ItemPropertyChanged;
                 OnPropertyChanged(nameof(Item));
+                OnPropertyChanged(nameof(Key));
                 OnPropertyChanged(nameof(Text));
                 OnPropertyChanged(nameof(FontFamily));
                 OnPropertyChanged(nameof(Command));

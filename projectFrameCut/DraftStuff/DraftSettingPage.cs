@@ -53,7 +53,7 @@ public partial class DraftSettingPage
 
     internal DraftSettingPage(DraftPage parent, bool historyOnly)
     {
-        tabView = new();
+        tabView = new() { AutomationId = "DraftSettings_TabView" };
         tabView.HeadersPanel.BackgroundColor = Colors.Transparent;
         this.parent = parent;
         if (historyOnly) HistoryTabContent = BuildHistoryGraphTab();
@@ -62,7 +62,7 @@ public partial class DraftSettingPage
 
     internal DraftSettingPage(string projectPath, EditingClient client)
     {
-        tabView = new();
+        tabView = new() { AutomationId = "DraftSettings_TabView" };
         tabView.HeadersPanel.BackgroundColor = Colors.Transparent;
         parent = null!;
         standaloneProjectPath = projectPath;
@@ -78,11 +78,13 @@ public partial class DraftSettingPage
             tabView.TabItems.Add(new TabbedViewItem
             {
                 Header = Localized.MainSettingsPage_Tab_Misc,
+                Tag = "advanced",
                 Content = BuildAdvancedTab()
             });
             tabView.TabItems.Add(new TabbedViewItem
             {
                 Header = Localized.DraftSettingPage_Tab_ClipMgnt,
+                Tag = "clipMgnt",
                 LazyContentFactory = BuildClipAndAssetManageTab
             });
             tabView.TabItems.Add(new TabbedViewItem
@@ -121,6 +123,7 @@ public partial class DraftSettingPage
         tabView.TabItems.Add(new TabbedViewItem
         {
             Header = Localized.MainSettingsPage_Tab_General,
+            Tag = "general",
             Content = BuildGeneralTab()
         });
         var historyTabContent = BuildHistoryGraphTab();
@@ -192,6 +195,7 @@ public partial class DraftSettingPage
 
                 var popOutButton = new Button
                 {
+                    AutomationId = "DraftSettings_HistoryPopOutButton",
                     Text = "↗",
                     Command = new Command(async () =>
                     {
@@ -435,6 +439,7 @@ public partial class DraftSettingPage
     {
         var summaryLabel = new Label
         {
+            AutomationId = "DraftSettings_Sessions_SummaryLabel",
             FontSize = 14,
             FontAttributes = FontAttributes.Bold,
             Text = Localized.DraftSettingPage_Sessions_Summary(0, 0)
@@ -464,10 +469,11 @@ public partial class DraftSettingPage
 
         var refreshButton = new Button
         {
+            AutomationId = "DraftSettings_Sessions_RefreshButton",
             Text = Localized.DraftSettingPage_Sessions_Refresh,
             HorizontalOptions = LayoutOptions.Start
         };
-        var showRevokedSwitch = new Switch { IsToggled = false };
+        var showRevokedSwitch = new Switch { AutomationId = "DraftSettings_Sessions_ShowRevokedSwitch", IsToggled = false };
         var controlsRow = new HorizontalStackLayout
         {
             Spacing = 12,
@@ -838,8 +844,8 @@ public partial class DraftSettingPage
     private async Task<View> BuildExternalSourcesTabAsync()
     {
         var rows = new VerticalStackLayout { Spacing = 12, Padding = 10 };
-        var search = new SearchBar { Placeholder = Localized.DraftPage_AddClipView_Search };
-        var refresh = new Button { Text = Localized.DraftSettingPage_ExternalSources_Refresh };
+        var search = new SearchBar { AutomationId = "DraftSettings_ExternalSources_SearchBar", Placeholder = Localized.DraftPage_AddClipView_Search };
+        var refresh = new Button { AutomationId = "DraftSettings_ExternalSources_RefreshButton", Text = Localized.DraftSettingPage_ExternalSources_Refresh };
         var panel = new Grid { RowSpacing = 8, RowDefinitions = [new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Star }] };
         panel.Add(search, 0, 0);
         panel.Add(refresh, 0, 1);
@@ -1178,7 +1184,7 @@ public partial class DraftSettingPage
             root.Children.Add(BuildMultiOutputCard(group.Key, settings, markers));
         }
 
-        var addButton = new Button { Text = "＋ 添加多输出", HorizontalOptions = LayoutOptions.Start };
+        var addButton = new Button { AutomationId = "DraftSettings_MultiOutput_AddButton", Text = "＋ 添加多输出", HorizontalOptions = LayoutOptions.Start };
         addButton.IsEnabled = !parent.IsReadonly;
         addButton.Clicked += async (_, _) =>
         {
@@ -1202,11 +1208,11 @@ public partial class DraftSettingPage
 
     private View BuildMultiOutputCard(Guid outputId, RenderOutputSettings settings, IReadOnlyList<ClipElementUI> markers)
     {
-        var nameEntry = new Entry { Text = settings.Name, Placeholder = "输出名称", HorizontalOptions = LayoutOptions.Fill };
-        var pathEntry = new Entry { Text = settings.OutputPath, Placeholder = "输出路径（相对工程根目录或绝对路径）", HorizontalOptions = LayoutOptions.Fill };
-        var followSwitch = new Switch { IsToggled = settings.FollowMainOutput };
-        var widthEntry = new Entry { Text = settings.Width.ToString(), Placeholder = "宽度", Keyboard = Keyboard.Numeric, HorizontalOptions = LayoutOptions.Fill };
-        var heightEntry = new Entry { Text = settings.Height.ToString(), Placeholder = "高度", Keyboard = Keyboard.Numeric, HorizontalOptions = LayoutOptions.Fill };
+        var nameEntry = new Entry { AutomationId = "DraftSettings_MultiOutput_NameEntry", Text = settings.Name, Placeholder = "输出名称", HorizontalOptions = LayoutOptions.Fill };
+        var pathEntry = new Entry { AutomationId = "DraftSettings_MultiOutput_PathEntry", Text = settings.OutputPath, Placeholder = "输出路径（相对工程根目录或绝对路径）", HorizontalOptions = LayoutOptions.Fill };
+        var followSwitch = new Switch { AutomationId = "DraftSettings_MultiOutput_FollowSwitch", IsToggled = settings.FollowMainOutput };
+        var widthEntry = new Entry { AutomationId = "DraftSettings_MultiOutput_WidthEntry", Text = settings.Width.ToString(), Placeholder = "宽度", Keyboard = Keyboard.Numeric, HorizontalOptions = LayoutOptions.Fill };
+        var heightEntry = new Entry { AutomationId = "DraftSettings_MultiOutput_HeightEntry", Text = settings.Height.ToString(), Placeholder = "高度", Keyboard = Keyboard.Numeric, HorizontalOptions = LayoutOptions.Fill };
         var enabledSwitch = new Switch { IsToggled = settings.Enabled };
         var audioSwitch = new Switch { IsToggled = settings.IncludeAudio };
         widthEntry.IsEnabled = heightEntry.IsEnabled = !settings.FollowMainOutput;
@@ -1224,9 +1230,9 @@ public partial class DraftSettingPage
             });
         }
 
-        var saveButton = new Button { Text = Localized._Save, HorizontalOptions = LayoutOptions.Start };
-        var addSegmentButton = new Button { Text = "＋ 添加片段", HorizontalOptions = LayoutOptions.Start };
-        var deleteButton = new Button { Text = "删除输出", BackgroundColor = Colors.IndianRed, HorizontalOptions = LayoutOptions.Start };
+        var saveButton = new Button { AutomationId = "DraftSettings_MultiOutput_SaveButton", Text = Localized._Save, HorizontalOptions = LayoutOptions.Start };
+        var addSegmentButton = new Button { AutomationId = "DraftSettings_MultiOutput_AddSegmentButton", Text = "＋ 添加片段", HorizontalOptions = LayoutOptions.Start };
+        var deleteButton = new Button { AutomationId = "DraftSettings_MultiOutput_DeleteButton", Text = "删除输出", BackgroundColor = Colors.IndianRed, HorizontalOptions = LayoutOptions.Start };
         var readOnly = parent.IsReadonly;
         saveButton.IsEnabled = addSegmentButton.IsEnabled = deleteButton.IsEnabled = !readOnly;
 
@@ -1858,6 +1864,7 @@ public partial class DraftSettingPage
 
         var refreshButton = new Button
         {
+            AutomationId = "DraftSettings_Messages_RefreshButton",
             Text = Localized.DraftSettingPage_Advanced_ReloadHistory,
             HorizontalOptions = LayoutOptions.Start
         };
@@ -2869,8 +2876,8 @@ public partial class DraftSettingPage
     private View BuildAssetFilesTab()
     {
         var rows = new VerticalStackLayout { Spacing = 10, Padding = 10 };
-        var refresh = new Button { Text = Localized.DraftSettingPage_ExternalSources_Refresh };
-        var missingOnly = new CheckBox();
+        var refresh = new Button { AutomationId = "DraftSettings_AssetFiles_RefreshButton", Text = Localized.DraftSettingPage_ExternalSources_Refresh };
+        var missingOnly = new CheckBox { AutomationId = "DraftSettings_AssetFiles_MissingOnlyCheckBox" };
         var status = new Label { LineBreakMode = LineBreakMode.WordWrap };
         var panel = new Grid
         {

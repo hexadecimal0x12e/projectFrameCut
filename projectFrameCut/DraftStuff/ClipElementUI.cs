@@ -637,6 +637,7 @@ namespace projectFrameCut.DraftStuff
             // Build UI
             var clipBorder = new Border
             {
+                AutomationId = $"Draft_Clip_{cid:N}",
                 Stroke = prototype?.Stroke ?? Colors.Gray,
                 StrokeThickness = prototype?.StrokeThickness ?? 2,
                 Background = background ?? prototype?.Background ?? new SolidColorBrush(Colors.CornflowerBlue),
@@ -702,6 +703,7 @@ namespace projectFrameCut.DraftStuff
 
             var titleLabel = new Label
             {
+                AutomationId = $"Draft_ClipLabel_{cid:N}",
                 Text = string.IsNullOrWhiteSpace(labelText) ? $"Unnamed clip {cid.ToString()[^4..]}" : labelText,
                 LineBreakMode = LineBreakMode.TailTruncation,
                 MaxLines = 1,

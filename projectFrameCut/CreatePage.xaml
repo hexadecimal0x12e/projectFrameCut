@@ -32,6 +32,7 @@
                                VerticalOptions="Center" />
                         <Entry Grid.Row="0"
                                Grid.Column="1"
+                               AutomationId="Create_ProjectNameEntry"
                                Text="{Binding ProjectName}"
                                Placeholder="{l:Localized Key=CreatePage_ProjectNamePlaceholder}"
                                ClearButtonVisibility="WhileEditing" />
@@ -41,6 +42,7 @@
                                VerticalOptions="Center" />
                         <Picker Grid.Row="1"
                                 Grid.Column="1"
+                                AutomationId="Create_ResolutionPicker"
                                 ItemsSource="{Binding ResolutionOptions}"
                                 ItemDisplayBinding="{Binding AspectRatio}"
                                 SelectedItem="{Binding SelectedResolution}" />
@@ -50,6 +52,7 @@
                                VerticalOptions="Center" />
                         <Picker Grid.Row="2"
                                 Grid.Column="1"
+                                AutomationId="Create_FrameRatePicker"
                                 ItemsSource="{Binding FrameRateOptions}"
                                 SelectedItem="{Binding SelectedFrameRate}" />
 
@@ -66,7 +69,8 @@
                     <Label Text="{Binding StatusText}"
                            TextColor="Red"
                            IsVisible="{Binding HasStatusText}" />
-                    <Button Text="{l:Localized Key=TemplateCreatePage_CreateProject}"
+                    <Button AutomationId="Create_SubmitButton"
+                            Text="{l:Localized Key=TemplateCreatePage_CreateProject}"
                             Command="{Binding CreateProjectCommand}"
                             IsEnabled="{Binding IsNotBusy}" />
                 </VerticalStackLayout>
@@ -90,8 +94,8 @@
                         VerticalOptions="Center">
                         <Grid>
                             <VerticalStackLayout  HorizontalOptions="Center" VerticalOptions="Center">
-                                <Label Text="{Binding ResolutionDisplay}" TextColor="White" FontAttributes="Bold" />
-                                <Label Text="{Binding AspectRatioText}" HorizontalOptions="Center" FontAttributes="Bold" />
+                                <Label AutomationId="Create_PreviewResolutionLabel" Text="{Binding ResolutionDisplay}" TextColor="White" FontAttributes="Bold" />
+                                <Label AutomationId="Create_PreviewAspectRatioLabel" Text="{Binding AspectRatioText}" HorizontalOptions="Center" FontAttributes="Bold" />
                             </VerticalStackLayout>
 
 

@@ -278,7 +278,7 @@ public sealed class RemoteError
             [DllImport("user32.dll", CharSet = CharSet.Unicode)]
             static extern int MessageBox(IntPtr hWnd, String text, String caption, uint type);
 
-            _ = MessageBox(0, Environment.StackTrace, "RemoteError", 0);
+            _ = MessageBox(0, Environment.StackTrace, $"RemoteError on {DateTime.Now}", 0);
         }
     }
 }

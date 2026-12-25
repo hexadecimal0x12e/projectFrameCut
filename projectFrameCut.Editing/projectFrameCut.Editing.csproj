@@ -23,4 +23,8 @@
   <ItemGroup>
     <Folder Include="Timeline\" />
   </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="projectFrameCut.Editing.Tests" />
+  </ItemGroup>
 </Project>

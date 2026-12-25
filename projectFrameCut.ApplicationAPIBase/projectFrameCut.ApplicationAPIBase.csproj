@@ -55,6 +55,7 @@
 			<Static>True</Static>
 		</Using>
 		<InternalsVisibleTo Include="projectFrameCut" />
+		<InternalsVisibleTo Include="projectFrameCut.UI.Tests" />
 	</ItemGroup>
 
 	<ItemGroup>

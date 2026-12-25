@@ -361,12 +361,35 @@ public sealed class ProjectManagementService(string projectsRoot,
         var temporary = path + $".{Guid.NewGuid():N}.tmp";
         try
         {
-            ZipFile.CreateFromDirectory(source, temporary, CompressionLevel.SmallestSize, includeBaseDirectory: false);
+            using (var archive = ZipFile.Open(temporary, ZipArchiveMode.Create))
+            {
+                AddDirectoryEntries(archive, source, source, ct);
+            }
             ct.ThrowIfCancellationRequested();
             File.Move(temporary, path);
             return new();
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
+    private static void AddDirectoryEntries(ZipArchive archive, string root, string directory, CancellationToken ct)
+    {
+        foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+        {
+            ct.ThrowIfCancellationRequested();
+            var name = Path.GetFileName(entry);
+            if (IsLink(entry) || IsInternal(entry)
+                || string.Equals(name, "project.lock", StringComparison.OrdinalIgnoreCase)) continue;
+            if (Directory.Exists(entry))
+            {
+                AddDirectoryEntries(archive, root, entry, ct);
+            }
+            else
+            {
+                var relative = Path.GetRelativePath(root, entry).Replace('\\', '/');
+                archive.CreateEntryFromFile(entry, relative, CompressionLevel.SmallestSize);
+            }
+        }
     }
 
     private ProjectCatalogEntry Publish(string destination, Action<string> write, CancellationToken ct, bool local = true)
@@ -420,7 +443,8 @@ public sealed class ProjectManagementService(string projectsRoot,
         foreach (var entry in Directory.EnumerateFileSystemEntries(source))
         {
             ct.ThrowIfCancellationRequested();
-            if (IsLink(entry) || IsInternal(entry)) continue;
+            if (IsLink(entry) || IsInternal(entry)
+                || string.Equals(Path.GetFileName(entry), "project.lock", StringComparison.OrdinalIgnoreCase)) continue;
             var destination = Path.Combine(target, Path.GetFileName(entry));
             if (Directory.Exists(entry))
             {

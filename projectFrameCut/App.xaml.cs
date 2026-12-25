@@ -399,6 +399,13 @@ namespace projectFrameCut
                         nativeNav.FooterMenuItems.Add(createItemN);
                         nativeNav.FooterMenuItems.Add(settingItemN);
 
+                        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(nativeNav, "MainNavView");
+                        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(homeItemN, "Nav_Home");
+                        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(assetItemN, "Nav_Assets");
+                        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(resourceItemN, "Nav_Resources");
+                        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(createItemN, "Nav_Create");
+                        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(settingItemN, "Nav_Settings");
+
                         nativeNav.ItemInvoked += (sender, args) =>
                         {
                             var tag = args.InvokedItemContainer is NavigationViewItem nvi ? nvi.Tag?.ToString() : null;

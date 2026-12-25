@@ -162,7 +162,7 @@ namespace projectFrameCut.DraftStuff
         private async Task<TabbedView> BuildClipTabs(ClipElementUI clip,
             EventHandler<PropertyPanelPropertyChangedEventArgs> handler, ProjectAddClipView? addClipView, string? selectedTab = null)
         {
-            tabbedView = new();
+            tabbedView = new() { AutomationId = "ClipInfo_TabView" };
             tabbedView.Background = page.Background;
             var tabs = new List<TabbedViewItem>();
             EffectStageUI.Resolve(clip, page);
@@ -299,6 +299,7 @@ namespace projectFrameCut.DraftStuff
 
             var refreshButton = new Button
             {
+                AutomationId = "ClipInfo_RefreshButton",
                 Text = "\ue5d5",
                 FontFamily = "Icons",
                 WidthRequest = 40,
@@ -317,6 +318,7 @@ namespace projectFrameCut.DraftStuff
             {
                 var unlockButton = new Button
                 {
+                    AutomationId = "ClipInfo_UnlockButton",
                     Text = "\ue898",
                     FontFamily = "Icons",
                     WidthRequest = 40,

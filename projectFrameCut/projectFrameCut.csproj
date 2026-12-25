@@ -342,8 +342,13 @@
 		<AssemblyDescription>projectFrameCut Headless Server</AssemblyDescription>
 	</PropertyGroup>
 
+	<ItemGroup>
+		<InternalsVisibleTo Include="projectFrameCut.UI.Tests" />
+	</ItemGroup>
+
 	<ItemGroup Condition="'$(TargetFramework)' == 'net11.0'">
 		<InternalsVisibleTo Include="pjfc-android-worker" />
+		<InternalsVisibleTo Include="projectFrameCut.Frontend.Tests" />
 		<Compile Remove="**\*.xaml.cs;MauiProgram.cs;DraftPage*.cs;ProjectPluginPage.cs" />
 		<Compile Remove="ApplicationPluginBase\**\*.cs;Controls\**\*.cs;Converters\**\*.cs;InteractableEditor\**\*.cs;Interaction\**\*.cs;ViewModels\**\*.cs;Platforms\**\*.cs;Setting\SettingPages\**\*.cs" />
 		<Compile Remove="DraftStuff\**\*.cs" />

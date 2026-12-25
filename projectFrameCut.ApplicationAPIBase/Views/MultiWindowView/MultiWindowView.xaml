@@ -3,6 +3,7 @@
       xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
       x:Class="projectFrameCut.ApplicationAPIBase.Views.MultiWindowView.MultiWindowView"
       x:Name="Self"
+      AutomationId="MultiWindowView_Root"
       BackgroundColor="{DynamicResource MultiWindowViewBackgroundColor}"
       TaskbarHeight="{DynamicResource MultiWindowViewTaskbarHeight}"
       IsClippedToBounds="False">
@@ -17,6 +18,8 @@
 
     <!-- Snap Preview Overlay (only covers MDI area) -->
     <Border x:Name="SnapPreviewOverlay"
+            AutomationId="MultiWindowView_SnapPreviewOverlay"
+            SemanticProperties.Description="Snap preview"
             Grid.Row="0"
             IsVisible="False"
             InputTransparent="True"
@@ -28,6 +31,7 @@
 
     <!-- Layout Picker Overlay — appears when dragging a window to the top-center of the MDI area -->
     <Grid x:Name="LayoutPickerOverlay"
+          AutomationId="MultiWindowView_LayoutPickerOverlay"
           Grid.Row="0"
           IsVisible="False"
           InputTransparent="False"
@@ -68,6 +72,7 @@
 
                 <!-- Cancel button -->
                 <Button x:Name="LayoutPickerCancelBtn"
+                        AutomationId="MultiWindowView_LayoutPickerCancelButton"
                         Grid.Row="2"
                         Text="Cancel"
                         BackgroundColor="{DynamicResource MultiWindowViewOverlayButtonColor}"
@@ -82,6 +87,7 @@
 
     <!-- Content Chooser Overlay — appears in the empty area after a snap operation -->
     <Border x:Name="ContentChooserOverlay"
+            AutomationId="MultiWindowView_ContentChooserOverlay"
             Grid.Row="0"
             IsVisible="False"
             InputTransparent="False"
@@ -111,6 +117,7 @@
             </ScrollView>
 
             <Button x:Name="ContentChooserDismissBtn"
+                    AutomationId="MultiWindowView_ContentChooserDismissButton"
                     Grid.Row="2"
                     Text="Leave empty"
                     BackgroundColor="{DynamicResource MultiWindowViewOverlayButtonColor}"
@@ -125,6 +132,8 @@
 
     <!-- Taskbar -->
     <Border x:Name="Taskbar"
+            AutomationId="MultiWindowView_Taskbar"
+            SemanticProperties.Description="Taskbar"
             Grid.Row="1"
             BackgroundColor="{DynamicResource MultiWindowViewTaskbarBackgroundColor}"
             HeightRequest="{Binding TaskbarHeight, Source={x:Reference Self}}"
@@ -133,6 +142,8 @@
         <ScrollView Orientation="Horizontal"
                     HorizontalScrollBarVisibility="Never">
             <HorizontalStackLayout x:Name="TaskbarItemsContainer"
+                                  AutomationId="MultiWindowView_TaskbarItems"
+                                  SemanticProperties.Description="Taskbar items"
                                   Spacing="2"
                                   Margin="4,0"/>
         </ScrollView>

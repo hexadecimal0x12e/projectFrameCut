@@ -38,6 +38,8 @@ public sealed class TrackingPlugin : IPluginBase
         ["zh-CN"] = Labels("对象跟踪", "被跟踪的对象", "输出画布坐标", "图片在画布上的位置", "对象位置", "有没有这个对象"),
     };
 
+    public Dictionary<string, Func<IMaskSource>> MaskSourceProvider => new();
+
     private static Dictionary<string, string> Labels(string name, string target, string canvas, string placement, string position, string found) => new()
     {
         ["_PluginBase_Name_"] = name,

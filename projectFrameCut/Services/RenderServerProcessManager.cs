@@ -242,6 +242,7 @@ internal sealed class RenderServerProcessManager : IAsyncDisposable
                 startInfo.ArgumentList.Add($"--parentPid={Environment.ProcessId}");
             }
             startInfo.ArgumentList.Add($"--dataRoot={MauiProgram.BasicDataPath}");
+            startInfo.ArgumentList.Add($"--userDataRoot={MauiProgram.DataPath}");
             if (_projectRoot is not null)
             {
                 startInfo.ArgumentList.Add($"--projectRoot={_projectRoot}");

@@ -193,7 +193,7 @@ namespace projectFrameCut.ApplicationAPIBase.Views.TabbedView
 
                 _switchRow.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
 
-                var button = CreateHeaderButton(item);
+                var button = CreateHeaderButton(item, index);
                 button.Clicked += (_, _) => SelectedIndex = index;
                 _switchRow.Add(button, index, 0);
 
@@ -211,8 +211,10 @@ namespace projectFrameCut.ApplicationAPIBase.Views.TabbedView
             }
         }
 
-        private static Button CreateHeaderButton(TabbedViewItem item)
+        private Button CreateHeaderButton(TabbedViewItem item, int index)
         {
+            string prefix = !string.IsNullOrWhiteSpace(AutomationId) ? $"{AutomationId}_Tab_" : "CompactTab_";
+            string token = !string.IsNullOrWhiteSpace(item.Tag) ? item.Tag : $"Index{index}";
             string text = item.Header?.ToString() ?? "Tab";
             if (item.Header is Label labelHeader)
             {
@@ -228,7 +230,8 @@ namespace projectFrameCut.ApplicationAPIBase.Views.TabbedView
                 FontSize = 13,
                 Padding = new Thickness(10, 6),
                 BackgroundColor = Color.FromArgb("#1F1F22"),
-                TextColor = Color.FromArgb("#C8C8CC")
+                TextColor = Color.FromArgb("#C8C8CC"),
+                AutomationId = $"{prefix}{token}"
             };
         }
 

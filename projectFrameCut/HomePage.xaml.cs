@@ -93,16 +93,19 @@ public partial class HomePage : ContentPage
             await projectFrameCut.WinUI.App.BringToForeground();
 
 #endif
-            if (VersionTracking.Default.IsFirstLaunchEver)
+            if (!MauiProgram.CmdlineArgs.Any(c => c.Equals("--noWelcome", StringComparison.OrdinalIgnoreCase)))
             {
-                SettingsManager.WriteSetting("ui_ShowWelcomePage", "True");
-            }
-            if (SettingsManager.IsBoolSettingTrue("ui_ShowWelcomePage") && !IsWelcomePageShown)
-            {
-                IsWelcomePageShown = true;
-                var p = new SetupPage();
-                await Navigation.PushAsync(p);
-                return;
+                if (VersionTracking.Default.IsFirstLaunchEver)
+                {
+                    SettingsManager.WriteSetting("ui_ShowWelcomePage", "True");
+                }
+                if (SettingsManager.IsBoolSettingTrue("ui_ShowWelcomePage") && !IsWelcomePageShown)
+                {
+                    IsWelcomePageShown = true;
+                    var p = new SetupPage();
+                    await Navigation.PushAsync(p);
+                    return;
+                }
             }
             await ShowManyAlertsAsync();
             try

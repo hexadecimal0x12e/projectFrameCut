@@ -417,10 +417,12 @@ namespace projectFrameCut
         {
             var dataRootOption = GetOption(args, "dataRoot", required: false);
             var userDataRootOption = GetOption(args, "userDataRoot", required: false);
+            bool isRpcServer = args.FirstOrDefault()?.Equals("rpc_server", StringComparison.OrdinalIgnoreCase) == true;
             // Worker processes receive --dataRoot=<application data> plus --userDataRoot=<user data>,
             // while top-level commands use --dataRoot as the user data directory.
-            string appDataRoot = Path.GetFullPath(userDataRootOption is null ? AppDataPath : dataRootOption ?? AppDataPath);
-            string userDataRoot = Path.GetFullPath(userDataRootOption ?? ResolveDataRoot(dataRootOption));
+            // Legacy rpc_server launches may pass only --dataRoot=<application data>.
+            string appDataRoot = Path.GetFullPath(userDataRootOption is null && !isRpcServer ? AppDataPath : dataRootOption ?? AppDataPath);
+            string userDataRoot = Path.GetFullPath(userDataRootOption ?? ResolveDataRoot(isRpcServer ? null : dataRootOption));
             Directory.CreateDirectory(appDataRoot);
             MauiProgram.SetCliRuntimePaths(userDataRoot, appDataRoot, AppCachePath);
             Log($"CLI runtime environment initialized. Application data: {appDataRoot}, user data: {userDataRoot}, cache: {AppCachePath}.");
@@ -918,7 +920,7 @@ Configure auto-run behavior through the OS's Setting.
             await using var httpHost = httpListenUri is null
                 ? null
                 : await StartHttpRpcServerAsync(service, httpListenUri, httpToken!, httpProjectRoot, dataRoot, cancellationToken, editingEndpoint: editing).ConfigureAwait(false);
-            await new NamedPipeRenderServer(service, allowAdditionalPipes: !privateRender || editing is not null, requestDirectory: Path.Combine(AppDataPath, "RpcRequest"),
+            await new NamedPipeRenderServer(service, allowAdditionalPipes: !privateRender || editing is not null, requestDirectory: Path.Combine(dataRoot, "RpcRequest"),
                 externalRpcAllowed: () => ExternalRpcPipeSettings.Load(dataRoot).AllowExternalRPC,
                 externalSourcesAllowed: () => ExternalSourceSettings.Load(dataRoot).AllowRpcSources,
 #if WINDOWS

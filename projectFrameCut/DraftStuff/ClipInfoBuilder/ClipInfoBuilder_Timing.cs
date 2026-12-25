@@ -25,7 +25,7 @@ namespace projectFrameCut.DraftStuff
 
         private View BuildTimingTab(ClipElementUI clip, EventHandler<PropertyPanelPropertyChangedEventArgs> handler)
         {
-            var tabs = new CompactTabView();
+            var tabs = new CompactTabView { AutomationId = "ClipInfo_TimingSubTabs" };
             Action refreshTiming = () => { };
             Action refreshSpeed = () => { };
             tabs.TabItems.Add(new TabbedViewItem
@@ -111,6 +111,7 @@ namespace projectFrameCut.DraftStuff
             }
             var trackPicker = new Picker
             {
+                AutomationId = "ClipInfo_Timing_TrackPicker",
                 HorizontalOptions = LayoutOptions.Fill,
                 IsEnabled = page.CanSessionEditClip(clip.Id) && compatibleTracks.Count > 1,
                 ItemsSource = compatibleTracks.Select(id => isSubTrack ? $"S{id - DraftPage.SubTrackOffset}" : $"V{id}").ToList()
@@ -119,9 +120,9 @@ namespace projectFrameCut.DraftStuff
             stack.Children.Add(trackPicker);
 
             var fields = new VerticalStackLayout { Spacing = 8, IsEnabled = !extendToWhole };
-            var startEntry = new Entry { Keyboard = Keyboard.Numeric, HorizontalOptions = LayoutOptions.Fill };
-            var sourceEntry = new Entry { Keyboard = Keyboard.Numeric, HorizontalOptions = LayoutOptions.Fill };
-            var lengthEntry = new Entry { Keyboard = Keyboard.Numeric, HorizontalOptions = LayoutOptions.Fill };
+            var startEntry = new Entry { AutomationId = "ClipInfo_Timing_StartEntry", Keyboard = Keyboard.Numeric, HorizontalOptions = LayoutOptions.Fill };
+            var sourceEntry = new Entry { AutomationId = "ClipInfo_Timing_SourceStartEntry", Keyboard = Keyboard.Numeric, HorizontalOptions = LayoutOptions.Fill };
+            var lengthEntry = new Entry { AutomationId = "ClipInfo_Timing_LengthEntry", Keyboard = Keyboard.Numeric, HorizontalOptions = LayoutOptions.Fill };
             fields.Children.Add(new Label { Text = PPLocalizedResources.Timing_StartFrame, FontSize = 13 });
             fields.Children.Add(startEntry);
             if (!clip.isInfiniteLength)
@@ -132,11 +133,11 @@ namespace projectFrameCut.DraftStuff
             fields.Children.Add(new Label { Text = PPLocalizedResources.Timing_InfLength_Input, FontSize = 13 });
             fields.Children.Add(lengthEntry);
 
-            var infoLabel = new Label { FontSize = 12, TextColor = Colors.Gray };
-            var errorLabel = new Label { FontSize = 12, TextColor = Colors.Orange, IsVisible = false };
-            var applyBtn = new Button { Text = Localized._Apply, HorizontalOptions = LayoutOptions.End };
-            var shortenBtn = new Button { Text = "-1s" };
-            var lengthenBtn = new Button { Text = "+1s" };
+            var infoLabel = new Label { AutomationId = "ClipInfo_Timing_InfoLabel", FontSize = 12, TextColor = Colors.Gray };
+            var errorLabel = new Label { AutomationId = "ClipInfo_Timing_ErrorLabel", FontSize = 12, TextColor = Colors.Orange, IsVisible = false };
+            var applyBtn = new Button { AutomationId = "ClipInfo_Timing_ApplyButton", Text = Localized._Apply, HorizontalOptions = LayoutOptions.End };
+            var shortenBtn = new Button { AutomationId = "ClipInfo_Timing_ShortenButton", Text = "-1s" };
+            var lengthenBtn = new Button { AutomationId = "ClipInfo_Timing_LengthenButton", Text = "+1s" };
             ClipRangeSlider? rangeSlider = null;
             if (finite)
             {

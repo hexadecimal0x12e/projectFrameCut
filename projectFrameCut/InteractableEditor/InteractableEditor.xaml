@@ -57,7 +57,7 @@
                          BackgroundColor="Transparent"
                          InputTransparent="True" />
 
-            <AbsoluteLayout x:Name="EditorCanvas" BackgroundColor="Transparent" InputTransparent="False" ZIndex="100" HorizontalOptions="Fill" VerticalOptions="Fill">
+            <AbsoluteLayout x:Name="EditorCanvas" AutomationId="Editor_Canvas" BackgroundColor="Transparent" InputTransparent="False" ZIndex="100" HorizontalOptions="Fill" VerticalOptions="Fill">
             <controls:PreviewClipLayout x:Name="ClipStatesHost"
                     BackgroundColor="Transparent"
                     InputTransparent="False"
@@ -107,7 +107,7 @@
                              HorizontalOptions="Start" VerticalOptions="Start" Margin="0" Spacing="4"
                              InputTransparent="False" CascadeInputTransparent="False"
                              SizeChanged="OnBottomControlsHostSizeChanged" ZIndex="9999">
-            <Button x:Name="OutputSelectorButton" HorizontalOptions="Start" Clicked="OutputSelectorButton_Clicked" />
+            <Button x:Name="OutputSelectorButton" AutomationId="Editor_OutputSelectorButton" HorizontalOptions="Start" Clicked="OutputSelectorButton_Clicked" />
             <Border x:Name="OutputMenu" IsVisible="False" Padding="4" HorizontalOptions="Start"
                     BackgroundColor="#F0202020" Stroke="#666666" StrokeThickness="1"
                     StrokeShape="RoundRectangle 6">
@@ -157,11 +157,13 @@
                                    InputTransparent="False"
                                    SizeChanged="OnZoomControlsHostSizeChanged">
                 <Button x:Name="ZoomOutButton"
+                        AutomationId="Editor_ZoomOutButton"
                         Text="&#xe900;"
                         FontFamily="Icons"
                         Clicked="ZoomOutButton_Clicked"
                         ToolTipProperties.Text="{l:Localized Key=DraftPage_MenuBar_View_ZoomOut}" />
                 <Button x:Name="ZoomInButton"
+                        AutomationId="Editor_ZoomInButton"
                         Text="&#xe8ff;"
                         FontFamily="Icons"
                         Clicked="ZoomInButton_Clicked"
@@ -214,8 +216,8 @@
                                    Spacing="8"
                                    InputTransparent="False"
                                    SizeChanged="OnBottomControlsHostSizeChanged">
-                <Button x:Name="OptionsButton" Text="&#xe8b8;" FontFamily="Icons" Clicked="OptionsButton_Clicked" ToolTipProperties.Text="{l:Localized Key=DraftPage_MenuBar_Edit_ConfigurePreview}" />
-                <Button x:Name="RefreshButton" Text="&#xe5d5;" FontFamily="Icons" Clicked="RefreshButton_Clicked" ToolTipProperties.Text="{l:Localized Key=InteractableEditor_Refersh}" />
+                <Button x:Name="OptionsButton" AutomationId="Editor_OptionsButton" Text="&#xe8b8;" FontFamily="Icons" Clicked="OptionsButton_Clicked" ToolTipProperties.Text="{l:Localized Key=DraftPage_MenuBar_Edit_ConfigurePreview}" />
+                <Button x:Name="RefreshButton" AutomationId="Editor_RefreshButton" Text="&#xe5d5;" FontFamily="Icons" Clicked="RefreshButton_Clicked" ToolTipProperties.Text="{l:Localized Key=InteractableEditor_Refersh}" />
             </HorizontalStackLayout>
         </VerticalStackLayout>
 
@@ -228,10 +230,12 @@
                                SizeChanged="OnFullScreenControlsHostSizeChanged"
                                ZIndex="9999">
             <Button x:Name="VolumeControlButton"
+                    AutomationId="Editor_VolumeButton"
                     Text="&#xe050;"
                     FontFamily="Icons"
                     Clicked="VolumeControlButton_Clicked"/>
             <Button x:Name="FullScreenButton"
+                    AutomationId="Editor_FullScreenButton"
                     Text="&#xea10;"
                     FontFamily="Icons"
                     Clicked="FullScreenButton_Clicked" />
@@ -249,7 +253,7 @@
                 ZIndex="9999">
             <HorizontalStackLayout Spacing="8" VerticalOptions="Center">
                 <Label Text="&#xe050;" FontFamily="Icons" FontSize="20" TextColor="White" VerticalOptions="Center" />
-                <Slider x:Name="PreviewVolumeSlider" Minimum="0" Maximum="1" Value="1"
+                <Slider x:Name="PreviewVolumeSlider" AutomationId="Editor_VolumeSlider" Minimum="0" Maximum="1" Value="1"
                         WidthRequest="140" VerticalOptions="Center"
                         ValueChanged="PreviewVolumeSlider_ValueChanged" />
             </HorizontalStackLayout>
@@ -289,39 +293,39 @@
                         </VerticalStackLayout.Resources>
                         <Grid ColumnDefinitions="*,Auto">
                             <Label Text="{l:Localized Key=DraftPage_MenuBar_Edit_ConfigurePreview}" FontAttributes="Bold" FontSize="16" VerticalOptions="Center" />
-                            <Button Grid.Column="1" Text="&#xe5cd;" FontFamily="Icons" Clicked="CloseOptionsButton_Clicked" />
+                            <Button Grid.Column="1" AutomationId="Editor_CloseOptionsButton" Text="&#xe5cd;" FontFamily="Icons" Clicked="CloseOptionsButton_Clicked" />
                         </Grid>
                         <Grid ColumnDefinitions="*,Auto">
                             <Label Text="{l:Localized Key=InteractableEditor_LockLayout}" VerticalOptions="Center" />
-                            <Switch Grid.Column="1" IsToggled="{Binding LockLayout}" />
+                            <Switch Grid.Column="1" AutomationId="Editor_LockLayoutSwitch" IsToggled="{Binding LockLayout}" />
                         </Grid>
                         <Grid ColumnDefinitions="*,Auto">
                             <Label Text="{l:Localized Key=InteractableEditor_EnableSnapping}" VerticalOptions="Center" />
-                            <Switch Grid.Column="1" IsToggled="{Binding EnableSnapping}" />
+                            <Switch Grid.Column="1" AutomationId="Editor_EnableSnappingSwitch" IsToggled="{Binding EnableSnapping}" />
                         </Grid>
                         <Grid ColumnDefinitions="*,Auto">
                             <Label Text="{l:Localized Key=InteractableEditor_AllowClipOutOfBounds}" VerticalOptions="Center" />
-                            <Switch Grid.Column="1" IsToggled="{Binding DisallowClipOutOfBounds}" />
+                            <Switch Grid.Column="1" AutomationId="Editor_DisallowOutOfBoundsSwitch" IsToggled="{Binding DisallowClipOutOfBounds}" />
                         </Grid>
                         <Grid ColumnDefinitions="*,Auto">
                             <Label Text="{l:Localized Key=InteractableEditor_ShowReferenceLines}" VerticalOptions="Center" />
-                            <Switch Grid.Column="1" IsToggled="{Binding ShowReferenceLines}" />
+                            <Switch Grid.Column="1" AutomationId="Editor_ShowReferenceLinesSwitch" IsToggled="{Binding ShowReferenceLines}" />
                         </Grid>
                         <Grid ColumnDefinitions="*,Auto">
                             <Label Text="{l:Localized Key=InteractableEditor_ShowAllBorders}" VerticalOptions="Center" />
-                            <Switch Grid.Column="1" IsToggled="{Binding ShowAllBorders}" />
+                            <Switch Grid.Column="1" AutomationId="Editor_ShowAllBordersSwitch" IsToggled="{Binding ShowAllBorders}" />
                         </Grid>
                         <Grid ColumnDefinitions="*,Auto">
                             <Label Text="{l:Localized Key=InteractableEditor_UseCheckerboardBackground}" VerticalOptions="Center" />
-                            <Switch Grid.Column="1" IsToggled="{Binding UseCheckerboardBackground}" />
+                            <Switch Grid.Column="1" AutomationId="Editor_CheckerboardSwitch" IsToggled="{Binding UseCheckerboardBackground}" />
                         </Grid>
                         <BoxView HeightRequest="1" BackgroundColor="#555555" />
                         <Label Text="{l:Localized Key=InteractableEditor_PreviewMode}" FontAttributes="Bold" FontSize="16" VerticalOptions="Center" />
                         <Grid ColumnDefinitions="*,Auto">
                             <Label Text="{l:Localized Key=InteractableEditor_RealtimePreviewMode}" VerticalOptions="Center" />
-                            <Switch Grid.Column="1" IsToggled="{Binding RealtimePreviewMode}" />
+                            <Switch Grid.Column="1" AutomationId="Editor_RealtimePreviewSwitch" IsToggled="{Binding RealtimePreviewMode}" />
                         </Grid>
-                        <Picker x:Name="PreviewResolutionPicker" MinimumWidthRequest="180" HorizontalOptions="Fill"
+                        <Picker x:Name="PreviewResolutionPicker" AutomationId="Editor_PreviewResolutionPicker" MinimumWidthRequest="180" HorizontalOptions="Fill"
                                 SelectedIndexChanged="PreviewResolutionPicker_SelectedIndexChanged" />
                         <VerticalStackLayout x:Name="DynamicPreviewResolutionOptions" IsVisible="False" Spacing="10">
                             <Label x:Name="DynamicPreviewTargetResolutionLabel" FontAttributes="Bold" FontSize="16" />
@@ -353,6 +357,7 @@
                             </Border>
                             <Label Text="{l:Localized Key=InteractableEditor_DefaultReferenceLineThickness}" VerticalOptions="Center" />
                             <Entry x:Name="ThicknessEntry"
+                                   AutomationId="Editor_RefLineThicknessEntry"
                                    WidthRequest="56"
                                    Keyboard="Numeric"
                                    VerticalOptions="Center"
@@ -360,7 +365,7 @@
                                    Completed="OnThicknessEntryCompleted"
                                    Unfocused="OnThicknessEntryUnfocused" />
                         </HorizontalStackLayout>
-                        <Button Text="{l:Localized Key=InteractableEditor_ManageReferenceLines}" Clicked="ManageRefLineButton_Clicked" />
+                        <Button AutomationId="Editor_ManageRefLinesButton" Text="{l:Localized Key=InteractableEditor_ManageReferenceLines}" Clicked="ManageRefLineButton_Clicked" />
                     </VerticalStackLayout>
                 </ScrollView>
             </Border>

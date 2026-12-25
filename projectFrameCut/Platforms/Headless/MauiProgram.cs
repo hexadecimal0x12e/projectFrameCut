@@ -20,11 +20,11 @@ public static partial class MauiProgram
         string? Option(string name) => CLIProgram.GetOption(args, name, required: false);
         var dataRoot = Option("dataRoot") ?? args.FirstOrDefault(a => a.StartsWith("-dataRoot=", StringComparison.OrdinalIgnoreCase))?["-dataRoot=".Length..];
         bool managesProjects = command == "server";
-        var workerUserDataRoot = command is "editing_server" or "managed_render_server" or "render" ? Option("userDataRoot") : null;
-        var userDataRoot = workerUserDataRoot ?? dataRoot;
+        var workerUserDataRoot = command is "editing_server" or "managed_render_server" or "rpc_server" or "render" ? Option("userDataRoot") : null;
+        var userDataRoot = workerUserDataRoot ?? (command == "rpc_server" ? null : dataRoot);
         if (userDataRoot is null)
         {
-            var overridePath = Path.Combine(platformDataPath, "OverrideUserDataPath.txt");
+            var overridePath = Path.Combine(command == "rpc_server" && dataRoot is not null ? Path.GetFullPath(dataRoot) : platformDataPath, "OverrideUserDataPath.txt");
             if (File.Exists(overridePath)) userDataRoot = File.ReadAllText(overridePath).Trim();
             if (string.IsNullOrWhiteSpace(userDataRoot))
             {
@@ -36,7 +36,7 @@ public static partial class MauiProgram
         }
         ArgumentException.ThrowIfNullOrWhiteSpace(userDataRoot);
         DataPath = Path.GetFullPath(userDataRoot);
-        bool usesServerLayout = managesProjects || workerUserDataRoot is not null;
+        bool usesServerLayout = managesProjects || workerUserDataRoot is not null || command == "rpc_server";
         BasicDataPath = platformDataPath;
         if (usesServerLayout)
         {

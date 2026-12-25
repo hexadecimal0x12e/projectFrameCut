@@ -456,6 +456,7 @@ namespace projectFrameCut.InteractableEditor
                 ClipId = clipId;
                 Root = new AbsoluteLayout
                 {
+                    AutomationId = $"Editor_ClipOverlay_{clipId}",
                     InputTransparent = true,
                     CascadeInputTransparent = false,
                     IsClippedToBounds = false,
@@ -466,11 +467,13 @@ namespace projectFrameCut.InteractableEditor
 
                 ClipVisual = new Border
                 {
+                    AutomationId = $"Editor_ClipVisual_{clipId}",
                     Stroke = Colors.Yellow,
                     StrokeThickness = 2,
                     BackgroundColor = Colors.Transparent,
                     InputTransparent = false
                 };
+                SemanticProperties.SetDescription(ClipVisual, $"Clip overlay {clipId}");
 
                 PreviewHost = new ContentView
                 {
@@ -485,9 +488,17 @@ namespace projectFrameCut.InteractableEditor
                 };
 
                 HandleTL = CreateHandle();
+                HandleTL.AutomationId = $"Editor_HandleTL_{clipId}";
+                SemanticProperties.SetDescription(HandleTL, "Resize Top Left");
                 HandleTR = CreateHandle();
+                HandleTR.AutomationId = $"Editor_HandleTR_{clipId}";
+                SemanticProperties.SetDescription(HandleTR, "Resize Top Right");
                 HandleBL = CreateHandle();
+                HandleBL.AutomationId = $"Editor_HandleBL_{clipId}";
+                SemanticProperties.SetDescription(HandleBL, "Resize Bottom Left");
                 HandleBR = CreateHandle();
+                HandleBR.AutomationId = $"Editor_HandleBR_{clipId}";
+                SemanticProperties.SetDescription(HandleBR, "Resize Bottom Right");
 
                 SizeLabel = new Label
                 {
