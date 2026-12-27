@@ -912,7 +912,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             : RenderServerProcessManager.SupportsCliRenderProcess;
 #endif
         await _workspace.StartAsync(cancellationToken);
-        if (GetEditingVersion()?.IsDirty == true)
+        if (!IsRemoteProject && GetEditingVersion()?.IsDirty == true)
             _workspace.GetModule<ProjectModule>().MarkDirty(_initialEditingChangeReason);
         if (!IsRemoteProject && ProjectEditing is not null)
         {
@@ -921,6 +921,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         }
         if (ProjectEditing is not null)
         {
+            SeedKnownServerClips(Clips.Keys);
             _ = RefreshClipLocksAsync();
         }
         OnClipChanged += ForwardClipChangeToWorkspace;
@@ -8921,6 +8922,18 @@ public partial class DraftPage : ContentPage, IDraftPage
         if (!EditingRevision.HasExternalContentChange(current, latest)) return;
 
         bool workspaceDirty = _workspace.GetModule<ProjectModule>().IsDirty;
+        if (IsSessionSlave || !workspaceDirty)
+        {
+            await MergeRemoteChangesInPlaceAsync(session, latest);
+            return;
+        }
+        // In local-daemon multi-client mode, let Owner/Master auto-merge when they have no dirty
+        // self-locked edits (so Slave commits never trigger a false conflict modal or block RPC).
+        if (session.IsLocalDaemon && !HasDirtySelfClipLock())
+        {
+            await MergeRemoteChangesInPlaceAsync(session, latest);
+            return;
+        }
         Log($"Remote project content changed on server: local=(session={current?.SessionId}, rev={current?.Revision}, contentRev={current?.ContentRevision}, snap={current?.SnapshotId}, dirty={current?.IsDirty}, resumed={current?.Resumed}), server=(session={latest.SessionId}, rev={latest.Revision}, contentRev={latest.ContentRevision}, snap={latest.SnapshotId}, dirty={latest.IsDirty}, resumed={latest.Resumed}), workspaceDirty={workspaceDirty}.", "warning");
 
         if (workspaceDirty)

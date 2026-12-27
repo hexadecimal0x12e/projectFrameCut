@@ -42,7 +42,7 @@ public sealed class RenderExperienceFlowTests
     [TestMethod]
     public void GuiAutoRender_ExportsValidMp4File()
     {
-        var (exePath, ffmpegRoot, _) = AppSession.ResolveEnvironment();
+        var (launchTarget, ffmpegRoot, _) = AppSession.ResolveLaunchTarget();
         if (string.IsNullOrWhiteSpace(ffmpegRoot) || !Directory.Exists(ffmpegRoot))
         {
             Assert.Inconclusive("FFmpeg root is not configured on this machine; skipping live MP4 render E2E test.");
@@ -139,7 +139,7 @@ public sealed class RenderExperienceFlowTests
                 }
             }
 
-            using var proc = AppSession.StartCliProcess(exePath, args);
+            using var proc = AppSession.StartGuiProcess(launchTarget, args);
             proc.OutputDataReceived += (_, e) => Record("stdout", e.Data);
             proc.ErrorDataReceived += (_, e) => Record("stderr", e.Data);
             proc.BeginOutputReadLine();

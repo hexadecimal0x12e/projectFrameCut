@@ -343,6 +343,7 @@ public sealed class ApplyDraftStateRequest
     [ProtoMember(12)] public uint? RenderDuration { get; set; }
     [ProtoMember(13)] public bool UseServerAssets { get; set; }
     [ProtoMember(14)] public Guid OnBehalfOfSessionId { get; set; }
+    [ProtoMember(15)] public List<Guid> ScopedClipIds { get; set; } = [];
 }
 
 [ProtoContract]

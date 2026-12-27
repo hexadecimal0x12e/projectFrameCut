@@ -76,6 +76,8 @@
         'Remove-ProjectClipEffectBinding',
         'Clear-ProjectClipEffectBinding',
         'Copy-ProjectClipEffectStage',
+        'Invoke-ProjectEffectTryout',
+        'Invoke-ProjectEffectStepDebug',
         'Set-ProjectClipEffectOutput',
         'Get-ProjectClipArgument',
         'Set-ProjectClipArgument',

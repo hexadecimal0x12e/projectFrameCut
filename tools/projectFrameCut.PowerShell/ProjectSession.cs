@@ -145,6 +145,8 @@ internal sealed partial class ProjectSession
                 GuiProjectOperation.GetClipFramePreview => GetFramePreview(clipPreview: true),
                 GuiProjectOperation.ExportFrameSequence => ExportFrameSequence(),
                 GuiProjectOperation.ExportAudioSamples => ExportAudioSamples(),
+                GuiProjectOperation.InvokeEffectTryout => InvokeEffectTryout(),
+                GuiProjectOperation.InvokeEffectStepDebug => InvokeEffectStepDebug(),
                 _ => throw new NotSupportedException($"The editing protocol does not expose {operation}."),
             };
         }

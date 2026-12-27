@@ -253,8 +253,6 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
     #region command
     public ICommand AddTextClipCommand { get; set; } = null!;
     public ICommand AddSolidColorClipCommand { get; set; } = null!;
-    public ICommand AddTtsClipCommand { get; set; } = null!;
-    public bool CanAddTtsClip => OperatingSystem.IsWindows();
     public ICommand AddEmptyVideoClipCommand { get; set; } = null!;
     public ICommand AddEmptyAudioClipCommand { get; set; } = null!;
     public ICommand AddEmptyVectorCanvasClipCommand { get; set; } = null!;
@@ -275,8 +273,8 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
     void RegisterCommands()
     {
         InitializeSubtitleCommands();
+        InitializeTtsCommands();
         AddSolidColorClipCommand = new Command(async () => await AddSolidColorClip());
-        AddTtsClipCommand = new Command(AddTtsClip, () => CanAddTtsClip);
         AddEmptyVideoClipCommand = new Command(AddEmptyVideoClip);
         AddEmptyAudioClipCommand = new Command(AddEmptyAudioClip);
         AddEmptyVectorCanvasClipCommand = new Command(AddEmptyVectorCanvasClip);
@@ -1847,6 +1845,7 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
                 || state.Order != OrderOption || state.ShowAll != ShowAllTemplates
                 || state.SourceKind != NonFileSourceTypeFilter) return;
             FilterVectorComponents();
+            FilterTtsTimbres();
             _ = LoadMaskSources();
             FilteredLocalAssets.Clear();
             FilteredSharedAssets.Clear();
@@ -2033,23 +2032,6 @@ public partial class ProjectAddClipViewModel : INotifyPropertyChanged
     #endregion
 
     #region misc
-    private void AddTtsClip()
-    {
-        BeginTimelineClipPlacement((track, start) =>
-        {
-            var clip = _draftPage.CreateAndAddClip(startX: start, width: _draftPage.FrameToPixel(90),
-                trackIndex: track, id: null, labelText: "TTS", background: ClipElementUI.DetermineAssetColor(ClipMode.AudioClip),
-                resolveOverlap: true, relativeStart: 0, maxFrames: 0);
-            clip.ClipType = ClipMode.AudioClip;
-            clip.TypeName = nameof(TtsClip);
-            clip.FromPlugin = InternalPluginBase.InternalPluginBaseID;
-            clip.isInfiniteLength = true;
-            clip.ExtraData[TtsClip.SourceKey] = TtsClip.DefaultSource;
-            return clip;
-        }, name: "TTS");
-        ClipAdded?.Invoke(this, EventArgs.Empty);
-    }
-
     public async Task AddSolidColorClip()
     {
         ushort R = 65535, G = 65535, B = 65535;

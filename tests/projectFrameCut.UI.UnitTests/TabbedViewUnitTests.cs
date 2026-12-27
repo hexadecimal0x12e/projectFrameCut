@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
 using projectFrameCut.ApplicationAPIBase.Views.TabbedView;
 
-namespace projectFrameCut.UI.Tests.UnitTests;
+namespace projectFrameCut.UI.UnitTests;
 
 [TestClass]
 [TestCategory("UnitTest")]
@@ -211,4 +211,71 @@ public sealed class TabbedViewUnitTests
         var errorLayout = (VerticalStackLayout)asyncErrorTab.Content;
         Assert.IsTrue(errorLayout.Children.OfType<Label>().Any(l => l.Text.Contains("compact-boom", StringComparison.Ordinal)));
     });
+
+    [TestMethod]
+    public void TabbedViewAndCompactTabView_InheritLabelFontWhenButtonStyleIsMissing()
+    {
+        var resources = Microsoft.Maui.Controls.Application.Current!.Resources;
+        var labelKey = typeof(Label).FullName!;
+        var buttonKey = typeof(Button).FullName!;
+        bool hadLabelStyle = resources.TryGetValue(labelKey, out var oldLabelStyle);
+        bool hadButtonStyle = resources.TryGetValue(buttonKey, out var oldButtonStyle);
+
+        try
+        {
+            var merged = new ResourceDictionary();
+            merged[labelKey] = new Style(typeof(Label))
+            {
+                Setters =
+                {
+                    new Setter { Property = Label.FontFamilyProperty, Value = "Font_Regular" },
+                    new Setter { Property = Label.FontSizeProperty, Value = 15d }
+                }
+            };
+            resources.Remove(labelKey);
+            resources.Remove(buttonKey);
+            resources.MergedDictionaries.Add(merged);
+
+            try
+            {
+                var tabView = new TabbedView();
+                tabView.TabItems.Add(new TabbedViewItem { Header = "Tab", Tag = "tab", Content = new BoxView() });
+                var headerButton = (Button)((Border)tabView.HeadersPanel.Children[0]).Content!;
+                Assert.AreEqual("Font_Regular", headerButton.FontFamily);
+                Assert.AreEqual(15d, headerButton.FontSize);
+
+                var compact = new CompactTabView();
+                compact.TabItems.Add(new TabbedViewItem { Header = "Compact", Tag = "compact", Content = new BoxView() });
+                var switchRow = (Grid)((Grid)compact.Content).Children[0];
+                var compactButton = (Button)switchRow.Children[0];
+                Assert.AreEqual("Font_Regular", compactButton.FontFamily);
+                Assert.AreEqual(13d, compactButton.FontSize);
+
+                merged[buttonKey] = new Style(typeof(Button))
+                {
+                    Setters =
+                    {
+                        new Setter { Property = Button.FontFamilyProperty, Value = "Custom_Button_Font" },
+                        new Setter { Property = Button.FontSizeProperty, Value = 12d }
+                    }
+                };
+                var tabViewWithButtonStyle = new TabbedView();
+                tabViewWithButtonStyle.TabItems.Add(new TabbedViewItem { Header = "Styled", Tag = "styled", Content = new BoxView() });
+                var styledHeaderButton = (Button)((Border)tabViewWithButtonStyle.HeadersPanel.Children[0]).Content!;
+                Assert.IsFalse(styledHeaderButton.IsSet(Button.FontFamilyProperty));
+                Assert.IsFalse(styledHeaderButton.IsSet(Button.FontSizeProperty));
+            }
+            finally
+            {
+                resources.MergedDictionaries.Remove(merged);
+            }
+        }
+        finally
+        {
+            if (hadLabelStyle) resources[labelKey] = oldLabelStyle;
+            else resources.Remove(labelKey);
+            if (hadButtonStyle) resources[buttonKey] = oldButtonStyle;
+            else resources.Remove(buttonKey);
+        }
+    }
 }

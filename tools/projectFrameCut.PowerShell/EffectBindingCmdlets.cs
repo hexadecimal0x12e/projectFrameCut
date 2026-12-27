@@ -222,3 +222,38 @@ public sealed class SaveProjectClipEffectGroupCommand : ProjectWriteCmdlet
     [Parameter(Mandatory = true, ValueFromPipelineByPropertyName = true)] public Guid GroupId { get; set; }
     [Parameter][ValidatePattern("^[a-fA-F0-9]{64}$")] public string? ReplaceHash { get; set; }
 }
+
+[Cmdlet(VerbsLifecycle.Invoke, "ProjectEffectTryout", DefaultParameterSetName = "ByType")]
+public sealed class InvokeProjectEffectTryoutCommand : ProjectCmdlet
+{
+    protected override GuiProjectOperation Operation => GuiProjectOperation.InvokeEffectTryout;
+    [Parameter(Mandatory = true, Position = 0, ParameterSetName = "ByType")][ValidateNotNullOrEmpty] public string TypeName { get; set; } = "";
+    [Parameter(Mandatory = true, ParameterSetName = "ByProvider", ValueFromPipelineByPropertyName = true)] public Guid ClipId { get; set; }
+    [Parameter(Mandatory = true, ParameterSetName = "ByProvider", ValueFromPipelineByPropertyName = true)] public Guid ProviderId { get; set; }
+    [Parameter] public Hashtable? Inputs { get; set; }
+    [Parameter][ValidateSet("Render", "Composition", "Text", "VectorContent", "SourceReplacement", "SpeedVariance", "Parameters")] public string? Stage { get; set; }
+    [Parameter] public string? ImplementType { get; set; }
+    [Parameter] public uint FrameIndex { get; set; }
+    [Parameter] public float Progress { get; set; } = 0.5f;
+    [Parameter][ValidateRange(1, 16384)] public int? WidthPixels { get; set; }
+    [Parameter][ValidateRange(1, 16384)] public int? HeightPixels { get; set; }
+    [Parameter][ValidateRange(0, 16384)] public int? MaxPreviewDimension { get; set; }
+    [Parameter] public string? OutputDirectory { get; set; }
+    [Parameter] public SwitchParameter IncludePngBytes { get; set; }
+}
+
+[Cmdlet(VerbsLifecycle.Invoke, "ProjectEffectStepDebug")]
+public sealed class InvokeProjectEffectStepDebugCommand : ProjectCmdlet
+{
+    protected override GuiProjectOperation Operation => GuiProjectOperation.InvokeEffectStepDebug;
+    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)] public Guid ClipId { get; set; }
+    [Parameter][ValidateSet("Render", "Composition", "Text", "VectorContent", "SourceReplacement", "SpeedVariance")] public string Stage { get; set; } = "Render";
+    [Parameter] public uint FrameIndex { get; set; }
+    [Parameter][ValidateRange(1, 16384)] public int? WidthPixels { get; set; }
+    [Parameter][ValidateRange(1, 16384)] public int? HeightPixels { get; set; }
+    [Parameter][ValidateRange(0, 16384)] public int? MaxPreviewDimension { get; set; }
+    [Parameter] public string[]? BuiltInSources { get; set; }
+    [Parameter] public string? OutputDirectory { get; set; }
+    [Parameter] public SwitchParameter IncludePngBytes { get; set; }
+    [Parameter] public SwitchParameter IncludeAudioBytes { get; set; }
+}

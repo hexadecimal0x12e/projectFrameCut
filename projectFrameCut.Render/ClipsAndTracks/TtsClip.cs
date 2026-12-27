@@ -9,33 +9,162 @@ using System.Text.Json.Serialization;
 
 namespace projectFrameCut.Render.ClipsAndTracks;
 
-public sealed class TtsClip : SoundTrackToClipWrapper
+public sealed class TtsClip : SoundTrackToClipWrapper, IJsonOnDeserialized, IJsonOnSerializing
 {
     public const string SourceKey = "TtsSource";
+    public const string TimbreKey = "TtsTimbre";
+    public const string PluginKey = "TtsPlugin";
     public const string TextKey = "TtsText";
     public const string DefaultSource = "WindowsTts";
     public const string ArgumentPrefix = "Source.";
     private const string ArgumentKeyPrefix = "__TtsSource_";
+    private const string LegacyVoiceArgumentKey = "__TtsSource_Voice";
+    private const string LegacyDefaultVoice = "default";
 
     public override string TypeName => nameof(TtsClip);
     public override bool NeedFilePath => false;
-    [JsonIgnore] public string SourceId => ExtraData?.GetValueOrDefault(SourceKey)?.ToString() ?? DefaultSource;
-    [JsonIgnore] public string Text => ExtraData?.GetValueOrDefault(TextKey)?.ToString() ?? "";
+
+    [JsonPropertyName(SourceKey)]
+    public string? ProviderTypeName { get; set; }
+
+    [JsonPropertyName(TimbreKey)]
+    public string? TimbreIdentifier { get; set; }
+
+    [JsonPropertyName(PluginKey)]
+    public string? ProviderPlugin { get; set; }
+
+    [JsonIgnore]
+    public string SourceId => ResolveProviderTypeName() ?? DefaultSource;
+
+    [JsonIgnore]
+    public string EffectiveTimbreIdentifier => ResolveTimbreIdentifier() ?? string.Empty;
+
+    [JsonIgnore]
+    public string Text => ExtraData?.GetValueOrDefault(TextKey)?.ToString() ?? "";
 
     private ITtsSource? source;
     private IReadOnlyDictionary<string, ClipArgumentFieldDescriptor>? argumentFields;
 
     [JsonIgnore]
+    public ITtsSource? TtsSource
+    {
+        get => source;
+        set
+        {
+            source = value;
+            argumentFields = null;
+            if (value is not null && !string.IsNullOrWhiteSpace(value.TimbreIdentifier))
+            {
+                TimbreIdentifier = value.TimbreIdentifier;
+                if (ExtraData is not null) ExtraData[TimbreKey] = value.TimbreIdentifier;
+            }
+        }
+    }
+
+    [JsonIgnore]
     public override IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> ArgumentFields =>
         argumentFields ??= BuildArgumentFields();
 
-    private ITtsSource? GetSource() => source ??=
-        PluginManager.LoadedPlugins.GetValueOrDefault(InternalPluginBase.InternalPluginBaseID) is InternalPluginBase plugin
-            && plugin.TtsSourceProvider.TryGetValue(SourceId, out var create) ? create() : null;
+    void IJsonOnSerializing.OnSerializing()
+    {
+        SyncMetadataFromState();
+    }
+
+    void IJsonOnDeserialized.OnDeserialized()
+    {
+        InitializeTtsSource();
+    }
+
+    private string? ResolveProviderTypeName()
+    {
+        if (!string.IsNullOrWhiteSpace(ProviderTypeName)) return ProviderTypeName;
+        var fromExtra = ExtraData?.GetValueOrDefault(SourceKey)?.ToString();
+        return string.IsNullOrWhiteSpace(fromExtra) ? null : fromExtra;
+    }
+
+    private string? ResolveProviderPlugin()
+    {
+        if (!string.IsNullOrWhiteSpace(ProviderPlugin)) return ProviderPlugin;
+        var fromExtra = ExtraData?.GetValueOrDefault(PluginKey)?.ToString();
+        return string.IsNullOrWhiteSpace(fromExtra) ? null : fromExtra;
+    }
+
+    private string? ResolveTimbreIdentifier()
+    {
+        if (!string.IsNullOrWhiteSpace(TimbreIdentifier)) return TimbreIdentifier;
+        var fromExtra = ExtraData?.GetValueOrDefault(TimbreKey)?.ToString();
+        if (!string.IsNullOrWhiteSpace(fromExtra)) return fromExtra;
+        if (!string.IsNullOrWhiteSpace(source?.TimbreIdentifier)) return source.TimbreIdentifier;
+
+        // Backward compatibility for legacy clips that stored voice selection in __TtsSource_Voice.
+        var legacyVoice = ExtraData?.GetValueOrDefault(LegacyVoiceArgumentKey)?.ToString();
+        if (!string.IsNullOrWhiteSpace(legacyVoice)
+            && !string.Equals(legacyVoice, LegacyDefaultVoice, StringComparison.OrdinalIgnoreCase))
+            return legacyVoice;
+
+        return null;
+    }
+
+    private void SyncMetadataFromState()
+    {
+        string? provider = ResolveProviderTypeName();
+        string? timbre = ResolveTimbreIdentifier();
+        string? plugin = ResolveProviderPlugin();
+
+        if (!string.IsNullOrWhiteSpace(provider)) ProviderTypeName = provider;
+        if (!string.IsNullOrWhiteSpace(timbre)) TimbreIdentifier = timbre;
+        if (!string.IsNullOrWhiteSpace(plugin)) ProviderPlugin = plugin;
+
+        if (ExtraData is null) return;
+        if (!string.IsNullOrWhiteSpace(ProviderTypeName)) ExtraData[SourceKey] = ProviderTypeName;
+        if (!string.IsNullOrWhiteSpace(TimbreIdentifier)) ExtraData[TimbreKey] = TimbreIdentifier;
+        if (!string.IsNullOrWhiteSpace(ProviderPlugin)) ExtraData[PluginKey] = ProviderPlugin;
+    }
+
+    public ITtsSource? InitializeTtsSource()
+    {
+        string? timbre = ResolveTimbreIdentifier();
+        string? provider = ResolveProviderTypeName();
+        string? plugin = ResolveProviderPlugin();
+
+        if (source is not null
+            && (string.IsNullOrWhiteSpace(timbre)
+                || string.Equals(source.TimbreIdentifier, timbre, StringComparison.Ordinal)))
+        {
+            SyncMetadataFromState();
+            return source;
+        }
+
+        string? lookupProvider = provider ?? (string.IsNullOrWhiteSpace(timbre) ? DefaultSource : null);
+        if (PluginManager.TryFindTtsTimbre(timbre, lookupProvider, plugin) is { Factory: not null } entry)
+        {
+            var created = entry.Factory();
+            created?.Initialize();
+            source = created;
+            argumentFields = null;
+            if (created is not null)
+            {
+                TimbreIdentifier = created.TimbreIdentifier;
+                ProviderTypeName = entry.ProviderTypeName;
+                ProviderPlugin = entry.PluginId;
+                SyncMetadataFromState();
+            }
+            return source;
+        }
+
+        source = null;
+        argumentFields = null;
+        SyncMetadataFromState();
+        return null;
+    }
+
+    private ITtsSource? GetSource() => source ?? InitializeTtsSource();
 
     public (ITtsSource Source, IReadOnlyDictionary<string, object> Arguments) GetSynthesisSettings()
     {
-        var tts = GetSource() ?? throw new NotSupportedException($"TTS source '{SourceId}' is unavailable for clip {Id}.");
+        var tts = GetSource()
+            ?? throw new NotSupportedException(
+                $"TTS timbre '{EffectiveTimbreIdentifier}' (provider '{SourceId}') is unavailable for clip {Id}.");
         return (tts, tts.Fields.ToDictionary(f => f.Id,
             f => tts.ReadArgument(f.Id, ExtraData?.GetValueOrDefault(ArgumentKeyPrefix + f.Id))));
     }
@@ -63,7 +192,7 @@ public sealed class TtsClip : SoundTrackToClipWrapper
     private sealed class SynthesisCache
     {
         public readonly Lock Gate = new();
-        public (string Source, string Text) Input;
+        public (string Source, string Timbre, string Text) Input;
         public IReadOnlyDictionary<string, object> Arguments = new Dictionary<string, object>();
         public IAudioSamples<float>? Speech;
     }
@@ -76,7 +205,12 @@ public sealed class TtsClip : SoundTrackToClipWrapper
     {
         SoundTrack?.Dispose();
         ExtraData ??= new();
-        ExtraData.TryAdd(SourceKey, DefaultSource);
+        InitializeTtsSource();
+        ExtraData.TryAdd(SourceKey, SourceId);
+        if (!string.IsNullOrWhiteSpace(EffectiveTimbreIdentifier))
+            ExtraData[TimbreKey] = EffectiveTimbreIdentifier;
+        if (!string.IsNullOrWhiteSpace(ProviderPlugin))
+            ExtraData[PluginKey] = ProviderPlugin;
         SoundTrack = SoundTrackMetadata.CreateLegacyTrack(this);
         ReInit(projectFrameCut.Drawing.Base.IPicture.PicturePixelMode.Float16Picture);
     }
@@ -88,15 +222,15 @@ public sealed class TtsClip : SoundTrackToClipWrapper
         lock (synthesis.Gate)
         {
             token.ThrowIfCancellationRequested();
-            var input = (Source: SourceId, Text: text);
             var (tts, arguments) = GetSynthesisSettings();
+            var input = (Source: SourceId, Timbre: tts.TimbreIdentifier, Text: text);
             if (synthesis.Speech is null || input != synthesis.Input || arguments.Count != synthesis.Arguments.Count
                 || arguments.Any(p => !Equals(p.Value, synthesis.Arguments.GetValueOrDefault(p.Key))))
             {
                 var result = Task.Run(() => tts.SynthesizeAsync(text, arguments, token), token).GetAwaiter().GetResult();
                 token.ThrowIfCancellationRequested();
                 if (result.channelCount <= 0 || result.SamplePerSecond <= 0)
-                    throw new InvalidDataException($"TTS source '{input.Source}' returned an invalid sample layout.");
+                    throw new InvalidDataException($"TTS source '{input.Source}/{input.Timbre}' returned an invalid sample layout.");
                 synthesis.Speech = result;
                 synthesis.Input = input;
                 synthesis.Arguments = arguments;

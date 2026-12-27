@@ -7,7 +7,7 @@ using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Shared;
 using EditorView = projectFrameCut.InteractableEditor.InteractableEditor;
 
-namespace projectFrameCut.UI.Tests.UnitTests;
+namespace projectFrameCut.UI.UnitTests;
 
 [TestClass]
 [TestCategory("UnitTest")]

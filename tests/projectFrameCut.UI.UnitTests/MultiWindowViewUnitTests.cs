@@ -1,6 +1,6 @@
 using projectFrameCut.ApplicationAPIBase.Views.MultiWindowView;
 
-namespace projectFrameCut.UI.Tests.UnitTests;
+namespace projectFrameCut.UI.UnitTests;
 
 [TestClass]
 [TestCategory("UnitTest")]

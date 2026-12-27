@@ -134,6 +134,7 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
                 RenderOperation.RenderClipPreview => Success(request, await RenderClipPreviewAsync(Read<ClipPreviewRequest>(request), cancellationToken).ConfigureAwait(false)),
                 RenderOperation.GenerateTimelineThumbnails => Success(request, await GenerateTimelineThumbnailsAsync(Read<TimelineThumbnailsRequest>(request), cancellationToken).ConfigureAwait(false)),
                 RenderOperation.RenderEffectBindingPreview => Success(request, await RenderEffectBindingPreviewAsync(Read<EffectBindingPreviewRequest>(request), cancellationToken).ConfigureAwait(false)),
+                RenderOperation.RenderEffectTryout => Success(request, await RenderEffectTryoutAsync(Read<EffectTryoutRequest>(request), cancellationToken).ConfigureAwait(false)),
                 RenderOperation.RenderClipPreviewBatch => Success(request, await RenderClipPreviewBatchAsync(Read<ClipPreviewBatchRequest>(request), cancellationToken).ConfigureAwait(false)),
                 RenderOperation.StartDynamicPreview => Success(request, await StartDynamicPreviewAsync(Read<StartDynamicPreviewRequest>(request), cancellationToken).ConfigureAwait(false)),
                 RenderOperation.StopDynamicPreview => Success(request, await StopDynamicPreviewAsync(Read<StopDynamicPreviewRequest>(request), cancellationToken).ConfigureAwait(false)),

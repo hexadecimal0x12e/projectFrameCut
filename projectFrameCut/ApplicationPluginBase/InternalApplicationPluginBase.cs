@@ -26,10 +26,10 @@ namespace projectFrameCut.ApplicationPluginBase
     internal class InternalApplicationPluginBase : InternalPluginBase, IApplicationPluginBase
     {
 #if WINDOWS
-        public override IReadOnlyDictionary<string, Func<ITtsSource>> TtsSourceProvider { get; } =
-            new Dictionary<string, Func<ITtsSource>>
+        public override IReadOnlyDictionary<string, Func<ITtsSystemProvider>> TtsSystemProvider { get; } =
+            new Dictionary<string, Func<ITtsSystemProvider>>
             {
-                [TtsClip.DefaultSource] = () => new WindowsTtsSource()
+                [WindowsTtsSystemProvider.ProviderTypeName] = () => new WindowsTtsSystemProvider()
             };
 #endif
         /// <summary>

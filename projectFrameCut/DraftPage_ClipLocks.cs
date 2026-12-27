@@ -1,9 +1,12 @@
 using projectFrameCut.ApplicationAPIBase.Project;
+using projectFrameCut.ApplicationAPIBase.Workspace.Modules;
 using projectFrameCut.DraftStuff;
 using projectFrameCut.Editing;
 using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.Project;
+using projectFrameCut.Services;
 using projectFrameCut.Shared;
 using System.Text.Json;
 
@@ -17,6 +20,9 @@ public partial class DraftPage
     private bool _clipLocksLoaded;
     private readonly HashSet<Guid> _pendingLockOperations = [];
     private readonly SemaphoreSlim _clipLockRefreshGate = new(1, 1);
+    private readonly HashSet<Guid> _knownServerClipIds = [];
+    private readonly Dictionary<Guid, string> _knownServerClipJsons = [];
+    private readonly object _knownServerClipsGate = new();
 
     internal bool IsSessionSlave => EditingClient is not null && SessionRole == EditingSessionRole.Slave;
 
@@ -99,6 +105,313 @@ public partial class DraftPage
         catch (RenderRpcException ex) when (ex.Error.Code == RenderErrorCode.Unsupported)
         {
         }
+    }
+
+    internal void SeedKnownServerClips(IEnumerable<Guid> clipIds)
+    {
+        lock (_knownServerClipsGate)
+        {
+            _knownServerClipIds.Clear();
+            _knownServerClipJsons.Clear();
+            foreach (var id in clipIds)
+                if (id != Guid.Empty)
+                    _knownServerClipIds.Add(id);
+        }
+    }
+
+    internal bool HasDirtySelfClipLock()
+        => _clipLocks.Values.Any(l => IsClipLockedByCurrentSession(l) && l.Dirty);
+
+    internal List<Guid> ComputeScopedClipIdsForSlave(DraftStructureJSON draft, ClipUpdateEventArgs? change)
+    {
+        var scoped = new HashSet<Guid>();
+        var targetId = change?.SourceId ?? change?.ChangedClipID;
+        bool hasExplicitTarget = targetId is Guid tid && tid != Guid.Empty;
+
+        HashSet<Guid> knownServer;
+        lock (_knownServerClipsGate)
+            knownServer = [.. _knownServerClipIds];
+
+        var selfLocked = _clipLocks.Values
+            .Where(IsClipLockedByCurrentSession)
+            .Select(l => l.ClipId)
+            .ToHashSet();
+
+        if (hasExplicitTarget)
+        {
+            scoped.Add(targetId!.Value);
+            foreach (var clip in draft.Clips)
+            {
+                if (clip.Id == targetId.Value && Guid.TryParse(clip.BindedSoundTrack, out var aid) && aid != Guid.Empty)
+                    scoped.Add(aid);
+                else if (selfLocked.Contains(clip.Id) && !knownServer.Contains(clip.Id))
+                    scoped.Add(clip.Id);
+            }
+            foreach (var clip in draft.Clips)
+            {
+                if (!knownServer.Contains(clip.Id))
+                    scoped.Add(clip.Id);
+            }
+            return scoped.ToList();
+        }
+
+        foreach (var id in selfLocked)
+            scoped.Add(id);
+        foreach (var clip in draft.Clips)
+        {
+            if (!knownServer.Contains(clip.Id))
+                scoped.Add(clip.Id);
+        }
+        foreach (var audio in draft.SoundTracks)
+        {
+            if (Guid.TryParse(audio.Id, out var aid) && aid != Guid.Empty && !knownServer.Contains(aid))
+                scoped.Add(aid);
+        }
+        return scoped.ToList();
+    }
+
+    internal void RecordKnownServerClipIds(IEnumerable<Guid> clipIds)
+    {
+        lock (_knownServerClipsGate)
+        {
+            foreach (var id in clipIds)
+                if (id != Guid.Empty)
+                    _knownServerClipIds.Add(id);
+        }
+    }
+
+    internal async Task MergeRemoteChangesInPlaceAsync(RemoteProjectSession session, EditingRevision latest)
+    {
+        if (AlreadyDisappeared || !ReferenceEquals(_remoteProjectSession, session)) return;
+        if (Volatile.Read(ref _activeEditingMutations) > 0 || saveLocker.CurrentCount == 0) return;
+
+        EditingProjectState state;
+        ClipLockListResponse? lockList = null;
+        try
+        {
+            await EnsureEditingSessionIdentityAsync(session.Editing, CancellationToken.None).ConfigureAwait(false);
+            state = await session.Editing.GetProjectStateAsync(CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                lockList = await session.Editing.GetClipLocksAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (RenderRpcException ex) when (ex.Error.Code == RenderErrorCode.Unsupported)
+            {
+            }
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "Fetch remote project state for in-place Slave merge", this);
+            return;
+        }
+
+        var serverDraft = JsonSerializer.Deserialize<DraftStructureJSON>(state.TimelineJson, savingOpts)!;
+        var serverProject = JsonSerializer.Deserialize<ProjectJSONStructure>(state.ProjectJson, savingOpts)!;
+        var serverAssets = JsonSerializer.Deserialize<List<AssetItem>>(state.AssetsJson, savingOpts)!;
+
+        await Dispatcher.DispatchAsync(async () =>
+        {
+            if (AlreadyDisappeared || !ReferenceEquals(_remoteProjectSession, session)) return;
+            if (Volatile.Read(ref _activeEditingMutations) > 0 || saveLocker.CurrentCount == 0) return;
+            if (GetEditingVersion() is { } current && !EditingRevision.HasExternalContentChange(current, state.Version)) return;
+
+            if (lockList is not null)
+                ApplyClipLocksSnapshot(lockList.Locks, state.Version?.LockRevision);
+
+            var selfLockedIds = _clipLocks.Values
+                .Where(IsClipLockedByCurrentSession)
+                .Select(l => l.ClipId)
+                .ToHashSet();
+
+            var serverClipsById = serverDraft.Clips.ToDictionary(c => c.Id);
+            var serverAudioIds = new HashSet<Guid>();
+            var serverAudioById = new Dictionary<Guid, SoundtrackDTO>();
+            foreach (var track in serverDraft.SoundTracks)
+            {
+                if (Guid.TryParse(track.Id, out var aid) && aid != Guid.Empty)
+                {
+                    serverAudioIds.Add(aid);
+                    serverAudioById[aid] = track;
+                }
+            }
+
+            Dictionary<Guid, string> prevKnownJsons;
+            lock (_knownServerClipsGate)
+                prevKnownJsons = new Dictionary<Guid, string>(_knownServerClipJsons);
+
+            var nextKnownIds = new HashSet<Guid>(serverClipsById.Keys);
+            nextKnownIds.UnionWith(serverAudioIds);
+            var nextKnownJsons = new Dictionary<Guid, string>(serverClipsById.Count + serverAudioById.Count);
+
+            bool visualChanged = false;
+            bool selectedTouched = false;
+            Guid? selectedId = _selected?.Id;
+
+            // Remove deleted foreign clips (never touch clips locked by this Slave).
+            foreach (var existing in Clips.Values.ToArray())
+            {
+                if (existing.IsGhost || existing.IsShadow) continue;
+                if (selfLockedIds.Contains(existing.Id)) continue;
+                if (serverClipsById.ContainsKey(existing.Id) || serverAudioIds.Contains(existing.Id)) continue;
+
+                RemoveClipFromTracks(existing);
+                Clips.TryRemove(existing.Id, out _);
+                if (selectedId == existing.Id) selectedTouched = true;
+                visualChanged = true;
+            }
+
+            // Add or update changed foreign clips in place.
+            foreach (var dto in serverDraft.Clips)
+            {
+                var serialized = JsonSerializer.Serialize(dto, savingOpts);
+                nextKnownJsons[dto.Id] = serialized;
+
+                if (selfLockedIds.Contains(dto.Id))
+                    continue;
+
+                bool exists = Clips.TryGetValue(dto.Id, out var existing);
+                bool changed = !exists;
+                if (exists)
+                {
+                    if (prevKnownJsons.TryGetValue(dto.Id, out var prevJson))
+                        changed = !string.Equals(prevJson, serialized, StringComparison.Ordinal);
+                    else
+                        changed = !ClipMatchesSummary(existing!, dto);
+                }
+
+                if (!changed) continue;
+
+                if (exists && existing is not null)
+                {
+                    RemoveClipFromTracks(existing);
+                    Clips.TryRemove(dto.Id, out _);
+                }
+
+                var singleDraft = new DraftStructureJSON
+                {
+                    Clips = [dto],
+                    SoundTracks = [],
+                    ProjectSettings = serverDraft.ProjectSettings,
+                };
+                var (imported, _) = DraftImportAndExportHelper.ImportFromJSON(singleDraft, serverProject);
+                if (imported.TryGetValue(dto.Id, out var updated))
+                {
+                    int trackIndex = updated.origTrack ?? (int)dto.LayerIndex;
+                    if (!Tracks.ContainsKey(trackIndex)) AddATrack(trackIndex);
+                    Clips[updated.Id] = updated;
+                    RegisterClip(updated, false);
+                    AddAClip(updated, false);
+                    if (selectedId == updated.Id) selectedTouched = true;
+                    visualChanged = true;
+                }
+            }
+
+            // Add or update changed foreign soundtracks in place.
+            foreach (var (aid, trackDto) in serverAudioById)
+            {
+                var serialized = JsonSerializer.Serialize(trackDto, savingOpts);
+                nextKnownJsons[aid] = serialized;
+
+                if (selfLockedIds.Contains(aid))
+                    continue;
+
+                bool exists = Clips.TryGetValue(aid, out var existing);
+                bool changed = !exists;
+                if (exists)
+                {
+                    if (prevKnownJsons.TryGetValue(aid, out var prevJson))
+                        changed = !string.Equals(prevJson, serialized, StringComparison.Ordinal);
+                    else
+                        changed = existing!.DisplayName != trackDto.Name
+                            || existing.origTrack != (int)trackDto.LayerIndex
+                            || existing.lengthInFrame != trackDto.Duration;
+                }
+
+                if (!changed) continue;
+
+                if (exists && existing is not null)
+                {
+                    RemoveClipFromTracks(existing);
+                    Clips.TryRemove(aid, out _);
+                }
+
+                var singleDraft = new DraftStructureJSON
+                {
+                    Clips = [],
+                    SoundTracks = [trackDto],
+                    ProjectSettings = serverDraft.ProjectSettings,
+                };
+                var (imported, _) = DraftImportAndExportHelper.ImportFromJSON(singleDraft, serverProject);
+                if (imported.TryGetValue(aid, out var updated))
+                {
+                    int trackIndex = updated.origTrack ?? (int)trackDto.LayerIndex;
+                    if (!Tracks.ContainsKey(trackIndex)) AddATrack(trackIndex);
+                    Clips[updated.Id] = updated;
+                    RegisterClip(updated, false);
+                    AddAClip(updated, false);
+                    if (selectedId == updated.Id) selectedTouched = true;
+                    visualChanged = true;
+                }
+            }
+
+            lock (_knownServerClipsGate)
+            {
+                _knownServerClipIds.Clear();
+                foreach (var id in nextKnownIds) _knownServerClipIds.Add(id);
+                _knownServerClipJsons.Clear();
+                foreach (var (id, json) in nextKnownJsons) _knownServerClipJsons[id] = json;
+            }
+
+            Assets = new System.Collections.Concurrent.ConcurrentDictionary<string, AssetItem>(
+                serverAssets.Where(a => a.AssetId is not null).ToDictionary(a => a.AssetId!));
+            ClipEditor.SetAssets(Assets);
+            _workspace.GetModule<AssetModule>().Reset(Assets.Values);
+
+            if (visualChanged)
+            {
+                RestoreMutedTracks(serverDraft);
+                NormalizeLoadedClipFrameSemantics();
+                await UpdateAdjacencyForTrack();
+                UpdateTimelineWidth();
+                await ClipEditor.UpdateClips(Clips, updateVisuals: false);
+                ApplyAllClipLockVisuals();
+                if (selectedTouched && selectedId is { } sid && !selfLockedIds.Contains(sid))
+                    await RefreshRestoredSelectionAsync(refreshPreview: false);
+            }
+            else
+            {
+                ApplyAllClipLockVisuals();
+            }
+
+            if (state.Version is not null)
+                InitializeEditingVersion(state.Version);
+            if (!HasDirtySelfClipLock())
+                _workspace.GetModule<ProjectModule>().MarkClean();
+            MarkHistoryPanelDirty();
+        });
+    }
+
+    private void RemoveClipFromTracks(ClipElementUI clip)
+    {
+        foreach (var track in Tracks.Values)
+            track.Children.Remove(clip.Clip);
+    }
+
+    private bool ClipMatchesSummary(ClipElementUI existing, ClipDraftDTO dto)
+    {
+        var range = GetClipFrameRange(existing);
+        return string.Equals(existing.DisplayName, dto.Name, StringComparison.Ordinal)
+            && existing.origTrack == (int)dto.LayerIndex
+            && range.Start == dto.StartFrame
+            && range.Duration == dto.Duration
+            && existing.relativeStartFrame == dto.RelativeStartFrame
+            && existing.TargetX == dto.TargetX
+            && existing.TargetY == dto.TargetY
+            && existing.TargetWidth == dto.TargetWidth
+            && existing.TargetHeight == dto.TargetHeight
+            && Math.Abs(existing.Rotation - dto.Rotation) < 0.0001f
+            && Math.Abs(existing.Opacity - dto.Opacity) < 0.0001f
+            && string.Equals(existing.SourcePath, dto.FilePath, StringComparison.Ordinal);
     }
 
     internal async Task RefreshClipLocksAsync(long? observedLockRevision = null, CancellationToken ct = default)
@@ -339,6 +652,8 @@ public partial class DraftPage
             }
 
             await RefreshClipLocksAsync(response.Version?.LockRevision);
+            if (IsSessionSlave && !HasDirtySelfClipLock())
+                _workspace.GetModule<ProjectModule>().MarkClean();
             if (_selected?.Id == clip.Id)
             {
                 await RefreshSelectionUiAsync(refreshPreview: false);

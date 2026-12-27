@@ -143,7 +143,8 @@ public partial class DraftEffectBindingView
 
     private bool HasClipAudio => _clip is { } clip && (clip.ClipType == ClipMode.AudioClip || !string.IsNullOrWhiteSpace(clip.BindedSoundTrack));
     private bool SupportsAudioComposition => HasClipAudio || _clip?.ClipType == ClipMode.VideoClip;
-    private bool IsTtsClip => _clip?.ExtraData.ContainsKey(projectFrameCut.Render.ClipsAndTracks.TtsClip.SourceKey) == true;
+    private bool IsTtsClip => _clip?.ExtraData.ContainsKey(projectFrameCut.Render.ClipsAndTracks.TtsClip.TimbreKey) == true
+        || _clip?.ExtraData.ContainsKey(projectFrameCut.Render.ClipsAndTracks.TtsClip.SourceKey) == true;
 
     private void AddRenderPositionSource()
     {

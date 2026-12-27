@@ -774,6 +774,71 @@ public sealed class ClipLockSessionTests
         Assert.AreEqual("OwnerEditedB", committedB.Name);
     }
 
+    [TestMethod]
+    public async Task ScopedClipIdsMergesAtomicallyAndEnforcesClipLocks()
+    {
+        using var fixture = new LockFixture();
+        await using var host = new EditingServerHost(fixture.Root, fixture.UserDataRoot);
+        await using var master = host.ConnectGui("master");
+        var opened = await master.OpenProjectAsync(new() { ProjectRoot = fixture.Root });
+
+        await using var slaveA = host.ConnectSlave("slave-a");
+        await using var slaveB = host.ConnectSlave("slave-b");
+
+        await slaveA.AcquireClipLocksAsync(new() { ClipIds = [fixture.ClipA.Id] });
+        await slaveB.AcquireClipLocksAsync(new() { ClipIds = [fixture.ClipB.Id] });
+
+        // Slave B edits Clip B on the server first.
+        await PatchClipAsync(slaveB, fixture.ClipB.Id, new { ClipId = fixture.ClipB.Id, Name = "B-fresh" });
+
+        // Slave A submits a stale full draft where Clip B is stale AND has normalized metadata drift,
+        // but ScopedClipIds contains only [ClipA]. Server must merge Clip A atomically without touching Clip B.
+        var staleDraft = JsonSerializer.Deserialize<DraftStructureJSON>(opened.State.TimelineJson, JsonOptions)!;
+        var staleA = staleDraft.Clips.Single(c => c.Id == fixture.ClipA.Id);
+        staleA.Name = "A-scoped";
+        var staleB = staleDraft.Clips.Single(c => c.Id == fixture.ClipB.Id);
+        staleB.Name = "B-stale-drift";
+        staleB.Effects = [];
+
+        await slaveA.ApplyDraftStateAsync(new()
+        {
+            ProjectJson = opened.State.ProjectJson,
+            TimelineJson = JsonSerializer.Serialize(staleDraft, JsonOptions),
+            AssetsJson = opened.State.AssetsJson,
+            NoSave = false,
+            ScopedClipIds = [fixture.ClipA.Id],
+        });
+
+        var liveDraft = JsonSerializer.Deserialize<DraftStructureJSON>((await master.GetProjectStateAsync()).TimelineJson, JsonOptions)!;
+        Assert.AreEqual("A-scoped", liveDraft.Clips.Single(c => c.Id == fixture.ClipA.Id).Name);
+        Assert.AreEqual("B-fresh", liveDraft.Clips.Single(c => c.Id == fixture.ClipB.Id).Name);
+
+        // Slave A trying to scope another Slave's locked clip must still fail with ClipLocked.
+        var lockedEx = await Assert.ThrowsAsync<RenderRpcException>(async () =>
+            await slaveA.ApplyDraftStateAsync(new()
+            {
+                ProjectJson = opened.State.ProjectJson,
+                TimelineJson = JsonSerializer.Serialize(staleDraft, JsonOptions),
+                AssetsJson = opened.State.AssetsJson,
+                NoSave = false,
+                ScopedClipIds = [fixture.ClipB.Id],
+            }));
+        Assert.AreEqual(RenderErrorCode.ClipLocked, lockedEx.Error.Code);
+
+        // Slave A unlocks Clip A and tries to scope Clip A again -> must fail with ClipLockRequired.
+        await slaveA.ReleaseClipLocksAsync(new() { ClipIds = [fixture.ClipA.Id] });
+        var requiredEx = await Assert.ThrowsAsync<RenderRpcException>(async () =>
+            await slaveA.ApplyDraftStateAsync(new()
+            {
+                ProjectJson = opened.State.ProjectJson,
+                TimelineJson = JsonSerializer.Serialize(staleDraft, JsonOptions),
+                AssetsJson = opened.State.AssetsJson,
+                NoSave = false,
+                ScopedClipIds = [fixture.ClipA.Id],
+            }));
+        Assert.AreEqual(RenderErrorCode.ClipLockRequired, requiredEx.Error.Code);
+    }
+
     private static async Task AssertThrowsTerminatedAsync(Func<Task> action)
     {
         try

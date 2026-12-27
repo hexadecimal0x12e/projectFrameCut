@@ -625,6 +625,7 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
                         or RenderOperation.RenderClipPreview or RenderOperation.RenderClipPreviewBatch or RenderOperation.RenderAudioSegment
                         or RenderOperation.GetJobStatus or RenderOperation.CancelJob or RenderOperation.ListRenderJobs or RenderOperation.ReleaseArtifact
                         or RenderOperation.StopDynamicPreview or RenderOperation.GenerateTimelineThumbnails or RenderOperation.RenderEffectBindingPreview
+                        or RenderOperation.RenderEffectTryout
                         or RenderOperation.ListExternalVideoSourceClients or RenderOperation.ManageExternalVideoSourceClient
                         or RenderOperation.ControlPreviewAudio or RenderOperation.GetPreviewAudioClock:
                         break;

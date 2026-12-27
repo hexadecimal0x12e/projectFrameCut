@@ -87,6 +87,7 @@ public enum RenderOperation
     [ProtoEnum] FilePayloadRead = 66,
     [ProtoEnum] FilePayloadRelease = 67,
     [ProtoEnum] CompleteRpcCallback = 68,
+    [ProtoEnum] RenderEffectTryout = 69,
     [ProtoEnum] SerializeEffectGroup = 130,
     [ProtoEnum] CreateExternalSourcePath = 131,
     [ProtoEnum] ImportVectorFile = 132,

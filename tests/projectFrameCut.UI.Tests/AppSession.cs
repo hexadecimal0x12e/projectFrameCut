@@ -25,23 +25,48 @@ public sealed class UiTestConfig
     [JsonPropertyName("appPath")]
     public string? AppPath { get; set; }
 
+    [JsonPropertyName("packageFamilyName")]
+    public string? PackageFamilyName { get; set; }
+
+    [JsonPropertyName("appUserModelId")]
+    public string? AppUserModelId { get; set; }
+
+    [JsonPropertyName("cliPath")]
+    public string? CliPath { get; set; }
+
     [JsonPropertyName("ffmpegRoot")]
     public string? FfmpegRoot { get; set; }
+}
+
+public sealed record LaunchTarget(
+    bool IsPackaged,
+    string? PackageName,
+    string? PackageFamilyName,
+    string? PackageFullName,
+    string? AppUserModelId,
+    string? ExecutablePath,
+    string? CliExecutablePath)
+{
+    public string DisplayName => IsPackaged
+        ? AppUserModelId ?? PackageFamilyName ?? PackageFullName ?? "<packaged>"
+        : ExecutablePath ?? "<unpackaged>";
 }
 
 public sealed class AppSession : IDisposable
 {
     public const string AppPathEnvVar = "PJFC_UI_TEST_APP_PATH";
+    public const string PackageFamilyNameEnvVar = "PJFC_UI_TEST_PACKAGE_FAMILY_NAME";
+    public const string AppUserModelIdEnvVar = "PJFC_UI_TEST_AUMID";
+    public const string CliPathEnvVar = "PJFC_UI_TEST_CLI_PATH";
     public const string FfmpegRootEnvVar = "PJFC_UI_TEST_FFMPEG_ROOT";
     private const string DefaultConfigFileName = "uitest.config.json";
     private const string LocalConfigFileName = "uitest.config.local.json";
+    private const string ExecutionAliasPrefix = "projectFrameCutCompatible_";
 
-    private static readonly string[] RelativeBinaryCandidates =
+    private static readonly string[] PreferredPackageNames =
     [
-        @"projectFrameCut\bin\x64\Debug\net11.0-windows10.0.19041.0\win-x64\projectFrameCut.exe",
-        @"projectFrameCut\bin\Debug\net11.0-windows10.0.19041.0\win-x64\projectFrameCut.exe",
-        @"projectFrameCut\bin\x64\Release\net11.0-windows10.0.19041.0\win-x64\projectFrameCut.exe",
-        @"projectFrameCut\bin\Release\net11.0-windows10.0.19041.0\win-x64\projectFrameCut.exe",
+        "hexadecimal0x12e.projectFrameCut",
+        "0xeeeeeeeeeeee.projectFrameCut",
     ];
 
     public Application Application { get; }
@@ -51,8 +76,13 @@ public sealed class AppSession : IDisposable
     public string BasicDataDirectory { get; }
     public string UserDataDirectory { get; }
     public string RepoRootDirectory { get; }
-    public string ExecutablePath { get; }
+    public LaunchTarget LaunchTarget { get; }
+    public bool IsPackaged => LaunchTarget.IsPackaged;
+    public string? AppUserModelId => LaunchTarget.AppUserModelId;
+    public string? CliExecutablePath => LaunchTarget.CliExecutablePath;
+    public string ExecutablePath => LaunchTarget.ExecutablePath ?? LaunchTarget.CliExecutablePath ?? string.Empty;
     public string? FfmpegRoot { get; }
+    private readonly bool _ownsDataDirectories;
 
     public bool HasExited
     {
@@ -74,30 +104,53 @@ public sealed class AppSession : IDisposable
         UIA3Automation automation,
         Window mainWindow,
         string repoRootDirectory,
-        string executablePath,
+        LaunchTarget launchTarget,
         string? ffmpegRoot,
         string tempRootDirectory,
         string basicDataDirectory,
-        string userDataDirectory)
+        string userDataDirectory,
+        bool ownsDataDirectories = true)
     {
         Application = application;
         Automation = automation;
         MainWindow = mainWindow;
         RepoRootDirectory = repoRootDirectory;
-        ExecutablePath = executablePath;
+        LaunchTarget = launchTarget;
         FfmpegRoot = ffmpegRoot;
         TempRootDirectory = tempRootDirectory;
         BasicDataDirectory = basicDataDirectory;
         UserDataDirectory = userDataDirectory;
+        _ownsDataDirectories = ownsDataDirectories;
+    }
+
+    public static (LaunchTarget Target, string? FfmpegRoot, string RepoRoot) ResolveLaunchTarget(string? explicitFfmpegRoot = null)
+    {
+        var repoRoot = FindRepoRoot();
+        var config = LoadConfig(repoRoot);
+        var target = ResolveLaunchTarget(config);
+        var resolvedFfmpegRoot = ResolveFfmpegRoot(explicitFfmpegRoot, config);
+        return (target, resolvedFfmpegRoot, repoRoot);
     }
 
     public static (string ExecutablePath, string? FfmpegRoot, string RepoRoot) ResolveEnvironment(string? explicitFfmpegRoot = null)
     {
-        var repoRoot = FindRepoRoot();
-        var config = LoadConfig(repoRoot);
-        var exePath = ResolveExecutablePath(repoRoot, config);
-        var resolvedFfmpegRoot = ResolveFfmpegRoot(explicitFfmpegRoot, config);
-        return (exePath, resolvedFfmpegRoot, repoRoot);
+        var (target, resolvedFfmpegRoot, repoRoot) = ResolveLaunchTarget(explicitFfmpegRoot);
+        return (target.CliExecutablePath ?? target.ExecutablePath ?? string.Empty, resolvedFfmpegRoot, repoRoot);
+    }
+
+    private static string ResolveDefaultWorkingDirectory(string executablePath)
+    {
+        var windowsAppsDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Microsoft",
+            "WindowsApps");
+        var dir = Path.GetDirectoryName(executablePath);
+        if (string.IsNullOrWhiteSpace(dir) || dir.StartsWith(windowsAppsDir, StringComparison.OrdinalIgnoreCase))
+        {
+            return AppContext.BaseDirectory;
+        }
+
+        return dir;
     }
 
     public static Process StartCliProcess(string executablePath, string arguments, string? workingDirectory = null)
@@ -105,7 +158,7 @@ public sealed class AppSession : IDisposable
         var startInfo = new ProcessStartInfo
         {
             FileName = executablePath,
-            WorkingDirectory = workingDirectory ?? Path.GetDirectoryName(executablePath)!,
+            WorkingDirectory = workingDirectory ?? ResolveDefaultWorkingDirectory(executablePath),
             Arguments = arguments,
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -122,8 +175,41 @@ public sealed class AppSession : IDisposable
         return process;
     }
 
+    public static Process StartGuiProcess(LaunchTarget target, string arguments, string? workingDirectory = null)
+    {
+        if (target.IsPackaged)
+        {
+            var cliPath = target.CliExecutablePath;
+            if (string.IsNullOrWhiteSpace(cliPath))
+            {
+                throw new InvalidOperationException(
+                    $"Packaged target '{target.DisplayName}' does not have an AppExecutionAlias CLI entrypoint available to launch GUI with redirected output. " +
+                    $"Configure cliPath/{CliPathEnvVar} or ensure the package exposes a {ExecutionAliasPrefix}*.exe alias.");
+            }
+
+            return StartCliProcess(cliPath, $"gui {arguments}", workingDirectory);
+        }
+
+        if (string.IsNullOrWhiteSpace(target.ExecutablePath))
+        {
+            throw new InvalidOperationException("Unpackaged launch target has no executable path.");
+        }
+
+        return StartCliProcess(target.ExecutablePath, arguments, workingDirectory);
+    }
+
     public Process StartCliProcess(string arguments)
-        => StartCliProcess(ExecutablePath, arguments, Path.GetDirectoryName(ExecutablePath)!);
+    {
+        var cliPath = CliExecutablePath;
+        if (string.IsNullOrWhiteSpace(cliPath))
+        {
+            throw new InvalidOperationException(
+                $"No CLI executable or AppExecutionAlias is available for target '{LaunchTarget.DisplayName}'. " +
+                $"Configure cliPath/{CliPathEnvVar} in {DefaultConfigFileName}.");
+        }
+
+        return StartCliProcess(cliPath, arguments, ResolveDefaultWorkingDirectory(cliPath));
+    }
 
     public static AppSession Launch(
         TimeSpan? startupTimeout = null,
@@ -133,12 +219,62 @@ public sealed class AppSession : IDisposable
         Action<string, string>? preLaunchSetup = null,
         string? readyAutomationId = "Nav_Home")
     {
-        var timeout = startupTimeout ?? TimeSpan.FromSeconds(30);
-        var (exePath, resolvedFfmpegRoot, repoRoot) = ResolveEnvironment(ffmpegRoot);
-
         var tempRoot = Path.Combine(Path.GetTempPath(), "pjfc-ui-tests", Guid.NewGuid().ToString("N"));
         var basicDir = Path.Combine(tempRoot, "basic");
         var userDir = Path.Combine(tempRoot, "user");
+        return LaunchCore(
+            tempRoot,
+            basicDir,
+            userDir,
+            ownsDataDirectories: true,
+            writeInitialSettings: true,
+            startupTimeout,
+            ffmpegRoot,
+            extraSettings,
+            extraArgs,
+            preLaunchSetup,
+            readyAutomationId);
+    }
+
+    public static AppSession LaunchShared(
+        string basicDataDirectory,
+        string userDataDirectory,
+        TimeSpan? startupTimeout = null,
+        string? ffmpegRoot = null,
+        IReadOnlyList<string>? extraArgs = null,
+        string? readyAutomationId = null)
+    {
+        var tempRoot = Directory.GetParent(basicDataDirectory)?.FullName ?? basicDataDirectory;
+        return LaunchCore(
+            tempRoot,
+            basicDataDirectory,
+            userDataDirectory,
+            ownsDataDirectories: false,
+            writeInitialSettings: false,
+            startupTimeout,
+            ffmpegRoot,
+            extraSettings: null,
+            extraArgs,
+            preLaunchSetup: null,
+            readyAutomationId);
+    }
+
+    private static AppSession LaunchCore(
+        string tempRoot,
+        string basicDir,
+        string userDir,
+        bool ownsDataDirectories,
+        bool writeInitialSettings,
+        TimeSpan? startupTimeout,
+        string? ffmpegRoot,
+        IDictionary<string, string>? extraSettings,
+        IReadOnlyList<string>? extraArgs,
+        Action<string, string>? preLaunchSetup,
+        string? readyAutomationId)
+    {
+        var timeout = startupTimeout ?? TimeSpan.FromSeconds(30);
+        var (target, resolvedFfmpegRoot, repoRoot) = ResolveLaunchTarget(ffmpegRoot);
+
         Directory.CreateDirectory(basicDir);
         Directory.CreateDirectory(userDir);
 
@@ -176,22 +312,15 @@ public sealed class AppSession : IDisposable
         {
             args.AddRange(extraArgs);
         }
-        File.WriteAllText(
-            Path.Combine(basicDir, "settings.json"),
-            JsonSerializer.Serialize(initialSettings, new JsonSerializerOptions { WriteIndented = true }));
+        if (writeInitialSettings)
+        {
+            File.WriteAllText(
+                Path.Combine(basicDir, "settings.json"),
+                JsonSerializer.Serialize(initialSettings, new JsonSerializerOptions { WriteIndented = true }));
+        }
         preLaunchSetup?.Invoke(basicDir, userDir);
 
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = exePath,
-            WorkingDirectory = Path.GetDirectoryName(exePath)!,
-            Arguments = string.Join(" ", args),
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-
+        var arguments = string.Join(" ", args);
         var recentOutput = new Queue<string>();
         var outputGate = new object();
         void RecordOutput(string? line, string stream)
@@ -212,16 +341,37 @@ public sealed class AppSession : IDisposable
             }
         }
 
-        var process = new Process { StartInfo = startInfo };
-        process.OutputDataReceived += (_, e) => RecordOutput(e.Data, "stdout");
-        process.ErrorDataReceived += (_, e) => RecordOutput(e.Data, "stderr");
-        if (!process.Start())
+        Process process;
+        if (target.IsPackaged)
         {
-            throw new InvalidOperationException($"Failed to start projectFrameCut executable '{exePath}'.");
+            process = ActivatePackagedApplication(target.AppUserModelId!, arguments);
         }
+        else
+        {
+            var exePath = target.ExecutablePath
+                ?? throw new InvalidOperationException("Unpackaged launch target has no executable path.");
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = exePath,
+                WorkingDirectory = ResolveDefaultWorkingDirectory(exePath),
+                Arguments = arguments,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
 
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
+            process = new Process { StartInfo = startInfo };
+            process.OutputDataReceived += (_, e) => RecordOutput(e.Data, "stdout");
+            process.ErrorDataReceived += (_, e) => RecordOutput(e.Data, "stderr");
+            if (!process.Start())
+            {
+                throw new InvalidOperationException($"Failed to start projectFrameCut executable '{exePath}'.");
+            }
+
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+        }
 
         var app = Application.Attach(process);
         var automation = new UIA3Automation();
@@ -234,7 +384,7 @@ public sealed class AppSession : IDisposable
                     {
                         var exitDetails = FormatRecentOutput(recentOutput, outputGate);
                         throw new InvalidOperationException(
-                            $"projectFrameCut exited prematurely with exit code {app.ExitCode}.{exitDetails}");
+                            $"projectFrameCut ({target.DisplayName}) exited prematurely with exit code {app.ExitCode}.{exitDetails}");
                     }
 
                     try
@@ -252,10 +402,10 @@ public sealed class AppSession : IDisposable
             if (!mainWindowResult.Success || mainWindowResult.Result is null)
             {
                 var exitDetails = FormatRecentOutput(recentOutput, outputGate);
-                throw new TimeoutException($"Timed out waiting for projectFrameCut main window ({exePath}).{exitDetails}");
+                throw new TimeoutException($"Timed out waiting for projectFrameCut main window ({target.DisplayName}).{exitDetails}");
             }
 
-            var session = new AppSession(app, automation, mainWindowResult.Result, repoRoot, exePath, resolvedFfmpegRoot, tempRoot, basicDir, userDir);
+            var session = new AppSession(app, automation, mainWindowResult.Result, repoRoot, target, resolvedFfmpegRoot, tempRoot, basicDir, userDir, ownsDataDirectories);
             if (!string.IsNullOrWhiteSpace(readyAutomationId))
             {
                 session.WaitForMainWindowReady(readyAutomationId, timeout, recentOutput, outputGate);
@@ -267,8 +417,11 @@ public sealed class AppSession : IDisposable
             try { app.Kill(); } catch { }
             try { app.Dispose(); } catch { }
             try { automation.Dispose(); } catch { }
-            ShutdownIsolatedDaemon(exePath, basicDir, userDir);
-            TryDeleteDirectory(tempRoot);
+            if (ownsDataDirectories)
+            {
+                ShutdownIsolatedDaemon(target.CliExecutablePath, basicDir, userDir);
+                TryDeleteDirectory(tempRoot);
+            }
             throw;
         }
     }
@@ -862,6 +1015,66 @@ public sealed class AppSession : IDisposable
         return string.Empty;
     }
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool MoveWindow(IntPtr hWnd, int x, int y, int width, int height, bool repaint);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SystemParametersInfo(uint uiAction, uint uiParam, ref RECT pvParam, uint fWinIni);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    private const uint SpiGetWorkArea = 0x0030;
+    private const int SwRestore = 9;
+
+    public void SnapToGridSlot(int slotIndex, int columns, int rows)
+    {
+        if (columns <= 0 || rows <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(columns), "Grid dimensions must be positive.");
+        }
+
+        var hwnd = MainWindow.Properties.NativeWindowHandle.ValueOrDefault;
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var workArea = new RECT();
+        if (!SystemParametersInfo(SpiGetWorkArea, 0, ref workArea, 0)
+            || workArea.Right <= workArea.Left
+            || workArea.Bottom <= workArea.Top)
+        {
+            workArea = new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1040 };
+        }
+
+        int totalWidth = workArea.Right - workArea.Left;
+        int totalHeight = workArea.Bottom - workArea.Top;
+        int cellWidth = totalWidth / columns;
+        int cellHeight = totalHeight / rows;
+        int col = slotIndex % columns;
+        int row = (slotIndex / columns) % rows;
+
+        ShowWindow(hwnd, SwRestore);
+        MoveWindow(
+            hwnd,
+            workArea.Left + col * cellWidth,
+            workArea.Top + row * cellHeight,
+            cellWidth,
+            cellHeight,
+            repaint: true);
+        Wait.UntilInputIsProcessed();
+    }
+
     public string CaptureScreenshot(string fileName)
     {
         var outputDir = Path.Combine(RepoRootDirectory, "TestResults", "ui-screenshots");
@@ -889,12 +1102,83 @@ public sealed class AppSession : IDisposable
         }
     }
 
+    [ComImport]
+    [Guid("2e941141-7f97-4756-ba1d-9decde894a3d")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IApplicationActivationManager
+    {
+        [PreserveSig]
+        int ActivateApplication(
+            [In, MarshalAs(UnmanagedType.LPWStr)] string appUserModelId,
+            [In, MarshalAs(UnmanagedType.LPWStr)] string? arguments,
+            [In] ActivateOptions options,
+            out uint processId);
+
+        [PreserveSig]
+        int ActivateForFile(
+            [In, MarshalAs(UnmanagedType.LPWStr)] string appUserModelId,
+            [In] IntPtr itemArray,
+            [In, MarshalAs(UnmanagedType.LPWStr)] string verb,
+            out uint processId);
+
+        [PreserveSig]
+        int ActivateForProtocol(
+            [In, MarshalAs(UnmanagedType.LPWStr)] string appUserModelId,
+            [In] IntPtr itemArray,
+            out uint processId);
+    }
+
+    [ComImport]
+    [Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")]
+    private class ApplicationActivationManager
+    {
+    }
+
+    [Flags]
+    private enum ActivateOptions : uint
+    {
+        None = 0x00000000,
+        DesignMode = 0x00000001,
+        NoErrorUI = 0x00000002,
+        NoSplashScreen = 0x00000004,
+    }
+
+    private static Process ActivatePackagedApplication(string appUserModelId, string arguments)
+    {
+        var manager = (IApplicationActivationManager)new ApplicationActivationManager();
+        try
+        {
+            var hr = manager.ActivateApplication(appUserModelId, arguments, ActivateOptions.None, out var pid);
+            if (hr < 0)
+            {
+                Marshal.ThrowExceptionForHR(hr);
+            }
+
+            if (pid == 0)
+            {
+                throw new InvalidOperationException($"Activating APPX package '{appUserModelId}' returned process ID 0.");
+            }
+
+            return Process.GetProcessById((int)pid);
+        }
+        catch (Exception ex) when (ex is not InvalidOperationException)
+        {
+            throw new InvalidOperationException(
+                $"Failed to activate installed APPX package '{appUserModelId}' with arguments '{arguments}': {ex.Message}",
+                ex);
+        }
+        finally
+        {
+            Marshal.FinalReleaseComObject(manager);
+        }
+    }
+
     private static UiTestConfig LoadConfig(string repoRoot)
     {
         var searchDirectories = new[]
         {
             AppContext.BaseDirectory,
-            Path.Combine(repoRoot, "projectFrameCut.UI.Tests"),
+            Path.Combine(repoRoot, "tests", "projectFrameCut.UI.Tests"),
         };
 
         var candidates = searchDirectories
@@ -942,33 +1226,272 @@ public sealed class AppSession : IDisposable
         return string.IsNullOrWhiteSpace(candidate) ? null : Path.GetFullPath(candidate.Trim());
     }
 
-    private static string ResolveExecutablePath(string repoRoot, UiTestConfig config)
+    private static LaunchTarget ResolveLaunchTarget(UiTestConfig config)
     {
-        var envPath = Environment.GetEnvironmentVariable(AppPathEnvVar);
-        if (!string.IsNullOrWhiteSpace(envPath) && File.Exists(envPath))
+        var explicitCliPath = GetConfiguredValue(CliPathEnvVar, config.CliPath);
+        if (!string.IsNullOrWhiteSpace(explicitCliPath))
         {
-            return Path.GetFullPath(envPath);
+            explicitCliPath = File.Exists(explicitCliPath) ? Path.GetFullPath(explicitCliPath) : explicitCliPath;
         }
 
-        if (!string.IsNullOrWhiteSpace(config.AppPath) && File.Exists(config.AppPath))
+        var envAppPath = GetConfiguredValue(AppPathEnvVar, null);
+        var envAumid = GetConfiguredValue(AppUserModelIdEnvVar, null);
+        var envPfn = GetConfiguredValue(PackageFamilyNameEnvVar, null);
+
+        if (!string.IsNullOrWhiteSpace(envAppPath))
         {
-            return Path.GetFullPath(config.AppPath);
+            return CreateUnpackagedLaunchTarget(envAppPath, explicitCliPath);
         }
 
-        var existing = RelativeBinaryCandidates
-            .Select(rel => Path.Combine(repoRoot, rel))
-            .Where(File.Exists)
-            .OrderByDescending(File.GetLastWriteTimeUtc)
+        if (!string.IsNullOrWhiteSpace(envAumid))
+        {
+            return CreateExplicitAumidLaunchTarget(envAumid, envPfn ?? config.PackageFamilyName?.Trim(), explicitCliPath);
+        }
+
+        if (!string.IsNullOrWhiteSpace(envPfn))
+        {
+            var installedByEnvPfn = FindInstalledPackage(envPfn);
+            if (installedByEnvPfn is not null)
+            {
+                return installedByEnvPfn with { CliExecutablePath = explicitCliPath ?? installedByEnvPfn.CliExecutablePath };
+            }
+
+            throw new InvalidOperationException(
+                $"Could not find an installed projectFrameCut APPX/MSIX package matching '{envPfn}' (from {PackageFamilyNameEnvVar}).");
+        }
+
+        var configAppPath = GetConfiguredValue(AppPathEnvVar, config.AppPath);
+        if (!string.IsNullOrWhiteSpace(configAppPath))
+        {
+            return CreateUnpackagedLaunchTarget(configAppPath, explicitCliPath);
+        }
+
+        var configAumid = config.AppUserModelId?.Trim();
+        var configPfn = config.PackageFamilyName?.Trim();
+
+        if (!string.IsNullOrWhiteSpace(configAumid))
+        {
+            return CreateExplicitAumidLaunchTarget(configAumid, configPfn, explicitCliPath);
+        }
+
+        var installed = FindInstalledPackage(configPfn);
+        if (installed is not null)
+        {
+            var cliPath = explicitCliPath ?? installed.CliExecutablePath;
+            return installed with { CliExecutablePath = cliPath };
+        }
+
+        var searchedNames = string.Join(", ", PreferredPackageNames);
+        var filterHint = string.IsNullOrWhiteSpace(configPfn) ? string.Empty : $" matching '{configPfn}'";
+        throw new InvalidOperationException(
+            $"Could not find an installed projectFrameCut APPX/MSIX package{filterHint} (searched: {searchedNames}). " +
+            $"Install the package locally, configure packageFamilyName/appUserModelId in {DefaultConfigFileName} " +
+            $"(or {PackageFamilyNameEnvVar}/{AppUserModelIdEnvVar}), or explicitly set appPath/{AppPathEnvVar} to launch an unpackaged executable.");
+    }
+
+    private static LaunchTarget CreateUnpackagedLaunchTarget(string appPath, string? explicitCliPath)
+    {
+        var fullAppPath = Path.GetFullPath(appPath);
+        if (!File.Exists(fullAppPath))
+        {
+            throw new FileNotFoundException(
+                $"Configured UI test appPath '{fullAppPath}' does not exist.",
+                fullAppPath);
+        }
+
+        return new LaunchTarget(
+            IsPackaged: false,
+            PackageName: null,
+            PackageFamilyName: null,
+            PackageFullName: null,
+            AppUserModelId: null,
+            ExecutablePath: fullAppPath,
+            CliExecutablePath: explicitCliPath ?? fullAppPath);
+    }
+
+    private static LaunchTarget CreateExplicitAumidLaunchTarget(string aumid, string? fallbackPfn, string? explicitCliPath)
+    {
+        var separator = aumid.IndexOf('!');
+        var pfn = separator > 0 ? aumid[..separator] : fallbackPfn;
+        var packageName = ExtractPackageNameFromFamilyName(pfn);
+        var cliPath = explicitCliPath ?? FindExecutionAlias(packageName, version: null);
+        return new LaunchTarget(
+            IsPackaged: true,
+            PackageName: packageName,
+            PackageFamilyName: pfn,
+            PackageFullName: null,
+            AppUserModelId: aumid,
+            ExecutablePath: null,
+            CliExecutablePath: cliPath);
+    }
+
+    private static string? GetConfiguredValue(string envVarName, string? configValue)
+    {
+        var envValue = Environment.GetEnvironmentVariable(envVarName);
+        if (!string.IsNullOrWhiteSpace(envValue))
+        {
+            return envValue.Trim();
+        }
+
+        return string.IsNullOrWhiteSpace(configValue) ? null : configValue.Trim();
+    }
+
+    private static string? ExtractPackageNameFromFamilyName(string? packageFamilyName)
+    {
+        if (string.IsNullOrWhiteSpace(packageFamilyName))
+        {
+            return null;
+        }
+
+        var idx = packageFamilyName.LastIndexOf('_');
+        return idx > 0 ? packageFamilyName[..idx] : packageFamilyName;
+    }
+
+    private static int GetPackagePreferenceOrder(string packageName)
+    {
+        for (int i = 0; i < PreferredPackageNames.Length; i++)
+        {
+            if (string.Equals(PreferredPackageNames[i], packageName, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+
+        return int.MaxValue;
+    }
+
+    private static LaunchTarget? FindInstalledPackage(string? packageFamilyNameFilter)
+    {
+        try
+        {
+            var packageManager = new Windows.Management.Deployment.PackageManager();
+            var candidates = packageManager.FindPackagesForUser(string.Empty)
+                .Where(pkg =>
+                {
+                    if (!string.IsNullOrWhiteSpace(packageFamilyNameFilter))
+                    {
+                        return string.Equals(pkg.Id.FamilyName, packageFamilyNameFilter, StringComparison.OrdinalIgnoreCase);
+                    }
+
+                    return PreferredPackageNames.Any(name =>
+                        string.Equals(pkg.Id.Name, name, StringComparison.OrdinalIgnoreCase));
+                })
+                .Select(pkg =>
+                {
+                    var v = pkg.Id.Version;
+                    var version = new Version(v.Major, v.Minor, v.Build, v.Revision);
+                    return (Package: pkg, Version: version, Priority: GetPackagePreferenceOrder(pkg.Id.Name));
+                })
+                .OrderBy(item => item.Priority)
+                .ThenByDescending(item => item.Version)
+                .ToList();
+
+            var selected = candidates.FirstOrDefault();
+            if (selected.Package is not null)
+            {
+                var pkg = selected.Package;
+                var cliPath = FindExecutionAlias(pkg.Id.Name, selected.Version);
+                return new LaunchTarget(
+                    IsPackaged: true,
+                    PackageName: pkg.Id.Name,
+                    PackageFamilyName: pkg.Id.FamilyName,
+                    PackageFullName: pkg.Id.FullName,
+                    AppUserModelId: $"{pkg.Id.FamilyName}!App",
+                    ExecutablePath: null,
+                    CliExecutablePath: cliPath);
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or COMException or PlatformNotSupportedException)
+        {
+            // Fall through to WindowsApps directory discovery.
+        }
+
+        return FindInstalledPackageFromWindowsApps(packageFamilyNameFilter);
+    }
+
+    private static LaunchTarget? FindInstalledPackageFromWindowsApps(string? packageFamilyNameFilter)
+    {
+        var windowsAppsDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Microsoft",
+            "WindowsApps");
+        if (!Directory.Exists(windowsAppsDir))
+        {
+            return null;
+        }
+
+        var familyDirs = Directory.EnumerateDirectories(windowsAppsDir)
+            .Select(dir => Path.GetFileName(dir))
+            .Where(dirName => !string.IsNullOrEmpty(dirName))
+            .Select(dirName => (FamilyName: dirName, PackageName: ExtractPackageNameFromFamilyName(dirName)))
+            .Where(entry => !string.IsNullOrEmpty(entry.PackageName))
+            .Where(entry =>
+            {
+                if (!string.IsNullOrWhiteSpace(packageFamilyNameFilter))
+                {
+                    return string.Equals(entry.FamilyName, packageFamilyNameFilter, StringComparison.OrdinalIgnoreCase);
+                }
+
+                return PreferredPackageNames.Any(name =>
+                    string.Equals(entry.PackageName, name, StringComparison.OrdinalIgnoreCase));
+            })
+            .OrderBy(entry => GetPackagePreferenceOrder(entry.PackageName!))
+            .ToList();
+
+        var match = familyDirs.FirstOrDefault();
+        if (string.IsNullOrEmpty(match.FamilyName))
+        {
+            return null;
+        }
+
+        return new LaunchTarget(
+            IsPackaged: true,
+            PackageName: match.PackageName,
+            PackageFamilyName: match.FamilyName,
+            PackageFullName: null,
+            AppUserModelId: $"{match.FamilyName}!App",
+            ExecutablePath: null,
+            CliExecutablePath: FindExecutionAlias(match.PackageName, version: null));
+    }
+
+    private static string? FindExecutionAlias(string? packageName, Version? version)
+    {
+        if (string.IsNullOrWhiteSpace(packageName))
+        {
+            return null;
+        }
+
+        var windowsAppsDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Microsoft",
+            "WindowsApps");
+        if (!Directory.Exists(windowsAppsDir))
+        {
+            return null;
+        }
+
+        if (version is not null)
+        {
+            var exact = Path.Combine(windowsAppsDir, $"{ExecutionAliasPrefix}{packageName}_{version}.exe");
+            if (File.Exists(exact))
+            {
+                return exact;
+            }
+        }
+
+        var prefix = $"{ExecutionAliasPrefix}{packageName}_";
+        var matches = Directory.EnumerateFiles(windowsAppsDir, $"{prefix}*.exe")
+            .Select(path =>
+            {
+                var fileName = Path.GetFileNameWithoutExtension(path);
+                var versionPart = fileName.Length > prefix.Length ? fileName[prefix.Length..] : string.Empty;
+                Version.TryParse(versionPart, out var parsedVersion);
+                return (Path: path, Version: parsedVersion ?? new Version(0, 0));
+            })
+            .OrderByDescending(item => item.Version)
             .FirstOrDefault();
 
-        if (existing is not null)
-        {
-            return existing;
-        }
-
-        throw new FileNotFoundException(
-            $"Could not find projectFrameCut.exe. Build the Windows target, configure appPath in {DefaultConfigFileName}, or set {AppPathEnvVar}. Searched:\n" +
-            string.Join("\n", RelativeBinaryCandidates.Select(c => Path.Combine(repoRoot, c))));
+        return matches.Path;
     }
 
     private static string FindRepoRoot()
@@ -1020,7 +1543,7 @@ public sealed class AppSession : IDisposable
         return null;
     }
 
-    private static void ShutdownIsolatedDaemon(string executablePath, string basicDataDirectory, string userDataDirectory)
+    private static void ShutdownIsolatedDaemon(string? executablePath, string basicDataDirectory, string userDataDirectory)
     {
         var daemonLockPath = Path.Combine(basicDataDirectory, "daemon", "daemon.lock");
         var daemonPid = TryReadDaemonProcessId(basicDataDirectory);
@@ -1029,33 +1552,36 @@ public sealed class AppSession : IDisposable
             return;
         }
 
-        try
+        if (!string.IsNullOrWhiteSpace(executablePath))
         {
-            var startInfo = new ProcessStartInfo
+            try
             {
-                FileName = executablePath,
-                WorkingDirectory = Path.GetDirectoryName(executablePath)!,
-                Arguments = $"daemon --shutdown --dataRoot=\"{basicDataDirectory}\" --userDataRoot=\"{userDataDirectory}\" --forceRouteToCLI",
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-
-            using var shutdownProcess = Process.Start(startInfo);
-            if (shutdownProcess is not null)
-            {
-                shutdownProcess.BeginOutputReadLine();
-                shutdownProcess.BeginErrorReadLine();
-                if (!shutdownProcess.WaitForExit(10_000))
+                var startInfo = new ProcessStartInfo
                 {
-                    try { shutdownProcess.Kill(entireProcessTree: true); } catch { }
+                    FileName = executablePath,
+                    WorkingDirectory = ResolveDefaultWorkingDirectory(executablePath),
+                    Arguments = $"daemon --shutdown --dataRoot=\"{basicDataDirectory}\" --userDataRoot=\"{userDataDirectory}\" --forceRouteToCLI",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                };
+
+                using var shutdownProcess = Process.Start(startInfo);
+                if (shutdownProcess is not null)
+                {
+                    shutdownProcess.BeginOutputReadLine();
+                    shutdownProcess.BeginErrorReadLine();
+                    if (!shutdownProcess.WaitForExit(10_000))
+                    {
+                        try { shutdownProcess.Kill(entireProcessTree: true); } catch { }
+                    }
                 }
             }
-        }
-        catch
-        {
-            // Fall through to PID-based cleanup.
+            catch
+            {
+                // Fall through to PID-based cleanup.
+            }
         }
 
         daemonPid ??= TryReadDaemonProcessId(basicDataDirectory);
@@ -1130,8 +1656,11 @@ public sealed class AppSession : IDisposable
         {
             try { Application.Dispose(); } catch { }
             try { Automation.Dispose(); } catch { }
-            ShutdownIsolatedDaemon(ExecutablePath, BasicDataDirectory, UserDataDirectory);
-            TryDeleteDirectory(TempRootDirectory);
+            if (_ownsDataDirectories)
+            {
+                ShutdownIsolatedDaemon(CliExecutablePath, BasicDataDirectory, UserDataDirectory);
+                TryDeleteDirectory(TempRootDirectory);
+            }
         }
     }
 }

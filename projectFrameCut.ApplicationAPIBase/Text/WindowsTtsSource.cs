@@ -2,26 +2,175 @@
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Shared;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security;
 using Windows.Media.SpeechSynthesis;
 
 namespace projectFrameCut.ApplicationAPIBase.Text;
 
-public sealed class WindowsTtsSource : ITtsSource
+public sealed class WindowsTtsSystemProvider : ITtsSystemProvider
 {
-    private const string VoiceKey = "Voice";
-    private const string RateKey = "SpeakingRate";
-    private const string PitchKey = "Pitch";
-    private const string DefaultVoice = "default";
-    private const string SapiPrefix = "sapi:";
+    public const string ProviderTypeName = "WindowsTts";
+    internal const string SapiPrefix = "sapi:";
 
-    private IReadOnlyList<EffectArgumentFieldDescriptor>? fields;
-    private readonly Dictionary<string, (string Name, string Language)> naturalVoices = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyDictionary<ITtsSystemProvider.TtsSourceDescriptor, Func<ITtsSource>>? timbres;
 
-    public IReadOnlyList<EffectArgumentFieldDescriptor> Fields => fields ??=
+    public string TypeName => ProviderTypeName;
+
+    public IReadOnlyDictionary<ITtsSystemProvider.TtsSourceDescriptor, Func<ITtsSource>> Timbres => timbres ??= BuildTimbres();
+
+    private static IReadOnlyDictionary<ITtsSystemProvider.TtsSourceDescriptor, Func<ITtsSource>> BuildTimbres()
+    {
+        var result = new Dictionary<ITtsSystemProvider.TtsSourceDescriptor, Func<ITtsSource>>();
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var voice in SpeechSynthesizer.AllVoices)
+        {
+            if (string.IsNullOrWhiteSpace(voice.Id) || !seenIds.Add(voice.Id)) continue;
+            string id = voice.Id;
+            string name = string.IsNullOrWhiteSpace(voice.DisplayName) ? id : voice.DisplayName;
+            string language = NormalizeLanguageTag(voice.Language);
+            string description = string.IsNullOrWhiteSpace(voice.Description)
+                ? $"Windows Speech ({voice.Gender})"
+                : voice.Description;
+
+            var descriptor = new ITtsSystemProvider.TtsSourceDescriptor(
+                TimbreIdentifier: id,
+                DisplayName: name,
+                Description: description,
+                MainSupportedLanguage: language,
+                AdditionalSupportedLanguages: string.Empty);
+
+            result[descriptor] = () => new WindowsSpeechTtsSource(id, name, language);
+        }
+
+        try
+        {
+            dynamic synthesizer = WindowsTtsAudioHelper.CreateSapiObject("SAPI.SpVoice");
+            try
+            {
+                foreach (var voice in WindowsTtsAudioHelper.EnumerateNaturalVoices((object)synthesizer))
+                {
+                    string timbreId = SapiPrefix + voice.Id;
+                    if (!seenIds.Add(timbreId)) continue;
+                    string rawVoiceId = voice.Id;
+                    string name = string.IsNullOrWhiteSpace(voice.Name) ? voice.Label : voice.Name;
+                    string description = string.IsNullOrWhiteSpace(voice.Label) ? "Windows SAPI Natural Voice" : voice.Label;
+                    string language = NormalizeLanguageTag(voice.Language);
+
+                    var descriptor = new ITtsSystemProvider.TtsSourceDescriptor(
+                        TimbreIdentifier: timbreId,
+                        DisplayName: name,
+                        Description: description,
+                        MainSupportedLanguage: language,
+                        AdditionalSupportedLanguages: string.Empty);
+
+                    result[descriptor] = () => new WindowsSapiNaturalTtsSource(rawVoiceId, name, language);
+                }
+            }
+            finally { Marshal.ReleaseComObject((object)synthesizer); }
+        }
+        catch (COMException ex)
+        {
+            Logger.Log(ex, "Enumerate local SAPI natural voices", nameof(WindowsTtsSystemProvider));
+        }
+
+        return result;
+    }
+
+    internal static string NormalizeLanguageTag(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        string trimmed = raw.Trim();
+        if (int.TryParse(trimmed, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int lcid) && lcid > 0)
+        {
+            try { return CultureInfo.GetCultureInfo(lcid).Name; }
+            catch (CultureNotFoundException) { }
+        }
+        return trimmed;
+    }
+}
+
+public sealed class WindowsSpeechTtsSource : ITtsSource
+{
+    public const string SynthesizerTypeName = "WindowsSpeechTts";
+
+    public WindowsSpeechTtsSource(string voiceId, string displayName, string language)
+    {
+        TimbreIdentifier = voiceId;
+        DisplayName = displayName;
+        Language = language;
+    }
+
+    public string TypeName => SynthesizerTypeName;
+    public string TimbreIdentifier { get; }
+    public string DisplayName { get; }
+    public string Language { get; }
+
+    public IReadOnlyList<EffectArgumentFieldDescriptor> Fields => WindowsTtsAudioHelper.Fields;
+
+    public async Task<IAudioSamples<float>> SynthesizeAsync(string text, IReadOnlyDictionary<string, object> arguments,
+        CancellationToken cancellationToken = default)
+    {
+        var source = (ITtsSource)this;
+        float rate = (float)source.ReadArgument(WindowsTtsAudioHelper.RateKey, arguments.GetValueOrDefault(WindowsTtsAudioHelper.RateKey));
+        float pitch = (float)source.ReadArgument(WindowsTtsAudioHelper.PitchKey, arguments.GetValueOrDefault(WindowsTtsAudioHelper.PitchKey));
+
+        using var synthesizer = new SpeechSynthesizer();
+        synthesizer.Voice = SpeechSynthesizer.AllVoices.FirstOrDefault(v =>
+            string.Equals(v.Id, TimbreIdentifier, StringComparison.OrdinalIgnoreCase)) ?? SpeechSynthesizer.DefaultVoice;
+        synthesizer.Options.SpeakingRate = rate;
+        synthesizer.Options.AudioPitch = pitch;
+
+        using var speech = await synthesizer.SynthesizeTextToStreamAsync(text).AsTask(cancellationToken).ConfigureAwait(false);
+        using var wave = new MemoryStream();
+        using (var input = speech.AsStreamForRead())
+            await input.CopyToAsync(wave, cancellationToken).ConfigureAwait(false);
+        wave.Position = 0;
+        return WindowsTtsAudioHelper.ReadPcm(wave);
+    }
+}
+
+public sealed class WindowsSapiNaturalTtsSource : ITtsSource
+{
+    public const string SynthesizerTypeName = "WindowsSapiNaturalTts";
+    private readonly string rawVoiceId;
+
+    public WindowsSapiNaturalTtsSource(string rawVoiceId, string displayName, string language)
+    {
+        this.rawVoiceId = rawVoiceId;
+        TimbreIdentifier = WindowsTtsSystemProvider.SapiPrefix + rawVoiceId;
+        DisplayName = displayName;
+        Language = language;
+    }
+
+    public string TypeName => SynthesizerTypeName;
+    public string TimbreIdentifier { get; }
+    public string DisplayName { get; }
+    public string Language { get; }
+
+    public IReadOnlyList<EffectArgumentFieldDescriptor> Fields => WindowsTtsAudioHelper.Fields;
+
+    public Task<IAudioSamples<float>> SynthesizeAsync(string text, IReadOnlyDictionary<string, object> arguments,
+        CancellationToken cancellationToken = default)
+    {
+        var source = (ITtsSource)this;
+        float rate = (float)source.ReadArgument(WindowsTtsAudioHelper.RateKey, arguments.GetValueOrDefault(WindowsTtsAudioHelper.RateKey));
+        float pitch = (float)source.ReadArgument(WindowsTtsAudioHelper.PitchKey, arguments.GetValueOrDefault(WindowsTtsAudioHelper.PitchKey));
+        return Task.Run<IAudioSamples<float>>(
+            () => WindowsTtsAudioHelper.SynthesizeNaturalVoice(text, rawVoiceId, rate, pitch, cancellationToken),
+            cancellationToken);
+    }
+}
+
+internal static class WindowsTtsAudioHelper
+{
+    public const string RateKey = "SpeakingRate";
+    public const string PitchKey = "Pitch";
+
+    public static IReadOnlyList<EffectArgumentFieldDescriptor> Fields { get; } =
     [
-        VoiceField(),
         new()
         {
             Id = RateKey, LocalizedNameKey = "Tts_SpeakingRate", DisplayName = "Speaking rate",
@@ -36,87 +185,9 @@ public sealed class WindowsTtsSource : ITtsSource
         }
     ];
 
-    private EffectArgumentFieldDescriptor VoiceField()
-    {
-        var voices = new Dictionary<string, string> { [DefaultVoice] = "System default" };
-        foreach (var voice in SpeechSynthesizer.AllVoices)
-            voices[voice.Id] = $"{voice.DisplayName} ({voice.Language})";
-        try
-        {
-            dynamic synthesizer = CreateSapiObject("SAPI.SpVoice");
-            try
-            {
-                foreach (var voice in EnumerateNaturalVoices((object)synthesizer))
-                {
-                    voices[SapiPrefix + voice.Id] = voice.Label;
-                    naturalVoices[SapiPrefix + voice.Id] = (voice.Name, voice.Language);
-                }
-            }
-            finally { Marshal.ReleaseComObject((object)synthesizer); }
-        }
-        catch (COMException ex)
-        {
-            Logger.Log(ex, "Enumerate local SAPI natural voices", nameof(WindowsTtsSource));
-        }
-        return new()
-        {
-            Id = VoiceKey, LocalizedNameKey = "Tts_Voice", DisplayName = "Voice",
-            FieldType = EffectArgumentFieldType.String, DefaultValue = DefaultVoice,
-            PresetOptions = voices.Keys.ToArray(), DataFormat = voices,
-        };
-    }
+    public static object CreateSapiObject(string progId) => Activator.CreateInstance(Type.GetTypeFromProgID(progId, throwOnError: true)!)!;
 
-    public async Task<IAudioSamples<float>> SynthesizeAsync(string text, IReadOnlyDictionary<string, object> arguments,
-        CancellationToken cancellationToken = default)
-    {
-        var source = (ITtsSource)this;
-        string voiceId = GetVoiceId(arguments);
-        float rate = (float)source.ReadArgument(RateKey, arguments.GetValueOrDefault(RateKey));
-        float pitch = (float)source.ReadArgument(PitchKey, arguments.GetValueOrDefault(PitchKey));
-        if (voiceId.StartsWith(SapiPrefix, StringComparison.Ordinal))
-            return await Task.Run(() => SynthesizeNaturalVoice(text, voiceId[SapiPrefix.Length..], rate, pitch, cancellationToken),
-                cancellationToken).ConfigureAwait(false);
-
-        using var synthesizer = new SpeechSynthesizer();
-        synthesizer.Voice = GetWindowsVoice(voiceId);
-        synthesizer.Options.SpeakingRate = rate;
-        synthesizer.Options.AudioPitch = pitch;
-        using var speech = await synthesizer.SynthesizeTextToStreamAsync(text).AsTask(cancellationToken).ConfigureAwait(false);
-        using var wave = new MemoryStream();
-        using (var input = speech.AsStreamForRead())
-            await input.CopyToAsync(wave, cancellationToken).ConfigureAwait(false);
-        wave.Position = 0;
-        return ReadPcm(wave);
-    }
-
-    public (string Name, string? Language) GetVoiceInfo(IReadOnlyDictionary<string, object> arguments)
-    {
-        string id = GetVoiceId(arguments);
-        if (id.StartsWith(SapiPrefix, StringComparison.Ordinal))
-        {
-            if (naturalVoices.TryGetValue(id, out var naturalVoice)) return naturalVoice;
-            throw new InvalidOperationException($"Local SAPI natural voice '{id[SapiPrefix.Length..]}' is unavailable.");
-        }
-        var voice = GetWindowsVoice(id);
-        return (voice.DisplayName, voice.Language);
-    }
-
-    private string GetVoiceId(IReadOnlyDictionary<string, object> arguments)
-    {
-        string id = (string)((ITtsSource)this).ReadArgument(VoiceKey, arguments.GetValueOrDefault(VoiceKey));
-        if (id != DefaultVoice && !id.StartsWith(SapiPrefix, StringComparison.Ordinal)
-            && Fields[0].DataFormat is IReadOnlyDictionary<string, string> labels)
-            return labels.FirstOrDefault(p => p.Key.StartsWith(SapiPrefix, StringComparison.Ordinal) && p.Value == id).Key ?? id;
-        return id;
-    }
-
-    private static VoiceInformation GetWindowsVoice(string id) =>
-        (id == DefaultVoice ? null : SpeechSynthesizer.AllVoices.FirstOrDefault(v => v.Id == id || v.DisplayName == id
-            || $"{v.DisplayName} ({v.Language})" == id)) ?? SpeechSynthesizer.DefaultVoice;
-
-    private static object CreateSapiObject(string progId) => Activator.CreateInstance(Type.GetTypeFromProgID(progId, throwOnError: true)!)!;
-
-    private static IEnumerable<(object Token, string Id, string Label, string Name, string Language)> EnumerateNaturalVoices(object synthesizer)
+    public static IEnumerable<(object Token, string Id, string Label, string Name, string Language)> EnumerateNaturalVoices(object synthesizer)
     {
         dynamic tokens = ((dynamic)synthesizer).GetVoices("", "");
         try
@@ -138,7 +209,7 @@ public sealed class WindowsTtsSource : ITtsSource
         finally { Marshal.ReleaseComObject((object)tokens); }
     }
 
-    private static FloatAudioSamples SynthesizeNaturalVoice(string text, string voiceId, float rate, float pitch, CancellationToken token)
+    public static FloatAudioSamples SynthesizeNaturalVoice(string text, string voiceId, float rate, float pitch, CancellationToken token)
     {
         const int pcm24kHz16BitMono = 26;
         const int sampleRate = 24000;
@@ -199,7 +270,7 @@ public sealed class WindowsTtsSource : ITtsSource
         }
     }
 
-    private static FloatAudioSamples ReadPcm(Stream wave)
+    public static FloatAudioSamples ReadPcm(Stream wave)
     {
         using var reader = new BinaryReader(wave);
         if (reader.ReadUInt32() != 0x46464952) throw new InvalidDataException("Expected a RIFF speech stream.");

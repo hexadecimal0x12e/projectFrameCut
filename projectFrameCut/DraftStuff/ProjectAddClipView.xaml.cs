@@ -22,6 +22,7 @@ public partial class ProjectAddClipView : ContentView
         ("Masks", Localized.Mask_Title),
         ("Text", Localized.DraftPage_AddClipView_AddText),
         ("Subtitles", Localized.Subtitle_Title),
+        ("Tts", Localized.Subtitle_TTS),
         ("More", Localized.DraftPage_AddClipView_AddMore)
     ];
 
@@ -55,6 +56,7 @@ public partial class ProjectAddClipView : ContentView
         _viewModel = new ProjectAddClipViewModel(ref draftPage);
         _ = _viewModel.LoadVectorComponentsAsync();
         _ = _viewModel.LoadMaskSources();
+        _ = _viewModel.LoadTtsTimbresAsync();
         BindingContext = _viewModel;
         Loaded += (_, _) =>
         {
@@ -129,6 +131,7 @@ public partial class ProjectAddClipView : ContentView
         if (e.Tag == "Graphics") _ = _viewModel.LoadVectorComponentsAsync();
         if (e.Tag == "Masks") _ = _viewModel.LoadMaskSources();
         if (e.Tag == "Text") RefreshTextStyles();
+        if (e.Tag == "Tts") _ = _viewModel.LoadTtsTimbresAsync();
         if (e.Tag == "Resources") _ = _viewModel.InitializeCatalogResourcesAsync();
     }
 

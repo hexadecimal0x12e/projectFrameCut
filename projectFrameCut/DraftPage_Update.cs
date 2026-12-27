@@ -727,11 +727,26 @@ public partial class DraftPage : ContentPage, IDraftPage
         bool noSave = IsReadonly || (change?.NoSave ?? !autoSave);
         if (!noSave) UpdateProjectSaveMetadata();
         var request = CaptureEditingDraft(draft, change, noSave, autoSave, previewOnly || change is null && !autoSave);
+        if (IsSessionSlave && !noSave && !request.PreviewOnly)
+        {
+            await EnsureEditingSessionIdentityAsync(editing, cancellationToken);
+            var scopedIds = ComputeScopedClipIdsForSlave(draft, change);
+            if (scopedIds.Count == 0)
+            {
+                if (refreshRender && GetEditingVersion() is { } currentVer)
+                    await SyncPreviewFromEditingAsync(currentVer, draft, cancellationToken);
+                return;
+            }
+            request.ScopedClipIds = scopedIds;
+            request.ClipLengths = request.ClipLengths.Where(l => scopedIds.Contains(l.Id)).ToList();
+        }
         EditingRevision version;
         using (BeginLocalEditingMutation())
         {
             version = await editing.ApplyDraftStateAsync(request, cancellationToken);
             InitializeEditingVersion(version);
+            if (request.ScopedClipIds.Count > 0)
+                RecordKnownServerClipIds(request.ScopedClipIds);
         }
         if (!noSave) ScheduleHistoryRefreshAfterEdit(editing, version, autoSave ? 3000 : 600);
         if (refreshRender) await SyncPreviewFromEditingAsync(version, draft, cancellationToken);
@@ -1083,12 +1098,28 @@ public partial class DraftPage : ContentPage, IDraftPage
                 draft = preparedDraft ?? DraftImportAndExportHelper.ExportFromDraftPage(this);
                 draft.ProjectSettings = ProjectSettingsSnapshot.Capture(ProjectInfo);
                 assets = Assets.Values.ToList();
-                if (ProjectEditing is not null) state = CaptureEditingDraft(draft, args, noSave: true);
+                if (ProjectEditing is not null)
+                    state = CaptureEditingDraft(draft, args, noSave: true);
             });
             _workspace.GetModule<TimelineModule>().ResetDraft(draft);
             _workspace.GetModule<AssetModule>().Reset(assets);
 
             var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
+            if (IsSessionSlave && state is not null)
+            {
+                await EnsureEditingSessionIdentityAsync(editing, CancellationToken.None);
+                var scopedIds = ComputeScopedClipIdsForSlave(draft, args);
+                if (scopedIds.Count > 0)
+                {
+                    state.ScopedClipIds = scopedIds;
+                    state.ClipLengths = state.ClipLengths.Where(l => scopedIds.Contains(l.Id)).ToList();
+                }
+                else
+                {
+                    if (!HasDirtySelfClipLock()) _workspace.GetModule<ProjectModule>().MarkClean();
+                    return;
+                }
+            }
             EditingRevision version;
             using (BeginLocalEditingMutation())
             {
@@ -1098,7 +1129,12 @@ public partial class DraftPage : ContentPage, IDraftPage
             ProjectInfo.NormallyExited = !version.IsDirty;
             ProjectInfo.LastChanged = DateTime.Now;
             ProjectDuration = draft.Duration;
-            if (version.IsDirty) _workspace.GetModule<ProjectModule>().MarkDirty(args?.ToString() ?? string.Empty);
+            if (IsSessionSlave || _remoteProjectSession?.IsLocalDaemon == true)
+            {
+                if (HasDirtySelfClipLock()) _workspace.GetModule<ProjectModule>().MarkDirty(args?.ToString() ?? string.Empty);
+                else _workspace.GetModule<ProjectModule>().MarkClean();
+            }
+            else if (version.IsDirty) _workspace.GetModule<ProjectModule>().MarkDirty(args?.ToString() ?? string.Empty);
             else _workspace.GetModule<ProjectModule>().MarkClean();
             if (!AlreadyDisappeared) _workspaceWindowHost.SaveLayout();
             MarkHistoryPanelDirty();

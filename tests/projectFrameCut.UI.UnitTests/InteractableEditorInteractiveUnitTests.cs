@@ -6,7 +6,7 @@ using projectFrameCut.InteractableEditor;
 using projectFrameCut.Shared;
 using EditorView = projectFrameCut.InteractableEditor.InteractableEditor;
 
-namespace projectFrameCut.UI.Tests.UnitTests;
+namespace projectFrameCut.UI.UnitTests;
 
 [TestClass]
 [TestCategory("UnitTest")]

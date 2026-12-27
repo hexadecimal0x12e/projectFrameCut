@@ -2,7 +2,7 @@ using projectFrameCut.DraftStuff;
 using projectFrameCut.Setting.SettingManager;
 using projectFrameCut.Shared;
 
-namespace projectFrameCut.UI.Tests.UnitTests;
+namespace projectFrameCut.UI.UnitTests;
 
 [TestClass]
 [TestCategory("UnitTest")]

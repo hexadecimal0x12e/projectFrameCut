@@ -221,7 +221,7 @@ namespace projectFrameCut.ApplicationAPIBase.Views.TabbedView
                 text = labelHeader.Text ?? text;
             }
 
-            return new Button
+            var button = new Button
             {
                 Text = text,
                 HorizontalOptions = LayoutOptions.Fill,
@@ -233,6 +233,8 @@ namespace projectFrameCut.ApplicationAPIBase.Views.TabbedView
                 TextColor = Color.FromArgb("#C8C8CC"),
                 AutomationId = $"{prefix}{token}"
             };
+            TabbedView.ApplyConfiguredLabelFont(button, includeFontSize: false);
+            return button;
         }
 
         private async void UpdateSelection(bool raiseEvent)

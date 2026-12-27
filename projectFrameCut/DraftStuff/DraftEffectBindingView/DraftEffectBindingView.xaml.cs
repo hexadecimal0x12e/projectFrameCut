@@ -256,6 +256,7 @@ public partial class DraftEffectBindingView : ContentView
         Graph.CancelInteraction();
         CloseMermaidImport();
         CloseGroupGraph();
+        CloseEffectTryout();
         EffectStageUI.Resolve(clip, page);
         ClipInfoBuilder.EnsureClipArgumentProvider(clip, page);
         StopStepDebug();
@@ -1255,6 +1256,7 @@ public partial class DraftEffectBindingView : ContentView
     {
         CloseMermaidImport();
         CloseGroupGraph();
+        CloseEffectTryout();
         EndPortConnection();
         _fieldTypesCts?.Cancel();
         _previewCts?.Cancel();
@@ -1620,6 +1622,18 @@ public partial class DraftEffectBindingView : ContentView
         AfterEffectBigPreview.Source = node.PreviewImage;
 
         PropertiesPanel.Children.Add(new Label { Text = node.DisplayName, FontAttributes = FontAttributes.Bold, HorizontalOptions = LayoutOptions.Center });
+        if (node.Provider is not null && node.Kind == NodeKind.Effect
+            && node.Provider is not (MixtureSourceProvider or AudioMixtureSourceProvider or ClipArgumentProvider or RenderOutputProvider or AudioOutputProvider))
+        {
+            var tryoutButton = new Button
+            {
+                Text = Localized.Effect_Tryout,
+                FontSize = 12,
+                HorizontalOptions = LayoutOptions.Center,
+            };
+            tryoutButton.Clicked += (_, _) => OpenEffectTryout(node.Provider, nodeScoped: true);
+            PropertiesPanel.Children.Add(tryoutButton);
+        }
         PropertiesPanel.Children.Add(_selectedNodeDiagnostics);
         UpdateSelectedNodeDiagnostics();
 
@@ -1744,6 +1758,8 @@ public partial class DraftEffectBindingView : ContentView
             }));
             if (node.Kind == NodeKind.Effect && !IsMixturePlaceholder(node.Provider) && !IsCompositionMixture(node.Provider))
                 actions.Add((Localized.DraftPage_ContextMenu_Delete, () => RemoveEffect(node)));
+            if (node.Provider is not (MixtureSourceProvider or AudioMixtureSourceProvider or ClipArgumentProvider or RenderOutputProvider or AudioOutputProvider))
+                actions.Add((Localized.Effect_Tryout, () => OpenEffectTryout(node.Provider, nodeScoped: true)));
             actions.Add((Localized.Effect_ToggleParamDirection, () => ToggleParamDirection(node)));
         }
         void Run(Action action)
@@ -2437,6 +2453,7 @@ public partial class DraftEffectBindingView : ContentView
         _closing = true;
         CloseMermaidImport();
         CloseGroupGraph();
+        CloseEffectTryout();
         UnsubscribeFromPageEvents();
         EndPortConnection();
         IsEnabled = false;

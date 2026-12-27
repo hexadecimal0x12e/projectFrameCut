@@ -451,6 +451,8 @@ Save-Project
 | `Remove-ProjectClipEffectBinding -ClipId ... [-ProviderId ...] -FieldId ...` | 断开输入，恢复字段的静态值 |
 | `Clear-ProjectClipEffectBinding -ClipId ... [-ProviderId ...] [-OutputFieldId ...] [-Pipeline ...]` | 断开整图、单节点的全部连线，或指定输出端口的全部出线 |
 | `Copy-ProjectClipEffectStage -ClipId ... -TargetClipId ... [-Stage ...]` | 把来源 Clip 指定 Stage 的全部 Effect 覆盖到目标 Clip 的同 Stage（重新生成节点 ID 并重映射内部绑定） |
+| `Invoke-ProjectEffectTryout -TypeName ... [-Inputs ...] [-Stage ...] [-ImplementType ...]` | 单独试运行一个 `IEffectProvider`，自由控制输入并返回全部输出（含多输出端口与 PNG 预览路径）；也支持 `-ClipId ... -ProviderId ...` 直接试用现有节点 |
+| `Invoke-ProjectEffectStepDebug -ClipId ... [-Stage ...] [-FrameIndex ...]` | 对指定 Clip 的某个 Stage 执行单步调试，按执行顺序返回每个激活节点的只读输入/输出（含 `ValueKind`、`JsonValue`、PNG 预览路径和音频 WAV 路径）以及诊断信息 |
 | `Set-ProjectClipEffectOutput -ClipId ... [-ProviderId ...] [-OutputFieldId ...] [-Pipeline ...]` | 选择最终输出；不指定 provider 时清除该管线的输出 |
 | `Get-ProjectClipArgument -ClipId ... [-FieldId ...]` | 查询该 Clip 实际支持的参数及绑定 |
 | `Set-ProjectClipArgument -ClipId ... [-Fields ...] [-ResetToDefaults]` | 设置 Clip 参数静态覆盖，或恢复使用 Clip 自身的值 |

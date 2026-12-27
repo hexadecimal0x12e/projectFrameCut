@@ -613,9 +613,103 @@
                     <Button AutomationId="AddClip_NewSubtitleButton" Text="{l:Localized Key=Subtitle_New}" Command="{Binding NewSubtitleCommand}" />
                     <Button Text="{l:Localized Key=Subtitle_Import}" Command="{Binding ImportSubtitleCommand}" />
                     <Button Text="{Binding CanGenerateSubtitles, Converter={toolkit:BoolToObjectConverter TrueObject={l:Localized Key=Subtitle_AsrGenerate}, FalseObject={l:Localized Key=Subtitle_AsrGenerateDisabled}}}" Command="{Binding GenerateSubtitleCommand}" IsEnabled="{Binding CanGenerateSubtitles}" />
-                    <Button Text="{l:Localized Key=Subtitle_TTS}" Command="{Binding AddTtsClipCommand}" IsVisible="{Binding CanAddTtsClip}"/>
                 </VerticalStackLayout>
             </ScrollView>
+        </tv:TabbedViewItem>
+        <tv:TabbedViewItem Header="{l:Localized Key=Subtitle_TTS}" Tag="Tts" x:Name="TtsTab" x:FieldModifier="public">
+            <Grid RowDefinitions="Auto,*" RowSpacing="8" Margin="8">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                    <Picker Grid.Column="0"
+                            WidthRequest="210"
+                            HorizontalOptions="Start"
+                            ItemsSource="{Binding AvailableTtsLanguages}"
+                            SelectedIndex="{Binding SelectedTtsLanguageIndex, Mode=TwoWay}"/>
+                    <Button Grid.Column="2"
+                            Text="↻"
+                            FontSize="18"
+                            WidthRequest="40"
+                            HeightRequest="34"
+                            ToolTipProperties.Text="{l:Localized Key=DraftSettingPage_ExternalSources_Refresh}"
+                            Command="{Binding RefreshTtsTimbresCommand}"/>
+                </Grid>
+                <CollectionView Grid.Row="1"
+                                x:Name="TtsTimbresCollectionView"
+                                ItemsSource="{Binding FilteredTtsTimbres}"
+                                SelectionMode="None"
+                                SizeChanged="OnCollectionViewSizeChanged">
+                    <CollectionView.ItemsLayout>
+                        <GridItemsLayout Orientation="Vertical" Span="4" VerticalItemSpacing="8" HorizontalItemSpacing="8"/>
+                    </CollectionView.ItemsLayout>
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate x:DataType="viewmodels:TtsTimbreItemViewModel">
+                            <Border StrokeThickness="1"
+                                    Stroke="{AppThemeBinding Light=#C7D2FE, Dark=#374151}"
+                                    BackgroundColor="{AppThemeBinding Light=#F5F5F5, Dark=#1a1a1a}"
+                                    HeightRequest="160"
+                                    WidthRequest="180"
+                                    StrokeShape="RoundRectangle 8">
+                                <Grid RowDefinitions="*,Auto">
+                                    <VerticalStackLayout Grid.Row="0" Padding="10" Spacing="3">
+                                        <Label Text="{Binding DisplayName}"
+                                               ToolTipProperties.Text="{Binding DisplayName}"
+                                               FontAttributes="Bold"
+                                               LineBreakMode="TailTruncation"
+                                               MaxLines="2"/>
+                                        <Label Text="{Binding Description}"
+                                               ToolTipProperties.Text="{Binding Description}"
+                                               FontSize="12"
+                                               Opacity="0.8"
+                                               LineBreakMode="TailTruncation"
+                                               MaxLines="2"/>
+                                        <Label Text="{Binding ProviderDisplay}"
+                                               ToolTipProperties.Text="{Binding ProviderDisplay}"
+                                               FontSize="11"
+                                               Opacity="0.65"
+                                               LineBreakMode="TailTruncation"
+                                               MaxLines="1"/>
+                                    </VerticalStackLayout>
+                                    <Grid Grid.Row="1"
+                                          BackgroundColor="{AppThemeBinding Light=#E0E0E0, Dark=#333333}"
+                                          ColumnDefinitions="*,38,44"
+                                          Padding="4"
+                                          ColumnSpacing="4">
+                                        <Label Grid.Column="0"
+                                               Text="{Binding MainSupportedLanguageDisplayName}"
+                                               ToolTipProperties.Text="{Binding LanguageDisplay}"
+                                               Margin="4,0,0,0"
+                                               FontSize="11"
+                                               VerticalOptions="Center"
+                                               LineBreakMode="TailTruncation"
+                                               MaxLines="1"/>
+                                        <Button Grid.Column="1"
+                                                Text="👂"
+                                                CornerRadius="4"
+                                                Padding="0"
+                                                HeightRequest="32"                                            
+                                                IsEnabled="{Binding CanPreview}"
+                                                ToolTipProperties.Text="{Binding PreviewTooltip}"
+                                                Command="{Binding PreviewCommand}"/>
+                                        <Button Grid.Column="2"
+                                                Text="➕"
+                                                CornerRadius="4"
+                                                Padding="0"
+                                                HeightRequest="32"
+                                                ToolTipProperties.Text="{l:Localized Key=DraftPage_CenterMenuBar_AddClip}"
+                                                Command="{Binding AddCommand}"/>
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+                    <CollectionView.EmptyView>
+                        <Label Text="{l:Localized Key=AssetPage_SearchNoResult}"
+                               FontSize="14"
+                               HorizontalOptions="Center"
+                               VerticalOptions="Center"
+                               Margin="20"/>
+                    </CollectionView.EmptyView>
+                </CollectionView>
+            </Grid>
         </tv:TabbedViewItem>
         <tv:TabbedViewItem Header="{l:Localized Key=DraftPage_AddClipView_AddMore}" Tag="More" x:Name="AddMoreTab" x:FieldModifier="public">
             <ScrollView Orientation="Horizontal">

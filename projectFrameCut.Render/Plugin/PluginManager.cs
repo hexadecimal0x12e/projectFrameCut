@@ -242,6 +242,10 @@ namespace projectFrameCut.Render.Plugin
                     textClip.InitializeTextEntries();
                 }
                 else clip.ExtraData = dto?.MetaData ?? new();
+                if (clip is TtsClip ttsClip)
+                {
+                    ttsClip.InitializeTtsSource();
+                }
                 clip.Rotation = VideoClipRotation.Normalize(dto?.Rotation ?? 0);
                 clip.Opacity = dto?.Opacity ?? 1;
                 if (clip is IVectorContentClip vectorClip)
@@ -562,6 +566,98 @@ namespace projectFrameCut.Render.Plugin
                 .Select(p => p.Value())
             .Concat(ExternalMaskSourceRegistry.List().Sources.Select(s => new RemoteRpcMaskSource(s)))
             .Concat(ProjectExternalSourceRuntime.Current.GetMaskSources().Select(s => new ProjectExternalMaskSource(s.ClientId, s)));
+
+        public readonly record struct RegisteredTtsTimbre(
+            string PluginId,
+            string ProviderTypeName,
+            ITtsSystemProvider.TtsSourceDescriptor Descriptor,
+            Func<ITtsSource> Factory);
+
+        /// <summary>
+        /// Lists all available TTS timbres across all loaded plugins and their <see cref="ITtsSystemProvider"/> instances.
+        /// </summary>
+        public static IReadOnlyList<RegisteredTtsTimbre> GetAvailableTtsTimbres()
+        {
+            var result = new List<RegisteredTtsTimbre>();
+            foreach (var plugin in LoadedPlugins.Values)
+            {
+                IReadOnlyDictionary<string, Func<ITtsSystemProvider>> providers;
+                try { providers = plugin.TtsSystemProvider; }
+                catch (Exception ex)
+                {
+                    Log(ex, $"Enumerate TTS system providers of plugin '{plugin.PluginID}'", nameof(PluginManager));
+                    continue;
+                }
+                foreach (var (providerTypeName, createProvider) in providers)
+                {
+                    try
+                    {
+                        var provider = createProvider();
+                        if (provider is null) continue;
+                        provider.Initialize();
+                        foreach (var (descriptor, createSource) in provider.Timbres)
+                        {
+                            if (string.IsNullOrWhiteSpace(descriptor.TimbreIdentifier) || createSource is null) continue;
+                            result.Add(new RegisteredTtsTimbre(plugin.PluginID, providerTypeName, descriptor, createSource));
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Log(ex, $"Enumerate TTS timbres from provider '{providerTypeName}' of plugin '{plugin.PluginID}'", nameof(PluginManager));
+                    }
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Finds a registered TTS timbre matching the given identifier (and optional provider/plugin hints).
+        /// </summary>
+        public static RegisteredTtsTimbre? TryFindTtsTimbre(string? timbreIdentifier, string? providerTypeName = null, string? pluginId = null)
+        {
+            var timbres = GetAvailableTtsTimbres();
+            if (timbres.Count == 0) return null;
+
+            bool MatchesScope(RegisteredTtsTimbre item) =>
+                (string.IsNullOrWhiteSpace(pluginId) || string.Equals(item.PluginId, pluginId, StringComparison.Ordinal))
+                && (string.IsNullOrWhiteSpace(providerTypeName) || string.Equals(item.ProviderTypeName, providerTypeName, StringComparison.Ordinal));
+
+            if (!string.IsNullOrWhiteSpace(timbreIdentifier))
+            {
+                var exactScoped = timbres.FirstOrDefault(t => MatchesScope(t)
+                    && string.Equals(t.Descriptor.TimbreIdentifier, timbreIdentifier, StringComparison.Ordinal));
+                if (exactScoped.Factory is not null) return exactScoped;
+
+                var exact = timbres.FirstOrDefault(t =>
+                    string.Equals(t.Descriptor.TimbreIdentifier, timbreIdentifier, StringComparison.Ordinal));
+                if (exact.Factory is not null) return exact;
+
+                var ignoreCase = timbres.FirstOrDefault(t =>
+                    string.Equals(t.Descriptor.TimbreIdentifier, timbreIdentifier, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(t.Descriptor.DisplayName, timbreIdentifier, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals($"{t.Descriptor.DisplayName} ({t.Descriptor.MainSupportedLanguage})", timbreIdentifier, StringComparison.OrdinalIgnoreCase));
+                if (ignoreCase.Factory is not null) return ignoreCase;
+            }
+            else if (!string.IsNullOrWhiteSpace(providerTypeName))
+            {
+                var fallbackScoped = timbres.FirstOrDefault(MatchesScope);
+                if (fallbackScoped.Factory is not null) return fallbackScoped;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Creates and initializes an <see cref="ITtsSource"/> for the specified timbre identifier.
+        /// </summary>
+        public static ITtsSource? TryCreateTtsSource(string? timbreIdentifier, string? providerTypeName = null, string? pluginId = null)
+        {
+            if (TryFindTtsTimbre(timbreIdentifier, providerTypeName, pluginId) is not { Factory: not null } entry)
+                return null;
+            var source = entry.Factory();
+            source?.Initialize();
+            return source;
+        }
 
         public static IVideoWriter CreateVideoWriter(string codec)
         {

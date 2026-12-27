@@ -21,5 +21,12 @@
 			<Static>True</Static>
 		</Using>
 		<Using Include="System.Half" Alias="float16" />
+		<InternalsVisibleTo Include="projectFrameCut.Render.Contracts.Tests" />
+		<InternalsVisibleTo Include="projectFrameCut.Contracts.Tests" />
+		<InternalsVisibleTo Include="projectFrameCut.Editing.Tests" />
+		<InternalsVisibleTo Include="projectFrameCut.Frontend.Tests" />
+		<InternalsVisibleTo Include="projectFrameCut.Render.Tests" />
+		<InternalsVisibleTo Include="projectFrameCut.UI.Tests" />
+		<InternalsVisibleTo Include="projectFrameCut.UI.UnitTests" />
 	</ItemGroup>
 </Project>

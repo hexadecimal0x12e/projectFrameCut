@@ -714,11 +714,11 @@ public partial class DraftPage
                     checkedClient = null;
                     supported = false;
                 }
-                if (externalRpcUiAllowed != allowed)
+                if (externalRpcUiAllowed != (allowed && !IsSessionSlave))
                 {
-                    await MainThread.InvokeOnMainThreadAsync(() => UpdateExternalRpcUi(allowed));
+                    await MainThread.InvokeOnMainThreadAsync(() => UpdateExternalRpcUi(allowed && !IsSessionSlave));
                 }
-                if (!allowed) continue;
+                if (!allowed || IsSessionSlave) continue;
                 if (AlreadyDisappeared || !RenderRpcBootstrap.SupportsCliRenderProcess) continue;
                 var client = GetRenderWorkerClient();
                 if (client is null) continue;

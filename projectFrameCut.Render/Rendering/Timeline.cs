@@ -303,11 +303,16 @@ namespace projectFrameCut.Render.Rendering
                         : ValueProviderFrameContext.ObserveNodes(ObserveNode);
                     if (TransformProcessing.IsCanvasFrame(srcFrame.Clip))
                     {
-                        result = EffectPictureProcessing.Mix(PreviewSourceFrameContext.ReadingRaw || ignoreMixture ? ClassicOverlayMixture.Default
-                                : srcFrame.ParentClip.MixtureInstance ?? ClassicOverlayMixture.Default,
+                        var canvasMixer = PreviewSourceFrameContext.ReadingRaw || ignoreMixture ? ClassicOverlayMixture.Default
+                            : srcFrame.ParentClip.MixtureInstance ?? ClassicOverlayMixture.Default;
+                        result = EffectPictureProcessing.Mix(canvasMixer,
                             result ?? Track(transparentBackground ? PictureFP16.GenerateSolidColor(targetWidth, targetHeight, Half.Zero, Half.Zero, Half.Zero, Half.Zero) : FallBackImageGetter(targetWidth, targetHeight)),
                             srcFrame.Clip, targetPPB, 0, 0, targetWidth, targetHeight);
                         Track(result);
+                        if (AfterEffectCallback is not null && result is not null
+                            && canvasMixer is not (DynamicMixtureGraph or FullDynamicMixturePipeline)
+                            && !string.IsNullOrWhiteSpace(canvasMixer.BindedEffectProvidingSystemID))
+                            ObserveNode(canvasMixer, result);
                         if (!PreviewSourceFrameContext.ReadingRaw)
                             srcFrame.ParentClip.EffectStagePlan?.Complete(srcFrame.ParentClip, EffectStage.Composition, frameIndex);
                         continue;
@@ -497,7 +502,14 @@ namespace projectFrameCut.Render.Rendering
                             targetWidth,
                             targetHeight);
                     }
-                    if (result is not null) Track(result);
+                    if (result is not null)
+                    {
+                        Track(result);
+                        if (AfterEffectCallback is not null
+                            && mixer is not (DynamicMixtureGraph or FullDynamicMixturePipeline)
+                            && !string.IsNullOrWhiteSpace(mixer.BindedEffectProvidingSystemID))
+                            ObserveNode(mixer, result);
+                    }
                     if (!PreviewSourceFrameContext.ReadingRaw)
                         srcFrame.ParentClip.EffectStagePlan?.Complete(srcFrame.ParentClip, EffectStage.Composition, frameIndex);
                 }

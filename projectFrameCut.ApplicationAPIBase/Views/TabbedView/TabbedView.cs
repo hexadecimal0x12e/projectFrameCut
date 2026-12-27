@@ -356,6 +356,7 @@ namespace projectFrameCut.ApplicationAPIBase.Views.TabbedView
                     TextColor = Colors.Black,
                     AutomationId = $"{prefix}{token}_Label"
                 };
+                ApplyConfiguredLabelFont(headerButton, includeFontSize: true);
                 headerButton.Clicked += (s, e) =>
                 {
                     SelectedIndex = index;
@@ -382,6 +383,59 @@ namespace projectFrameCut.ApplicationAPIBase.Views.TabbedView
             border.GestureRecognizers.Add(tapGesture);
 
             return border;
+        }
+
+        // WinUI styles omit an implicit Button style, so tab header Buttons fall back to
+        // the platform default font unless we copy the configured Label font properties.
+        internal static void ApplyConfiguredLabelFont(Button button, bool includeFontSize)
+        {
+            if (Microsoft.Maui.Controls.Application.Current?.Resources is not ResourceDictionary resources)
+                return;
+
+            var labelStyle = GetImplicitStyle(resources, typeof(Label));
+            if (labelStyle is null)
+                return;
+
+            var buttonStyle = GetImplicitStyle(resources, typeof(Button));
+            if ((buttonStyle is null || !TryGetSetterValue<object>(buttonStyle, Button.FontFamilyProperty, out _)) &&
+                TryGetSetterValue<string>(labelStyle, Label.FontFamilyProperty, out var fontFamily) &&
+                !string.IsNullOrEmpty(fontFamily))
+            {
+                button.FontFamily = fontFamily;
+            }
+
+            if (includeFontSize &&
+                (buttonStyle is null || !TryGetSetterValue<object>(buttonStyle, Button.FontSizeProperty, out _)) &&
+                TryGetSetterValue<double>(labelStyle, Label.FontSizeProperty, out var fontSize))
+            {
+                button.FontSize = fontSize;
+            }
+        }
+
+        private static Style? GetImplicitStyle(ResourceDictionary resources, Type targetType)
+        {
+            var key = targetType.FullName;
+            if (!string.IsNullOrEmpty(key) && resources.TryGetValue(key, out var value) && value is Style style)
+                return style;
+            return null;
+        }
+
+        private static bool TryGetSetterValue<T>(Style style, BindableProperty property, out T result)
+        {
+            for (Style? current = style; current is not null; current = current.BasedOn)
+            {
+                foreach (var setter in current.Setters)
+                {
+                    if (setter.Property == property && setter.Value is T typed)
+                    {
+                        result = typed;
+                        return true;
+                    }
+                }
+            }
+
+            result = default!;
+            return false;
         }
 
         private async void UpdateSelection()

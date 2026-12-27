@@ -77,7 +77,14 @@ namespace projectFrameCut.Render.ClipsAndTracks
                 ? new Dictionary<string, object>()
                 : new Dictionary<string, object>(clip.ExtraData);
             data[SourceClipIdKey] = clip.Id.ToString("D");
-            if (clip is TtsClip tts) data[TtsClip.SourceKey] = tts.SourceId;
+            if (clip is TtsClip tts)
+            {
+                data[TtsClip.SourceKey] = tts.SourceId;
+                if (!string.IsNullOrWhiteSpace(tts.EffectiveTimbreIdentifier))
+                    data[TtsClip.TimbreKey] = tts.EffectiveTimbreIdentifier;
+                if (!string.IsNullOrWhiteSpace(tts.ProviderPlugin))
+                    data[TtsClip.PluginKey] = tts.ProviderPlugin;
+            }
             if (clip is VirtualSourceAudioClip virtualAudio) VirtualSourceAudioClip.WriteMetadata(data, virtualAudio);
             data[GeneratedFromVideoKey] = clip.ClipType == ClipMode.VideoClip;
             data[EnabledKey] = ReadBool(data, EnabledKey, true);
@@ -113,7 +120,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
                 Log(ex, $"Initialize soundtrack {track.Id}; using silence", nameof(SoundTrackMetadata));
             }
             if (IsSourceUnavailable(track.ExtraData)) return;
-            if (track.ExtraData?.ContainsKey(TtsClip.SourceKey) == true) return;
+            if (track.ExtraData?.ContainsKey(TtsClip.TimbreKey) == true || track.ExtraData?.ContainsKey(TtsClip.SourceKey) == true) return;
             var clip = new SoundTrackToClipWrapper
             {
                 Id = Guid.TryParse(track.Id, out var id) ? id : ReadSourceClipId(track.ExtraData) ?? Guid.NewGuid(),
@@ -258,7 +265,7 @@ namespace projectFrameCut.Render.ClipsAndTracks
         public IClip? OwnerClip { get; set; }
         public Dictionary<string, object> ExtraData { get; set; }
 
-        private bool IsTts => ExtraData?.ContainsKey(TtsClip.SourceKey) == true;
+        private bool IsTts => ExtraData?.ContainsKey(TtsClip.TimbreKey) == true || ExtraData?.ContainsKey(TtsClip.SourceKey) == true;
         private bool IsVirtual => VirtualSource is not null || ExtraData?.ContainsKey(VirtualSourceAudioClip.TypeKey) == true;
         public bool NeedFilePath => !IsTts && !IsVirtual;
         public string? FilePath { get; set; }

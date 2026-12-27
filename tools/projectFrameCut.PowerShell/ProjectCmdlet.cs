@@ -46,7 +46,7 @@ public abstract class ProjectCmdlet : CancellableCmdlet
                 or "WarningAction" or "InformationAction" or "ProgressAction" or "ErrorVariable" or "WarningVariable" or "InformationVariable"
                 or "OutVariable" or "OutBuffer" or "PipelineVariable")
                 continue;
-            values[key] = key is "FilePath" or "CoverFilePath"
+            values[key] = key is "FilePath" or "CoverFilePath" or "OutputDirectory"
                 ? GetUnresolvedProviderPathFromPSPath((string)value)
                 : Normalize(value);
         }

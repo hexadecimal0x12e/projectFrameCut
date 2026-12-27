@@ -343,7 +343,7 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<InternalsVisibleTo Include="projectFrameCut.UI.Tests" />
+		<InternalsVisibleTo Include="projectFrameCut.UI.UnitTests" />
 	</ItemGroup>
 
 	<ItemGroup Condition="'$(TargetFramework)' == 'net11.0'">

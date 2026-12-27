@@ -7,7 +7,7 @@ using projectFrameCut.Setting.SettingManager;
 using WinUiApplication = Microsoft.UI.Xaml.Application;
 using WinUiDispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue;
 
-namespace projectFrameCut.UI.Tests;
+namespace projectFrameCut.UI.UnitTests;
 
 /// <summary>
 /// Initializes an isolated headless MAUI Controls + SettingsManager + WinUI 3 STA thread environment

@@ -39,7 +39,9 @@ public partial class ClipInfoBuilder
     private const string SolidColorUseFixedOutputSizeKey = "SolidColorUseFixedOutputSize";
 
     private static bool IsTtsSourceClip(ClipElementUI clip) => clip.ClipType == ClipMode.AudioClip
-        && (clip.TypeName == nameof(TtsClip) || clip.ExtraData?.ContainsKey(TtsClip.SourceKey) == true);
+        && (clip.TypeName == nameof(TtsClip)
+            || clip.ExtraData?.ContainsKey(TtsClip.TimbreKey) == true
+            || clip.ExtraData?.ContainsKey(TtsClip.SourceKey) == true);
 
     private async Task<View> BuildSourcePropertiesTab(ClipElementUI clip, EventHandler<PropertyPanelPropertyChangedEventArgs> handler)
     {
@@ -108,8 +110,17 @@ public partial class ClipInfoBuilder
     private View BuildTtsSourceProperties(ClipElementUI clip, EventHandler<PropertyPanelPropertyChangedEventArgs> handler)
     {
         string text = clip.ExtraData?.GetValueOrDefault(TtsClip.TextKey)?.ToString() ?? "";
+        string? timbreId = clip.ExtraData?.GetValueOrDefault(TtsClip.TimbreKey)?.ToString();
+        string? providerId = clip.ExtraData?.GetValueOrDefault(TtsClip.SourceKey)?.ToString();
+        string? pluginId = clip.ExtraData?.GetValueOrDefault(TtsClip.PluginKey)?.ToString();
+        var timbreInfo = PluginManager.TryFindTtsTimbre(timbreId, providerId, pluginId);
+        string timbreLabel = timbreInfo is { Descriptor: var d }
+            ? string.IsNullOrWhiteSpace(d.MainSupportedLanguage) ? d.DisplayName : $"{d.DisplayName} ({d.MainSupportedLanguage})"
+            : !string.IsNullOrWhiteSpace(timbreId) ? timbreId : providerId ?? TtsClip.DefaultSource;
+
         var panel = new PropertyPanelBuilder()
         .AddText(new Label { Text = PPLocalizedResources.Tts_CopyrightWarning, TextColor = Colors.Yellow, FontSize = 16 })
+        .AddText((PropertyPanelItemLabel)PPLocalizedResources.Tts_Voice, (PropertyPanelItemLabel)timbreLabel)
         .AddCustomChild(PPLocalizedResources.Tts_DefaultText, update =>
         {
             var editor = new Editor { Text = text, MinimumHeightRequest = 90, AutoSize = EditorAutoSizeOption.TextChanges };
@@ -153,64 +164,22 @@ public partial class ClipInfoBuilder
     private static async Task PreviewTtsAsync(ClipElementUI clip, string? text, CancellationToken token)
     {
         var dto = CreateArgumentDto(clip);
-        using var wave = new MemoryStream();
-        await Task.Run(async () =>
+        var (source, arguments, resolvedText) = await Task.Run(() =>
         {
             using var owner = (TtsClip)PluginManager.CreateClip(JsonSerializer.SerializeToElement(dto));
-            var (source, arguments) = owner.GetSynthesisSettings();
-            if (string.IsNullOrWhiteSpace(text))
+            var (ttsSource, ttsArgs) = owner.GetSynthesisSettings();
+            string finalText = text ?? "";
+            if (string.IsNullOrWhiteSpace(finalText))
             {
-                var voice = source is projectFrameCut.ApplicationAPIBase.Text.WindowsTtsSource windows
-                    ? windows.GetVoiceInfo(arguments) : (Name: owner.SourceId, Language: (string?)null);
-                var locales = ISimpleLocalizerBase_PropertyPanel.GetMapping();
-                var locale = voice.Language is { Length: > 0 } language ? locales.GetValueOrDefault(language) : null;
-                if (locale is null && voice.Language is { Length: > 0 } tag)
-                {
-                    string root = tag.Split('-')[0];
-                    if (tag is "zh-HK" or "zh-MO" or "zh-Hant") locale = locales.GetValueOrDefault("zh-TW");
-                    locale ??= locales.FirstOrDefault(p => p.Key.Split('-')[0].Equals(root, StringComparison.OrdinalIgnoreCase)).Value;
-                }
-                text = (locale ?? locales["en-US"]).Tts_PreviewText(voice.Name);
+                var timbre = PluginManager.TryFindTtsTimbre(ttsSource.TimbreIdentifier, owner.SourceId, owner.ProviderPlugin);
+                var voice = timbre is { Descriptor: var d }
+                    ? (Name: d.DisplayName, Language: string.IsNullOrWhiteSpace(d.MainSupportedLanguage) ? (string?)null : d.MainSupportedLanguage)
+                    : (Name: string.IsNullOrWhiteSpace(ttsSource.TimbreIdentifier) ? owner.SourceId : ttsSource.TimbreIdentifier, Language: (string?)null);
+                finalText = TtsPreviewService.ResolvePreviewText(voice.Name, voice.Language);
             }
-            var samples = await source.SynthesizeAsync(text, arguments, token).ConfigureAwait(false);
-            int count = samples.SampleCount;
-            if (count == 0) return;
-            var channels = Enumerable.Range(0, samples.channelCount).Select(samples.GetSamples).ToArray();
-            short blockAlign = checked((short)(channels.Length * sizeof(short)));
-            int bytes = checked(count * blockAlign);
-            wave.Capacity = checked(44 + bytes);
-            using var writer = new BinaryWriter(wave, Encoding.UTF8, leaveOpen: true);
-            writer.Write("RIFF"u8);
-            writer.Write(36 + bytes);
-            writer.Write("WAVEfmt "u8);
-            writer.Write(16);
-            writer.Write((short)1);
-            writer.Write((short)channels.Length);
-            writer.Write(samples.SamplePerSecond);
-            writer.Write(samples.SamplePerSecond * blockAlign);
-            writer.Write(blockAlign);
-            writer.Write((short)16);
-            writer.Write("data"u8);
-            writer.Write(bytes);
-            for (int i = 0; i < count; i++)
-            {
-                if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
-                foreach (var channel in channels)
-                    writer.Write((short)Math.Clamp(channel[i] * 32768f, short.MinValue, short.MaxValue));
-            }
+            return (ttsSource, ttsArgs, finalText);
         }, token);
-        if (wave.Length == 0) return;
-        token.ThrowIfCancellationRequested();
-        wave.Position = 0;
-        using var input = wave.AsRandomAccessStream();
-        using var media = global::Windows.Media.Core.MediaSource.CreateFromStream(input, "audio/wav");
-        using var player = new global::Windows.Media.Playback.MediaPlayer();
-        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        player.MediaEnded += (_, _) => completion.TrySetResult();
-        player.MediaFailed += (_, e) => completion.TrySetException(new InvalidOperationException(e.ErrorMessage));
-        player.Source = media;
-        player.Play();
-        await completion.Task.WaitAsync(token);
+        await TtsPreviewService.PlayAsync(source, arguments, resolvedText, token);
     }
 #endif
 

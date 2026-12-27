@@ -14,21 +14,21 @@ internal static class CliProcessLauncher
             ? [Assembly.GetExecutingAssembly().Location]
             : [Environment.ProcessPath];
 #elif WINDOWS
+        List<string> candidates = [];
+        if (worker is not null && FindWorkerAppHost(worker) is { } appHost)
+            candidates.Add(appHost);
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, "pjfc-cli.exe"));
         try
         {
-            string[] candidates =
-            [
-                Path.Combine(AppContext.BaseDirectory, "pjfc-cli.exe"),
-                $"projectFrameCutCompatible_{AppInfo.PackageName}_{Assembly.GetExecutingAssembly().GetName().Version}.exe",
-            ];
-            return worker is not null && FindWorkerAppHost(worker) is { } appHost
-                ? [appHost, .. candidates]
-                : candidates;
+            candidates.Add($"projectFrameCutCompatible_{AppInfo.PackageName}_{Assembly.GetExecutingAssembly().GetName().Version}.exe");
         }
         catch
         {
-            return [Path.Combine(AppContext.BaseDirectory, "pjfc-cli.exe"), Environment.GetCommandLineArgs()[0]];
+            var fallback = Environment.GetCommandLineArgs().FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(fallback))
+                candidates.Add(fallback);
         }
+        return candidates;
 
 #elif MACOS
         return [Path.Combine(Foundation.NSBundle.MainBundle.BundlePath, "Contents", "MacOS", "projectFrameCut_cli")];

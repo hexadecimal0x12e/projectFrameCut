@@ -70,6 +70,7 @@ internal class IsolatedPluginProxy : IPluginBase
     public Dictionary<string, Func<IMaskSource>> MaskSourceProvider => Inner.MaskSourceProvider;
     public Dictionary<string, Func<IVirtualVideoSource>> VirtualVideoSourceProvider => Inner.VirtualVideoSourceProvider;
     public Dictionary<string, Func<IVirtualAudioSource>> VirtualAudioSourceProvider => Inner.VirtualAudioSourceProvider;
+    public IReadOnlyDictionary<string, Func<ITtsSystemProvider>> TtsSystemProvider => Inner.TtsSystemProvider;
 
     public string? ReadLocalizationItem(string key, string locate) => Inner.ReadLocalizationItem(key, locate);
     public IClip ClipCreator(JsonElement element) => _client.CreateClip(element);

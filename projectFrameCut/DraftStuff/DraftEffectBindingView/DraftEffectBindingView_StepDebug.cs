@@ -1,5 +1,6 @@
 using Microsoft.Maui.Controls.Shapes;
 using projectFrameCut.ApplicationPluginBase.Effect;
+using projectFrameCut.Render.Compose;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Shared;
@@ -10,7 +11,22 @@ namespace projectFrameCut.DraftStuff;
 public partial class DraftEffectBindingView
 {
     private sealed record StepValue(string Text, ImageSource? Image, bool Inactive);
-    private sealed record StepPortRow(string Kind, string Name, string TypeName, string Value, string? Source, bool Inactive);
+
+    private sealed record StepInputPort(
+        string Key,
+        string Kind,
+        string DisplayName,
+        string TypeName,
+        EffectArgumentFieldType FieldType,
+        bool IsAnchor,
+        EffectBindingPreviewValue Value,
+        string? Source);
+
+    private sealed record StepOutputPort(
+        string Key,
+        string DisplayName,
+        EffectArgumentFieldType FieldType,
+        EffectBindingPreviewValue Value);
 
     /// <summary>管线单步执行时被激活的一个节点，以及该步骤各接口的取值。</summary>
     private sealed class StepRecord
@@ -20,8 +36,9 @@ public partial class DraftEffectBindingView
         public string Title = "";
         public string SubTitle = "";
         public bool Inactive;
-        public Dictionary<string, StepValue> Outputs = new();
-        public List<StepPortRow> Ports = [];
+        public string? Error;
+        public List<StepInputPort> Inputs = [];
+        public List<StepOutputPort> Outputs = [];
     }
 
     private readonly List<StepRecord> _steps = [];
@@ -29,6 +46,7 @@ public partial class DraftEffectBindingView
     private readonly List<(View View, double Opacity)> _stepOpacityRestore = [];
     private (Border Frame, Brush? Stroke, double Thickness)? _stepFrameRestore;
     private string? _stepError;
+    private double _stepElapsedMs;
     private bool _stepDebugEnabled;
     private int _stepIndex = -1, _stepRunVersion;
 
@@ -48,20 +66,72 @@ public partial class DraftEffectBindingView
             return;
         }
         if (_clip is null || _page is null || _nodes.Count == 0) return;
+
+        // If the interactive Tryout overlay was open, cleanly close it first.
+        if (EffectTryoutOverlay.IsVisible)
+            CloseEffectTryout();
+
+        EndPortConnection();
+        StaticInputTooltip.IsVisible = false;
         _stepDebugEnabled = true;
         _stepError = null;
-        StepDebugBar.IsVisible = true;
-        StepDebugPanel.IsVisible = true;
+        _stepElapsedMs = 0;
+
+        ConfigureOverlayForStepDebugMode();
         StepDebugToggleButton.BackgroundColor = Colors.CornflowerBlue;
-        StepDebugDetailPanel.Children.Clear();
-        StepDebugListPanel.Children.Clear();
-        StepDebugDetailPanel.Children.Add(new Label
-        {
-            Text = Localized.Effect_StepDebug_Running, TextColor = Colors.Gray, FontSize = 12
-        });
         SetStatusText(Localized.Effect_StepDebug_Hint);
         Log($"Entered single-step execution mode for clip {_clip.Id}, stage {_stage}.");
         _ = RunStepDebugAsync();
+    }
+
+    private void ConfigureOverlayForStepDebugMode()
+    {
+        EnsureTryoutEventsHooked();
+        DisposeTryoutOutputResources();
+        _tryoutInputBindings.Clear();
+        _tryoutInputPortLinks.Clear();
+        _tryoutOutputPortLinks.Clear();
+        _tryoutNodeInputPortViews.Clear();
+        _tryoutNodeOutputPortViews.Clear();
+        _tryoutCurrentInputs.Clear();
+        _tryoutCurrentOutputs.Clear();
+        DetachTryoutOutsidePointerHandler();
+
+        // Hide interactive Tryout-only selectors & actions; show read-only step list & stepping controls.
+        EffectTryoutStepListColumn.Width = new GridLength(DeviceInfo.Idiom == DeviceIdiom.Phone ? 150 : 220);
+        EffectTryoutStepListContainer.IsVisible = true;
+        EffectTryoutContextExpanderCard.IsVisible = false;
+        EffectTryoutProviderExpanderCard.IsVisible = false;
+        EffectTryoutRunButton.IsVisible = false;
+        EffectTryoutApplyButton.IsVisible = false;
+        StepDebugOverlayBar.IsVisible = true;
+        SetTryoutExpanders(contextExpanded: false, providerExpanded: false);
+
+        EffectTryoutInputsHeaderLabel.Text = Localized.EffectGroup_Input;
+        EffectTryoutSummaryLabel.Text = Localized.Effect_Tryout_Outputs;
+        EffectTryoutHintLabel.Text = Localized.Effect_StepDebug_Hint;
+        StepDebugTitleLabel.Text = Localized.Effect_StepDebug_Title;
+        StepDebugCounterLabel.Text = "0/0";
+        StepPrevButton.IsEnabled = false;
+        StepNextButton.IsEnabled = false;
+        StepLastButton.IsEnabled = false;
+
+        ShowTryoutError("");
+        StepDebugListPanel.Children.Clear();
+        EffectTryoutInputsPanel.Children.Clear();
+        EffectTryoutOutputsPanel.Children.Clear();
+        EffectTryoutNodeHost.Children.Clear();
+        EffectTryoutNodeHost.Children.Add(new Label
+        {
+            Text = Localized.Effect_StepDebug_Running,
+            TextColor = Colors.Gray,
+            FontSize = 13,
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.Center,
+        });
+        EffectTryoutConnectionsLayer.Invalidate();
+        EffectTryoutOverlay.IsVisible = true;
+        ScheduleTryoutConnectionsRefresh();
     }
 
     private async Task RunStepDebugAsync()
@@ -70,6 +140,8 @@ public partial class DraftEffectBindingView
         var clip = _clip;
         int version = ++_stepRunVersion;
         PreviewBusyIndicator.IsVisible = PreviewBusyIndicator.IsRunning = true;
+        EffectTryoutBusyIndicator.IsVisible = EffectTryoutBusyIndicator.IsRunning = true;
+        StepRunButton.IsEnabled = false;
         try
         {
             if (!_stepDebugEnabled || !ReferenceEquals(_clip, clip)) return;
@@ -86,6 +158,11 @@ public partial class DraftEffectBindingView
         finally
         {
             if (_previewCts is null) PreviewBusyIndicator.IsVisible = PreviewBusyIndicator.IsRunning = false;
+            if (version == _stepRunVersion)
+            {
+                EffectTryoutBusyIndicator.IsVisible = EffectTryoutBusyIndicator.IsRunning = false;
+                StepRunButton.IsEnabled = true;
+            }
             if (version == _stepRunVersion && _stepDebugEnabled && ReferenceEquals(_clip, clip))
             {
                 _stepIndex = _steps.Count > 0 ? 0 : -1;
@@ -106,16 +183,29 @@ public partial class DraftEffectBindingView
             _steps.Clear();
             if (active) _previewCts?.Cancel();
             _stepError = null;
+            _stepElapsedMs = 0;
             _stepIndex = -1;
             ClearStepHighlightVisuals();
             if (!active) return;
-            StepDebugBar.IsVisible = false;
-            StepDebugPanel.IsVisible = false;
+
+            DisposeTryoutOutputResources();
+            _tryoutInputPortLinks.Clear();
+            _tryoutOutputPortLinks.Clear();
+            _tryoutNodeInputPortViews.Clear();
+            _tryoutNodeOutputPortViews.Clear();
             StepDebugToggleButton.ClearValue(Button.BackgroundColorProperty);
             StepDebugListPanel.Children.Clear();
-            StepDebugDetailPanel.Children.Clear();
+            EffectTryoutInputsPanel.Children.Clear();
+            EffectTryoutOutputsPanel.Children.Clear();
+            EffectTryoutNodeHost.Children.Clear();
+            EffectTryoutConnectionsLayer.Invalidate();
             StepDebugCounterLabel.Text = "";
             StepDebugTitleLabel.Text = Localized.Effect_StepDebug_Title;
+            EffectTryoutBusyIndicator.IsVisible = EffectTryoutBusyIndicator.IsRunning = false;
+            StepRunButton.IsEnabled = true;
+            ShowTryoutError("");
+            ConfigureOverlayForTryoutMode();
+            EffectTryoutOverlay.IsVisible = false;
         }
         catch (Exception ex) { Log(ex, "Stop single-step mode", this); }
     }
@@ -124,6 +214,7 @@ public partial class DraftEffectBindingView
     {
         ClearStepHighlightVisuals();
         _stepError = null;
+        _stepElapsedMs = 0;
         _stepIndex = -1;
         _steps.Clear();
     }
@@ -135,48 +226,149 @@ public partial class DraftEffectBindingView
         value.Inactive ? Localized.Effect_StepDebug_Inactive : value.IsVector ? Localized.Effect_VectorContentType : value.Text,
         StepImage(value.Png), value.Inactive);
 
+    private static EffectTryoutOutputValue ToTryoutValue(string key, string displayName, EffectBindingPreviewValue value, string? fallbackFieldType = null)
+    {
+        string fieldType = !string.IsNullOrWhiteSpace(value.FieldType) ? value.FieldType : (fallbackFieldType ?? "");
+        string valueKind = !string.IsNullOrWhiteSpace(value.ValueKind)
+            ? value.ValueKind
+            : !string.IsNullOrWhiteSpace(value.Error) ? "Error"
+            : value.Inactive ? "Inactive"
+            : value.IsVector ? "VectorPicture"
+            : value.Png is { Length: > 0 } ? "Picture"
+            : value.AudioWav is { Length: > 0 } ? "AudioSample"
+            : "Scalar";
+        string text = value.Inactive
+            ? Localized.Effect_StepDebug_Inactive
+            : value.IsVector && string.IsNullOrWhiteSpace(value.Text)
+                ? Localized.Effect_VectorContentType
+                : value.Text;
+        return new EffectTryoutOutputValue
+        {
+            FieldId = key,
+            DisplayName = displayName,
+            FieldType = fieldType,
+            ValueKind = valueKind,
+            Text = text,
+            JsonValue = value.JsonValue ?? "",
+            Png = value.Png ?? [],
+            ImageWidth = value.ImageWidth,
+            ImageHeight = value.ImageHeight,
+            Inactive = value.Inactive,
+            IsVector = value.IsVector,
+            Error = value.Error,
+            AudioWav = value.AudioWav ?? [],
+        };
+    }
+
     private void FinishStepRecording(EffectBindingPreviewResponse response)
     {
         _steps.Clear();
         _stepError = response.Error;
+        _stepElapsedMs = response.ElapsedMilliseconds;
+
         if (_inputNode is { } input && response.Sources.TryGetValue("input", out var source))
+        {
+            var outputType = input.OutputPorts.FirstOrDefault()?.FieldType ?? EffectArgumentFieldType.IPicture;
             _steps.Add(new StepRecord
             {
-                Node = input, ProviderId = input.Provider?.Id ?? IEffectProvider.InputAnchorGUID,
-                Title = input.DisplayName, SubTitle = ContentSourceName,
-                Outputs = new() { [EffectProviderAnchorExtensions.InputKey] = ReadStepValue(source) },
+                Node = input,
+                ProviderId = input.Provider?.Id ?? IEffectProvider.InputAnchorGUID,
+                Title = input.DisplayName,
+                SubTitle = ContentSourceName,
+                Outputs = [new StepOutputPort(EffectProviderAnchorExtensions.InputKey, Localized.Effect_StepDebug_Content, outputType, source)],
             });
+        }
+
+        if (_nodes.Values.FirstOrDefault(n => n.Provider is MixtureSourceProvider { IsUnder: true }) is { } underNode
+            && response.Sources.TryGetValue("under", out var underSource))
+        {
+            var outputType = underNode.OutputPorts.FirstOrDefault()?.FieldType ?? EffectArgumentFieldType.IPicture;
+            _steps.Add(new StepRecord
+            {
+                Node = underNode,
+                ProviderId = underNode.Provider!.Id,
+                Title = underNode.DisplayName,
+                SubTitle = ContentSourceName,
+                Outputs = [new StepOutputPort(EffectProviderAnchorExtensions.OutputKey, Localized.Effect_StepDebug_Content, outputType, underSource)],
+            });
+        }
+
         foreach (var recorded in response.Steps)
         {
-            var node = recorded.NodeId == Guid.Empty ? VisiblePortNode(recorded.ProviderId) : _nodes.GetValueOrDefault(recorded.NodeId);
+            NodeViewModel? node = recorded.NodeId != Guid.Empty
+                ? _nodes.GetValueOrDefault(recorded.NodeId)
+                : recorded.ProviderId != Guid.Empty
+                    ? VisiblePortNode(recorded.ProviderId)
+                    : _mixturePlaceholder is { } placeholder && string.Equals(recorded.TypeName, placeholder.TypeName, StringComparison.Ordinal)
+                        ? _nodes.GetValueOrDefault(placeholder.Id)
+                        : null;
             if (node is null || node.Kind is NodeKind.Input or NodeKind.Output) continue;
-            var provider = _clip?.EffectProviders?.GetValueOrDefault(recorded.ProviderId) ?? node.Provider;
+            var provider = _clip?.EffectProviders?.GetValueOrDefault(recorded.ProviderId)
+                ?? (recorded.ProviderId == Guid.Empty && node.Provider?.Id == MixturePlaceholderId ? node.Provider : null)
+                ?? node.Provider;
+            var typeLabel = provider?.TypeName
+                ?? (!string.IsNullOrWhiteSpace(recorded.TypeName) ? recorded.TypeName : null)
+                ?? node.Group?.Name
+                ?? "?";
             var step = new StepRecord
             {
-                Node = node, ProviderId = recorded.ProviderId, Title = node.DisplayName,
-                SubTitle = $"{provider?.TypeName ?? node.Group?.Name ?? "?"} · {EffectStageUI.Name(_stage)}",
-                Outputs = recorded.Outputs.ToDictionary(p => p.Key, p => ReadStepValue(p.Value)),
-                Inactive = recorded.Outputs.Count > 0 && recorded.Outputs.Values.All(v => v.Inactive),
+                Node = node,
+                ProviderId = recorded.ProviderId != Guid.Empty ? recorded.ProviderId : node.Provider?.Id ?? Guid.Empty,
+                Title = node.DisplayName,
+                SubTitle = $"{typeLabel} · {EffectStageUI.Name(_stage)}",
+                Inactive = recorded.Inactive || (recorded.Outputs.Count > 0 && recorded.Outputs.Values.All(v => v.Inactive)),
+                Error = recorded.Error,
             };
-            foreach (var (port, kind) in node.InputPorts.Select(p => (p, Localized.EffectGroup_Input))
-                .Concat(node.ParamPorts.Select(p => (p, Localized.Transform_Parameters))))
+
+            // Collect parameter inputs before anchor inputs so the left column matches the node card's top-to-bottom port order.
+            foreach (var (port, kind, isAnchor) in node.ParamPorts.Select(p => (p, Localized.Transform_Parameters, false))
+                .Concat(node.InputPorts.Select(p => (p, Localized.EffectGroup_Input, true))))
             {
                 if (node.Group is not null && port.Id != recorded.ProviderId) continue;
                 if (!recorded.Inputs.TryGetValue(port.Key, out var value)) continue;
-                string? boundTo = provider is not null && TryGetPortBindingSource(provider, port.Key, out var sourceId)
-                    ? GetBoundSourceDisplayName(provider, sourceId) : null;
-                step.Ports.Add(new StepPortRow(kind, port.DisplayName,
-                    PortTypeHelper.HumanizeTypeName(port.FieldType, port.TypeContract), ReadStepValue(value).Text, boundTo, value.Inactive));
+                string? boundTo = null;
+                if (provider is not null && TryGetPortBindingSource(provider, port.Key, out var sourceId))
+                    boundTo = GetBoundSourceDisplayName(provider, sourceId);
+                else if (!string.IsNullOrWhiteSpace(value.SourceId) && provider is not null)
+                    boundTo = GetBoundSourceDisplayName(provider, value.SourceId);
+
+                step.Inputs.Add(new StepInputPort(
+                    port.Key,
+                    kind,
+                    port.DisplayName,
+                    PortTypeHelper.HumanizeTypeName(port.FieldType, port.TypeContract),
+                    port.FieldType,
+                    isAnchor,
+                    value,
+                    boundTo));
             }
+
+            foreach (var (field, value) in recorded.Outputs)
+            {
+                var matchingPort = node.OutputPorts.FirstOrDefault(p => p.Key == field && (node.Group is null || p.Id == recorded.ProviderId))
+                    ?? (recorded.Outputs.Count == 1 ? node.OutputPorts.FirstOrDefault() : null);
+                var displayName = matchingPort?.DisplayName
+                    ?? (provider is null ? Localized.Effect_StepDebug_Content : EffectProviderUIHelper.FieldName(provider, field, false, field));
+                var fieldType = matchingPort?.FieldType ?? ParseOutputFieldType(value.FieldType, value.ValueKind);
+                step.Outputs.Add(new StepOutputPort(matchingPort?.Key ?? field, displayName, fieldType, value));
+            }
+
             _steps.Add(step);
         }
+
         if (_outputNode is { } output && response.Sources.TryGetValue("output", out var result))
+        {
+            var outputType = output.InputPorts.FirstOrDefault()?.FieldType ?? EffectArgumentFieldType.IPicture;
             _steps.Add(new StepRecord
             {
-                Node = output, ProviderId = output.Provider?.Id ?? IEffectProvider.OutputAnchorGUID,
-                Title = output.DisplayName, SubTitle = ContentOutputName,
-                Outputs = new() { ["content"] = ReadStepValue(result) },
+                Node = output,
+                ProviderId = output.Provider?.Id ?? IEffectProvider.OutputAnchorGUID,
+                Title = output.DisplayName,
+                SubTitle = ContentOutputName,
+                Outputs = [new StepOutputPort("content", Localized.Effect_StepDebug_Content, outputType, result)],
             });
+        }
+
         _stepIndex = _steps.Count > 0 ? 0 : -1;
         UpdateStepDebugUI();
     }
@@ -187,7 +379,6 @@ public partial class DraftEffectBindingView
     private void OnStepNextClicked(object? sender, EventArgs e) => GoToStep(_stepIndex + 1);
     private void OnStepLastClicked(object? sender, EventArgs e) => GoToStep(_steps.Count - 1);
     private void OnStepRunClicked(object? sender, EventArgs e) => _ = RunStepDebugAsync();
-    private void OnStepStopClicked(object? sender, EventArgs e) => StopStepDebug();
 
     private void GoToStep(int index)
     {
@@ -205,40 +396,61 @@ public partial class DraftEffectBindingView
     {
         if (!_stepDebugEnabled) return;
         try { UpdateStepDebugUICore(); }
-        catch (Exception ex) { Log(ex, "Update single-step panel", this); }
+        catch (Exception ex) { Log(ex, "Update single-step overlay", this); }
     }
 
     private void UpdateStepDebugUICore()
     {
+        DisposeTryoutOutputResources();
         StepDebugListPanel.Children.Clear();
-        StepDebugDetailPanel.Children.Clear();
-        StepDebugHintLabel.Text = Localized.Effect_StepDebug_Hint;
+        EffectTryoutInputsPanel.Children.Clear();
+        EffectTryoutOutputsPanel.Children.Clear();
+        EffectTryoutNodeHost.Children.Clear();
+        _tryoutInputPortLinks.Clear();
+        _tryoutOutputPortLinks.Clear();
+        _tryoutNodeInputPortViews.Clear();
+        _tryoutNodeOutputPortViews.Clear();
+
+        EffectTryoutHintLabel.Text = Localized.Effect_StepDebug_Hint;
         bool has = _stepIndex >= 0 && _stepIndex < _steps.Count;
         StepDebugCounterLabel.Text = has ? $"{_stepIndex + 1}/{_steps.Count}" : $"0/{_steps.Count}";
         StepPrevButton.IsEnabled = has && _stepIndex > 0;
         StepNextButton.IsEnabled = has && _stepIndex < _steps.Count - 1;
         StepLastButton.IsEnabled = has && _stepIndex < _steps.Count - 1;
         StepDebugTitleLabel.Text = has
-            ? $"{Localized.Effect_StepDebug_Title} · {_stepIndex + 1}/{_steps.Count} · {_steps[_stepIndex].Title}"
+            ? $"{Localized.Effect_StepDebug_Title} · {_stepIndex + 1}/{_steps.Count}"
             : Localized.Effect_StepDebug_Title;
-        if (_stepError is { Length: > 0 } error)
-            StepDebugDetailPanel.Children.Add(new Label
-            {
-                Text = error, TextColor = Color.FromArgb("#FF8A80"), FontSize = 11, LineBreakMode = LineBreakMode.WordWrap
-            });
+        EffectTryoutSummaryLabel.Text = _stepElapsedMs > 0
+            ? $"{Localized.Effect_Tryout_Outputs} · {_stepElapsedMs:0.0} ms"
+            : Localized.Effect_Tryout_Outputs;
+
+        var errors = new List<string>();
+        if (!string.IsNullOrWhiteSpace(_stepError)) errors.Add(_stepError);
+        if (has && !string.IsNullOrWhiteSpace(_steps[_stepIndex].Error) && !errors.Contains(_steps[_stepIndex].Error!))
+            errors.Add(_steps[_stepIndex].Error!);
+        ShowTryoutError(string.Join(Environment.NewLine, errors));
+
         if (!has)
         {
-            StepDebugDetailPanel.Children.Add(new Label
+            EffectTryoutNodeHost.Children.Add(new Label
             {
                 Text = Localized.Effect_StepDebug_Empty,
-                TextColor = Colors.Gray, FontSize = 12, LineBreakMode = LineBreakMode.WordWrap
+                TextColor = Colors.Gray,
+                FontSize = 13,
+                HorizontalOptions = LayoutOptions.Center,
+                VerticalOptions = LayoutOptions.Center,
+                LineBreakMode = LineBreakMode.WordWrap,
             });
             ClearStepHighlightVisuals();
+            EffectTryoutConnectionsLayer.Invalidate();
             return;
         }
+
+        var step = _steps[_stepIndex];
         BuildStepList();
-        BuildStepDetail(_steps[_stepIndex]);
-        ApplyStepHighlight(_steps[_stepIndex]);
+        BuildStepOverlayWorkspace(step);
+        ApplyStepHighlight(step);
+        ScheduleTryoutConnectionsRefresh();
     }
 
     private void BuildStepList()
@@ -249,12 +461,16 @@ public partial class DraftEffectBindingView
             int index = i;
             var step = _steps[i];
             bool selected = i == _stepIndex;
-            var summary = (step.Outputs.Values.FirstOrDefault()?.Text ?? "").ReplaceLineEndings(" ");
+            var rawSummary = step.Outputs.FirstOrDefault()?.Value is { } outVal ? ReadStepValue(outVal).Text : "";
+            var summary = rawSummary.ReplaceLineEndings(" ");
             if (summary.Length > 26) summary = summary[..26] + "…";
             var row = new Border
             {
                 BackgroundColor = selected ? Color.FromArgb("#233640") : Colors.Transparent,
-                Stroke = Colors.Transparent, StrokeThickness = 0, Padding = new Thickness(4, 2),
+                Stroke = selected ? Color.FromArgb("#00E5FF") : Colors.Transparent,
+                StrokeThickness = selected ? 1 : 0,
+                StrokeShape = new RoundRectangle { CornerRadius = 4 },
+                Padding = new Thickness(6, 4),
                 Content = new Label
                 {
                     Text = string.IsNullOrWhiteSpace(summary) ? $"{i + 1}. {step.Title}" : $"{i + 1}. {step.Title} · {summary}",
@@ -284,7 +500,7 @@ public partial class DraftEffectBindingView
             double viewport = StepDebugListScroll.Height;
             double y = row.Y;
             if (viewport <= 0 || y <= 0) return;
-            double rowHeight = row.Height > 0 ? row.Height : 20;
+            double rowHeight = row.Height > 0 ? row.Height : 24;
             double target = Math.Max(0, y - Math.Max(0, (viewport - rowHeight) / 2));
             var task = StepDebugListScroll.ScrollToAsync(0, target, false);
             if (task is not null)
@@ -294,71 +510,75 @@ public partial class DraftEffectBindingView
         catch (Exception ex) { Log(ex, "Scroll single-step list", this); }
     }
 
-    private void BuildStepDetail(StepRecord step)
+    private void BuildStepOverlayWorkspace(StepRecord step)
     {
-        StepDebugDetailPanel.Children.Add(new Label
+        // ── Left column: Read-only input cards ────────────────────────────
+        if (step.Inputs.Count == 0)
         {
-            Text = step.Title, FontAttributes = FontAttributes.Bold, TextColor = Colors.White, FontSize = 13,
-            LineBreakMode = LineBreakMode.WordWrap
-        });
-        StepDebugDetailPanel.Children.Add(new Label { Text = step.SubTitle, TextColor = Colors.Gray, FontSize = 10 });
-        if (step.Inactive)
-            StepDebugDetailPanel.Children.Add(new Label
+            EffectTryoutInputsPanel.Children.Add(new Label
             {
-                Text = Localized.Effect_StepDebug_InactiveNode,
-                TextColor = Colors.OrangeRed, FontSize = 11, LineBreakMode = LineBreakMode.WordWrap
+                Text = "-",
+                TextColor = Colors.Gray,
+                FontSize = 12,
             });
-
-        var table = new Grid
-        {
-            ColumnSpacing = 6,
-            RowSpacing = 3,
-            ColumnDefinitions =
-            {
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-            },
-        };
-        int row = 0;
-        void AddPortRow(string kind, string name, string type, string value, bool inactive, string? tooltip)
-        {
-            table.Add(new Label { Text = kind, FontSize = 10, TextColor = Colors.Gray, VerticalOptions = LayoutOptions.Start }, 0, row);
-            var nameLabel = new Label
-            {
-                Text = string.IsNullOrWhiteSpace(type) ? name : $"{name} · {type}", FontSize = 10,
-                TextColor = Colors.LightGray, LineBreakMode = LineBreakMode.WordWrap
-            };
-            table.Add(nameLabel, 1, row);
-            var valueLabel = new Label
-            {
-                Text = value, FontSize = 10,
-                TextColor = inactive ? Colors.OrangeRed : Color.FromArgb("#f2c94c"),
-                LineBreakMode = LineBreakMode.WordWrap
-            };
-            if (!string.IsNullOrWhiteSpace(tooltip)) ToolTipProperties.SetText(valueLabel, tooltip);
-            table.Add(valueLabel, 2, row);
-            row++;
         }
-        foreach (var port in step.Ports)
-            AddPortRow(port.Kind, port.Name, port.TypeName, port.Value, port.Inactive,
-                string.IsNullOrWhiteSpace(port.Source) ? null : $"{Localized.Effect_EndpointSource}: {port.Source}");
-        var provider = _clip?.EffectProviders?.GetValueOrDefault(step.ProviderId) ?? step.Node.Provider;
-        foreach (var (field, value) in step.Outputs)
-            AddPortRow(Localized.EffectGroup_Output,
-                provider is null ? Localized.Effect_StepDebug_Content : EffectProviderUIHelper.FieldName(provider, field, false, field),
-                "", value.Text, value.Inactive, null);
-        StepDebugDetailPanel.Children.Add(table);
-
-        var image = step.Outputs.Values.Select(v => v.Image).FirstOrDefault(i => i is not null);
-        if (image is not null)
+        else
         {
-            StepDebugDetailPanel.Children.Add(new Border
+            foreach (var input in step.Inputs)
             {
-                Stroke = Color.FromArgb("#3a3a3a"), StrokeThickness = 1, StrokeShape = new RoundRectangle { CornerRadius = 4 },
-                BackgroundColor = Colors.Black, Padding = 0, HeightRequest = 130,
-                Content = new Microsoft.Maui.Controls.Image { Source = image, Aspect = Aspect.AspectFit },
+                var tryoutVal = ToTryoutValue(input.Key, input.DisplayName, input.Value, input.TypeName);
+                string? badge = !string.IsNullOrWhiteSpace(input.Source)
+                    ? $"{Localized.Effect_EndpointSource}: {input.Source}"
+                    : null;
+                string typeMeta = string.IsNullOrWhiteSpace(input.TypeName)
+                    ? $"{input.Kind} · {input.Key}"
+                    : $"{input.Kind} · {input.TypeName}";
+                var card = BuildTryoutValueCard(input.Key, input.DisplayName, tryoutVal, badge, typeMeta, badge);
+                var portColor = PortTypeHelper.GetTypeColor(input.FieldType);
+                _tryoutInputPortLinks.Add(new TryoutPortLink(input.Key, card, portColor));
+                EffectTryoutInputsPanel.Children.Add(card);
+            }
+        }
+
+        // ── Center column: Actual node card (read-only) ───────────────────
+        var paramInputs = step.Inputs
+            .Where(i => !i.IsAnchor)
+            .Select(i => (i.Key, i.DisplayName, PortTypeHelper.GetTypeColor(i.FieldType)))
+            .ToList();
+        var anchorInputs = step.Inputs
+            .Where(i => i.IsAnchor)
+            .Select(i => (i.Key, i.DisplayName, PortTypeHelper.GetTypeColor(i.FieldType)))
+            .ToList();
+        var outputs = step.Outputs
+            .Select(o => (o.Key, o.DisplayName, PortTypeHelper.GetTypeColor(o.FieldType)))
+            .ToList();
+
+        var accent = step.Inactive ? Color.FromArgb("#FF5252") : Color.FromArgb("#00E5FF");
+        string subtitle = step.Inactive
+            ? $"{step.SubTitle} · {Localized.Effect_StepDebug_InactiveNode}"
+            : step.SubTitle;
+        BuildOverlayNodeCard(step.Title, subtitle, paramInputs, anchorInputs, outputs, accent, 2.5);
+
+        // ── Right column: Read-only output cards ──────────────────────────
+        if (step.Outputs.Count == 0)
+        {
+            EffectTryoutOutputsPanel.Children.Add(new Label
+            {
+                Text = Localized.Effect_Tryout_NoOutputs,
+                TextColor = Colors.Gray,
+                FontSize = 12,
             });
+        }
+        else
+        {
+            foreach (var output in step.Outputs)
+            {
+                var tryoutVal = ToTryoutValue(output.Key, output.DisplayName, output.Value, output.FieldType.BaseType().ToString());
+                var card = BuildTryoutValueCard(output.Key, output.DisplayName, tryoutVal);
+                var portColor = PortTypeHelper.GetTypeColor(output.FieldType);
+                _tryoutOutputPortLinks.Add(new TryoutPortLink(output.Key, card, portColor));
+                EffectTryoutOutputsPanel.Children.Add(card);
+            }
         }
     }
 
@@ -424,7 +644,7 @@ public partial class DraftEffectBindingView
         }
     }
 
-    /// <summary>把执行焦点节点移到画布可见区域（避开单步面板），方便逐步观察。</summary>
+    /// <summary>把执行焦点节点移到画布可见区域，方便退出叠层后直接观察。</summary>
     private void EnsureStepNodeVisible(NodeViewModel node)
     {
         try
@@ -432,19 +652,14 @@ public partial class DraftEffectBindingView
             if (_closing || _isDraggingNodeOrPort || node.View is null) return;
             double width = ConnectionsLayer.Width, height = ConnectionsLayer.Height;
             if (width <= 0 || height <= 0) return;
-            double panelWidth = StepDebugPanel.WidthRequest > 0 ? StepDebugPanel.WidthRequest : 520;
-            double panelHeight = StepDebugPanel.HeightRequest > 0 ? StepDebugPanel.HeightRequest : 330;
-            double leftInset = StepDebugPanel.IsVisible ? Math.Min(panelWidth + 20, width / 2) : 0;
-            double bottomInset = StepDebugPanel.IsVisible ? Math.Min(panelHeight + 20, height / 2) : 0;
             double scale = NodesContainer.Scale;
             double left = node.X * scale + NodesContainer.TranslationX;
             double top = node.Y * scale + NodesContainer.TranslationY;
             double w = Math.Max(node.Width, NodeDefaultWidth) * scale;
             double h = Math.Max(node.BodyHeight, NodeDefaultHeight) * scale;
-            if (left >= leftInset + 12 && top >= 44 && left + w <= width - 12 && top + h <= height - bottomInset - 12) return;
-            NodesContainer.TranslationX = leftInset + (width - leftInset) / 2 - (node.X + node.Width / 2) * scale;
-            NodesContainer.TranslationY = (height - bottomInset) / 2 - (node.Y + node.BodyHeight / 2) * scale;
-
+            if (left >= 12 && top >= 44 && left + w <= width - 12 && top + h <= height - 12) return;
+            NodesContainer.TranslationX = width / 2 - (node.X + node.Width / 2) * scale;
+            NodesContainer.TranslationY = height / 2 - (node.Y + node.BodyHeight / 2) * scale;
 
             ConnectionsLayer.Invalidate();
             SaveViewTransform();

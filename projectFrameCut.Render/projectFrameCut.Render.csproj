@@ -60,5 +60,6 @@
 	</ItemGroup>
 	<ItemGroup>
 		<InternalsVisibleTo Include="projectFrameCut.Render.Contracts.Tests" />
+		<InternalsVisibleTo Include="projectFrameCut.Render.Tests" />
 	</ItemGroup>
 </Project>

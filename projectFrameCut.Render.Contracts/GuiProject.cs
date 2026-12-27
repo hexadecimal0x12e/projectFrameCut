@@ -35,6 +35,8 @@ public enum GuiProjectOperation
     ImportVectorFile,
     GetAnnotation, AddAnnotation, SetAnnotation, RemoveAnnotation,
     CopyClipEffectStage,
+    InvokeEffectTryout,
+    InvokeEffectStepDebug,
 }
 
 [ProtoContract]

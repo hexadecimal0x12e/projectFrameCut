@@ -167,6 +167,11 @@ namespace projectFrameCut.Render.RenderAPIBase.Plugins
         /// </summary>
         public virtual Dictionary<string, Func<IVirtualAudioSource>> VirtualAudioSourceProvider => new();
 
+        /// <summary>
+        /// TTS system provider factories keyed by the globally unique, case-sensitive <see cref="IExtensibleObject.TypeName"/>.
+        /// </summary>
+        public virtual IReadOnlyDictionary<string, Func<ITtsSystemProvider>> TtsSystemProvider => new Dictionary<string, Func<ITtsSystemProvider>>();
+
         /// <summary>Mask source factories keyed by the globally unique, case-sensitive <see cref="IMaskSource.TypeName"/>.</summary>
         public Dictionary<string, Func<IMaskSource>> MaskSourceProvider { get; }
 
@@ -609,6 +614,14 @@ namespace projectFrameCut.Render.RenderAPIBase.Plugins
             {
                 providedContent.AppendLine("VirtualAudioSource:");
                 foreach (var key in pluginBase.VirtualAudioSourceProvider.Keys)
+                {
+                    providedContent.AppendLine($"- {key}");
+                }
+            }
+            if (pluginBase.TtsSystemProvider.Any())
+            {
+                providedContent.AppendLine("TtsSystemProvider:");
+                foreach (var key in pluginBase.TtsSystemProvider.Keys)
                 {
                     providedContent.AppendLine($"- {key}");
                 }

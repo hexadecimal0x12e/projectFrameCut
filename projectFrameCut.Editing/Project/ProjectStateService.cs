@@ -463,6 +463,74 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         return (project, draft, assets);
     }
 
+    private static void ValidateScopedClipLengths(DraftStructureJSON incoming, ApplyDraftStateRequest request, IReadOnlySet<Guid> scope)
+    {
+        var lengths = request.ClipLengths.ToDictionary(c => c.Id);
+        foreach (var clip in incoming.Clips)
+        {
+            if (!scope.Contains(clip.Id)) continue;
+            if (!lengths.ContainsKey(clip.Id) && !clip.IsInfiniteLength && clip.SourceDuration is > 0 && clip.Duration > clip.SourceDuration.Value)
+                throw new ArgumentException($"Clip {clip.Id} has an invalid length of {clip.Duration} frames, larger than its source ({clip.SourceDuration}).");
+        }
+        foreach (var clip in lengths.Values)
+            if (scope.Contains(clip.Id) && clip.Maximum > 0 && clip.Length > clip.Maximum)
+                throw new ArgumentException($"Clip {clip.Id} has an invalid length of {clip.Length} frames, larger than its source ({clip.Maximum}).");
+    }
+
+    private static DraftStructureJSON MergeScopedClips(DraftStructureJSON current, DraftStructureJSON incoming, IReadOnlySet<Guid> scope)
+    {
+        var merged = Decode<DraftStructureJSON>(Encode(current));
+        if (scope.Count == 0) return merged;
+
+        var incomingById = incoming.Clips.ToDictionary(c => c.Id);
+        var scopedAudioIds = new HashSet<Guid>(scope);
+        foreach (var clip in current.Clips.Concat(incoming.Clips))
+        {
+            if (scope.Contains(clip.Id) && Guid.TryParse(clip.BindedSoundTrack, out var boundId) && boundId != Guid.Empty)
+                scopedAudioIds.Add(boundId);
+        }
+
+        bool IsScopedAudio(SoundtrackDTO track)
+        {
+            if (Guid.TryParse(track.Id, out var tid) && scopedAudioIds.Contains(tid)) return true;
+            if (bool.TryParse(track.MetaData?.GetValueOrDefault("GeneratedFromVideo")?.ToString(), out var isGen) && isGen
+                && Guid.TryParse(track.MetaData?.GetValueOrDefault("SourceClipId")?.ToString(), out var srcId)
+                && scope.Contains(srcId))
+                return true;
+            return false;
+        }
+
+        var nextClips = merged.Clips.Where(c => !scope.Contains(c.Id)).ToList();
+        foreach (var id in scope)
+        {
+            if (incomingById.TryGetValue(id, out var updated))
+                nextClips.Add(updated);
+        }
+
+        var nextAudio = merged.SoundTracks.Where(t => !IsScopedAudio(t)).ToList();
+        foreach (var track in incoming.SoundTracks)
+        {
+            if (IsScopedAudio(track))
+                nextAudio.Add(track);
+        }
+
+        merged.Clips = nextClips.ToArray();
+        merged.SoundTracks = nextAudio.ToArray();
+        merged.Duration = merged.Clips
+            .Where(c => c.ClipType != ClipMode.AudioClip
+                && !(c.ClipType == ClipMode.MarkingClip && string.Equals(c.TypeName, "RenderOutputClip", StringComparison.Ordinal)))
+            .Select(c => (uint)Math.Min((ulong)c.StartFrame + c.Duration, uint.MaxValue))
+            .DefaultIfEmpty()
+            .Max();
+        merged.AudioDuration = merged.Clips
+            .Where(c => c.ClipType == ClipMode.AudioClip)
+            .Select(c => (uint)Math.Min((ulong)c.StartFrame + c.Duration, uint.MaxValue))
+            .Concat(merged.SoundTracks.Select(t => (uint)Math.Min((ulong)t.StartFrame + t.Duration, uint.MaxValue)))
+            .DefaultIfEmpty()
+            .Max();
+        return merged;
+    }
+
     private void SetDraft(ApplyDraftStateRequest request, bool validateLengths)
     {
         (_project, _draft, _assets) = DecodeDraft(request, validateLengths);
@@ -491,7 +559,22 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
             return Version(true);
         }
         if (!request.NoSave) RequireWritable();
-        var (project, draft, assets) = DecodeDraft(request, validateLengths: !request.NoSave);
+        ProjectJSONStructure project;
+        DraftStructureJSON draft;
+        List<AssetItem> assets;
+        if (!request.NoSave && request.ScopedClipIds.Count > 0)
+        {
+            var incoming = DecodeDraft(request, validateLengths: false);
+            var scope = request.ScopedClipIds.Where(id => id != Guid.Empty).ToHashSet();
+            ValidateScopedClipLengths(incoming.Draft, request, scope);
+            project = _project;
+            assets = _assets;
+            draft = MergeScopedClips(_draft, incoming.Draft, scope);
+        }
+        else
+        {
+            (project, draft, assets) = DecodeDraft(request, validateLengths: !request.NoSave);
+        }
         ClipLockManager.EditValidation? lockValidation = null;
         if (!request.NoSave)
         {
@@ -594,7 +677,22 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         }
         if (request.State is { } state)
         {
-            var (project, draft, assets) = DecodeDraft(state, validateLengths: true);
+            ProjectJSONStructure project;
+            DraftStructureJSON draft;
+            List<AssetItem> assets;
+            if (state.ScopedClipIds.Count > 0)
+            {
+                var incoming = DecodeDraft(state, validateLengths: false);
+                var scope = state.ScopedClipIds.Where(id => id != Guid.Empty).ToHashSet();
+                ValidateScopedClipLengths(incoming.Draft, state, scope);
+                project = _project;
+                assets = _assets;
+                draft = MergeScopedClips(_draft, incoming.Draft, scope);
+            }
+            else
+            {
+                (project, draft, assets) = DecodeDraft(state, validateLengths: true);
+            }
             var diff = ClipLocks.ComputeDiff(_project, _draft, _assets, project, draft, assets);
             var validation = ClipLocks.ValidateAndClassify(effectiveCaller, diff, draft);
             (_project, _draft, _assets) = (project, draft, assets);

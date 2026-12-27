@@ -306,8 +306,8 @@ public class InternalPluginBase : IPluginBase
         ["PulseWave"] = () => new PulseWaveAudioSource(),
     };
 
-    public virtual IReadOnlyDictionary<string, Func<ITtsSource>> TtsSourceProvider { get; } =
-        new Dictionary<string, Func<ITtsSource>>();
+    public virtual IReadOnlyDictionary<string, Func<ITtsSystemProvider>> TtsSystemProvider { get; } =
+        new Dictionary<string, Func<ITtsSystemProvider>>();
 
     public Dictionary<string, Func<string, IVideoWriter>> VideoWriterProvider =>
         new Dictionary<string, (Func<bool>, Func<string, IVideoWriter>)>
@@ -340,7 +340,8 @@ public class InternalPluginBase : IPluginBase
             ClipMode.AudioClip when element.TryGetProperty("TypeName", out var virtualAudioType)
                 && virtualAudioType.GetString() == nameof(VirtualSourceAudioClip)
                 => element.Deserialize<VirtualSourceAudioClip>() ?? throw new NullReferenceException(),
-            ClipMode.AudioClip when element.TryGetProperty(TtsClip.SourceKey, out _)
+            ClipMode.AudioClip when element.TryGetProperty(TtsClip.TimbreKey, out _)
+                || element.TryGetProperty(TtsClip.SourceKey, out _)
                 || element.TryGetProperty("TypeName", out var typeName) && typeName.GetString() == nameof(TtsClip)
                 => element.Deserialize<TtsClip>() ?? throw new NullReferenceException(),
             ClipMode.AudioClip => element.Deserialize<SoundTrackToClipWrapper>() ?? throw new NullReferenceException(),

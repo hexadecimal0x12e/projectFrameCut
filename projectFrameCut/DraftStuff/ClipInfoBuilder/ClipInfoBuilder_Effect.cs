@@ -1422,7 +1422,7 @@ namespace projectFrameCut.DraftStuff
 
         #region effect misc
 
-        private sealed class EffectProviderCardItem
+        internal sealed class EffectProviderCardItem
         {
             public required string ProviderTypeName { get; init; }
             public required string Title { get; init; }
@@ -1481,7 +1481,7 @@ namespace projectFrameCut.DraftStuff
             return result.ToString();
         }
 
-        private static string GetEffectTypeName(IEffectProvider provider) => provider switch
+        internal static string GetEffectTypeName(IEffectProvider provider) => provider switch
         {
             VirtualAudioSourceProvider => Localized.DraftPage_AssetPanel_AssetType_VirtualAudio,
             VirtualVideoSourceProvider => Localized.DraftPage_AssetPanel_AssetType_VirtualVideo,
@@ -1610,14 +1610,14 @@ namespace projectFrameCut.DraftStuff
                 typeName => ppb.Properties["NewProviderType"] = typeName, AddProvider);
         }
 
-        private static View BuildProviderPickerPanel(
+        internal static View BuildProviderPickerPanel(
             List<EffectProviderCardItem> cards, Page page, Action<string>? onSelected, Action<string> onAdd,
             string? selectionText = null, string? addText = null, string? emptyText = null,
-            Func<EffectProviderCardItem, CancellationToken, Task<MediaSource?>>? loadPreview = null)
+            Func<EffectProviderCardItem, CancellationToken, Task<MediaSource?>>? loadPreview = null,
+            bool horizontal = false, double cardWidth = 210, double cardHeight = 160,
+            string? initialSelectedTypeName = null, bool showHeader = true)
         {
-            const double cardWidth = 210;
-            const double cardHeight = 160;
-            const double cardMargin = 6;
+            double cardMargin = horizontal ? 4 : 6;
 
             // ─── Collect unique categories for filter ───
             var allCategories = cards
@@ -1627,28 +1627,167 @@ namespace projectFrameCut.DraftStuff
                 .OrderBy(c => c)
                 .ToList();
 
-            var cardLayout = new EffectProviderCardLayout(cardWidth + cardMargin * 2, cardHeight + cardMargin * 2);
+            Microsoft.Maui.Controls.Layout cardLayout = horizontal
+                ? new HorizontalStackLayout { Spacing = 0 }
+                : new EffectProviderCardLayout(cardWidth + cardMargin * 2, cardHeight + cardMargin * 2);
+            ScrollView? horizontalScroll = horizontal
+                ? new ScrollView
+                {
+                    Orientation = ScrollOrientation.Horizontal,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Default,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Never,
+                    Content = cardLayout,
+                }
+                : null;
+            View cardsContainer = horizontalScroll ?? (View)cardLayout;
             var emptyLabel = new Label
             {
                 Text = emptyText ?? PPLocalizedResources.Add_Effect_None,
-                FontSize = 18,
+                FontSize = horizontal ? 14 : 18,
                 IsVisible = cards.Count == 0
             };
-            cardLayout.IsVisible = cards.Count > 0;
+            cardsContainer.IsVisible = cards.Count > 0;
 
 #if WINDOWS
-            cardLayout.Loaded += (_, _) => RunPanelAction(() =>
+            var configuredScrollViewers = new Dictionary<Microsoft.UI.Xaml.Controls.ScrollViewer, bool>();
+            var scrollViewerHandlers = new Dictionary<Microsoft.UI.Xaml.Controls.ScrollViewer, Windows.Foundation.TypedEventHandler<Microsoft.UI.Xaml.UIElement, Microsoft.UI.Xaml.Input.GettingFocusEventArgs>>();
+            bool pointerInCardLayout = false;
+            Microsoft.UI.Xaml.Input.PointerEventHandler cardPointerEntered = (_, _) => pointerInCardLayout = true;
+            Microsoft.UI.Xaml.Input.PointerEventHandler cardPointerExited = (_, _) => pointerInCardLayout = false;
+            Microsoft.UI.Xaml.FrameworkElement? hookedCardLayoutElement = null;
+
+            static bool IsDescendantOf(Microsoft.UI.Xaml.DependencyObject? candidate, Microsoft.UI.Xaml.DependencyObject? ancestor)
             {
+                if (candidate is null || ancestor is null) return false;
+                for (var cur = candidate; cur is not null; cur = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(cur))
+                    if (ReferenceEquals(cur, ancestor)) return true;
+                return false;
+            }
+
+            static bool IsOutsideScrollViewerViewport(Microsoft.UI.Xaml.Controls.ScrollViewer sv, Microsoft.UI.Xaml.FrameworkElement target)
+            {
+                if (sv.ActualWidth <= 0 || sv.ActualHeight <= 0) return false;
+                var bounds = target.TransformToVisual(sv)
+                    .TransformBounds(new Windows.Foundation.Rect(0, 0, target.ActualWidth, target.ActualHeight));
+                return bounds.Bottom <= 0
+                    || bounds.Top >= sv.ActualHeight
+                    || bounds.Right <= 0
+                    || bounds.Left >= sv.ActualWidth;
+            }
+
+            void ConfigureAncestorScrollViewers() => RunPanelAction(() =>
+            {
+                var currentCardLayoutElement = cardLayout.Handler?.PlatformView as Microsoft.UI.Xaml.FrameworkElement;
+                if (!ReferenceEquals(hookedCardLayoutElement, currentCardLayoutElement))
+                {
+                    if (hookedCardLayoutElement is not null)
+                    {
+                        hookedCardLayoutElement.PointerEntered -= cardPointerEntered;
+                        hookedCardLayoutElement.PointerExited -= cardPointerExited;
+                    }
+                    hookedCardLayoutElement = currentCardLayoutElement;
+                    pointerInCardLayout = false;
+                    if (hookedCardLayoutElement is not null)
+                    {
+                        hookedCardLayoutElement.PointerEntered += cardPointerEntered;
+                        hookedCardLayoutElement.PointerExited += cardPointerExited;
+                    }
+                }
+
+                void ApplyScrollViewerFocusBehavior(Microsoft.UI.Xaml.Controls.ScrollViewer sv)
+                {
+                    sv.BringIntoViewOnFocusChange = false;
+                    if (configuredScrollViewers.TryAdd(sv, sv.IsTabStop))
+                    {
+                        Windows.Foundation.TypedEventHandler<Microsoft.UI.Xaml.UIElement, Microsoft.UI.Xaml.Input.GettingFocusEventArgs> onGettingFocus = (_, args) =>
+                        {
+                            // Clicking a non-focusable card on Windows can move FocusState.Pointer to the first
+                            // focusable descendant (e.g. SearchBar at the top) or an offscreen control, which
+                            // scrolls the ScrollViewer back to the top even when BringIntoViewOnFocusChange is false.
+                            if (args.FocusState != Microsoft.UI.Xaml.FocusState.Pointer) return;
+                            if (args.NewFocusedElement is not Microsoft.UI.Xaml.FrameworkElement target) return;
+                            if (IsDescendantOf(target, hookedCardLayoutElement)) return;
+                            if (IsOutsideScrollViewerViewport(sv, target) || pointerInCardLayout)
+                                args.TryCancel();
+                        };
+                        sv.GettingFocus += onGettingFocus;
+                        scrollViewerHandlers[sv] = onGettingFocus;
+                    }
+                    sv.IsTabStop = false;
+                }
+
                 for (Element? e = cardLayout.Parent; e is not null; e = e.Parent)
+                {
                     if (e is ScrollView scroll && scroll.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.ScrollViewer sv)
-                        sv.BringIntoViewOnFocusChange = false;
+                        ApplyScrollViewerFocusBehavior(sv);
+                }
+
+                if (currentCardLayoutElement is not null)
+                {
+                    for (var cur = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(currentCardLayoutElement);
+                         cur is not null;
+                         cur = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(cur))
+                    {
+                        if (cur is Microsoft.UI.Xaml.Controls.ScrollViewer sv)
+                            ApplyScrollViewerFocusBehavior(sv);
+                    }
+                }
             }, page);
+            cardLayout.Loaded += (_, _) => ConfigureAncestorScrollViewers();
+            cardLayout.HandlerChanged += (_, _) => ConfigureAncestorScrollViewers();
+            cardLayout.Unloaded += (_, _) => RunPanelAction(() =>
+            {
+                if (hookedCardLayoutElement is not null)
+                {
+                    hookedCardLayoutElement.PointerEntered -= cardPointerEntered;
+                    hookedCardLayoutElement.PointerExited -= cardPointerExited;
+                    hookedCardLayoutElement = null;
+                }
+                pointerInCardLayout = false;
+                foreach (var (sv, originalIsTabStop) in configuredScrollViewers)
+                {
+                    sv.IsTabStop = originalIsTabStop;
+                    if (scrollViewerHandlers.TryGetValue(sv, out var handler))
+                        sv.GettingFocus -= handler;
+                }
+                configuredScrollViewers.Clear();
+                scrollViewerHandlers.Clear();
+            }, page);
+            if (horizontalScroll is not null)
+            {
+                Microsoft.UI.Xaml.Input.PointerEventHandler wheelHandler = (_, args) =>
+                {
+                    if (horizontalScroll.Handler?.PlatformView is not Microsoft.UI.Xaml.Controls.ScrollViewer sv) return;
+                    var delta = args.GetCurrentPoint(sv).Properties.MouseWheelDelta;
+                    if (delta == 0 || sv.ScrollableWidth <= 0) return;
+                    double target = Math.Clamp(sv.HorizontalOffset - delta * 0.85, 0, sv.ScrollableWidth);
+                    sv.ChangeView(target, null, null, disableAnimation: true);
+                    args.Handled = true;
+                };
+                horizontalScroll.Loaded += (_, _) =>
+                {
+                    if (horizontalScroll.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.ScrollViewer sv)
+                        sv.PointerWheelChanged += wheelHandler;
+                };
+                horizontalScroll.Unloaded += (_, _) =>
+                {
+                    if (horizontalScroll.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.ScrollViewer sv)
+                        sv.PointerWheelChanged -= wheelHandler;
+                };
+            }
 #endif
 
             // Filter state
             string? filterSearchText = null;
             string? filterCategory = null;
+            string? selectedTypeName = initialSelectedTypeName;
             Border? selectedCard = null;
+
+            void ApplyCardSelectionStyle(Border border, bool isSelected)
+            {
+                border.Stroke = new SolidColorBrush(isSelected ? Colors.DodgerBlue : Colors.Gray.WithAlpha(0.25f));
+                border.Background = new SolidColorBrush(isSelected ? Colors.DodgerBlue.WithAlpha(0.1f) : Colors.Transparent);
+            }
 
             void ApplyFilter()
             {
@@ -1671,7 +1810,7 @@ namespace projectFrameCut.DraftStuff
                 selectedCard = null;
                 var items = filtered.ToList();
                 emptyLabel.IsVisible = items.Count == 0;
-                cardLayout.IsVisible = items.Count > 0;
+                cardsContainer.IsVisible = items.Count > 0;
                 BindableLayout.SetItemsSource(cardLayout, items);
             }
 
@@ -1710,7 +1849,7 @@ namespace projectFrameCut.DraftStuff
                     new ColumnDefinition(GridLength.Star),
                     new ColumnDefinition(GridLength.Auto)
                 },
-                Margin = new Thickness(0, 0, 0, 8)
+                Margin = new Thickness(0, 0, 0, horizontal ? 2 : 8)
             };
             filterBar.Add(new Border
             {
@@ -1748,34 +1887,50 @@ namespace projectFrameCut.DraftStuff
                 // ─── Effect type label (bottom-left overlay on thumbnail) ───
                 var typeLabel = new Label
                 {
-                    FontSize = 11,
+                    FontSize = 10,
                     TextColor = Colors.White,
                     VerticalOptions = LayoutOptions.End,
                     HorizontalOptions = LayoutOptions.Start,
-                    Margin = new Thickness(6, 0, 0, 6),
                     Padding = new Thickness(4, 2),
                     Background = new SolidColorBrush(Colors.Black.WithAlpha(0.5f)),
+                    LineBreakMode = LineBreakMode.TailTruncation,
+                    MaxLines = 1,
                 };
                 typeLabel.SetBinding(Label.TextProperty, nameof(EffectProviderCardItem.EffectTypeName));
 
                 // ─── Effect name label (bottom-right overlay on thumbnail) ───
                 var nameLabel = new Label
                 {
-                    FontSize = 11,
+                    FontSize = 10,
                     TextColor = Colors.White,
                     VerticalOptions = LayoutOptions.End,
                     HorizontalOptions = LayoutOptions.End,
-                    Margin = new Thickness(0, 0, 6, 6),
+                    HorizontalTextAlignment = TextAlignment.End,
                     Padding = new Thickness(4, 2),
                     Background = new SolidColorBrush(Colors.Black.WithAlpha(0.5f)),
                     LineBreakMode = LineBreakMode.TailTruncation,
+                    MaxLines = 2,
                 };
                 nameLabel.SetBinding(Label.TextProperty, nameof(EffectProviderCardItem.Title));
+
+                var bottomLabelsGrid = new Grid
+                {
+                    ColumnDefinitions =
+                    {
+                        new ColumnDefinition(GridLength.Auto),
+                        new ColumnDefinition(GridLength.Star),
+                    },
+                    ColumnSpacing = 4,
+                    VerticalOptions = LayoutOptions.End,
+                    Margin = new Thickness(6, 0, 6, 6),
+                };
+                bottomLabelsGrid.Add(typeLabel, 0, 0);
+                bottomLabelsGrid.Add(nameLabel, 1, 0);
 
                 // ─── Preview area (fills card) ───
                 var previewGrid = new Grid
                 {
-                    Children = { image, mediaPlayer, typeLabel, nameLabel }
+                    Children = { image, mediaPlayer, bottomLabelsGrid }
                 };
 
                 // ─── Hover overlay (hidden by default, slides up from bottom) ───
@@ -1830,6 +1985,8 @@ namespace projectFrameCut.DraftStuff
                 var card = new Grid
                 {
                     Padding = new Thickness(cardMargin),
+                    WidthRequest = horizontal ? cardWidth + cardMargin * 2 : -1,
+                    HeightRequest = horizontal ? cardHeight + cardMargin * 2 : -1,
                     Children = { border }
                 };
                 bool hovered = false, loaded = false;
@@ -1959,6 +2116,11 @@ namespace projectFrameCut.DraftStuff
                 border.BindingContextChanged += async (_, _) => await RunPanelActionAsync(async () =>
                 {
                     StopPreview();
+                    bool isSelected = border.BindingContext is EffectProviderCardItem ctx
+                        && string.Equals(ctx.ProviderTypeName, selectedTypeName, StringComparison.Ordinal);
+                    ApplyCardSelectionStyle(border, isSelected);
+                    if (isSelected) selectedCard = border;
+                    else if (ReferenceEquals(selectedCard, border)) selectedCard = null;
                     UpdateVideoPreview();
                     if (loaded && hovered && border.BindingContext is EffectProviderCardItem { VideoThumbnail: null })
                         await ShowPreview();
@@ -1998,13 +2160,11 @@ namespace projectFrameCut.DraftStuff
                 {
                     if (selectedCard == selected) return;
                     if (selectedCard is { } previous)
-                    {
-                        previous.Stroke = new SolidColorBrush(Colors.Gray.WithAlpha(0.25f));
-                        previous.Background = new SolidColorBrush(Colors.Transparent);
-                    }
-                    selected.Stroke = new SolidColorBrush(Colors.DodgerBlue);
-                    selected.Background = new SolidColorBrush(Colors.DodgerBlue.WithAlpha(0.1f));
+                        ApplyCardSelectionStyle(previous, false);
+                    ApplyCardSelectionStyle(selected, true);
                     selectedCard = selected;
+                    if (selected.BindingContext is EffectProviderCardItem ctx)
+                        selectedTypeName = ctx.ProviderTypeName;
                 }
 
                 UIServices.RegisterSelectOrContextMenu(
@@ -2013,15 +2173,18 @@ namespace projectFrameCut.DraftStuff
                     {
                         if (border.BindingContext is EffectProviderCardItem item)
                         {
-                            onSelected?.Invoke(item.ProviderTypeName);
                             SelectCard(border);
+                            onSelected?.Invoke(item.ProviderTypeName);
                             Log($"Selected effect provider {item.ProviderTypeName}.", "debug");
                         }
                     }, page),
                     OnClicked: () => RunPanelAction(() =>
                     {
                         if (border.BindingContext is EffectProviderCardItem item)
+                        {
+                            SelectCard(border);
                             onAdd(item.ProviderTypeName);
+                        }
                     }, page),
                     OnContextMenuClick: async () => await RunPanelActionAsync(async () =>
                     {
@@ -2043,22 +2206,20 @@ namespace projectFrameCut.DraftStuff
                 return card;
             }));
 
-            return new VerticalStackLayout
+            var root = new VerticalStackLayout { Spacing = horizontal ? 4 : 6 };
+            if (showHeader)
             {
-                Spacing = 6,
-                Children =
+                root.Children.Add(new Label
                 {
-                    new Label
-                    {
-                        Text = selectionText ?? PPLocalizedResources.Add_Effect_Select,
-                        Opacity = 0.7,
-                        FontSize = 13
-                    },
-                    filterBar,
-                    cardLayout,
-                    emptyLabel
-                }
-            };
+                    Text = selectionText ?? PPLocalizedResources.Add_Effect_Select,
+                    Opacity = 0.7,
+                    FontSize = 13
+                });
+            }
+            root.Children.Add(filterBar);
+            root.Children.Add(cardsContainer);
+            root.Children.Add(emptyLabel);
+            return root;
         }
 
         public View BuildClassicEffectTab(ClipElementUI clip, EventHandler<PropertyPanelPropertyChangedEventArgs> handler)

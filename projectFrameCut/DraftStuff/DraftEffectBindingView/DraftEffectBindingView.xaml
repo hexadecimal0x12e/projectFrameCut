@@ -66,18 +66,8 @@
                     <Button Text="{l:Localized Key=AssetPage_ShowPreview}" Clicked="GeneratePreviewButton_Clicked"/>
                     <Button x:Name="StepDebugToggleButton" Text="{l:Localized Key=Effect_StepDebug_Title}"
                         ToolTipProperties.Text="{l:Localized Key=Effect_StepDebug_Hint}" Clicked="OnStepDebugToggleClicked"/>
-                </HorizontalStackLayout>
-                <!-- Single-step execution controls -->
-                <HorizontalStackLayout x:Name="StepDebugBar" IsVisible="False"
-                                       HorizontalOptions="End" Spacing="6"
-                                       BackgroundColor="#CC1e1e1e" Padding="6,2,0,2">
-                    <Button x:Name="StepPrevButton" Text="◀" ToolTipProperties.Text="{l:Localized Key=Effect_StepDebug_Previous}" Clicked="OnStepPrevClicked"/>
-                    <Label x:Name="StepDebugCounterLabel" TextColor="#00E5FF" FontSize="13"
-                           VerticalOptions="Center" HorizontalTextAlignment="Center" MinimumWidthRequest="42"/>
-                    <Button x:Name="StepNextButton" Text="▶" ToolTipProperties.Text="{l:Localized Key=Effect_StepDebug_Next}" Clicked="OnStepNextClicked"/>
-                    <Button x:Name="StepLastButton" Text="⏭" ToolTipProperties.Text="{l:Localized Key=Effect_StepDebug_Last}" Clicked="OnStepLastClicked"/>
-                    <Button x:Name="StepRunButton" Text="⟳" ToolTipProperties.Text="{l:Localized Key=Effect_StepDebug_Rerun}" Clicked="OnStepRunClicked"/>
-                    <Button x:Name="StepStopButton" Text="✕" ToolTipProperties.Text="{l:Localized Key=Effect_StepDebug_Stop}" Clicked="OnStepStopClicked"/>
+                    <Button x:Name="EffectTryoutButton" Text="{l:Localized Key=Effect_Tryout}"
+                        ToolTipProperties.Text="{l:Localized Key=Effect_Tryout_Hint}" Clicked="OnEffectTryoutClicked"/>
                 </HorizontalStackLayout>
                 <HorizontalStackLayout HorizontalOptions="End" Spacing="6">
                     <Button x:Name="ZoomInButton" Text="+" ToolTipProperties.Text="{l:Localized Key=DraftPage_MenuBar_View_ZoomIn}"/>
@@ -85,29 +75,6 @@
                     <Button x:Name="ZoomOutButton" Text="-" ToolTipProperties.Text="{l:Localized Key=DraftPage_MenuBar_View_ZoomOut}"/>
                 </HorizontalStackLayout>
             </VerticalStackLayout>
-
-            <!-- Single-step execution inspector -->
-            <Border x:Name="StepDebugPanel" IsVisible="False" ZIndex="24" InputTransparent="False"
-                    HorizontalOptions="Start" VerticalOptions="End" Margin="10,0,0,32"
-                    WidthRequest="{OnIdiom Phone=320, Default=520}"
-                    HeightRequest="{OnIdiom Phone=300, Default=330}"
-                    BackgroundColor="#F2181818" Stroke="#3a3a3a" StrokeThickness="1"
-                    StrokeShape="RoundRectangle 6" Padding="8">
-                <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,*" ColumnSpacing="8" RowSpacing="4">
-                    <Label Grid.Row="0" Grid.ColumnSpan="2" x:Name="StepDebugTitleLabel" TextColor="#00E5FF"
-                           FontAttributes="Bold" FontSize="13" LineBreakMode="TailTruncation"/>
-                    <ScrollView Grid.Row="1" Grid.Column="0" x:Name="StepDebugListScroll" VerticalScrollBarVisibility="Default">
-                        <VerticalStackLayout x:Name="StepDebugListPanel" Spacing="2"/>
-                    </ScrollView>
-                    <Grid Grid.Row="1" Grid.Column="1" RowDefinitions="*,Auto" RowSpacing="4">
-                        <ScrollView VerticalScrollBarVisibility="Default">
-                            <VerticalStackLayout x:Name="StepDebugDetailPanel" Spacing="4"/>
-                        </ScrollView>
-                        <Label Grid.Row="1" x:Name="StepDebugHintLabel" TextColor="Gray" FontSize="10"
-                               LineBreakMode="WordWrap"/>
-                    </Grid>
-                </Grid>
-            </Border>
         </Grid>
 
         <!-- Splitter -->
@@ -185,11 +152,205 @@
                         <Label x:Name="GroupGraphTitle" TextColor="White" FontAttributes="Bold"
                                VerticalOptions="Center" LineBreakMode="TailTruncation"/>
                         <Button Grid.Column="1" Text="{l:Localized Key=Effect_AutoArrange}" Clicked="OnArrangeGroupGraphClicked"/>
-                        <Button Grid.Column="2" Text="{l:Localized Key=DraftPage_MenuBar_Project_Exit}" Clicked="OnCloseGroupGraphClicked"/>
+                        <Button Grid.Column="2" Text="{l:Localized Key=_Back}" Clicked="OnCloseGroupGraphClicked"/>
                     </Grid>
                     <interaction:BindableGraphView x:Name="GroupGraph" Grid.Row="1"/>
                     <Label x:Name="GroupGraphHint" Grid.Row="2" Text="{l:Localized Key=Effect_ClickConnectHint}"
                            TextColor="LightGray" FontSize="11" LineBreakMode="WordWrap"/>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <Grid x:Name="EffectTryoutOverlay" Grid.ColumnSpan="3" IsVisible="False" ZIndex="95"
+              BackgroundColor="#99000000" Padding="{OnIdiom Phone=6, Default=20}">
+            <Border BackgroundColor="#1f1f22" Stroke="#45454a" StrokeThickness="1" StrokeShape="RoundRectangle 10"
+                    Padding="14" MaximumWidthRequest="1600" MaximumHeightRequest="940"
+                    HorizontalOptions="Fill" VerticalOptions="Fill">
+                <Grid RowDefinitions="*,Auto" RowSpacing="8">
+                    <!-- Main area: Optional leftmost step list + Tryout 3-column workspace -->
+                    <Grid Grid.Row="0" ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="EffectTryoutStepListColumn" Width="0"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Leftmost step list (shown only in Single-Step Debug mode) -->
+                        <Border x:Name="EffectTryoutStepListContainer" Grid.Column="0" IsVisible="False"
+                                BackgroundColor="#27272a" Stroke="#3e3e44" StrokeThickness="1"
+                                StrokeShape="RoundRectangle 8" Padding="8,10">
+                            <Grid RowDefinitions="Auto,*" RowSpacing="6">
+                                <Label x:Name="StepDebugTitleLabel" Grid.Row="0"
+                                       Text="{l:Localized Key=Effect_StepDebug_Title}"
+                                       TextColor="#00E5FF" FontAttributes="Bold" FontSize="12"
+                                       LineBreakMode="TailTruncation"/>
+                                <ScrollView x:Name="StepDebugListScroll" Grid.Row="1"
+                                            VerticalScrollBarVisibility="Default">
+                                    <VerticalStackLayout x:Name="StepDebugListPanel" Spacing="2"/>
+                                </ScrollView>
+                            </Grid>
+                        </Border>
+
+                        <!-- Main 3-column workspace: Inputs | Center Node + Controls | Outputs -->
+                        <Grid x:Name="EffectTryoutWorkspace" Grid.Column="1">
+                            <Grid ColumnDefinitions="1.05*,1.2*,1.05*" ColumnSpacing="0">
+                                <!-- Left column: Input controls list (or read-only inputs in StepDebug mode) -->
+                                <Border x:Name="EffectTryoutInputsContainer" Grid.Column="0" ZIndex="0"
+                                        BackgroundColor="#27272a" Stroke="#3e3e44" StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 8" Padding="10,10,12,10" Margin="0,0,8,0">
+                                    <Grid RowDefinitions="Auto,*" RowSpacing="8">
+                                        <Label x:Name="EffectTryoutInputsHeaderLabel"
+                                               Text="{l:Localized Key=Effect_Tryout_Inputs}"
+                                               TextColor="#9CDCFE" FontAttributes="Bold" FontSize="13"/>
+                                        <ScrollView x:Name="EffectTryoutInputsScroll" Grid.Row="1"
+                                                    VerticalScrollBarVisibility="Default">
+                                            <VerticalStackLayout x:Name="EffectTryoutInputsPanel" Spacing="10"
+                                                                 Padding="0,0,2,4"/>
+                                        </ScrollView>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Center column: Node card centered in ENTIRE workspace; controls docked at bottom -->
+                                <Grid Grid.Column="1" Margin="32,0,32,0">
+                                    <!-- Single node card preview centered in the full workspace height -->
+                                    <Grid x:Name="EffectTryoutNodeHost" ZIndex="1"
+                                          HorizontalOptions="Center" VerticalOptions="Center"/>
+
+                                    <!-- Bottom-docked expanders: Runtime Context (top, collapsed by default) + Effect Selector (bottom) + actions -->
+                                    <VerticalStackLayout x:Name="EffectTryoutBottomPanel" VerticalOptions="End" Spacing="6" ZIndex="3">
+                                        <!-- Error banner -->
+                                        <Border x:Name="EffectTryoutErrorBorder" IsVisible="False"
+                                                BackgroundColor="#2b1b1b" Stroke="#a04040" StrokeThickness="1"
+                                                StrokeShape="RoundRectangle 6" Padding="8,6">
+                                            <Label x:Name="EffectTryoutErrorLabel" IsVisible="False"
+                                                   TextColor="#FF8A80" FontSize="11" LineBreakMode="WordWrap"/>
+                                        </Border>
+
+                                        <!-- Upper expander: Runtime context, stage/impl pickers (default collapsed) -->
+                                        <Border x:Name="EffectTryoutContextExpanderCard"
+                                                BackgroundColor="#27272a" Stroke="#3e3e44" StrokeThickness="1"
+                                                StrokeShape="RoundRectangle 8" Padding="0">
+                                            <VerticalStackLayout Spacing="0">
+                                                <Grid x:Name="EffectTryoutContextExpanderHeader"
+                                                      ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6"
+                                                      Padding="10,7" BackgroundColor="Transparent">
+                                                    <Grid.GestureRecognizers>
+                                                        <TapGestureRecognizer Tapped="OnEffectTryoutContextHeaderTapped"/>
+                                                    </Grid.GestureRecognizers>
+                                                    <Label x:Name="EffectTryoutContextChevron" Text="▸"
+                                                           TextColor="#9CDCFE" FontSize="12" VerticalOptions="Center"/>
+                                                    <Label Grid.Column="1" Text="{l:Localized Key=Effect_Tryout_Context}"
+                                                           TextColor="#9CDCFE" FontAttributes="Bold" FontSize="12"
+                                                           VerticalOptions="Center"/>
+                                                    <Label x:Name="EffectTryoutContextSummaryLabel" Grid.Column="2"
+                                                           TextColor="Gray" FontSize="10"
+                                                           HorizontalTextAlignment="End" VerticalOptions="Center"
+                                                           LineBreakMode="TailTruncation"/>
+                                                </Grid>
+                                                <VerticalStackLayout x:Name="EffectTryoutContextExpanderBody"
+                                                                     IsVisible="False" Spacing="6"
+                                                                     Padding="10,0,10,8">
+                                                    <BoxView HeightRequest="1" Color="#3e3e44"/>
+                                                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                                        <HorizontalStackLayout Grid.Column="0" Spacing="4" VerticalOptions="Center">
+                                                            <Label Text="{l:Localized Key=Effect_Tryout_Stage}"
+                                                                   TextColor="LightGray" FontSize="10" VerticalOptions="Center"/>
+                                                            <Picker x:Name="EffectTryoutStagePicker"
+                                                                    SelectedIndexChanged="OnEffectTryoutStageChanged"
+                                                                    MinimumWidthRequest="90" FontSize="11"/>
+                                                        </HorizontalStackLayout>
+                                                        <HorizontalStackLayout Grid.Column="1" Spacing="4" VerticalOptions="Center" HorizontalOptions="End">
+                                                            <Label Text="{l:Localized Key=Effect_Tryout_ImplementType}"
+                                                                   TextColor="LightGray" FontSize="10" VerticalOptions="Center"/>
+                                                            <Picker x:Name="EffectTryoutImplPicker"
+                                                                    SelectedIndexChanged="OnEffectTryoutImplChanged"
+                                                                    MinimumWidthRequest="90" FontSize="11"/>
+                                                        </HorizontalStackLayout>
+                                                    </Grid>
+                                                    <VerticalStackLayout x:Name="EffectTryoutContextPanel" Spacing="6"/>
+                                                </VerticalStackLayout>
+                                            </VerticalStackLayout>
+                                        </Border>
+
+                                        <!-- Lower expander: Horizontal effect selector card list -->
+                                        <Border x:Name="EffectTryoutProviderExpanderCard"
+                                                BackgroundColor="#27272a" Stroke="#3e3e44" StrokeThickness="1"
+                                                StrokeShape="RoundRectangle 8" Padding="0">
+                                            <VerticalStackLayout Spacing="0">
+                                                <Grid x:Name="EffectTryoutProviderExpanderHeader"
+                                                      ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6"
+                                                      Padding="10,7" BackgroundColor="Transparent">
+                                                    <Grid.GestureRecognizers>
+                                                        <TapGestureRecognizer Tapped="OnEffectTryoutProviderHeaderTapped"/>
+                                                    </Grid.GestureRecognizers>
+                                                    <Label x:Name="EffectTryoutProviderChevron" Text="▾"
+                                                           TextColor="#9CDCFE" FontSize="12" VerticalOptions="Center"/>
+                                                    <Label Grid.Column="1" Text="{l:Localized Key=Effect_Tryout_Provider}"
+                                                           TextColor="#9CDCFE" FontAttributes="Bold" FontSize="12"
+                                                           VerticalOptions="Center"/>
+                                                    <Label x:Name="EffectTryoutProviderSummaryLabel" Grid.Column="2"
+                                                           TextColor="Gray" FontSize="10"
+                                                           HorizontalTextAlignment="End" VerticalOptions="Center"
+                                                           LineBreakMode="TailTruncation"/>
+                                                </Grid>
+                                                <VerticalStackLayout x:Name="EffectTryoutProviderExpanderBody"
+                                                                     IsVisible="True" Spacing="6"
+                                                                     Padding="10,0,10,8">
+                                                    <BoxView HeightRequest="1" Color="#3e3e44"/>
+                                                    <ContentView x:Name="EffectTryoutProviderPickerHost"/>
+                                                </VerticalStackLayout>
+                                            </VerticalStackLayout>
+                                        </Border>
+
+                                        <!-- Always-visible action bar -->
+                                        <FlexLayout Wrap="Wrap" AlignItems="Center" JustifyContent="End" Margin="0,2,0,0">
+                                            <ActivityIndicator x:Name="EffectTryoutBusyIndicator" IsVisible="False" IsRunning="False"
+                                                               WidthRequest="22" HeightRequest="22" Margin="0,0,8,0"
+                                                               VerticalOptions="Center"/>
+                                            <HorizontalStackLayout x:Name="StepDebugOverlayBar" IsVisible="False"
+                                                                   Spacing="6" Margin="0,0,8,0" VerticalOptions="Center">
+                                                <Button x:Name="StepPrevButton" Text="◀" ToolTipProperties.Text="{l:Localized Key=Effect_StepDebug_Previous}" Clicked="OnStepPrevClicked"/>
+                                                <Label x:Name="StepDebugCounterLabel" TextColor="#00E5FF" FontSize="13"
+                                                       VerticalOptions="Center" HorizontalTextAlignment="Center" MinimumWidthRequest="42"/>
+                                                <Button x:Name="StepNextButton" Text="▶" ToolTipProperties.Text="{l:Localized Key=Effect_StepDebug_Next}" Clicked="OnStepNextClicked"/>
+                                                <Button x:Name="StepLastButton" Text="⏭" ToolTipProperties.Text="{l:Localized Key=Effect_StepDebug_Last}" Clicked="OnStepLastClicked"/>
+                                                <Button x:Name="StepRunButton" Text="⟳" ToolTipProperties.Text="{l:Localized Key=Effect_StepDebug_Rerun}" Clicked="OnStepRunClicked"/>
+                                            </HorizontalStackLayout>
+                                            <Button x:Name="EffectTryoutRunButton" Text="{l:Localized Key=Effect_Tryout_Run}"
+                                                    BackgroundColor="#0E639C" TextColor="White" Margin="0,0,6,0"
+                                                    Clicked="OnEffectTryoutRunClicked"/>
+                                            <Button x:Name="EffectTryoutApplyButton" Text="{l:Localized Key=Effect_Tryout_ApplyToNode}"
+                                                    IsVisible="False" Margin="0,0,6,0"
+                                                    Clicked="OnEffectTryoutApplyClicked"/>
+                                            <Button Text="{l:Localized Key=_Back}"
+                                                    Clicked="OnEffectTryoutCloseClicked"/>
+                                        </FlexLayout>
+                                    </VerticalStackLayout>
+                                </Grid>
+
+                                <!-- Right column: Outputs list -->
+                                <Border x:Name="EffectTryoutOutputsContainer" Grid.Column="2" ZIndex="0"
+                                        BackgroundColor="#27272a" Stroke="#3e3e44" StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 8" Padding="12,10,10,10" Margin="8,0,0,0">
+                                    <Grid RowDefinitions="Auto,*" RowSpacing="8">
+                                        <Label x:Name="EffectTryoutSummaryLabel" Text="{l:Localized Key=Effect_Tryout_Outputs}"
+                                               TextColor="#4EC9B0" FontAttributes="Bold" FontSize="13"
+                                               LineBreakMode="TailTruncation"/>
+                                        <ScrollView x:Name="EffectTryoutOutputsScroll" Grid.Row="1"
+                                                    VerticalScrollBarVisibility="Default">
+                                            <VerticalStackLayout x:Name="EffectTryoutOutputsPanel" Spacing="10"
+                                                                 Padding="2,0,0,4"/>
+                                        </ScrollView>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+
+                            <!-- Bezier connection curves and edge port sockets overlay -->
+                            <GraphicsView x:Name="EffectTryoutConnectionsLayer" InputTransparent="True" ZIndex="2"/>
+                        </Grid>
+                    </Grid>
+
+                    <Label x:Name="EffectTryoutHintLabel" Grid.Row="1" Text="{l:Localized Key=Effect_Tryout_Hint}"
+                           TextColor="Gray" FontSize="11" LineBreakMode="WordWrap"/>
                 </Grid>
             </Border>
         </Grid>

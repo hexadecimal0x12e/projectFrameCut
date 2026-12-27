@@ -185,7 +185,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                         if (elem.ClipType == ClipMode.AudioClip)
                         {
                             bool generatedSoundTrack = SoundTrackMetadata.ReadBool(elem.ExtraData, SoundTrackMetadata.GeneratedFromVideoKey);
-                            if (elem.ExtraData.ContainsKey(TtsClip.SourceKey) || wrapSoundtrackAsClip && !generatedSoundTrack)
+                            if (elem.ExtraData.ContainsKey(TtsClip.TimbreKey) || elem.ExtraData.ContainsKey(TtsClip.SourceKey) || wrapSoundtrackAsClip && !generatedSoundTrack)
                             {
                                 var clipDto = CreateClipDraftDTO(page, border, elem, (uint)trackKey, true);
                                 clips.Add(clipDto);
@@ -325,7 +325,7 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                     Name = name,
                     BindedSoundTrack = elem.BindedSoundTrack,
                     FromPlugin = InternalPluginBase.InternalPluginBaseID,
-                    TypeName = normalizedMeta.ContainsKey(TtsClip.SourceKey) ? nameof(TtsClip)
+                    TypeName = normalizedMeta.ContainsKey(TtsClip.TimbreKey) || normalizedMeta.ContainsKey(TtsClip.SourceKey) ? nameof(TtsClip)
                         : elem.TypeName == nameof(VirtualSourceAudioClip) ? nameof(VirtualSourceAudioClip)
                         : nameof(SoundTrackToClipWrapper),
                     ClipType = ClipMode.AudioClip,
@@ -952,7 +952,8 @@ IconResource=%localappdata%\Packages\projectFrameCut.InstanceSelector_f91nmrsqwp
                 element.StartingX = dto.StartingX;
                 element.StartingY = dto.StartingY;
                 element.TypeName = dto.TypeName;
-                if (dto.ClipType == ClipMode.AudioClip && dto.TypeName == nameof(TtsClip))
+                if (dto.ClipType == ClipMode.AudioClip && dto.TypeName == nameof(TtsClip)
+                    && !element.ExtraData.ContainsKey(TtsClip.TimbreKey))
                     element.ExtraData.TryAdd(TtsClip.SourceKey, TtsClip.DefaultSource);
                 element.FromPlugin = dto.FromPlugin;
                 InitializeEffects(element, dto, proj.RelativeWidth, proj.RelativeHeight);

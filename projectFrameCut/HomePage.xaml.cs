@@ -189,6 +189,11 @@ public partial class HomePage : ContentPage
                     {
                         await using var projects = LocalProjectManagement.Connect();
                         var draft = await projects.SendAsync<ProjectCatalogEntry>(ProjectManagementOperation.ReadProject, new() { LocalPath = p });
+                        if (LocalDaemon.IsEnabled && LocalDaemon.IsSupportedPlatform)
+                        {
+                            await TryOpenLocalViaDaemonAsync(draft.Name, null, p);
+                            return;
+                        }
                         await GoDraft(p, draft.Name, isReadonly: false, throwOnException: false, skipAskForRecover: skipAskForRecover);
                         return;
 
