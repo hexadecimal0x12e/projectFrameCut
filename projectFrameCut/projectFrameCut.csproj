@@ -238,6 +238,11 @@
 		<ApplicationId>0xeeeeeeeeeeee.projectframecut</ApplicationId>
 	</PropertyGroup>
 
+	<Target Name="KillExistingAppAndDaemon" BeforeTargets="RunPackagedApp" Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">
+		<Exec Command="taskkill /fi &quot;imagename eq pjfc*&quot; /t /f" IgnoreExitCode="true" StandardOutputImportance="High" ConsoleToMsBuild="True" />
+		<Exec Command="taskkill /im &quot;$(AssemblyName).exe&quot; /t /f" IgnoreExitCode="true" StandardOutputImportance="High" ConsoleToMsBuild="True" />
+	</Target>
+	
 	<Target Name="SelectWindowsPackageManifest" BeforeTargets="MauiGeneratePackageAppxManifest" Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">
 		<ItemGroup>
 			<AppxManifest Remove="@(AppxManifest)" />

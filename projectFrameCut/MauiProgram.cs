@@ -70,6 +70,12 @@ namespace projectFrameCut
     {
         internal static string LaunchWorkingDirectory { get; } = Environment.CurrentDirectory;
         internal static bool ShowRemoteSources { get; private set; }
+        /// <summary>
+        /// --allowUnauthorizedRPCStaticIDPipe: DraftPage opens an unauthorized external RPC pipe
+        /// whose pipe ID is derived from the project.pjfc path hash. The pipe accepts any user and
+        /// stays reusable for automation scenarios.
+        /// </summary>
+        internal static bool AllowUnauthorizedRpcStaticIdPipe { get; private set; }
 
         public static MauiApp CreateMauiApp()
         {
@@ -80,6 +86,11 @@ namespace projectFrameCut
                     CmdlineArgs = Environment.GetCommandLineArgs().Skip(1).ToArray();
                 }
                 catch { } //safe to ignore it
+            }
+            AllowUnauthorizedRpcStaticIdPipe = CmdlineArgs.Any(c => c.Equals("--allowUnauthorizedRPCStaticIDPipe", StringComparison.OrdinalIgnoreCase));
+            if (AllowUnauthorizedRpcStaticIdPipe)
+            {
+                Log("Unauthorized static-ID RPC pipe is enabled for this run (--allowUnauthorizedRPCStaticIDPipe).");
             }
 #if WINDOWS || LINUX
             if (CmdlineArgs.Contains("--allowCtrlCExit"))

@@ -123,7 +123,7 @@ namespace projectFrameCut.InteractableEditor
         private Func<Task<ImageSource?>>? _overviewImageSourceProvider;
         private bool _overviewImageSourceRequested;
         private int _overviewImageSourceVersion;
-        private Func<Guid, Task>? _overlayClipTappedCallback;
+        private Func<Guid, InteractiveClickPosition, Task>? _overlayClipTappedCallback;
         private Func<Guid, Task>? _overlayClipDoubleTappedCallback;
         private Func<Task>? _blankAreaTappedCallback;
         private InteractiveElementChangedHandler? _interactiveElementChangedCallback;
@@ -1793,6 +1793,9 @@ namespace projectFrameCut.InteractableEditor
         }
 
         public InteractableEditor ConfigureOverlayClipTap(Func<Guid, Task>? tapCallback)
+            => ConfigureOverlayClipTap(tapCallback is null ? null : (id, _) => tapCallback(id));
+
+        public InteractableEditor ConfigureOverlayClipTap(Func<Guid, InteractiveClickPosition, Task>? tapCallback)
         {
             _overlayClipTappedCallback = tapCallback;
             foreach (var state in _clipStates.Values)
@@ -1908,7 +1911,7 @@ namespace projectFrameCut.InteractableEditor
         IInteractableEditor IInteractableEditor.ConfigureInfoIndicator(bool isVisible, string? message)
             => ConfigureInfoIndicator(isVisible, message);
         IInteractableEditor IInteractableEditor.ConfigureElementClicked(InteractiveElementClickedHandler? callback)
-            => ConfigureOverlayClipTap(callback is null ? null : id => callback(id));
+            => ConfigureOverlayClipTap(callback is null ? null : (id, position) => callback(id, position));
         IInteractableEditor IInteractableEditor.ConfigureBlankAreaClicked(Func<Task>? callback)
             => ConfigureBlankAreaTap(callback);
         IInteractableEditor IInteractableEditor.ConfigureElementChanged(InteractiveElementChangedHandler? callback)
@@ -2163,7 +2166,7 @@ namespace projectFrameCut.InteractableEditor
             var target = ResolveClipAtPoint(tapPoint.Value);
             if (target is not null)
             {
-                ActivateClip(target);
+                ActivateClip(target, tapPoint);
                 return;
             }
 
@@ -2175,7 +2178,7 @@ namespace projectFrameCut.InteractableEditor
             var target = tapPoint is Point point ? ResolveClipAtPoint(point) : fallback;
             if (target is not null)
             {
-                ActivateClip(target);
+                ActivateClip(target, tapPoint);
                 return;
             }
 
@@ -2185,13 +2188,27 @@ namespace projectFrameCut.InteractableEditor
             }
         }
 
-        private void ActivateClip(ClipOverlayState state)
+        private void ActivateClip(ClipOverlayState state, Point? tapPoint)
         {
             SelectClip(state.ClipId);
             if (_overlayClipTappedCallback is not null)
             {
-                _ = InvokeOverlayClipTappedAsync(_overlayClipTappedCallback, state.ClipId);
+                _ = InvokeOverlayClipTappedAsync(_overlayClipTappedCallback, state.ClipId,
+                    ToNormalizedVideoPosition(tapPoint));
             }
+        }
+
+        private InteractiveClickPosition ToNormalizedVideoPosition(Point? canvasPoint)
+        {
+            var renderRect = GetRenderRect();
+            if (canvasPoint is not Point point || renderRect.Width <= 0 || renderRect.Height <= 0)
+            {
+                return new InteractiveClickPosition(0.5d, 0.5d);
+            }
+
+            return new InteractiveClickPosition(
+                Math.Clamp((point.X - renderRect.X) / renderRect.Width, 0d, 1d),
+                Math.Clamp((point.Y - renderRect.Y) / renderRect.Height, 0d, 1d));
         }
 
         private ClipOverlayState? ResolveClipAtPoint(Point tapPoint)
@@ -2254,11 +2271,12 @@ namespace projectFrameCut.InteractableEditor
             return null;
         }
 
-        private async Task InvokeOverlayClipTappedAsync(Func<Guid, Task> callback, Guid clipId)
+        private async Task InvokeOverlayClipTappedAsync(Func<Guid, InteractiveClickPosition, Task> callback,
+            Guid clipId, InteractiveClickPosition position)
         {
             try
             {
-                await callback(clipId);
+                await callback(clipId, position);
             }
             catch (Exception ex)
             {

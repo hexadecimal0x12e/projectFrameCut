@@ -41,7 +41,7 @@ public sealed class CoreEditingAndClipInfoFlowTests
         }
 
         // Duplicate (enters clip placement mode), click Track 0 further right, then Undo & Redo
-        DraftUiTestHelpers.InvokeCommandByKeyPrefix(session, "menu:1/0/3:", "1/0/3"); // Duplicate
+        DraftUiTestHelpers.InvokeCommandById(session, "duplicate");
         Thread.Sleep(250);
         DraftUiTestHelpers.ClickTrack0Lane(session, offsetFromRight: 420);
         var dupCreated = FlaUI.Core.Tools.Retry.WhileFalse(
@@ -50,14 +50,14 @@ public sealed class CoreEditingAndClipInfoFlowTests
             TimeSpan.FromMilliseconds(250)).Success;
         Assert.IsTrue(dupCreated, "Duplicate + timeline placement should add a second clip.");
 
-        DraftUiTestHelpers.InvokeCommandByKeyPrefix(session, "menu:1/0/4:", "1/0/4"); // Undo
+        DraftUiTestHelpers.InvokeCommandById(session, "undo");
         var undoSucceeded = FlaUI.Core.Tools.Retry.WhileFalse(
             () => session.FindAllByAutomationIdPrefix("Draft_Clip_").Length == 1,
             TimeSpan.FromSeconds(8),
             TimeSpan.FromMilliseconds(250)).Success;
         Assert.IsTrue(undoSucceeded, "Undo should revert duplicate.");
 
-        DraftUiTestHelpers.InvokeCommandByKeyPrefix(session, "menu:1/0/5:", "1/0/5"); // Redo
+        DraftUiTestHelpers.InvokeCommandById(session, "redo");
         var redoSucceeded = FlaUI.Core.Tools.Retry.WhileFalse(
             () => session.FindAllByAutomationIdPrefix("Draft_Clip_").Length >= 2,
             TimeSpan.FromSeconds(8),
@@ -65,7 +65,7 @@ public sealed class CoreEditingAndClipInfoFlowTests
         Assert.IsTrue(redoSucceeded, "Redo should re-apply duplicate.");
 
         // Save project
-        DraftUiTestHelpers.InvokeCommandByKeyPrefix(session, "menu:0/0/2:", "0/0/2"); // Save
+        DraftUiTestHelpers.InvokeCommandById(session, "save");
         Thread.Sleep(500);
 
         var projectFile = Path.Combine(session.UserDataDirectory, "My Drafts", $"{projectName}.pjfc", "project.pjfc");
@@ -86,7 +86,7 @@ public sealed class CoreEditingAndClipInfoFlowTests
         Assert.IsNotNull(session.FindByAutomationId("ClipInfo_TabView_Tab_timing_Label", TimeSpan.FromSeconds(5)));
 
         // Delete clip via Command Panel
-        DraftUiTestHelpers.InvokeCommandByKeyPrefix(session, "menu:2/0/10:", "2/0/10");
+        DraftUiTestHelpers.InvokeCommandById(session, "delete_clip");
         Thread.Sleep(400);
         Assert.IsEmpty(session.FindAllByAutomationIdPrefix("Draft_Clip_"), "Delete should remove selected clip.");
     }

@@ -1,4 +1,4 @@
-<Project Sdk="MSTest.Sdk/4.0.2">
+﻿<Project Sdk="MSTest.Sdk/4.0.2">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <LangVersion>latest</LangVersion>
@@ -12,5 +12,6 @@
     <ProjectReference Include="..\..\projectFrameCut.Render.Contracts\projectFrameCut.Render.Contracts.csproj" />
     <ProjectReference Include="..\..\projectFrameCut.Render\projectFrameCut.Render.csproj" />
     <ProjectReference Include="..\..\projectFrameCut.Shared\projectFrameCut.Shared.csproj" />
+    <ProjectReference Include="..\projectFrameCut.Contracts.Tests\projectFrameCut.Contracts.Tests.csproj" />
   </ItemGroup>
 </Project>

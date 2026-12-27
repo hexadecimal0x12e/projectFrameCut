@@ -111,8 +111,25 @@ public partial class DraftPage : ContentPage, IDraftPage
     internal HashSet<uint> MutedTracks { get; } = [];
 
     private const string QuickCommandsSetting = "Edit_QuickCommands";
+    private const int QuickCommandsSettingVersion = 2;
     private const string EnableQuickCommandShortcutsSetting = "Edit_EnableQuickCommandShortcuts";
-    public const string DefaultQuickCommandOption = @"[""menu:1/0/4:Microsoft.Maui.Controls.Command:"",""menu:1/0/5:Microsoft.Maui.Controls.Command:"",""menu:2/0/0:Microsoft.Maui.Controls.Command:"",""menu:1/0/0:Microsoft.Maui.Controls.Command:"",""menu:1/0/2:Microsoft.Maui.Controls.Command:"",""menu:2/0/4:Microsoft.Maui.Controls.Command:"",""toggle:multiselect"",""toggle:keyframe""]";
+    private static readonly string[] DefaultQuickCommandIds =
+    [
+        "undo",
+        "redo",
+        "add_clip",
+        "copy",
+        "paste",
+        "export_current_frame",
+        "toggle_multiselect",
+        "toggle_keyframe"
+    ];
+    public const string DefaultQuickCommandOption = @"{""version"":2,""commands"":[""undo"",""redo"",""add_clip"",""copy"",""paste"",""export_current_frame"",""toggle_multiselect"",""toggle_keyframe""]}";
+    private readonly Dictionary<string, Func<QuickCommandItem?>> _commandRegistry = new(StringComparer.Ordinal);
+
+    private sealed record QuickCommandSettingsPayload(
+        [property: JsonPropertyName("version")] int Version,
+        [property: JsonPropertyName("commands")] string?[]? Commands);
 
     public readonly string[] DirectoriesNeeded =
     [
@@ -472,6 +489,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     private int _propertyPreviewVersion;
     public bool ReverseScrollLockKeyBehavior { get { return field; } set { if (field == value) return; field = value; OnPropertyChanged(nameof(ReverseScrollLockKeyBehavior)); RefreshToggleCommandStates(); } } = false;
     public bool EnableTimelineQuickAdd { get; set; } = false;
+    internal bool AllowUnauthorizedRpcStaticIdPipe { get; set; } = MauiProgram.AllowUnauthorizedRpcStaticIdPipe;
     public bool IsKeyframeRecordingEnabled
     {
         get => ClipEditor?.EnableKeyframeRecording ?? false;
@@ -492,6 +510,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     {
         RegisterCommands();
         InitializeComponent();
+        RegisterImageColorPickerExtension();
         BindingContext = this;
         UpdateExternalRpcUi(ExternalRpcPipeSettings.Load(MauiProgram.BasicDataPath).AllowExternalRPC);
         InitializeQuickCommands();
@@ -534,6 +553,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 #if ANDROID
         OverlayLayer.InputTransparent = false;
 #endif
+        ApplyUnauthorizedRpcWarning();
         ClipEditorHost.InputTransparent = false;
 
         TrackCalculator.HeightPerTrack = ClipHeight;
@@ -578,6 +598,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         if (!IsRemoteProject && Directory.Exists(workingDir)) Environment.CurrentDirectory = workingDir;
         RegisterCommands();
         InitializeComponent();
+        RegisterImageColorPickerExtension();
         RulerLayout.Drawable = new TimelineRulerDrawable(this);
         LogDiagnostic($"Initialized timeline ruler at {ProjectInfo.TargetFrameRate} fps.");
         UpdateExternalRpcUi(ExternalRpcPipeSettings.Load(MauiProgram.BasicDataPath).AllowExternalRPC);
@@ -629,6 +650,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 #if ANDROID
         OverlayLayer.InputTransparent = false;
 #endif
+        ApplyUnauthorizedRpcWarning();
 
         Clips = clips;
         Assets = assets ?? new();
@@ -705,6 +727,14 @@ public partial class DraftPage : ContentPage, IDraftPage
         try
         {
             if (AlreadyDisappeared) return;
+            if (AllowUnauthorizedRpcStaticIdPipe)
+            {
+                if (string.IsNullOrWhiteSpace(WorkingPath)) throw new InvalidOperationException("No local project is open.");
+                var staticToken = ComputeStaticIdRpcPipeToken(WorkingPath);
+                if (!string.IsNullOrWhiteSpace(await DisplayPromptAsync(Localized._Info, Localized.DraftPage_CreateRpcToken_SuccessUnauthCopy, Localized.DraftPage_MenuBar_Edit_Copy, Localized._OK, staticToken, staticToken.Length, Keyboard.Text, staticToken)))
+                    await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(staticToken);
+                return;
+            }
             ExternalRpcPipeSettings.EnsureAllowed(MauiProgram.BasicDataPath);
             if (IsRemoteProject && !(IsSplitRendering && _remoteProjectSession?.IsLocalDaemon == true))
                 throw new NotSupportedException("External pipes must be created on the local render backend.");
@@ -1056,6 +1086,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         foreach (var field in typeof(DraftLaunchEnvironment).GetFields(BindingFlags.Instance | BindingFlags.Public))
             ApplyValue(field.Name, field.GetValue(environment));
         if (UseCompactLayout is not null) InitialForm = null;
+        ApplyUnauthorizedRpcWarning();
     }
 
     internal async Task PrepareRenderBackendAsync(CancellationToken cancellationToken)
@@ -5637,18 +5668,113 @@ public partial class DraftPage : ContentPage, IDraftPage
         RebuildQuickCommandSlots();
     }
 
-    private IEnumerable<(string Key, string Text, ICommand Command, string IconGlyph, object? Argument)> EnumerateMenuCommands()
+    private void RegisterStandardCommand(string id, Func<QuickCommandItem?> factory)
     {
-        for (var menuIndex = 0; menuIndex < MenuBarItems.Count; menuIndex++)
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        ArgumentNullException.ThrowIfNull(factory);
+        _commandRegistry[id] = factory;
+    }
+
+    private void InitializeCommandRegistry()
+    {
+        _commandRegistry.Clear();
+
+        // Project
+        RegisterStandardCommand("render", () => new("render", Localized.DraftPage_GoRender, GoRenderCommand, "\ue04b"));
+        RegisterStandardCommand("save", () => new("save", Localized.DraftPage_MenuBar_Project_Save, SaveCommand, "\ue161"));
+        RegisterStandardCommand("history", () => new("history", Localized.DraftPage_MenuBar_Edit_History, ManageWindowCommand, "\ue889", "history"));
+        RegisterStandardCommand("clean_render_cache", () => new("clean_render_cache", Localized.DraftPage_MenuBar_Project_CleanRenderCache, CleanRenderCacheCommand, "\ue872"));
+        RegisterStandardCommand("settings", () => new("settings", Localized.DraftPage_MenuBar_Project_Option, SettingsCommand, "\ue8b8"));
+        RegisterStandardCommand("restart_backend", () => new("restart_backend", Localized.DraftPage_MenuBar_Project_RestartBackend, RestartBackendCommand, "\ue042"));
+        RegisterStandardCommand("create_rpc_token", () => externalRpcUiAllowed == false ? null : new("create_rpc_token", Localized.DraftPage_CreateRpcToken, CreateRpcTokenCommand, "\ue73e"));
+        RegisterStandardCommand("remote_http_rpc", () => new("remote_http_rpc", Localized.DraftPage_RemoteHttpRpc, ToggleRemoteHttpRpcCommand, "\ue328"));
+        RegisterStandardCommand("exit_without_save", () => new("exit_without_save", Localized.DraftPage_MenuBar_Project_ExitWithoutSave, ExitNoSaveCommand, "\ue14a"));
+        RegisterStandardCommand("save_and_exit", () => new("save_and_exit", Localized.DraftPage_MenuBar_Project_Exit, ExitCommand, "\ue879"));
+
+        // Edit
+        RegisterStandardCommand("copy", () => new("copy", Localized.DraftPage_MenuBar_Edit_Copy, CopyCommand, "\ue14d"));
+        RegisterStandardCommand("cut", () => new("cut", Localized.DraftPage_MenuBar_Edit_Cut, CutCommand, "\ue14e"));
+        RegisterStandardCommand("paste", () => new("paste", Localized.DraftPage_MenuBar_Edit_Paste, PasteCommand, "\ue14f"));
+        RegisterStandardCommand("duplicate", () => new("duplicate", Localized.DraftPage_MenuBar_Edit_Duplicate, DuplicateCommand, "\ue14d"));
+        RegisterStandardCommand("undo", () => new("undo", Localized.DraftPage_MenuBar_Edit_Undo, UndoCommand, "\ue166"));
+        RegisterStandardCommand("redo", () => new("redo", Localized.DraftPage_MenuBar_Edit_Redo, RedoCommand, "\ue15a"));
+        RegisterStandardCommand("move_left", () => new("move_left", IsClipMoving ? Localized.DraftPage_MenuBar_Edit_MoveLeft : Localized.DraftPage_MenuBar_Edit_PlayheadMoveLeft, ArrowLeftCommand, "\ue5c4"));
+        RegisterStandardCommand("move_right", () => new("move_right", IsClipMoving ? Localized.DraftPage_MenuBar_Edit_MoveRight : Localized.DraftPage_MenuBar_Edit_PlayheadMoveRight, ArrowRightCommand, "\ue5c8"));
+        RegisterStandardCommand("move_up", () => new("move_up", Localized.DraftPage_MenuBar_Edit_MoveUp, ArrowUpCommand, "\ue5d8"));
+        RegisterStandardCommand("move_down", () => new("move_down", Localized.DraftPage_MenuBar_Edit_MoveDown, ArrowDownCommand, "\ue5db"));
+
+        // Clip
+        RegisterStandardCommand("add_clip", () => new("add_clip", Localized.DraftPage_MenuBar_Edit_Add, AddCommand, "\ue145"));
+        RegisterStandardCommand("select_clip", () => new("select_clip", Localized.DraftPage_MenuBar_Edit_Select, SelectCommand, "\ue162"));
+        RegisterStandardCommand("clip_properties", () => new("clip_properties", Localized.PropertyPanel, ShowClipInfoPanelCommand, "\ue8b8"));
+        RegisterStandardCommand("asset_panel", () => new("asset_panel", Localized.DraftPage_CenterMenuBar_Asset, ShowAssetPanelCommand, "\ue413"));
+        RegisterStandardCommand("export_current_frame", () => new("export_current_frame", Localized.DraftPage_MenuBar_Clip_ExportCurrentFrame, ExportCurrentFrameCommand, "\ue3f4"));
+        RegisterStandardCommand("export_selected_clip_frame", () => new("export_selected_clip_frame", Localized.DraftPage_MenuBar_Clip_ExportSelectedClipFrame, ExportSelectedClipFrameCommand, "\ue3f4"));
+        RegisterStandardCommand("split_or_combine", () => new("split_or_combine", MultiSelectEnabled ? Localized.DraftPage_MenuBar_Edit_Combine : Localized.DraftPage_MenuBar_Edit_Spilt, SpiltOrCombineCommand, MultiSelectEnabled ? "\uf420" : "\ue14e"));
+        RegisterStandardCommand("move_clip", () => new("move_clip", Localized.DraftPage_MenuBar_Edit_Move, MoveCommand, "\uf71e"));
+        RegisterStandardCommand("delete_clip", () => new("delete_clip", Localized.DraftPage_MenuBar_Edit_DeleteClip, DeleteCommand, "\ue14a"));
+
+        // Timeline
+        RegisterStandardCommand("play_pause", () => new("play_pause", Localized.DraftPage_MenuBar_Edit_PlayPause, PlayPauseCommand, "\ue037"));
+        RegisterStandardCommand("timeline_scroll_left", () => new("timeline_scroll_left", Localized.DraftPage_MenuBar_View_Timeline_ScrollLeft, TimelineScrollCommand, "\ue5c4", "-10"));
+        RegisterStandardCommand("timeline_scroll_right", () => new("timeline_scroll_right", Localized.DraftPage_MenuBar_View_Timeline_ScrollRight, TimelineScrollCommand, "\ue5c8", "10"));
+        RegisterStandardCommand("follow_playhead", () => new("follow_playhead", Localized.DraftPage_MenuBar_View_Timeline_FollowPlayhead, FollowPlayheadCommand, "\ue061"));
+        RegisterStandardCommand("goto", () => new("goto", Localized.DraftPage_MenuBar_Edit_Goto, GotoCommand, "\ue8b6"));
+        RegisterStandardCommand("previous_frame", () => new("previous_frame", Localized.DraftPage_MenuBar_Edit_GotoPreviousFrame, PreviousFrameCommand, "\ue045"));
+        RegisterStandardCommand("next_frame", () => new("next_frame", Localized.DraftPage_MenuBar_Edit_GotoNextFrame, NextFrameCommand, "\ue044"));
+        RegisterStandardCommand("add_horizontal_reference_line", () => new("add_horizontal_reference_line", Localized.DraftPage_MenuBar_View_ReferenceLines_Horizontal, AddHorizontalReferenceLineCommand, "\ue22c"));
+        RegisterStandardCommand("add_vertical_reference_line", () => new("add_vertical_reference_line", Localized.DraftPage_MenuBar_View_ReferenceLines_Vertical, AddVerticalReferenceLineCommand, "\ue233"));
+        RegisterStandardCommand("manage_reference_lines", () => new("manage_reference_lines", Localized.DraftPage_MenuBar_View_ReferenceLines_Manage, ManageReferenceLinesCommand, "\ue8b8"));
+        RegisterStandardCommand("clear_reference_lines", () => new("clear_reference_lines", Localized.DraftPage_MenuBar_View_ReferenceLines_Clear, ClearReferenceLinesCommand, "\ue14c"));
+        RegisterStandardCommand("add_track", () => new("add_track", Localized.DraftPage_MenuBar_Timeline_AddTrack, AddTrackCommand, "\ue145"));
+        RegisterStandardCommand("add_sub_track", () => new("add_sub_track", Localized.DraftPage_MenuBar_Timeline_AddSubTrack, AddSubTrackCommand, "\ue145"));
+
+        // View
+        RegisterStandardCommand("zoom_in", () => new("zoom_in", Localized.DraftPage_MenuBar_View_ZoomIn, ZoomCommand, "\ue8ff", "-"));
+        RegisterStandardCommand("zoom_reset", () => new("zoom_reset", Localized.DraftPage_MenuBar_View_ZoomReset, ZoomCommand, "\uea10", "0"));
+        RegisterStandardCommand("zoom_out", () => new("zoom_out", Localized.DraftPage_MenuBar_View_ZoomOut, ZoomCommand, "\ue900", "+"));
+        RegisterStandardCommand("switch_window", () => new("switch_window", Localized.DraftPage_MenuBar_View_Switch, ManageWindowCommand, "\xf742", "switch"));
+        RegisterStandardCommand("close_extra_windows", () => new("close_extra_windows", Localized.DraftPage_MenuBar_View_CloseAdditional, ManageWindowCommand, "\xf230", "close-extra"));
+        RegisterStandardCommand("close_active_window", () => new("close_active_window", Localized.DraftPage_MenuBar_View_CloseActive, ManageWindowCommand, "\xf745", "active"));
+        RegisterStandardCommand("reset_view", () => new("reset_view", Localized.DraftPage_MenuBar_View_Reset, ResetMultiWindowViewCommand, "\xe042"));
+
+        // Command
+        RegisterStandardCommand("command_panel", () => new("command_panel", Localized.DraftPage_CommandPanel, ShowCommandPanelCommand, "\ue9a9"));
+        RegisterStandardCommand("quick_command_manager", () => new("quick_command_manager", Localized.DraftPage_QuickCommand, ManageQuickCommandsCommand, "\ue8b8"));
+        RegisterStandardCommand("confirm", () => new("confirm", Localized.DraftPage_MenuBar_Edit_Conform, ReturnCommand, "\ue5ca"));
+        RegisterStandardCommand("escape", () => new("escape", Localized.DraftPage_MenuBar_Edit_Escape, EscapeCommand, "\ue14c"));
+
+        // Toggle
+        RegisterStandardCommand("toggle_multiselect", () => new("toggle_multiselect", Localized.DraftPage_CenterMenuBar_MultiSelect, ToggleMultiSelectCommand, "\ue162", toggleState: () => MultiSelectEnabled));
+        RegisterStandardCommand("toggle_keyframe", () => new("toggle_keyframe", Localized.InteractableEditor_KeyFrame, ToggleKeyframeRecordingCommand, "\ue697", toggleState: () => IsKeyframeRecordingEnabled));
+        RegisterStandardCommand("toggle_timeline_scroll", () => new("toggle_timeline_scroll", Localized.DraftPage_MenuBar_View_Timeline_LockScroll, SetTimelineScrollLockCommand, "\ue897", toggleState: () => IsTimelineScrollEnabled));
+        RegisterStandardCommand("toggle_lock_after_selection", () => new("toggle_lock_after_selection", Localized.DraftPage_MenuBar_View_Timeline_LockScrollWhenSelected, ToggleLockScrollViewAfterSelectionCommand, "\ue897", toggleState: () => LockScrollViewAfterSelection));
+        RegisterStandardCommand("toggle_reverse_scroll_key", () => new("toggle_reverse_scroll_key", Localized.DraftPage_MenuBar_View_Timeline_ReverseScrollBehavior, ToggleReverseScrollLockKeyBehaviorCommand, "\ue8d4", toggleState: () => ReverseScrollLockKeyBehavior));
+    }
+
+    private IEnumerable<QuickCommandItem> EnumerateRegisteredCommands()
+    {
+        if (_commandRegistry.Count == 0) InitializeCommandRegistry();
+        foreach (var factory in _commandRegistry.Values)
         {
-            var menu = MenuBarItems[menuIndex];
-            foreach (var item in EnumerateMenuItems((System.Collections.IEnumerable)menu, "0"))
-            {
-                if (item.Item.Command is null) continue;
-                yield return ($"menu:{menuIndex}/{item.Path}:{item.Item.Command.GetType().FullName}:{item.Item.CommandParameter}",
-                    item.Item.Text ?? menu.Text ?? "Command", item.Item.Command,
-                    (item.Item.IconImageSource as FontImageSource)?.Glyph ?? "\ue8b8", item.Item.CommandParameter);
-            }
+            var item = factory();
+            if (item is not null) yield return item;
+        }
+    }
+
+    private IEnumerable<QuickCommandItem> EnumerateExtensionMenuCommands()
+    {
+        if (ExtensionsMenuBar is null) yield break;
+        foreach (var item in EnumerateMenuItems((System.Collections.IEnumerable)ExtensionsMenuBar, "0"))
+        {
+            if (item.Item.Command is null) continue;
+            var key = $"ext:{item.Path}:{item.Item.Command.GetType().FullName}:{item.Item.CommandParameter}";
+            yield return new QuickCommandItem(
+                key,
+                item.Item.Text ?? ExtensionsMenuBar.Text ?? "Command",
+                item.Item.Command,
+                (item.Item.IconImageSource as FontImageSource)?.Glyph ?? "\ue8b8",
+                item.Item.CommandParameter);
         }
     }
 
@@ -5657,8 +5783,6 @@ public partial class DraftPage : ContentPage, IDraftPage
         var index = 0;
         foreach (var child in items)
         {
-            // Keep saved quick-command paths stable when the RPC menu item is hidden.
-            if (ReferenceEquals(items, ProjectNameMenuBarItem) && externalRpcUiAllowed == false && index == externalRpcMenuIndex) index++;
             var childPath = $"{path}/{index++}";
             if (child is MenuFlyoutItem flyoutItem) yield return (childPath, flyoutItem);
             if (child is MenuFlyoutSubItem subItem)
@@ -5668,31 +5792,13 @@ public partial class DraftPage : ContentPage, IDraftPage
         }
     }
 
-    private IEnumerable<(string Key, string Text, ICommand Command, string IconGlyph, object? Argument)> EnumerateToggleCommands()
-    {
-        yield return ("toggle:multiselect", Localized.DraftPage_CenterMenuBar_MultiSelect, ToggleMultiSelectCommand, "\ue162", null);
-        yield return ("toggle:keyframe", Localized.InteractableEditor_KeyFrame, ToggleKeyframeRecordingCommand, "\ue697", null);
-        yield return ("toggle:timeline-scroll", Localized.DraftPage_MenuBar_View_Timeline_LockScroll, SetTimelineScrollLockCommand, "\ue897", null);
-        yield return ("toggle:lock-after-selection", Localized.DraftPage_MenuBar_View_Timeline_LockScrollWhenSelected, ToggleLockScrollViewAfterSelectionCommand, "\ue897", null);
-        yield return ("toggle:reverse-scroll-key", Localized.DraftPage_MenuBar_View_Timeline_ReverseScrollBehavior, ToggleReverseScrollLockKeyBehaviorCommand, "\ue8d4", null);
-    }
-
-    private Func<bool>? GetToggleState(string key) => key switch
-    {
-        "toggle:multiselect" => () => MultiSelectEnabled,
-        "toggle:keyframe" => () => IsKeyframeRecordingEnabled,
-        "toggle:lock-after-selection" => () => LockScrollViewAfterSelection,
-        "toggle:timeline-scroll" => () => IsTimelineScrollEnabled,
-        "toggle:reverse-scroll-key" => () => ReverseScrollLockKeyBehavior,
-        _ => null
-    };
-
     private void InitializeQuickCommands()
     {
+        InitializeCommandRegistry();
         QuickCommands.Clear();
-        foreach (var command in EnumerateMenuCommands().Concat(EnumerateToggleCommands()).GroupBy(x => x.Key).Select(x => x.First()))
+        foreach (var command in EnumerateRegisteredCommands().Concat(EnumerateExtensionMenuCommands()).GroupBy(x => x.Key).Select(x => x.First()))
         {
-            QuickCommands.Add(new QuickCommandItem(command.Key, command.Text, command.Command, command.IconGlyph, command.Argument, GetToggleState(command.Key)));
+            QuickCommands.Add(command);
         }
         for (var index = QuickCommandSlots.Count; index < QuickCommandSlotCount; index++) QuickCommandSlots.Add(new QuickCommandSlot(this, index));
         RebuildQuickCommandSlots();
@@ -5702,24 +5808,64 @@ public partial class DraftPage : ContentPage, IDraftPage
     {
         var manualCommands = QuickCommands.Where(x => x.Key.StartsWith("manual:")).ToList();
         QuickCommands.Clear();
-        foreach (var command in EnumerateMenuCommands().Concat(EnumerateToggleCommands()).GroupBy(x => x.Key).Select(x => x.First()))
+        foreach (var command in EnumerateRegisteredCommands().Concat(EnumerateExtensionMenuCommands()).Concat(manualCommands).GroupBy(x => x.Key).Select(x => x.First()))
         {
-            QuickCommands.Add(new QuickCommandItem(command.Key, command.Text, command.Command, command.IconGlyph, command.Argument, GetToggleState(command.Key)));
+            QuickCommands.Add(command);
         }
-        foreach (var command in manualCommands) QuickCommands.Add(command);
         RebuildQuickCommandSlots();
     }
+
+    private string?[] NormalizeQuickCommandSelection(IEnumerable<string?> values) =>
+        values.Take(QuickCommandSlotCount)
+            .Concat(Enumerable.Repeat<string?>(null, QuickCommandSlotCount))
+            .Take(QuickCommandSlotCount)
+            .ToArray();
+
+    private void SaveQuickCommandSelection(string?[] selection)
+    {
+        var payload = new QuickCommandSettingsPayload(QuickCommandsSettingVersion, selection);
+        SettingsManager.WriteSetting(QuickCommandsSetting, JsonSerializer.Serialize(payload));
+    }
+
+    private string?[] ResetQuickCommandSelection()
+    {
+        SettingsManager.WriteSetting(QuickCommandsSetting, DefaultQuickCommandOption);
+        return NormalizeQuickCommandSelection(DefaultQuickCommandIds);
+    }
+
+    private static bool IsLegacyQuickCommandKey(string? key) =>
+        !string.IsNullOrEmpty(key) &&
+        (key.StartsWith("menu:", StringComparison.Ordinal) || key.StartsWith("toggle:", StringComparison.Ordinal));
 
     private string?[] GetQuickCommandSelection()
     {
         var raw = SettingsManager.GetSetting(QuickCommandsSetting, DefaultQuickCommandOption);
-        if (string.IsNullOrWhiteSpace(raw)) raw = DefaultQuickCommandOption;
+        if (string.IsNullOrWhiteSpace(raw)) return ResetQuickCommandSelection();
         try
         {
-            var values = JsonSerializer.Deserialize<string?[]>(raw) ?? [];
-            return values.Take(QuickCommandSlotCount).Concat(Enumerable.Repeat<string?>(null, QuickCommandSlotCount)).Take(QuickCommandSlotCount).ToArray();
+            var payload = JsonSerializer.Deserialize<QuickCommandSettingsPayload>(raw);
+            if (payload is null || payload.Version != QuickCommandsSettingVersion || payload.Commands is null)
+            {
+                return ResetQuickCommandSelection();
+            }
+
+            var selection = NormalizeQuickCommandSelection(payload.Commands);
+            var changed = false;
+            for (var i = 0; i < selection.Length; i++)
+            {
+                if (IsLegacyQuickCommandKey(selection[i]))
+                {
+                    selection[i] = null;
+                    changed = true;
+                }
+            }
+            if (changed) SaveQuickCommandSelection(selection);
+            return selection;
         }
-        catch { return new string?[QuickCommandSlotCount]; }
+        catch
+        {
+            return ResetQuickCommandSelection();
+        }
     }
 
     private void RebuildQuickCommandSlots()
@@ -5821,7 +5967,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     {
         var selection = GetQuickCommandSelection();
         selection[index] = item?.Key;
-        SettingsManager.WriteSetting(QuickCommandsSetting, JsonSerializer.Serialize(selection));
+        SaveQuickCommandSelection(selection);
         RebuildQuickCommandSlots();
         await HidePopup(true);
         if (afterSelected is not null) await afterSelected();
@@ -7325,8 +7471,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         _quickAddSource = null;
         if (popupShowingDirection == "none" && _draftContextMenu is null)
         {
-            OverlayLayer.IsVisible = false;
-            OverlayLayer.InputTransparent = true;
+            HideOverlayLayer();
         }
     }
 
@@ -7857,8 +8002,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         _draftContextMenuNaturalHeight = 0;
         if (popupShowingDirection == "none" && _quickAddMenu is null)
         {
-            OverlayLayer.IsVisible = false;
-            OverlayLayer.InputTransparent = true;
+            HideOverlayLayer();
         }
     }
 
@@ -7972,6 +8116,80 @@ public partial class DraftPage : ContentPage, IDraftPage
         catch { }
     }
 
+    private bool _unauthorizedRpcWarningLayoutHooked;
+    private bool _updatingUnauthorizedRpcWarningLayout;
+    private double _unauthorizedRpcWarningFullWidth;
+
+    internal void ApplyUnauthorizedRpcWarning()
+    {
+        var enabled = AllowUnauthorizedRpcStaticIdPipe;
+        UnauthorizedRpcWarningBadge.IsVisible = enabled;
+        if (!enabled) return;
+        if (!_unauthorizedRpcWarningLayoutHooked)
+        {
+            _unauthorizedRpcWarningLayoutHooked = true;
+            BottomStatusBarHost.SizeChanged += (_, _) => UpdateUnauthorizedRpcWarningBadgeLayout();
+            UnauthorizedRpcWarningBadge.SizeChanged += (_, _) => UpdateUnauthorizedRpcWarningBadgeLayout();
+            StatusLabel.SizeChanged += (_, _) => UpdateUnauthorizedRpcWarningBadgeLayout();
+            AlternativeStatusLabel.SizeChanged += (_, _) => UpdateUnauthorizedRpcWarningBadgeLayout();
+        }
+        UpdateUnauthorizedRpcWarningBadgeLayout();
+        OverlayLayer.IsVisible = true;
+        OverlayLayer.InputTransparent = true;
+    }
+
+    private void UpdateUnauthorizedRpcWarningBadgeLayout()
+    {
+        if (_updatingUnauthorizedRpcWarningLayout) return;
+        if (!UnauthorizedRpcWarningBadge.IsVisible) return;
+
+        _updatingUnauthorizedRpcWarningLayout = true;
+        try
+        {
+            var textLabel = UnauthorizedRpcWarningTextLabel;
+            // 文本可见时记录徽标的完整宽度，作为展示文本所需的最小横向空间
+            if (textLabel.IsVisible && UnauthorizedRpcWarningBadge.Width > 0)
+            {
+                _unauthorizedRpcWarningFullWidth = UnauthorizedRpcWarningBadge.Width;
+            }
+            if (_unauthorizedRpcWarningFullWidth <= 0) return;
+
+            double available = GetUnauthorizedRpcWarningAvailableWidth();
+            if (available <= 0) return;
+
+            bool showText = _unauthorizedRpcWarningFullWidth <= available;
+            if (textLabel.IsVisible != showText)
+            {
+                textLabel.IsVisible = showText;
+                // 仅保留标志时切换为“⚠️🔓”，并去掉图标右侧与文本的间距，保证标志视觉居中
+                UnauthorizedRpcWarningIconLabel.Text = showText ? "⚠" : "⚠️🔓";
+                UnauthorizedRpcWarningIconLabel.Margin = showText ? new Thickness(0, -1, 4, 0) : new Thickness(0, -1, 0, 0);
+            }
+        }
+        finally
+        {
+            _updatingUnauthorizedRpcWarningLayout = false;
+        }
+    }
+
+    private double GetUnauthorizedRpcWarningAvailableWidth()
+    {
+        if (BottomStatusBarHost.Width <= 0) return 0;
+        if (StatusLabel.Parent is not VisualElement leftStack) return 0;
+        if (AlternativeStatusLabel.Parent is not VisualElement rightStack) return 0;
+
+        double leftEdge = GetAbsolutePosition(leftStack, BottomStatusBarHost).X + leftStack.Width;
+        double rightEdge = GetAbsolutePosition(rightStack, BottomStatusBarHost).X;
+        return rightEdge - leftEdge;
+    }
+
+    private void HideOverlayLayer()
+    {
+        OverlayLayer.InputTransparent = true;
+        // 未授权静态 RPC 管道模式下保持 OverlayLayer 可见，确保警告标识一直显示
+        if (!UnauthorizedRpcWarningBadge.IsVisible) OverlayLayer.IsVisible = false;
+    }
+
     private Size GetPopupHostSize()
     {
         // 不能优先使用 OverlayLayer.Width/Height：窗口缩放时 OverlayLayer 通常是隐藏的，
@@ -8002,16 +8220,14 @@ public partial class DraftPage : ContentPage, IDraftPage
             catch (PopupNotFoundException) { }
             catch (Exception) { throw; }
             _currentCommunityToolkitPopup = null;
-            OverlayLayer.IsVisible = false;
-            OverlayLayer.InputTransparent = true;
+            HideOverlayLayer();
         }
         else
         {
             OverlayLayer.InputTransparent = true;
             await HideFullscreenPopup();
 
-            OverlayLayer.IsVisible = false;
-            OverlayLayer.InputTransparent = true;
+            HideOverlayLayer();
         }
 
         popupShowingDirection = "none";
@@ -9800,6 +10016,230 @@ public partial class DraftPage : ContentPage, IDraftPage
 
 
     private CancellationTokenSource? _frameExportCts;
+    private Func<Task<IPicture?>>? _imageColorPickerExtension;
+    private Func<IPicture, Action<Color>, View?>? _imageColorPickerViewProvider;
+
+    private void RegisterImageColorPickerExtension()
+    {
+        _imageColorPickerExtension = RenderCurrentFrameForColorPickerAsync;
+        _imageColorPickerViewProvider = CreateImageColorPickerView;
+        ApplicationAPIBase.Views.Pickers.ColorPicker.ImageColorPickerExtension = _imageColorPickerExtension;
+        ApplicationAPIBase.Views.Pickers.ColorPicker.ImageColorPickerViewProvider = _imageColorPickerViewProvider;
+    }
+
+    private void UnregisterImageColorPickerExtension()
+    {
+        if (_imageColorPickerExtension is not null
+            && ApplicationAPIBase.Views.Pickers.ColorPicker.ImageColorPickerExtension == _imageColorPickerExtension)
+        {
+            ApplicationAPIBase.Views.Pickers.ColorPicker.ImageColorPickerExtension = null;
+        }
+        if (_imageColorPickerViewProvider is not null
+            && ApplicationAPIBase.Views.Pickers.ColorPicker.ImageColorPickerViewProvider == _imageColorPickerViewProvider)
+        {
+            ApplicationAPIBase.Views.Pickers.ColorPicker.ImageColorPickerViewProvider = null;
+        }
+        _imageColorPickerExtension = null;
+        _imageColorPickerViewProvider = null;
+    }
+
+    private View? CreateImageColorPickerView(IPicture picture, Action<Color> applyColor)
+    {
+        IPicture? converted = null;
+        var bytePicture = picture;
+        if (picture.BitPerPixel != IPicture.PicturePixelMode.BytePicture)
+        {
+            converted = picture.ToBitPerPixel(IPicture.PicturePixelMode.BytePicture);
+            bytePicture = converted;
+        }
+
+        int width, height;
+        byte[] red, green, blue;
+        Half[]? alpha;
+        byte[] pngBytes;
+        try
+        {
+            width = bytePicture.Width;
+            height = bytePicture.Height;
+            if (width <= 0 || height <= 0) return null;
+
+            red = bytePicture.GetSpecificChannel(IPicture.ChannelId.Red) as byte[]
+                ?? throw new InvalidDataException("The image does not provide a red channel.");
+            green = bytePicture.GetSpecificChannel(IPicture.ChannelId.Green) as byte[]
+                ?? throw new InvalidDataException("The image does not provide a green channel.");
+            blue = bytePicture.GetSpecificChannel(IPicture.ChannelId.Blue) as byte[]
+                ?? throw new InvalidDataException("The image does not provide a blue channel.");
+            alpha = bytePicture.HasAlphaChannel
+                ? bytePicture.GetSpecificChannel(IPicture.ChannelId.Alpha) as Half[]
+                : null;
+
+            using var pngStream = new MemoryStream();
+            bytePicture.SaveToPng(pngStream);
+            pngBytes = pngStream.ToArray();
+        }
+        finally
+        {
+            converted?.Dispose();
+        }
+
+        var imageSource = ImageSource.FromStream(() => new MemoryStream(pngBytes, writable: false));
+        var editor = new InteractableEditor.InteractableEditor
+        {
+            HorizontalOptions = LayoutOptions.Fill,
+            VerticalOptions = LayoutOptions.Fill,
+            BackgroundColor = Colors.Transparent,
+            ShowBottomControls = false,
+            ShowReferenceLines = false,
+            ShowRenderRectOverlay = false,
+            AllowClipOutOfBounds = true,
+            UseCheckerboardBackground = false,
+            EditorCanvasBackground = Color.FromArgb("#FF202020")
+        };
+        editor.Init(() => Task.CompletedTask, width, height);
+        editor.UpdateVideoResolution(width, height);
+        editor.SetStaticPreviewFrame(new PreviewFrameSource("", width, height, PreviewPixelFormat.EncodedImage, false), imageSource);
+        editor.SetStaticPreviewVisible(true);
+        editor.ConfigureOverviewImageSource(() => Task.FromResult<ImageSource?>(imageSource));
+
+        var pickElementId = Guid.NewGuid();
+        const string eyedropperHandleId = "Eyedropper";
+        double pickX = 0.5d, pickY = 0.5d;
+        double dragStartX = 0d, dragStartY = 0d;
+
+        void PickAt(double normalizedX, double normalizedY)
+        {
+            var px = Math.Clamp((int)(normalizedX * width), 0, width - 1);
+            var py = Math.Clamp((int)(normalizedY * height), 0, height - 1);
+            var index = (py * width) + px;
+            if (index < 0 || index >= red.Length || index >= green.Length || index >= blue.Length) return;
+            var pixelAlpha = alpha is not null && index < alpha.Length && Half.IsFinite(alpha[index])
+                ? Math.Clamp((double)alpha[index], 0d, 1d)
+                : 1d;
+            applyColor(Color.FromRgba(red[index] / 255d, green[index] / 255d, blue[index] / 255d, pixelAlpha));
+        }
+
+        var pickElement = new ColorPickerPickElement
+        {
+            Id = pickElementId,
+            DisplayName = "Color Picker",
+            LogicalRect = new InteractiveRect(0, 0, width, height),
+            Capabilities = new InteractiveElementCapabilities(
+                CanMove: false,
+                CanResizeHorizontally: false,
+                CanResizeVertically: false,
+                AllowFreeScale: false,
+                CanSnapWhileMoving: false,
+                CanSnapWhileResizing: false,
+                AllowOutOfBounds: false),
+            IsVisible = true,
+            Layer = 0
+        };
+
+        var editorInterface = (IInteractableEditor)editor;
+        editorInterface.ConfigureElementClicked((elementId, position) =>
+        {
+            if (elementId == pickElementId)
+            {
+                pickX = Math.Clamp(position.NormalizedX, 0d, 1d);
+                pickY = Math.Clamp(position.NormalizedY, 0d, 1d);
+                PickAt(pickX, pickY);
+                editor.RefreshCustomHandleVisuals(pickElementId);
+            }
+            return Task.CompletedTask;
+        });
+        editorInterface.ConfigureCustomHandles(
+            elementId =>
+            {
+                if (elementId != pickElementId) return [];
+                return [new CustomHandleDescriptor(eyedropperHandleId, (float)pickX, (float)pickY, Colors.White, 26, CreateEyedropperHandleView)];
+            },
+            (elementId, handleId, args, context) =>
+            {
+                if (elementId != pickElementId || handleId != eyedropperHandleId) return;
+                switch (args.StatusType)
+                {
+                    case GestureStatus.Started:
+                        dragStartX = pickX;
+                        dragStartY = pickY;
+                        break;
+                    case GestureStatus.Running:
+                        if (!double.IsFinite(args.TotalX) || !double.IsFinite(args.TotalY)) return;
+                        pickX = Math.Clamp(dragStartX + context.DeltaXToNormalized(args.TotalX), 0d, 1d);
+                        pickY = Math.Clamp(dragStartY + context.DeltaYToNormalized(args.TotalY), 0d, 1d);
+                        // 拖动过程中只移动滴管位置，松手后再提交取色结果，避免高频刷新颜色导致卡顿。
+                        break;
+                    case GestureStatus.Completed:
+                    case GestureStatus.Canceled:
+                        PickAt(pickX, pickY);
+                        break;
+                }
+            });
+        editorInterface.SetInteractiveElements([pickElement]);
+        editorInterface.SetSelectedElement(pickElementId);
+        return editor;
+    }
+
+    private static View CreateEyedropperHandleView() => new Grid
+    {
+        Children =
+        {
+            new Border
+            {
+                Stroke = Colors.White,
+                StrokeThickness = 2,
+                BackgroundColor = Color.FromArgb("#66000000"),
+                StrokeShape = new RoundRectangle { CornerRadius = 13 }
+            },
+            new Border
+            {
+                WidthRequest = 6,
+                HeightRequest = 6,
+                StrokeThickness = 0,
+                BackgroundColor = Colors.White,
+                StrokeShape = new RoundRectangle { CornerRadius = 3 },
+                HorizontalOptions = LayoutOptions.Center,
+                VerticalOptions = LayoutOptions.Center,
+                InputTransparent = true
+            }
+        }
+    };
+
+    private sealed class ColorPickerPickElement : IInteractableElement
+    {
+        public Guid Id { get; init; }
+        public string DisplayName { get; init; } = string.Empty;
+        public InteractiveRect LogicalRect { get; set; }
+        public InteractiveElementCapabilities Capabilities { get; init; }
+        public bool IsVisible { get; init; } = true;
+        public int Layer { get; init; }
+        public bool IsSelected { get; set; }
+    }
+
+    private async Task<IPicture?> RenderCurrentFrameForColorPickerAsync()
+    {
+        if (AlreadyDisappeared) return null;
+
+        uint frame = (uint)Math.Max(0, _currentFrame);
+        if (ProjectDuration > 0 && frame >= ProjectDuration) frame = ProjectDuration - 1;
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        if (isPlaying || previewer.HasDynamicPreview) await PauseLivePreview();
+        if (AlreadyDisappeared) return null;
+        await PrepareRemotePreviewAssetsAsync(CancellationToken.None);
+        if (AlreadyDisappeared) return null;
+
+        using (new PreviewBusyScope(this))
+        {
+            var (_, path) = await previewer.RenderPngPreviewAsync(frame, ProjectInfo.RelativeWidth,
+                ProjectInfo.RelativeHeight, null, cts.Token);
+            using var stream = File.OpenRead(path);
+            if (!PictureExtensions.SharedPngPictureDecoder.TryLoad(stream, out IPicture? picture) || picture is null)
+            {
+                throw new InvalidDataException("The rendered frame is not a valid PNG picture.");
+            }
+            return picture;
+        }
+    }
 
     private async Task ExportCurrentFrameAsync(bool selectedClipOnly)
     {
@@ -10093,6 +10533,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             //the window maybe closed; just ignore any exception here
         }
         AlreadyDisappeared = true;
+        UnregisterImageColorPickerExtension();
         if (_localEditingMonitorCts is not null)
         {
             try { _localEditingMonitorCts.Cancel(); } catch (ObjectDisposedException) { }
@@ -11123,6 +11564,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         public bool ShowBackendConsole { get; init; }
         public bool UseDynamicPreview { get; init; } = true;
         public bool UseLightweightDynamicPreviewHost { get; init; } = true;
+        public bool AllowUnauthorizedRpcStaticIdPipe { get; init; } = MauiProgram.AllowUnauthorizedRpcStaticIdPipe;
         public bool BetterAccessibilityMode { get; set; } = false;
         public bool ShowShadow { get; set; } = true;
         public bool LogUIMessageToLogger { get; set; } = false;

@@ -123,14 +123,15 @@ internal static partial class ExternalRpcPipePermissions
         configuration.Save(dataRoot);
     }
 
-    internal static NamedPipeServerStream CreatePipe(string name, string dataRoot, SecurityIdentifier? appContainerSid = null, int maxInstances = 1, IEnumerable<string>? additionalSids = null)
+    internal static NamedPipeServerStream CreatePipe(string name, string dataRoot, SecurityIdentifier? appContainerSid = null, int maxInstances = 1, IEnumerable<string>? additionalSids = null, bool allowAnyUser = false, bool ignorePolicy = false)
     {
         var configuration = ExternalRpcPipeSettings.Load(dataRoot);
-        ExternalRpcPipeSettings.ThrowIfDisabled(configuration.AllowExternalRPC);
+        if (!ignorePolicy) ExternalRpcPipeSettings.ThrowIfDisabled(configuration.AllowExternalRPC);
+        var effectiveAllowAnyUser = allowAnyUser || configuration.AllowAnyUser;
         var allowed = configuration.AllowedSids.Select(s => new SecurityIdentifier(s).Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (additionalSids is not null)
             allowed.UnionWith(additionalSids.Select(s => new SecurityIdentifier(s).Value));
-        if (configuration.AllowAnyUser)
+        if (effectiveAllowAnyUser)
         {
             // Everyone, AppContainers, LPACs, restricted code, and anonymous callers.
             allowed.UnionWith(["S-1-1-0", "S-1-15-2-1", "S-1-15-2-2", "S-1-5-12", "S-1-5-7"]);
@@ -139,14 +140,14 @@ internal static partial class ExternalRpcPipePermissions
             return new NamedPipeServerStream(name, PipeDirection.InOut, maxInstances, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
         using var current = WindowsIdentity.GetCurrent();
         var sid = current.User ?? throw new InvalidOperationException("The current Windows user has no SID.");
-        var sddl = configuration.AllowAnyUser || appContainerSid is not null
+        var sddl = effectiveAllowAnyUser || appContainerSid is not null
             ? $"D:P(A;;GA;;;SY)(A;;GA;;;{sid.Value})"
             : GetDefaultDacl(current);
         if (appContainerSid is not null) sddl += $"(A;;GA;;;{appContainerSid.Value})";
         // NamedPipeClientStream opens duplex pipes with GENERIC_READ | GENERIC_WRITE.
         if (sddl.Length > 0)
             foreach (var extraSid in allowed) sddl += $"(A;;GRGW;;;{extraSid})";
-        sddl += configuration.AllowAnyUser ? "S:(ML;;NW;;;S-1-16-0)" : "S:(ML;;NW;;;LW)";
+        sddl += effectiveAllowAnyUser ? "S:(ML;;NW;;;S-1-16-0)" : "S:(ML;;NW;;;LW)";
         if (!ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, 1, out var descriptor, out _))
             throw new Win32Exception(Marshal.GetLastWin32Error());
         try

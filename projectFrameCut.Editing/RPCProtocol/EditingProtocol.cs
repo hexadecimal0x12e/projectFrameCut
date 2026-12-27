@@ -46,6 +46,11 @@ public sealed class CreateEditingPipeRequest
     [ProtoMember(4)] public EditingSessionRole Role { get; set; } = EditingSessionRole.Master;
     [ProtoMember(5)] public string DisplayName { get; set; } = string.Empty;
     [ProtoMember(6)] public Guid ParentSessionId { get; set; }
+    /// <summary>
+    /// Creates the editing pipe without authorization: policy checks are skipped, the pipe
+    /// accepts any local user and keeps listening after each client disconnects.
+    /// </summary>
+    [ProtoMember(7)] public bool AllowUnauthorizedStaticIdPipe { get; set; }
 }
 
 [ProtoContract]

@@ -56,11 +56,21 @@ internal static class DraftUiTestHelpers
         session.WaitUntilGoneByAutomationId("CommandPanel_Search", TimeSpan.FromSeconds(5));
     }
 
+    public static void InvokeCommandById(AppSession session, string commandId, string? searchHint = null)
+    {
+        OpenCommandPanel(session);
+        session.SetTextByAutomationId("CommandPanel_Search", searchHint ?? commandId);
+
+        var invokeButton = session.FindByAutomationId($"CommandPanel_Invoke_{commandId}", TimeSpan.FromSeconds(10));
+        session.ActivateElement(invokeButton);
+        session.WaitUntilGoneByAutomationId("CommandPanel_Search", TimeSpan.FromSeconds(5));
+    }
+
     public static void SelectAddClipTab(AppSession session, string tabTag)
     {
         if (session.TryFindByAutomationId("AddClip_TabView", TimeSpan.FromSeconds(2)) is null)
         {
-            InvokeCommandByKeyPrefix(session, "menu:2/0/3:", "2/0/3");
+            InvokeCommandById(session, "asset_panel");
         }
 
         session.ClickByAutomationId($"AddClip_TabView_Tab_{tabTag}_Label", TimeSpan.FromSeconds(10));

@@ -635,6 +635,28 @@
 
                 </HorizontalStackLayout>
             </Grid>
+            <Border x:Name="UnauthorizedRpcWarningBadge"
+                    IsVisible="False"
+                    Stroke="Transparent"
+                    StrokeThickness="0"
+                    StrokeShape="RoundRectangle 6"
+                    Padding="8,4"
+                    HorizontalOptions="Center"
+                    VerticalOptions="Fill"
+                    SemanticProperties.Description="{l:Localized Key=DraftPage_CreateRpcToken_UnauthorizedWarn}">
+                <HorizontalStackLayout>
+                    <Label x:Name="UnauthorizedRpcWarningIconLabel"
+                           Text="⚠"
+                           Margin="0,-1,4,0" />
+                    <Label x:Name="UnauthorizedRpcWarningTextLabel"
+                           Text="{l:Localized Key=DraftPage_CreateRpcToken_UnauthorizedWarn}"
+                           TextColor="#FFD272"
+                           Margin="0,0,0,0" />
+                </HorizontalStackLayout>
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer NumberOfTapsRequired="2" Command="{Binding CreateRpcTokenCommand}"  />
+                </Border.GestureRecognizers>
+            </Border>
         </Grid>
 
         <AbsoluteLayout x:Name="OverlayLayer"

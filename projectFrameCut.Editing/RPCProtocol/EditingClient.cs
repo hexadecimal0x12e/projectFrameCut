@@ -115,6 +115,9 @@ public sealed class EditingClient : IAsyncDisposable, IRpcDispatcher
         EditingSessionRole role, string displayName = "", CancellationToken ct = default)
         => SendAsync<CreateEditingPipeRequest, EmptyResponse>(EditingOperation.CreateAdditionalPipe,
             new() { Token = token, AdditionalSids = additionalSids.ToList(), Role = role, DisplayName = displayName }, ct);
+    public ValueTask<EmptyResponse> CreateAdditionalPipeAsync(string token, bool allowUnauthorizedStaticIdPipe, CancellationToken ct = default)
+        => SendAsync<CreateEditingPipeRequest, EmptyResponse>(EditingOperation.CreateAdditionalPipe,
+            new() { Token = token, AllowUnauthorizedStaticIdPipe = allowUnauthorizedStaticIdPipe }, ct);
     public ValueTask<EmptyResponse> RevokeAdditionalPipeAsync(string token, CancellationToken ct = default)
         => SendAsync<CreateEditingPipeRequest, EmptyResponse>(EditingOperation.CreateAdditionalPipe, new() { Token = token, Revoke = true }, ct);
     public ValueTask<EditingSessionInfo> GetSessionInfoAsync(CancellationToken ct = default)

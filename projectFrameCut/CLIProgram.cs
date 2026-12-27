@@ -766,7 +766,9 @@ Configure auto-run behavior through the OS's Setting.
             await using var host = new EditingServerHost(root, userDataRoot,
                 new projectFrameCut.Render.RPCProtocol.EditingEffectRuntime(() => InitializeRenderRuntime(dataRoot)),
                 restrictedFiles: readOnlyRenderPipe && !allowLocalFiles,
-                additionalPipeFactory: (name, sids) => ExternalRpcPipePermissions.CreatePipe(name, dataRoot, additionalSids: sids));
+                additionalPipeFactory: (name, sids) => ExternalRpcPipePermissions.CreatePipe(name, dataRoot, additionalSids: sids),
+                unauthorizedStaticIdPipeFactory: name => ExternalRpcPipePermissions.CreatePipe(name, dataRoot,
+                    maxInstances: System.IO.Pipes.NamedPipeServerStream.MaxAllowedServerInstances, allowAnyUser: true, ignorePolicy: true));
             await host.RunAsync(gui, render, parentPid, ct, http, httpToken, readOnlyRenderPipe).ConfigureAwait(false);
         }
 
@@ -926,7 +928,9 @@ Configure auto-run behavior through the OS's Setting.
 #if WINDOWS
                 additionalPipeFactory: (name, isolated) => Platforms.Windows.WindowsPluginIsolationPlatform.CreateRpcPipe(name, isolated, dataRoot),
                 externalRequestPipeFactory: (name, sids) => ExternalRpcPipePermissions.CreatePipe(name, dataRoot, additionalSids: sids),
-                externalPipeSingleConnection: () => ExternalRpcPipePermissions.LoadSingleConnection(dataRoot))
+                externalPipeSingleConnection: () => ExternalRpcPipePermissions.LoadSingleConnection(dataRoot),
+                unauthorizedStaticIdPipeFactory: name => ExternalRpcPipePermissions.CreatePipe(name, dataRoot,
+                    maxInstances: System.IO.Pipes.NamedPipeServerStream.MaxAllowedServerInstances, allowAnyUser: true, ignorePolicy: true))
 #else
                 additionalPipeFactory: null)
 #endif

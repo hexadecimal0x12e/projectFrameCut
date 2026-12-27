@@ -84,7 +84,14 @@ internal sealed class EditingServerProcessManager(string projectRoot) : IAsyncDi
 #endif
         if (!SupportsCliEditingProcess)
         {
-            _directHost = new(ProjectRoot, MauiProgram.DataPath, projectFrameCut.Render.RPCProtocol.EditingEffectRuntime.Instance);
+            _directHost = new(ProjectRoot, MauiProgram.DataPath, projectFrameCut.Render.RPCProtocol.EditingEffectRuntime.Instance,
+                additionalPipeFactory: OperatingSystem.IsWindows()
+                    ? (name, sids) => ExternalRpcPipePermissions.CreatePipe(name, MauiProgram.BasicDataPath, additionalSids: sids)
+                    : null,
+                unauthorizedStaticIdPipeFactory: OperatingSystem.IsWindows()
+                    ? name => ExternalRpcPipePermissions.CreatePipe(name, MauiProgram.BasicDataPath,
+                        maxInstances: System.IO.Pipes.NamedPipeServerStream.MaxAllowedServerInstances, allowAnyUser: true, ignorePolicy: true)
+                    : null);
             _client = _directHost.ConnectGui();
             if (RenderServerProcessManager.SupportsCliRenderProcess)
             {

@@ -1298,8 +1298,10 @@ public partial class HomePage : ContentPage
                                 UseCompactLayout = overrideLayoutOption,
                                 EnableClipInfoPopup = SettingsManager.IsBoolSettingTrue("Edit_EnableClipInfoPopup"),
                                 BetterAccessibilityMode = SettingsManager.IsBoolSettingTrue("Edit_BetterAccessibility"),
-                                LoadProjectPlugins = launchEnvironment?.LoadProjectPlugins ?? true
+                                LoadProjectPlugins = launchEnvironment?.LoadProjectPlugins ?? true,
+                                AllowUnauthorizedRpcStaticIdPipe = launchEnvironment?.AllowUnauthorizedRpcStaticIdPipe ?? MauiProgram.AllowUnauthorizedRpcStaticIdPipe
                             };
+                            p.ApplyUnauthorizedRpcWarning();
                             p.InitializeEditingVersion(editingOpened.State.Version, timeline.ChangeReason);
                             await p.InitializeLoadedUiAsync(true, loadCancellation.Token);
                             await p.PostInit();
@@ -3070,6 +3072,7 @@ public partial class HomePage : ContentPage
         nameof(DraftPage.DraftLaunchEnvironment.RenderBackendReconnectTimeout) => Localized.HomePage_AdvancedLaunch_RenderBackendReconnectTimeout,
         nameof(DraftPage.DraftLaunchEnvironment.DraftContextMenuWidth) => Localized.HomePage_AdvancedLaunch_DraftContextMenuWidth,
         nameof(DraftPage.DraftLaunchEnvironment.DraftContextMenuMaxHeight) => Localized.HomePage_AdvancedLaunch_DraftContextMenuMaxHeight,
+        nameof(DraftPage.DraftLaunchEnvironment.AllowUnauthorizedRpcStaticIdPipe) => Localized.HomePage_AdvancedLaunch_AllowUnauthorizedRpcStaticIdPipe,
         _ => throw new NotSupportedException($"No localized advanced launch title for {name}.")
     };
 
@@ -3103,6 +3106,7 @@ public partial class HomePage : ContentPage
         nameof(DraftPage.DraftLaunchEnvironment.RenderBackendReconnectTimeout) => Localized.HomePage_AdvancedLaunch_RenderBackendReconnectTimeout_Desc,
         nameof(DraftPage.DraftLaunchEnvironment.DraftContextMenuWidth) => Localized.HomePage_AdvancedLaunch_DraftContextMenuWidth_Desc,
         nameof(DraftPage.DraftLaunchEnvironment.DraftContextMenuMaxHeight) => Localized.HomePage_AdvancedLaunch_DraftContextMenuMaxHeight_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.AllowUnauthorizedRpcStaticIdPipe) => Localized.HomePage_AdvancedLaunch_AllowUnauthorizedRpcStaticIdPipe_Desc,
         _ => throw new NotSupportedException($"No localized advanced launch description for {name}.")
     };
 
@@ -3269,7 +3273,7 @@ public partial class HomePage : ContentPage
         }
         if (env.UseCompactLayout is not null) env.InitialForm = null;
         HideAdvancedLaunchOverlay();
-        Log($"Advanced launch for '{project.Name}': daemon={env.UseDaemon}, independentEditing={env.UseIndependentEditingService}, externalBackend={env.UseExternalBackend}, projectPlugins={env.LoadProjectPlugins}, backendConsole={env.ShowBackendConsole}, dynamicPreview={env.UseDynamicPreview}, lightweightPreview={env.UseLightweightDynamicPreviewHost}.");
+        Log($"Advanced launch for '{project.Name}': daemon={env.UseDaemon}, independentEditing={env.UseIndependentEditingService}, externalBackend={env.UseExternalBackend}, projectPlugins={env.LoadProjectPlugins}, backendConsole={env.ShowBackendConsole}, dynamicPreview={env.UseDynamicPreview}, lightweightPreview={env.UseLightweightDynamicPreviewHost}, unauthorizedRpc={env.AllowUnauthorizedRpcStaticIdPipe}.");
         await GoDraft(project, launchEnvironment: env);
     }
 

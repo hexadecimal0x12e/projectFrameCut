@@ -1,7 +1,30 @@
+using System.Collections.ObjectModel;
+using Microsoft.Maui.Controls.Shapes;
+using projectFrameCut.ApplicationAPIBase.Localize;
+using projectFrameCut.ApplicationAPIBase.Views.TabbedView;
+using projectFrameCut.Drawing.Base;
+
 namespace projectFrameCut.ApplicationAPIBase.Views.Pickers;
 
 public partial class ColorPicker : ContentView
 {
+    /// <summary>
+    /// 图片选色器扩展。配置后，选色器会新增一个图片标签页，可从回调返回的图片中取色。
+    /// 回调返回的 <see cref="IPicture"/> 由选色器负责释放。
+    /// </summary>
+    public static Func<Task<IPicture?>>? ImageColorPickerExtension { get; set; }
+
+    /// <summary>
+    /// 图片选色器视图提供器。配置后，图片标签页会使用该回调返回的视图展示图片并接管取色交互。
+    /// 回调接收的 <see cref="IPicture"/> 仅在回调执行期间有效；用户取色时需调用传入的 applyColor 应用颜色。
+    /// </summary>
+    public static Func<IPicture, Action<Color>, View?>? ImageColorPickerViewProvider { get; set; }
+
+    private static bool _lastUsedImageTab;
+
+    private Func<Task<IPicture?>>? _imageColorPickerExtension;
+    private ScrollView? _popupViewportScrollView;
+
     public static readonly BindableProperty SelectedColorProperty = BindableProperty.Create(
         propertyName: nameof(SelectedColor),
         returnType: typeof(Color),
@@ -48,6 +71,416 @@ public partial class ColorPicker : ContentView
         }
         SyncFromColor(Colors.White);
         ApplyColorToUi();
+
+        _imageColorPickerExtension = ImageColorPickerExtension;
+        if (_imageColorPickerExtension is not null)
+        {
+            WrapContentInTabs();
+        }
+    }
+
+    private void WrapContentInTabs()
+    {
+        var body = Content;
+        if (body is null)
+        {
+            return;
+        }
+
+        Content = null;
+        var tabs = new CompactTabView
+        {
+            TabItems = new ObservableCollection<TabbedViewItem>
+            {
+                new() { Header = APIBaseLocalizedResources.Localized.ColorPicker_Tab_Wheel, Tag = "Wheel", Content = body },
+                new() { Header = APIBaseLocalizedResources.Localized.ColorPicker_Tab_Image, Tag = "Image", LazyAsyncContentFactory = BuildImagePickerTabAsync }
+            }
+        };
+        tabs.OnTabSwitched += (_, item) => _lastUsedImageTab = item?.Tag == "Image";
+        tabs.SelectedIndex = _lastUsedImageTab ? 1 : 0;
+        Content = tabs;
+    }
+
+    private Action<Color> CreateApplyColorAction() => color =>
+    {
+        SyncFromColor(color);
+        ApplyColorToUi();
+    };
+
+    private async Task<View> BuildImagePickerTabAsync()
+    {
+        var extension = _imageColorPickerExtension
+            ?? throw new InvalidOperationException("Image color picker extension is not configured.");
+        using var picture = await extension();
+        if (picture is null)
+        {
+            throw new InvalidOperationException(APIBaseLocalizedResources.Localized.ColorPicker_Image_Unavailable);
+        }
+
+        FitImageTabToPopupViewport();
+
+        var commitColor = CreateApplyColorAction();
+        var pendingColor = SelectedColor;
+
+        var swatch = new Border
+        {
+            WidthRequest = 32,
+            HeightRequest = 32,
+            Stroke = Color.FromArgb("#3A3B41"),
+            StrokeThickness = 2,
+            StrokeShape = new RoundRectangle { CornerRadius = 6 },
+            BackgroundColor = pendingColor,
+            VerticalOptions = LayoutOptions.Center
+        };
+
+        var hexEntry = new Entry
+        {
+            Text = FormatHexColor(pendingColor),
+            IsReadOnly = true,
+            TextColor = Color.FromArgb("#F2F2F2"),
+            BackgroundColor = Colors.Transparent,
+            FontSize = 13,
+            Margin = new Thickness(10, 0),
+            ClearButtonVisibility = ClearButtonVisibility.Never,
+            VerticalTextAlignment = TextAlignment.Center,
+            HeightRequest = 34
+        };
+        var hexBox = new Border
+        {
+            BackgroundColor = Color.FromArgb("#2A2B2F"),
+            Stroke = Color.FromArgb("#3A3B41"),
+            StrokeThickness = 2,
+            StrokeShape = new RoundRectangle { CornerRadius = 8 },
+            Content = hexEntry,
+            VerticalOptions = LayoutOptions.Center
+        };
+
+        void SetPendingColor(Color color)
+        {
+            pendingColor = color;
+            swatch.BackgroundColor = color;
+            hexEntry.Text = FormatHexColor(color);
+        }
+
+        var submitButton = new Button
+        {
+            Text = APIBaseLocalizedResources.Localized.ColorPicker_Image_Submit,
+            FontSize = 13,
+            Padding = new Thickness(12, 6),
+            CornerRadius = 8,
+            BackgroundColor = Color.FromArgb("#3A3A40"),
+            TextColor = Colors.White,
+            HeightRequest = 34,
+            VerticalOptions = LayoutOptions.Center
+        };
+        submitButton.Clicked += (_, _) => commitColor(pendingColor);
+
+        var bottomBar = new Grid
+        {
+            ColumnDefinitions =
+            {
+                new ColumnDefinition(GridLength.Auto),
+                new ColumnDefinition(GridLength.Star),
+                new ColumnDefinition(GridLength.Auto)
+            },
+            ColumnSpacing = 8
+        };
+        bottomBar.Add(swatch, 0, 0);
+        bottomBar.Add(hexBox, 1, 0);
+        bottomBar.Add(submitButton, 2, 0);
+
+        var host = new Grid
+        {
+            MinimumHeightRequest = 210,
+            HorizontalOptions = LayoutOptions.Fill,
+            VerticalOptions = LayoutOptions.Fill,
+            IsClippedToBounds = true
+        };
+
+        View? content = null;
+        if (ImageColorPickerViewProvider is { } viewProvider)
+        {
+            content = viewProvider(picture, SetPendingColor);
+        }
+        content ??= BuildDefaultImagePickerView(picture, SetPendingColor);
+        host.Add(content);
+
+        var hint = new Label
+        {
+            Text = APIBaseLocalizedResources.Localized.ColorPicker_Image_PickHint,
+            TextColor = Color.FromArgb("#C8C8C8"),
+            FontSize = 12,
+            HorizontalTextAlignment = TextAlignment.Center
+        };
+
+        var layout = new Grid
+        {
+            RowDefinitions =
+            {
+                new RowDefinition(GridLength.Star),
+                new RowDefinition(GridLength.Auto),
+                new RowDefinition(GridLength.Auto)
+            },
+            RowSpacing = 8,
+            HorizontalOptions = LayoutOptions.Fill,
+            VerticalOptions = LayoutOptions.Fill
+        };
+        layout.Add(host, 0, 0);
+        layout.Add(hint, 0, 1);
+        layout.Add(bottomBar, 0, 2);
+        return layout;
+    }
+
+    private void FitImageTabToPopupViewport()
+    {
+        if (Parent is not VerticalStackLayout stack || stack.Parent is not ScrollView scrollView)
+        {
+            return;
+        }
+
+        foreach (var child in stack.Children)
+        {
+            if (ReferenceEquals(child, this) || child is Button)
+            {
+                continue;
+            }
+            return;
+        }
+
+        if (!ReferenceEquals(_popupViewportScrollView, scrollView))
+        {
+            if (_popupViewportScrollView is not null)
+            {
+                _popupViewportScrollView.SizeChanged -= OnPopupViewportSizeChanged;
+            }
+            _popupViewportScrollView = scrollView;
+            scrollView.SizeChanged += OnPopupViewportSizeChanged;
+        }
+        ApplyPopupViewportHeight(scrollView);
+    }
+
+    private void OnPopupViewportSizeChanged(object? sender, EventArgs e)
+    {
+        if (_popupViewportScrollView is not null)
+        {
+            ApplyPopupViewportHeight(_popupViewportScrollView);
+        }
+    }
+
+    private void ApplyPopupViewportHeight(ScrollView scrollView)
+    {
+        if (scrollView.Height <= 0)
+        {
+            return;
+        }
+
+        var offsetY = 0d;
+        Element? current = this;
+        while (current is not null && !ReferenceEquals(current, scrollView))
+        {
+            if (current is VisualElement visual)
+            {
+                offsetY += visual.Y;
+            }
+            current = current.Parent;
+        }
+
+        var available = scrollView.Height - offsetY - 8d;
+        if (available <= 0)
+        {
+            return;
+        }
+
+        available = Math.Max(available, 210d);
+        if (Math.Abs(HeightRequest - available) > 1d)
+        {
+            HeightRequest = available;
+        }
+    }
+
+    private View BuildDefaultImagePickerView(IPicture picture, Action<Color> applyColor)
+    {
+        IPicture? converted = null;
+        var bytePicture = picture;
+        if (picture.BitPerPixel != IPicture.PicturePixelMode.BytePicture)
+        {
+            converted = picture.ToBitPerPixel(IPicture.PicturePixelMode.BytePicture);
+            bytePicture = converted;
+        }
+
+        int width, height;
+        byte[] red, green, blue;
+        Half[]? alpha;
+        byte[] pngBytes;
+        try
+        {
+            width = bytePicture.Width;
+            height = bytePicture.Height;
+            if (width <= 0 || height <= 0)
+            {
+                throw new InvalidDataException("The image has an invalid size.");
+            }
+
+            red = bytePicture.GetSpecificChannel(IPicture.ChannelId.Red) as byte[]
+                ?? throw new InvalidDataException("The image does not provide a red channel.");
+            green = bytePicture.GetSpecificChannel(IPicture.ChannelId.Green) as byte[]
+                ?? throw new InvalidDataException("The image does not provide a green channel.");
+            blue = bytePicture.GetSpecificChannel(IPicture.ChannelId.Blue) as byte[]
+                ?? throw new InvalidDataException("The image does not provide a blue channel.");
+            alpha = bytePicture.HasAlphaChannel
+                ? bytePicture.GetSpecificChannel(IPicture.ChannelId.Alpha) as Half[]
+                : null;
+
+            using var pngStream = new MemoryStream();
+            bytePicture.SaveToPng(pngStream);
+            pngBytes = pngStream.ToArray();
+        }
+        finally
+        {
+            converted?.Dispose();
+        }
+
+        var sampler = new ImageSampleSource(width, height, red, green, blue, alpha);
+
+        var image = new Image
+        {
+            Source = ImageSource.FromStream(() => new MemoryStream(pngBytes, writable: false)),
+            Aspect = Aspect.AspectFit,
+            HorizontalOptions = LayoutOptions.Fill,
+            VerticalOptions = LayoutOptions.Fill
+        };
+
+        var marker = new Border
+        {
+            WidthRequest = 16,
+            HeightRequest = 16,
+            Stroke = Colors.White,
+            StrokeThickness = 2,
+            BackgroundColor = Colors.Transparent,
+            StrokeShape = new RoundRectangle { CornerRadius = 8 },
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.Center,
+            InputTransparent = true,
+            IsVisible = false
+        };
+
+        var host = new Grid();
+        host.Add(image);
+        host.Add(marker);
+
+        Point? lastPick = null;
+        bool PickAt(Point position)
+        {
+            var hostWidth = host.Width;
+            var hostHeight = host.Height;
+            if (hostWidth <= 0 || hostHeight <= 0)
+            {
+                return false;
+            }
+
+            var scale = Math.Min(hostWidth / width, hostHeight / height);
+            if (!double.IsFinite(scale) || scale <= 0)
+            {
+                return false;
+            }
+
+            var displayWidth = width * scale;
+            var displayHeight = height * scale;
+            var x = position.X - ((hostWidth - displayWidth) / 2.0);
+            var y = position.Y - ((hostHeight - displayHeight) / 2.0);
+            if (x < 0 || y < 0 || x > displayWidth || y > displayHeight)
+            {
+                return false;
+            }
+
+            var pixelX = Math.Clamp((int)(x / displayWidth * width), 0, width - 1);
+            var pixelY = Math.Clamp((int)(y / displayHeight * height), 0, height - 1);
+            if (sampler.Sample(pixelX, pixelY) is not { } color)
+            {
+                return false;
+            }
+
+            applyColor(color);
+
+            lastPick = position;
+            marker.TranslationX = position.X - (hostWidth / 2.0);
+            marker.TranslationY = position.Y - (hostHeight / 2.0);
+            marker.IsVisible = true;
+            return true;
+        }
+
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += (_, e) =>
+        {
+            if (e.GetPosition(host) is { } position)
+            {
+                PickAt(position);
+            }
+        };
+        host.GestureRecognizers.Add(tap);
+
+        var panStart = default(Point);
+        var pan = new PanGestureRecognizer();
+        pan.PanUpdated += (_, e) =>
+        {
+            switch (e.StatusType)
+            {
+                case GestureStatus.Started:
+                    panStart = lastPick ?? default;
+                    break;
+
+                case GestureStatus.Running:
+                    if (lastPick is null)
+                    {
+                        break;
+                    }
+                    PickAt(new Point(panStart.X + e.TotalX, panStart.Y + e.TotalY));
+                    break;
+            }
+        };
+        host.GestureRecognizers.Add(pan);
+
+        return host;
+    }
+
+    private sealed class ImageSampleSource
+    {
+        private readonly byte[] _red;
+        private readonly byte[] _green;
+        private readonly byte[] _blue;
+        private readonly Half[]? _alpha;
+
+        public int Width { get; }
+        public int Height { get; }
+
+        public ImageSampleSource(int width, int height, byte[] red, byte[] green, byte[] blue, Half[]? alpha)
+        {
+            Width = width;
+            Height = height;
+            _red = red;
+            _green = green;
+            _blue = blue;
+            _alpha = alpha;
+        }
+
+        public Color? Sample(int x, int y)
+        {
+            if (x < 0 || y < 0 || x >= Width || y >= Height)
+            {
+                return null;
+            }
+
+            var index = (y * Width) + x;
+            if (index < 0 || index >= _red.Length || index >= _green.Length || index >= _blue.Length)
+            {
+                return null;
+            }
+
+            var alpha = _alpha is not null && index < _alpha.Length && Half.IsFinite(_alpha[index])
+                ? Clamp01((double)_alpha[index])
+                : 1.0;
+            return Color.FromRgba(_red[index] / 255.0, _green[index] / 255.0, _blue[index] / 255.0, alpha);
+        }
     }
 
     private void OnExpandToggleTapped(object? sender, EventArgs e)
@@ -583,6 +1016,15 @@ public partial class ColorPicker : ContentView
         {
             h += 360.0;
         }
+    }
+
+    private static string FormatHexColor(Color color)
+    {
+        var a8 = ToByte(color.Alpha);
+        var r8 = ToByte(color.Red);
+        var g8 = ToByte(color.Green);
+        var b8 = ToByte(color.Blue);
+        return $"#{a8:X2}{r8:X2}{g8:X2}{b8:X2}";
     }
 
     private static bool TryParseHexColor(string? text, out Color color)

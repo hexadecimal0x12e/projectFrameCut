@@ -16,12 +16,12 @@ using projectFrameCut.Shared;
 
 namespace projectFrameCut.Render.RPCProtocol;
 
-public sealed class NamedPipeRenderServer(IRenderService service, bool allowAdditionalPipes = false, string? requestDirectory = null, Func<string, bool, NamedPipeServerStream>? additionalPipeFactory = null, Func<bool>? externalPipeSingleConnection = null, Func<bool>? externalRpcAllowed = null, Func<bool>? externalSourcesAllowed = null, Func<string, string[], NamedPipeServerStream>? externalRequestPipeFactory = null) : NamedPipeRpcServer(service, delegate(Exception ex, string message)
+public sealed class NamedPipeRenderServer(IRenderService service, bool allowAdditionalPipes = false, string? requestDirectory = null, Func<string, bool, NamedPipeServerStream>? additionalPipeFactory = null, Func<bool>? externalPipeSingleConnection = null, Func<bool>? externalRpcAllowed = null, Func<bool>? externalSourcesAllowed = null, Func<string, string[], NamedPipeServerStream>? externalRequestPipeFactory = null, Func<string, NamedPipeServerStream>? unauthorizedStaticIdPipeFactory = null) : NamedPipeRpcServer(service, delegate(Exception ex, string message)
 {
 	Logger.Log(ex, message);
 })
 {
-	private sealed class AdditionalPipeHost(NamedPipeRenderServer server, IRenderService service, CancellationToken cancellationToken, string? requestDirectory, Func<string, bool, NamedPipeServerStream>? additionalPipeFactory, Func<bool>? externalPipeSingleConnection, Func<bool> externalRpcAllowed, Func<bool> externalSourcesAllowed, bool allowTestingBackendCrash, Func<string, string[], NamedPipeServerStream>? externalRequestPipeFactory) : IRenderService, IRpcDispatcher, IAsyncDisposable, IExternalRpcAuthorizationHost
+	private sealed class AdditionalPipeHost(NamedPipeRenderServer server, IRenderService service, CancellationToken cancellationToken, string? requestDirectory, Func<string, bool, NamedPipeServerStream>? additionalPipeFactory, Func<bool>? externalPipeSingleConnection, Func<bool> externalRpcAllowed, Func<bool> externalSourcesAllowed, bool allowTestingBackendCrash, Func<string, string[], NamedPipeServerStream>? externalRequestPipeFactory, Func<string, NamedPipeServerStream>? unauthorizedStaticIdPipeFactory) : IRenderService, IRpcDispatcher, IAsyncDisposable, IExternalRpcAuthorizationHost
 	{
 		private sealed class ExternalVideoSourcePipeService(AdditionalPipeHost host, IRenderService inner, Guid clientId, string clientName) : IRenderService, IRpcDispatcher, IExternalVideoSourceConnectionHost, IRenderConnectionObserver
 		{
@@ -136,7 +136,11 @@ public sealed class NamedPipeRenderServer(IRenderService service, bool allowAddi
 			RenderOperation operation = request.Operation;
 			if (operation == RenderOperation.CreateAdditionalPipe || operation == RenderOperation.ResolveExternalRpcRequest || operation == RenderOperation.CreateGuiProjectPipe)
 			{
-				ExternalRpcPipeSettings.ThrowIfDisabled(externalRpcAllowed());
+				// Unauthorized static-ID pipes are explicitly opened by the local GUI for automation;
+				// they bypass the external RPC policy switch.
+				var allowUnauthorizedStaticIdPipe = operation == RenderOperation.CreateGuiProjectPipe
+					&& RenderRpcSerializer.Deserialize<CreateGuiProjectPipeRequest>(request.Payload).AllowUnauthorizedStaticIdPipe;
+				if (!allowUnauthorizedStaticIdPipe) ExternalRpcPipeSettings.ThrowIfDisabled(externalRpcAllowed());
 			}
 			if (request.ProtocolVersion < 2 || request.ProtocolVersion > 2)
 			{
@@ -224,7 +228,7 @@ public sealed class NamedPipeRenderServer(IRenderService service, bool allowAddi
 					bool isolated = createGuiProjectPipeRequest.Isolated;
 					bool suppressConnectionNotification = createGuiProjectPipeRequest.SuppressConnectionNotification;
 					string token = text;
-					await CreatePipeAsync(ct2, sessionId, default(Guid), clientName, isolated, null, suppressConnectionNotification, token, renderService: false, createGuiProjectPipeRequest.EditingSessionId, createGuiProjectPipeRequest.EditingSessionRole).ConfigureAwait(continueOnCapturedContext: false);
+					await CreatePipeAsync(ct2, sessionId, default(Guid), clientName, isolated, null, suppressConnectionNotification, token, renderService: false, createGuiProjectPipeRequest.EditingSessionId, createGuiProjectPipeRequest.EditingSessionRole, createGuiProjectPipeRequest.AllowUnauthorizedStaticIdPipe).ConfigureAwait(continueOnCapturedContext: false);
 					return new RenderResponseEnvelope
 					{
 						RequestId = request.RequestId,
@@ -532,9 +536,9 @@ public sealed class NamedPipeRenderServer(IRenderService service, bool allowAddi
 			};
 		}
 
-		private async Task<string> CreatePipeAsync(CancellationToken ct, Guid guiSessionId = default(Guid), Guid externalClientId = default(Guid), string clientName = "", bool isolated = false, string[]? additionalSids = null, bool suppressConnectionNotification = false, string? token = null, bool renderService = false, Guid editingSessionId = default(Guid), int editingSessionRole = 0)
+		private async Task<string> CreatePipeAsync(CancellationToken ct, Guid guiSessionId = default(Guid), Guid externalClientId = default(Guid), string clientName = "", bool isolated = false, string[]? additionalSids = null, bool suppressConnectionNotification = false, string? token = null, bool renderService = false, Guid editingSessionId = default(Guid), int editingSessionRole = 0, bool allowUnauthorizedStaticIdPipe = false)
 		{
-			ExternalRpcPipeSettings.ThrowIfDisabled(externalRpcAllowed());
+			if (!allowUnauthorizedStaticIdPipe) ExternalRpcPipeSettings.ThrowIfDisabled(externalRpcAllowed());
 			if (additionalSids != null && additionalSids.Length > 0 && externalRequestPipeFactory == null)
 			{
 				throw new NotSupportedException("Additional RPC pipe SIDs are unavailable on this server.");
@@ -549,12 +553,12 @@ public sealed class NamedPipeRenderServer(IRenderService service, bool allowAddi
 				ObjectDisposedException.ThrowIf(_disposed, this);
 				ct.ThrowIfCancellationRequested();
 				_lifetime.Token.ThrowIfCancellationRequested();
-				_listeners.Add(ListenAsync(token, taskCompletionSource, guiSessionId, externalClientId, clientName, isolated, additionalSids, suppressConnectionNotification, renderService, editingSessionId, editingSessionRole));
+				_listeners.Add(ListenAsync(token, taskCompletionSource, guiSessionId, externalClientId, clientName, isolated, additionalSids, suppressConnectionNotification, renderService, editingSessionId, editingSessionRole, allowUnauthorizedStaticIdPipe));
 			}
 			try
 			{
 				await taskCompletionSource.Task.ConfigureAwait(continueOnCapturedContext: false);
-				ExternalRpcPipeSettings.ThrowIfDisabled(externalRpcAllowed());
+				if (!allowUnauthorizedStaticIdPipe) ExternalRpcPipeSettings.ThrowIfDisabled(externalRpcAllowed());
 			}
 			catch
 			{
@@ -579,7 +583,7 @@ public sealed class NamedPipeRenderServer(IRenderService service, bool allowAddi
 			}
 		}
 
-		private async Task ListenAsync(string token, TaskCompletionSource ready, Guid guiSessionId, Guid externalClientId, string clientName, bool isolated, string[]? additionalSids, bool suppressConnectionNotification, bool renderService, Guid editingSessionId = default(Guid), int editingSessionRole = 0)
+		private async Task ListenAsync(string token, TaskCompletionSource ready, Guid guiSessionId, Guid externalClientId, string clientName, bool isolated, string[]? additionalSids, bool suppressConnectionNotification, bool renderService, Guid editingSessionId = default(Guid), int editingSessionRole = 0, bool allowUnauthorizedStaticIdPipe = false)
 		{
 			using CancellationTokenSource cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, (guiSessionId == Guid.Empty) ? CancellationToken.None : _gui.GetLifetime(guiSessionId));
 			_pipeLifetimes[token] = cancellationTokenSource;
@@ -595,7 +599,17 @@ public sealed class NamedPipeRenderServer(IRenderService service, bool allowAddi
 					inner = new ExternalVideoSourcePipeService(this, inner, externalClientId, clientName);
 				}
 				string text = ((renderService || guiSessionId != Guid.Empty) ? "-rendering_rpc" : string.Empty);
-				await server.RunListenerAsync("projectFrameCut-rpc-" + token + text, token, inner, cancellationTokenSource.Token, ready, externalClientId, (additionalSids != null && additionalSids.Length > 0) ? ((Func<string, bool, NamedPipeServerStream>)((string name, bool _) => externalRequestPipeFactory(name, additionalSids))) : additionalPipeFactory, isolated, externalPipeSingleConnection?.Invoke() ?? true, externalRpcAllowed).ConfigureAwait(continueOnCapturedContext: false);
+				Func<string, bool, NamedPipeServerStream>? pipeFactory = additionalPipeFactory;
+				bool singleConnection = externalPipeSingleConnection?.Invoke() ?? true;
+				Func<bool> rpcAllowed = externalRpcAllowed;
+				if (allowUnauthorizedStaticIdPipe)
+				{
+					// No authorization, accepts any local user and stays reusable across connections.
+					singleConnection = false;
+					rpcAllowed = static () => true;
+					if (unauthorizedStaticIdPipeFactory is { } staticIdPipeFactory) pipeFactory = (name, _) => staticIdPipeFactory(name);
+				}
+				await server.RunListenerAsync("projectFrameCut-rpc-" + token + text, token, inner, cancellationTokenSource.Token, ready, externalClientId, pipeFactory, isolated, singleConnection, rpcAllowed).ConfigureAwait(continueOnCapturedContext: false);
 			}
 			catch (OperationCanceledException) when (cancellationTokenSource.IsCancellationRequested)
 			{
@@ -672,7 +686,7 @@ public sealed class NamedPipeRenderServer(IRenderService service, bool allowAddi
 		}
 		using CancellationTokenSource cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 		Task task = NamedPipeRpcServer.StartParentMonitor(expectedParentPid, cancellationTokenSource);
-		await using AdditionalPipeHost additionalPipeHost = (allowAdditionalPipes ? new AdditionalPipeHost(this, _service, cancellationTokenSource.Token, requestDirectory, additionalPipeFactory, externalPipeSingleConnection, _externalRpcAllowed, _externalSourcesAllowed, AllowTestingBackendCrash, externalRequestPipeFactory) : null);
+		await using AdditionalPipeHost additionalPipeHost = (allowAdditionalPipes ? new AdditionalPipeHost(this, _service, cancellationTokenSource.Token, requestDirectory, additionalPipeFactory, externalPipeSingleConnection, _externalRpcAllowed, _externalSourcesAllowed, AllowTestingBackendCrash, externalRequestPipeFactory, unauthorizedStaticIdPipeFactory) : null);
 		try
 		{
 			IRenderService renderService = additionalPipeHost;

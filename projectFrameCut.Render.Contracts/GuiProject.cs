@@ -56,6 +56,11 @@ public sealed class CreateGuiProjectPipeRequest
     [ProtoMember(5)] public string Token { get; set; } = string.Empty;
     [ProtoMember(6)] public Guid EditingSessionId { get; set; }
     [ProtoMember(7)] public int EditingSessionRole { get; set; }
+    /// <summary>
+    /// Creates a pipe without external RPC authorization: policy checks are skipped, the pipe
+    /// accepts any local user and keeps listening after each client disconnects.
+    /// </summary>
+    [ProtoMember(8)] public bool AllowUnauthorizedStaticIdPipe { get; set; }
 }
 
 [ProtoContract]

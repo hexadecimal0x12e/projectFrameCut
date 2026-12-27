@@ -14,13 +14,16 @@ public sealed class EditingServerHost : IAsyncDisposable
     private readonly Dictionary<string, (CancellationTokenSource Lifetime, Task Listener)> _additional = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly Func<string, IReadOnlyList<string>, System.IO.Pipes.NamedPipeServerStream>? _additionalPipeFactory;
+    private readonly Func<string, System.IO.Pipes.NamedPipeServerStream>? _unauthorizedStaticIdPipeFactory;
 
     public EditingServerHost(string? root = null, string? userDataRoot = null, IEffectEditingRuntime? effects = null,
         ProjectOpenLock? hostLock = null, bool restrictedFiles = false, string? globalAssetsDatabasePath = null,
         Func<string, IReadOnlyList<string>, System.IO.Pipes.NamedPipeServerStream>? additionalPipeFactory = null,
-        TimeSpan? disconnectLockGracePeriod = null)
+        TimeSpan? disconnectLockGracePeriod = null,
+        Func<string, System.IO.Pipes.NamedPipeServerStream>? unauthorizedStaticIdPipeFactory = null)
     {
         _additionalPipeFactory = additionalPipeFactory;
+        _unauthorizedStaticIdPipeFactory = unauthorizedStaticIdPipeFactory;
         _sessions = new EditingSessionRegistry();
         var filePayloads = new FilePayloadProviderRegistry();
         var assets = new AssetLibraryService(userDataRoot, effects as IAssetMediaRuntime, globalAssetsDatabasePath, filePayloads);
@@ -101,7 +104,7 @@ public sealed class EditingServerHost : IAsyncDisposable
         => ListenAsync(endpoint, _gui, null, ct);
 
     private Task ManageAdditionalPipeAsync(string token, bool revoke, IReadOnlyList<string> additionalSids,
-        EditingSessionRegistry.SessionRecord? session, CancellationToken ct)
+        EditingSessionRegistry.SessionRecord? session, bool allowUnauthorizedStaticIdPipe, CancellationToken ct)
     {
         lock (_additionalGate)
         {
@@ -128,10 +131,15 @@ public sealed class EditingServerHost : IAsyncDisposable
             if (session is not null && string.IsNullOrEmpty(session.TransportKind))
                 session.TransportKind = endpoint.UnixSocket ? "UnixSocket" : "NamedPipe";
             IRpcDispatcher dispatcher = session is null ? _gui : new SessionBoundDispatcher(_gui, _sessions, session);
-            var listener = additionalSids.Count > 0 && _additionalPipeFactory is not null
+            var unauthorizedFactory = _unauthorizedStaticIdPipeFactory;
+            var listener = allowUnauthorizedStaticIdPipe && unauthorizedFactory is not null
                 ? new EditingPipeRpcServer(dispatcher, (ex, message) => Logger.Log(ex, message)).ListenWithSidsAsync(
-                    endpoint.PipeName, endpoint.Token, additionalSids, _additionalPipeFactory, lifetime.Token)
-                : ListenAsync(endpoint, dispatcher, null, lifetime.Token);
+                    endpoint.PipeName, endpoint.Token, [], (name, _) => unauthorizedFactory(name),
+                    lifetime.Token, singleConnection: false)
+                : additionalSids.Count > 0 && _additionalPipeFactory is not null
+                    ? new EditingPipeRpcServer(dispatcher, (ex, message) => Logger.Log(ex, message)).ListenWithSidsAsync(
+                        endpoint.PipeName, endpoint.Token, additionalSids, _additionalPipeFactory, lifetime.Token)
+                    : ListenAsync(endpoint, dispatcher, null, lifetime.Token);
             _additional.Add(token, (lifetime, listener));
             return Task.CompletedTask;
         }
@@ -174,9 +182,10 @@ public sealed class EditingServerHost : IAsyncDisposable
         : NamedPipeRpcServer(dispatcher, log)
     {
         public Task ListenWithSidsAsync(string pipeName, string token, IReadOnlyList<string> additionalSids,
-            Func<string, IReadOnlyList<string>, System.IO.Pipes.NamedPipeServerStream> factory, CancellationToken cancellationToken)
+            Func<string, IReadOnlyList<string>, System.IO.Pipes.NamedPipeServerStream> factory, CancellationToken cancellationToken,
+            bool singleConnection = true)
             => RunListenerAsync(pipeName, token, dispatcher, cancellationToken,
-                pipeFactory: (name, _) => factory(name, additionalSids));
+                pipeFactory: (name, _) => factory(name, additionalSids), singleConnection: singleConnection);
     }
 
     private static Task ListenAsync(EditingPipeEndpoint endpoint, IRpcDispatcher dispatcher, string? parentPid, CancellationToken ct, bool stopOnDisconnect = false)

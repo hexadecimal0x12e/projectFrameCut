@@ -129,6 +129,7 @@ namespace projectFrameCut.DraftStuff
                 ("sourceProperties", r.Tabs_SourceProperties),
                 ("audio", r.General_Audio),
                 ("text", r.TextOption_TabTitle),
+                ("tts", Localized.Subtitle_TTS),
                 ("timing", r.Tabs_Timing),
                 ("sizeAndPosition", r.Tabs_SizeAndPosition),
                 ("keyframe", Localized.InteractableEditor_KeyFrame),
@@ -198,6 +199,15 @@ namespace projectFrameCut.DraftStuff
                     Header = clip.ClipType == ClipMode.SubtitleClip ? Localized.Subtitle_Title : PPLocalizedResources.TextOption_TabTitle,
                     LazyAsyncContentFactory = () => clip.ClipType == ClipMode.SubtitleClip ? BuildSubtitleOptionTab(clip, handler) : BuildTextOptionTab(clip, handler),
                     Tag = "text"
+                });
+            }
+            if (clip.ClipType == ClipMode.SubtitleClip)
+            {
+                tabs.Add(new TabbedViewItem
+                {
+                    Header = Localized.Subtitle_TTS,
+                    LazyAsyncContentFactory = () => BuildSubtitleTtsTab(clip),
+                    Tag = "tts"
                 });
             }
             if (clip.isInfiniteLength || (clip.LeftHandle?.IsVisible == true && clip.RightHandle?.IsVisible == true)

@@ -14,7 +14,7 @@ internal sealed class EditingBackendService(
     IEffectEditingRuntime? effectRuntime = null,
     FilePayloadProviderRegistry? filePayloads = null) : IRpcDispatcher, IRpcCallbackConnectionHost
 {
-    public Func<string, bool, IReadOnlyList<string>, EditingSessionRegistry.SessionRecord?, CancellationToken, Task>? ManageAdditionalPipe { get; set; }
+    public Func<string, bool, IReadOnlyList<string>, EditingSessionRegistry.SessionRecord?, bool, CancellationToken, Task>? ManageAdditionalPipe { get; set; }
     private readonly FilePayloadProviderRegistry _filePayloads = filePayloads ?? new();
 
     internal EditingSessionRegistry Sessions => state.Sessions;
@@ -77,7 +77,7 @@ internal sealed class EditingBackendService(
                 {
                     if (ManageAdditionalPipe is null) return Error(RenderErrorCode.Unsupported, "Additional editing pipes are unavailable.");
                     var revoked = Sessions.RevokePipeToken(authenticated, token);
-                    await ManageAdditionalPipe(token, true, pipeRequest.AdditionalSids, null, cancellationToken).ConfigureAwait(false);
+                    await ManageAdditionalPipe(token, true, pipeRequest.AdditionalSids, null, false, cancellationToken).ConfigureAwait(false);
                     if (revoked is not null)
                     {
                         await state.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -93,7 +93,7 @@ internal sealed class EditingBackendService(
                     ? Sessions.ResolveEffectiveCaller(authenticated, pipeRequest.ParentSessionId)
                     : authenticated;
                 var pipeSession = Sessions.CreateSession(parent, pipeRequest.Role, pipeRequest.DisplayName, token, bindPipeToken: true);
-                await ManageAdditionalPipe(token, false, pipeRequest.AdditionalSids, pipeSession, cancellationToken).ConfigureAwait(false);
+                await ManageAdditionalPipe(token, false, pipeRequest.AdditionalSids, pipeSession, pipeRequest.AllowUnauthorizedStaticIdPipe, cancellationToken).ConfigureAwait(false);
                 return Reply(new EmptyResponse());
             }
             var assetRequest = operation == EditingOperation.ManageAssets ? Read<AssetLibraryRequest>() : null;
@@ -164,7 +164,7 @@ internal sealed class EditingBackendService(
                         {
                             if (ManageAdditionalPipe is null)
                                 throw new NotSupportedException("Additional editing pipes are unavailable.");
-                            await ManageAdditionalPipe(token, false, createReq.AdditionalSids, created, cancellationToken).ConfigureAwait(false);
+                            await ManageAdditionalPipe(token, false, createReq.AdditionalSids, created, false, cancellationToken).ConfigureAwait(false);
                             pipeName = RenderProtocol.AdditionalPipePrefix + token + RenderProtocol.EditingPipeSuffix;
                         }
                         return Reply(new CreateEditingSessionResponse
@@ -186,7 +186,7 @@ internal sealed class EditingBackendService(
                         var revokeReq = Read<RevokeEditingSessionRequest>();
                         var revoked = Sessions.Revoke(authenticated, revokeReq.SessionId);
                         if (!string.IsNullOrEmpty(revoked.PipeToken) && ManageAdditionalPipe is not null)
-                            await ManageAdditionalPipe(revoked.PipeToken, true, [], null, cancellationToken).ConfigureAwait(false);
+                            await ManageAdditionalPipe(revoked.PipeToken, true, [], null, false, cancellationToken).ConfigureAwait(false);
                         if (revokeReq.CommitDirty)
                             await state.CommitAndReleaseSessionLocksAsync(revoked.SessionId, revokeReq.Change).ConfigureAwait(false);
                         else

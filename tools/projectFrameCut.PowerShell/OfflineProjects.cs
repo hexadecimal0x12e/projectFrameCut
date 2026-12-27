@@ -928,10 +928,20 @@ internal static class OfflineProjectService
         => FindProperty(obj, name) is JsonValue value && value.TryGetValue(out string? result) ? result : null;
 
     private static int GetInt32(JsonObject obj, string name, int fallback = 0)
-        => FindProperty(obj, name) is JsonValue value && value.TryGetValue(out int result) ? result : fallback;
+    {
+        if (FindProperty(obj, name) is not JsonValue value) return fallback;
+        if (value.TryGetValue(out int result)) return result;
+        if (value.TryGetValue(out long longResult) && longResult is >= int.MinValue and <= int.MaxValue) return (int)longResult;
+        return fallback;
+    }
 
     private static uint GetUInt32(JsonObject obj, string name, uint fallback = 0)
-        => FindProperty(obj, name) is JsonValue value && value.TryGetValue(out uint result) ? result : fallback;
+    {
+        if (FindProperty(obj, name) is not JsonValue value) return fallback;
+        if (value.TryGetValue(out uint result)) return result;
+        if (value.TryGetValue(out long longResult) && longResult is >= uint.MinValue and <= uint.MaxValue) return (uint)longResult;
+        return fallback;
+    }
 
     private static Guid GetGuid(JsonObject obj, string name)
         => Guid.TryParse(GetString(obj, name), out Guid result) ? result : Guid.Empty;

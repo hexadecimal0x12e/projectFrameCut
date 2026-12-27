@@ -219,12 +219,12 @@ public sealed class EffectStepDebugTests
 
         var mixStep = response.Steps.FirstOrDefault(s => s.TypeName == "ClassicOverlayMixture");
         Assert.IsNotNull(mixStep, "Expected implicit ClassicOverlayMixture step to be recorded.");
-        Assert.IsTrue(mixStep.Inputs.ContainsKey(projectFrameCut.Render.Compose.MixtureProviderBase.UpperInputKey));
-        Assert.IsTrue(mixStep.Inputs.ContainsKey(projectFrameCut.Render.Compose.MixtureProviderBase.LowerInputKey));
-        Assert.IsTrue(mixStep.Inputs.ContainsKey(projectFrameCut.Render.Compose.MixtureProviderBase.ContentPositionKey));
+        Assert.IsTrue(mixStep.Inputs.ContainsKey(MixtureProviderBase.UpperInputKey));
+        Assert.IsTrue(mixStep.Inputs.ContainsKey(MixtureProviderBase.LowerInputKey));
+        Assert.IsTrue(mixStep.Inputs.ContainsKey(MixtureProviderBase.ContentPositionKey));
         Assert.IsTrue(mixStep.Inputs.ContainsKey("AccuracyMode"));
-        Assert.IsNotEmpty(mixStep.Inputs[projectFrameCut.Render.Compose.MixtureProviderBase.UpperInputKey].Png);
-        Assert.IsNotEmpty(mixStep.Inputs[projectFrameCut.Render.Compose.MixtureProviderBase.LowerInputKey].Png);
+        Assert.IsNotEmpty(mixStep.Inputs[MixtureProviderBase.UpperInputKey].Png);
+        Assert.IsNotEmpty(mixStep.Inputs[MixtureProviderBase.LowerInputKey].Png);
         Assert.IsTrue(mixStep.Outputs.ContainsKey(EffectProviderAnchorExtensions.OutputKey));
     }
 

@@ -165,6 +165,8 @@ public partial class DraftPage : ContentPage, IDraftPage
             _ = Task.Run(() => MonitorEditingWorkerExitAsync(editingExit, token));
         _ = Task.Run(() => MonitorExternalRpcRequestsAsync(token));
         _ = Task.Run(() => MonitorGuiRpcAsync(token));
+        if (AllowUnauthorizedRpcStaticIdPipe)
+            _ = Task.Run(() => OpenUnauthorizedStaticIdRpcPipeAsync(token));
     }
 
     private async Task MonitorEditingWorkerExitAsync(Task exited, CancellationToken ct)

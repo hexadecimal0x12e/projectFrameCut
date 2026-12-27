@@ -1666,7 +1666,7 @@ public static class EffectTryoutRunner
                 output.ValueKind = "Picture";
                 output.ImageWidth = picture.Width;
                 output.ImageHeight = picture.Height;
-                output.Text = $"{picture.Width}×{picture.Height} ({picture.BitPerPixel})";
+                output.Text = $"{picture.Width}×{picture.Height} ({picture.GetType().Name})";
                 output.JsonValue = JsonSerializer.Serialize(new
                 {
                     Width = picture.Width,
@@ -1747,34 +1747,11 @@ public static class EffectTryoutRunner
             }
             case ISpeedVarianceProvider speed:
             {
-                var map = SpeedVarianceStage.GetMap(speed, clipDuration, clipDuration);
-                uint safeQuery = map.Length > 0 ? Math.Min(queryFrame, map.Length - 1) : 0;
-                uint? mapped = map.Length > 0 ? map.GetSourceFrame(safeQuery) : null;
-                var samples = new List<object>();
-                int samplePoints = (int)Math.Min(map.Length <= 4096 ? 10u : 256u, map.Length);
-                for (int i = 0; i < samplePoints; i++)
-                {
-                    uint f = samplePoints <= 1 ? 0 : (uint)Math.Round((double)i * (map.Length - 1) / (samplePoints - 1));
-                    samples.Add(new { OutputFrame = f, SourceFrame = map.GetSourceFrame(f) });
-                }
-                uint[]? frameMap = null;
-                if (map.Length > 0 && map.Length <= 4096)
-                {
-                    frameMap = new uint[map.Length];
-                    for (uint f = 0; f < map.Length; f++)
-                        frameMap[f] = map.GetSourceFrame(f);
-                }
                 output.ValueKind = "SpeedVariance";
-                output.Text = $"{speed.Name}: length {clipDuration} → {map.Length}, frame {safeQuery} → {(mapped?.ToString(CultureInfo.InvariantCulture) ?? "-")}";
+                output.Text = $"{speed.Name}";
                 output.JsonValue = JsonSerializer.Serialize(new
                 {
                     Name = speed.Name,
-                    InputLength = clipDuration,
-                    OutputLength = map.Length,
-                    QueryFrame = safeQuery,
-                    MappedSourceFrame = mapped,
-                    FrameMap = frameMap,
-                    Samples = samples,
                 });
                 return output;
             }

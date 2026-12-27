@@ -146,10 +146,13 @@ public readonly record struct ShapeHandleDragContext(
 /// <summary>Receives legacy-name custom-handle gesture updates.</summary>
 public delegate void ShapeHandleDragHandler(Guid elementId, string handleId, PanUpdatedEventArgs args, ShapeHandleDragContext context);
 
+/// <summary>Normalized click position inside the logical video rectangle.</summary>
+public readonly record struct InteractiveClickPosition(double NormalizedX, double NormalizedY);
+
 /// <summary>Receives a rectangle change from the editor.</summary>
 public delegate Task InteractiveElementChangedHandler(InteractiveChange change);
-/// <summary>Receives an element click.</summary>
-public delegate Task InteractiveElementClickedHandler(Guid elementId);
+/// <summary>Receives an element click together with the click position inside the logical video rectangle.</summary>
+public delegate Task InteractiveElementClickedHandler(Guid elementId, InteractiveClickPosition position);
 
 /// <summary>Preview data prepared off the UI thread. The view is materialized at most once.</summary>
 public sealed class PreparedPreview
@@ -228,7 +231,7 @@ public interface IInteractableEditor : IView, IContentView, ICrossPlatformLayout
     /// <param name="isVisible">Whether the information indicator participates in the bottom control strip.</param>
     /// <param name="message">Detailed information shown while the pointer is over the indicator.</param>
     IInteractableEditor ConfigureInfoIndicator(bool isVisible, string? message);
-    /// <summary>Configures the element click callback.</summary>
+    /// <summary>Configures the element click callback, including the normalized click position in the logical video rectangle.</summary>
     IInteractableEditor ConfigureElementClicked(InteractiveElementClickedHandler? callback);
     /// <summary>Configures the blank-canvas click callback.</summary>
     IInteractableEditor ConfigureBlankAreaClicked(Func<Task>? callback);

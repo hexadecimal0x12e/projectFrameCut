@@ -12,7 +12,7 @@ public sealed class DraftSettingsFlowTests
         DraftUiTestHelpers.CreateAndOpenProject(session, "UIAuto_DraftSettings");
 
         // Open DraftSettingPage via Command Panel (Project -> Option)
-        DraftUiTestHelpers.InvokeCommandByKeyPrefix(session, "menu:0/0/6:", "0/0/6");
+        DraftUiTestHelpers.InvokeCommandById(session, "settings");
         Assert.IsNotNull(session.FindByAutomationId("DraftSettings_TabView", TimeSpan.FromSeconds(10)));
 
         // General tab: toggle HDR setting if visible

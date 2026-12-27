@@ -157,6 +157,62 @@ public partial class DraftPage
         return RenderProtocol.AdditionalPipePrefix + response.Token;
     }
 
+    internal static string ComputeStaticIdRpcPipeToken(string projectRoot)
+    {
+        var manifestPath = Path.GetFullPath(Path.Combine(projectRoot, "project.pjfc"));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(manifestPath)));
+    }
+
+    private async Task OpenUnauthorizedStaticIdRpcPipeAsync(CancellationToken ct)
+    {
+        if (!AllowUnauthorizedRpcStaticIdPipe || string.IsNullOrWhiteSpace(WorkingPath)) return;
+        if (IsRemoteProject && !(IsSplitRendering && _remoteProjectSession?.IsLocalDaemon == true)) return;
+        if (!RenderRpcBootstrap.SupportsCliRenderProcess)
+        {
+            Log("Unauthorized static-ID RPC pipe requires the external render worker process; skipped.", "warning");
+            return;
+        }
+        try
+        {
+            IRenderClient? client = null;
+            EditingClient? editing = null;
+            while (!ct.IsCancellationRequested && !AlreadyDisappeared && (client is null || editing is null))
+            {
+                client = GetRenderWorkerClient();
+                editing = ProjectEditing;
+                if (client is null || editing is null) await Task.Delay(200, ct).ConfigureAwait(false);
+            }
+            if (client is null || editing is null || AlreadyDisappeared) return;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            var sessionId = await EnsureGuiRpcSessionAsync(client, timeout.Token).ConfigureAwait(false);
+            var token = ComputeStaticIdRpcPipeToken(WorkingPath);
+            await editing.CreateAdditionalPipeAsync(token, allowUnauthorizedStaticIdPipe: true, ct: timeout.Token).ConfigureAwait(false);
+            try
+            {
+                await client.CreateGuiProjectPipeAsync(new CreateGuiProjectPipeRequest
+                {
+                    SessionId = sessionId,
+                    Token = token,
+                    AllowUnauthorizedStaticIdPipe = true,
+                    SuppressConnectionNotification = true,
+                }, timeout.Token).ConfigureAwait(false);
+            }
+            catch
+            {
+                try { await editing.RevokeAdditionalPipeAsync(token, CancellationToken.None).ConfigureAwait(false); }
+                catch (Exception ex) { Log(ex, "Revoke incomplete static-ID RPC pipe", this); }
+                throw;
+            }
+            Log($"Opened unauthorized static-ID RPC pipe. PipeId={token}, project='{WorkingPath}'.");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Log(ex, "Open unauthorized static-ID RPC pipe", this);
+        }
+    }
+
     private async Task MonitorGuiRpcAsync(CancellationToken ct)
     {
         if (!RenderRpcBootstrap.SupportsCliRenderProcess) return;

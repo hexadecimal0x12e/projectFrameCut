@@ -12,7 +12,7 @@ public sealed class RenderExperienceFlowTests
         DraftUiTestHelpers.CreateAndOpenProject(session, "UIAuto_RenderUI");
 
         // Add a multi-output marker so RenderPage displays OutputTabs
-        DraftUiTestHelpers.InvokeCommandByKeyPrefix(session, "menu:0/0/6:", "0/0/6");
+        DraftUiTestHelpers.InvokeCommandById(session, "settings");
         session.ClickByAutomationId("DraftSettings_TabView_Tab_multiOutput_Label", TimeSpan.FromSeconds(10));
         session.ClickByAutomationId("DraftSettings_MultiOutput_AddButton", TimeSpan.FromSeconds(10));
         // Close DraftSettings popup if still open by pressing Escape
@@ -21,7 +21,7 @@ public sealed class RenderExperienceFlowTests
         Thread.Sleep(300);
 
         // Open RenderPage via Command Panel (Project -> GoRender)
-        DraftUiTestHelpers.InvokeCommandByKeyPrefix(session, "menu:0/0/0:", "0/0/0");
+        DraftUiTestHelpers.InvokeCommandById(session, "render");
 
         Assert.IsNotNull(session.FindByAutomationId("Render_StartButton", TimeSpan.FromSeconds(15)));
         Assert.IsNotNull(session.FindByAutomationId("Render_ResolutionPicker", TimeSpan.FromSeconds(5)));
@@ -64,7 +64,7 @@ public sealed class RenderExperienceFlowTests
             var sourceProjectDir = Path.Combine(session.UserDataDirectory, "My Drafts", $"{projectName}.pjfc");
             var timelineJsonPath = Path.Combine(sourceProjectDir, "timeline.json");
 
-            DraftUiTestHelpers.InvokeCommandByKeyPrefix(session, "menu:0/0/2:", "0/0/2"); // Save
+            DraftUiTestHelpers.InvokeCommandById(session, "save");
             var timelineSaved = FlaUI.Core.Tools.Retry.WhileFalse(
                 () => TimelineHasClips(timelineJsonPath),
                 TimeSpan.FromSeconds(15),
