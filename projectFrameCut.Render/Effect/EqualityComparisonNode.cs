@@ -26,7 +26,7 @@ public sealed class EqualityComparisonNodeEffectProvider : EffectProviderBase
             ["B"] = Field("B", EffectArgumentFieldType.Any, ""),
         };
 
-    protected override EffectArgumentFieldDescriptor DefineOutField() => Field(OutputAnchorKey, EffectArgumentFieldType.Boolean, "false");
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => SingleOutput(Field(OutputAnchorKey, EffectArgumentFieldType.Boolean, "false"));
 
     public override EffectArgumentFieldType ResolveFieldType(string fieldId, bool isInput, EffectFieldTypeContext context)
     {

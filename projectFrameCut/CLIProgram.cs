@@ -2750,21 +2750,38 @@ Target:
                                    output is like this: {{""status"":""granted"",""clientId"":""19f846b5-2cc1-4f96-bd63-53f2867eb716""}}
 
 Application options:
-  --noSplash                       Do not display the startup splash screen.
-  --noCrashHandler                 Disable crash handlers and let unhandled exceptions reach the runtime.
+  --noSplash                           Do not display the startup splash screen.
+  --noCrashHandler                     Disable crash handlers and let all unhandled exceptions reach the runtime.
+  --noWelcome                          Disable the welcome page on first launch. Define this means you agreed to the EULA.
+  --noDaemon                           Ignore and disable the background project daemon for this run. Existing daemon processes will not be affected.
 
-  --overrideCulture=<culture>      Override the application culture for this run.
-                                   <culture> is a BCP-47 tag such as zh-CN, en-US, or ja-JP.
+  --allowUnauthorizedRPCStaticIDPipe   Allow connecting to a RPC pipe with a known ID without authorization. 
+                                       If present, the GUI will create a static RPC pipe with a ID of project
+                                       manifest's path SHA256 hash while any project launch in that run. 
 
-  --userData=<path>                Override the user-data directory for one run
-                                   (include your projects, assets, templates, 
-                                   skills, and render cache).
+                                       This is not recommended for general users, and should only be used for 
+                                       testing or automation purposes.
+                                       UI will prompt a warning if this option is used.
 
-                                   To change the user-data directory permanently, 
-                                   use the Settings in the GUI or edit the config file.
+  --overrideCulture=<culture>          Override the application culture for this run.
+                                       <culture> is a BCP-47 tag such as zh-CN, en-US, or ja-JP.
 
-  --basicUserData=<path>           Override the application-data directory used
-                                   for settings and other internal state in one run.
+  --userData=<path>                    Override the user-data directory for one run
+                                       (include your projects, assets, templates, 
+                                       skills, and render cache).
+
+                                       To change the user-data directory permanently, 
+                                       use the Settings in the GUI or edit the config file.
+
+  --cachesRoot=<path>                  Override the cache directory used for render and other temporary files in one run.
+                                       
+                                       To change the cache directory permanently, 
+                                       use the Settings in the GUI or edit the config file.
+
+  --basicUserData=<path>               Override the application-data directory used
+                                       for settings and other internal state in one run.
+
+                                       Internal usage only and not recommended for general users.
 
 Platform-specific options:
   gtkArg:<argument for GTK>        Linux only: pass an argument to the GTK runtime. For example, 
@@ -2792,6 +2809,7 @@ Remote access:
                                   or provide it separately.
 
                                   In this case, --continue and target will be ignored.
+
 
 Persistent external RPC authorization:
   --rpcAuthorize                  Request a persistent client authorization.

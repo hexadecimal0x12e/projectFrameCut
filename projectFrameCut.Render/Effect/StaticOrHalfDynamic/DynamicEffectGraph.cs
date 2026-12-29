@@ -124,8 +124,8 @@ public sealed class DynamicEffectGraph : IRenderEffectPipeline, IClipParameterPi
             OutputSourceIds = outputSourceIds,
             MainOutputField = mainField,
             EvaluatorInputTypes = evaluatorInputTypes,
-            InactiveOutputs = provider is IMultipleOutputEffectProvider
-                ? provider.GetOutputFields().Keys.ToDictionary(key => key, _ => (object?)EffectBranchState.Inactive) : null,
+            InactiveOutputs = provider.HasNamedOutputs()
+                ? provider.OutFields.Keys.ToDictionary(key => key, _ => (object?)EffectBranchState.Inactive) : null,
         };
     }
 

@@ -27,9 +27,12 @@ public sealed class AudioMixtureSourceProvider(bool isUnder) : IEffectProvider
     public Dictionary<string, object> MetaData { get; set; } = new();
     public Dictionary<string, IEffectArgumentField> Fields { get; set; } = new();
     public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> InFields => new Dictionary<string, EffectArgumentFieldDescriptor>();
-    public EffectArgumentFieldDescriptor OutField => new()
+    public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields => new Dictionary<string, EffectArgumentFieldDescriptor>
     {
-        Id = EffectProviderAnchorExtensions.OutputKey, FieldType = EffectArgumentFieldType.AudioSample,
+        [EffectProviderAnchorExtensions.OutputKey] = new()
+        {
+            Id = EffectProviderAnchorExtensions.OutputKey, FieldType = EffectArgumentFieldType.AudioSample,
+        },
     };
     public IEffect[] Build() => [];
     public IEffect RestoreInstance(EffectImplementType implementType, Dictionary<string, object>? parameters = null) =>

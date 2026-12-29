@@ -72,7 +72,7 @@ public sealed class MultipleOutputApiTests
             workspace.Save();
             var restored = EffectBindingHelper.MigrateToEffectProviders(TimelineProjectWorkspace.Load(root).Draft.Clips.Single().EffectProviders, null, out var diagnostics);
             Assert.AreEqual(0, diagnostics.Count);
-            Assert.IsInstanceOfType<IMultipleOutputEffectProvider>(restored[source.Id]);
+            Assert.IsTrue(restored[source.Id].HasNamedOutputs());
             Assert.AreEqual("Image", restored[source.Id].GetFinalOutputFieldId());
             Assert.AreEqual(EffectProviderOutputExtensions.CreateOutputSourceId(source.Id, "Image"), restored[target.Id].GetMainInputSource());
             Assert.IsTrue(restored[target.Id].TryGetFieldBinding("Amount", out var binding));

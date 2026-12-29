@@ -49,7 +49,7 @@ public sealed class ValueTypeConversionNodeProvider : EffectProviderBase
                 EffectArgumentFieldType.Any | EffectArgumentFieldType.Mandatory | EffectArgumentFieldType.CanNotBeStatic, ""),
         };
 
-    protected override EffectArgumentFieldDescriptor DefineOutField() => Field(OutputAnchorKey, EffectArgumentFieldType.Any, "");
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => SingleOutput(Field(OutputAnchorKey, EffectArgumentFieldType.Any, ""));
 
     public override EffectArgumentFieldType ResolveFieldType(string fieldId, bool isInput, EffectFieldTypeContext context)
     {

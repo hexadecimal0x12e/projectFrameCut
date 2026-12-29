@@ -52,7 +52,7 @@ public sealed class MergePictureChannelsTests
         foreach (string channel in new[] { "R", "G", "B", "A", "Brightness" })
             merge.SetFieldBinding($"__{channel}__", EffectProviderOutputExtensions.CreateOutputSourceId(split.Id, channel));
         merge.SetFinalOutputSource(true, "Picture");
-        Assert.IsInstanceOfType<IMultipleOutputEffectProvider>(merge);
+        Assert.IsTrue(merge.HasNamedOutputs());
         Assert.AreEqual(1, merge.GetOutputFields().Count);
         Assert.AreEqual(0, EffectBindingHelper.ValidateBindings(Providers(split, merge)).Count);
         using var graph = Build(Providers(split, merge));

@@ -543,14 +543,14 @@ public partial class DraftEffectBindingView
         // ── Center column: Actual node card (read-only) ───────────────────
         var paramInputs = step.Inputs
             .Where(i => !i.IsAnchor)
-            .Select(i => (i.Key, i.DisplayName, PortTypeHelper.GetTypeColor(i.FieldType)))
+            .Select(i => (i.Key, i.DisplayName, PortTypeHelper.GetTypeColor(i.FieldType), i.FieldType))
             .ToList();
         var anchorInputs = step.Inputs
             .Where(i => i.IsAnchor)
-            .Select(i => (i.Key, i.DisplayName, PortTypeHelper.GetTypeColor(i.FieldType)))
+            .Select(i => (i.Key, i.DisplayName, PortTypeHelper.GetTypeColor(i.FieldType), i.FieldType))
             .ToList();
         var outputs = step.Outputs
-            .Select(o => (o.Key, o.DisplayName, PortTypeHelper.GetTypeColor(o.FieldType)))
+            .Select(o => (o.Key, o.DisplayName, PortTypeHelper.GetTypeColor(o.FieldType), o.FieldType))
             .ToList();
 
         var accent = step.Inactive ? Color.FromArgb("#FF5252") : Color.FromArgb("#00E5FF");

@@ -28,7 +28,7 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
                 [LowerInputKey] = Field(LowerInputKey, EffectArgumentFieldType.AudioSample | EffectArgumentFieldType.Mandatory, ""),
             };
 
-        protected sealed override EffectArgumentFieldDescriptor DefineOutField() =>
-            Field(OutputAnchorKey, EffectArgumentFieldType.AudioSample, "");
+        protected sealed override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() =>
+            SingleOutput(Field(OutputAnchorKey, EffectArgumentFieldType.AudioSample, ""));
     }
 }

@@ -239,7 +239,7 @@ public sealed class NativeEffectGraphTests
             new() { PluginId = plugin.PluginID });
         var descriptor = await session.InvokeAsync<IsolationCreateProviderRequest, IsolationProviderDescriptor>(RenderOperation.IsolationCreateProvider,
             new() { TypeName = "NativeMultiple" });
-        var remote = new RemoteMultipleOutputEffectProvider(session, descriptor);
+        var remote = new RemoteEffectProvider(session, descriptor);
         remote.Stage = EffectStage.VectorContent;
         var effects = remote.Build();
         try

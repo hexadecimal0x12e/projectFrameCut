@@ -26,7 +26,7 @@ public sealed class IsUpstreamAvailableOrDefaultEffectProvider : EffectProviderB
             ["DefaultValue"] = Field("DefaultValue", EffectArgumentFieldType.Any | EffectArgumentFieldType.CanNotBeStatic, ""),
         };
 
-    protected override EffectArgumentFieldDescriptor DefineOutField() => Field(OutputAnchorKey, EffectArgumentFieldType.Any, "");
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => SingleOutput(Field(OutputAnchorKey, EffectArgumentFieldType.Any, ""));
 
     public override object? ResolveDataFormat(string fieldId, bool isInput, EffectFieldTypeContext context)
     {

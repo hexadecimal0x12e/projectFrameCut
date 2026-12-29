@@ -1,20 +1,18 @@
 using projectFrameCut.Render.Plugin;
-using projectFrameCut.Render.RenderAPIBase.Context;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Shared;
 using System;
 using System.Collections.Generic;
+using static projectFrameCut.Render.RenderAPIBase.EffectAndMixture.IFullDynamicValueProviderEffect;
 
 namespace projectFrameCut.Render.Effect
 {
     /// <summary>
     /// A value provider effect that exposes a constant integer value (<c>Value</c>).
-    /// The constant can be a static value or a dynamic binding to another value provider;
-    /// the result is exposed as an int output field (<c>Value</c>).
-    /// This is meant for testing the <see cref="IEffectProvider"/> / <see cref="IValueProviderEffect"/>
-    /// binding pipeline.
+    /// Implements <see cref="IFullDynamicValueProviderEffect"/>; wrap with
+    /// <see cref="FullDynamicToStaticValueProviderWrapper"/> for the <c>StaticOrHalfDynamic</c> pipeline.
     /// </summary>
-    public class IntConstantValueProviderEffect : IValueProviderEffect
+    public class IntConstantValueProviderEffect : IFullDynamicValueProviderEffect
     {
         public bool IsDeterministic => true;
         public bool IsFrameIndependent => true;
@@ -22,16 +20,11 @@ namespace projectFrameCut.Render.Effect
         public bool Enabled { get; set; } = true;
         public int Index { get; set; }
         public string Name { get; set; } = "Int Constant";
-
-        // IEffect.Id: effect instance id (provider bundle Guid)
         public string Id { get; set; } = Guid.NewGuid().ToString();
-
         public string TypeName { get; set; } = "IntConstant";
-
         public string? BindedEffectProvidingSystemID { get; set; }
-
         public string FromPlugin => InternalPluginBase.InternalPluginBaseID;
-        public EffectImplementType ImplementType => EffectImplementType.NotSpecified;
+        public EffectImplementType ImplementType => EffectImplementType.FullDynamicValueProvider;
         public bool IsReorderable => false;
         public int RelativeWidth { get; set; }
         public int RelativeHeight { get; set; }
@@ -58,10 +51,27 @@ namespace projectFrameCut.Render.Effect
 
         public void Initialize() { }
 
-        /// <summary>
-        /// Resolve a field value that may be a static value or a dynamic getter closure.
-        /// </summary>
-        private static int ResolveInt(Dictionary<string, object> parameters, string key)
+        public DynamicValueProviderEffectFieldDescriptor[] Evaluate(EffectExecutionContext context, DynamicValueProviderEffectFieldDescriptor[] inputs)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            string outKey = context.OutputTypes.Count == 1 ? context.OutputTypes.Keys.First() : EffectProviderAnchorExtensions.OutputKey;
+            if (ValueProviderFieldPayloadHelper.TryFindInput(inputs, "Value", out var input))
+            {
+                if (ValueProviderFieldPayloadHelper.IsFailed(input.Payload, out var failed))
+                    return [new(outKey, EffectArgumentFieldType.Integer, failed)];
+                if (ValueProviderFieldPayloadHelper.IsInactive(input.Payload, out var inactive))
+                {
+                    if (inactive.Reason == DynamicValueProviderInactiveReason.Unconnected)
+                        return [new(outKey, EffectArgumentFieldType.Integer, ResolveInt(Parameters, "Value"))];
+                    return [new(outKey, EffectArgumentFieldType.Integer, ValueProviderFieldPayloadHelper.Inactive(DynamicValueProviderInactiveReason.UpstreamInactive))];
+                }
+                int val = EffectParamConvert.TryConvertToInt(ValueProviderFieldPayloadHelper.ToObject(input.Payload), out var parsed) ? parsed : 0;
+                return [new(outKey, EffectArgumentFieldType.Integer, val)];
+            }
+            return [new(outKey, EffectArgumentFieldType.Integer, ResolveInt(Parameters, "Value"))];
+        }
+
+        private static int ResolveInt(Dictionary<string, object>? parameters, string key)
         {
             if (parameters is not null && parameters.TryGetValue(key, out var raw) && raw is not null)
             {
@@ -70,32 +80,6 @@ namespace projectFrameCut.Render.Effect
             }
             return 0;
         }
-
-        // ── IEffectArgumentField members ────────────────────────────────
-
-        // IEffectArgumentField.Id: field id (used as the output field name)
-        string IEffectArgumentField.Id => "Value";
-
-        string IEffectArgumentField.TypeName => "int";
-
-        string IEffectArgumentField.FromPlugin => InternalPluginBase.InternalPluginBaseID;
-
-        EffectArgumentFieldType IEffectArgumentField.FieldType => EffectArgumentFieldType.Integer;
-
-        bool IEffectArgumentField.IsDynamicAtRenderTime => true;
-
-        string IEffectArgumentField.DefaultValue { get => "0"; set { } }
-        string IEffectArgumentField.MinValue { get => "0"; set { } }
-        string IEffectArgumentField.MaxValue { get => "0"; set { } }
-        string[]? IEffectArgumentField.PresetOptions { get => null; set { } }
-        string? IEffectArgumentField.Remarks { get => null; set { } }
-
-        public Func<object> GetGetter() => () =>
-        {
-            var value = ResolveInt(Parameters, "Value");
-            return value;
-
-        };
     }
 
     /// <summary>
@@ -124,21 +108,18 @@ namespace projectFrameCut.Render.Effect
 
         protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields()
         {
-            // A value provider has no picture input.
             return new Dictionary<string, EffectArgumentFieldDescriptor>();
         }
 
-        protected override EffectArgumentFieldDescriptor DefineOutField()
-        {
-            return new EffectArgumentFieldDescriptor
+        protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() =>
+            SingleOutput(new EffectArgumentFieldDescriptor
             {
                 Id = OutputAnchorKey,
                 TypeName = "int",
                 FromPlugin = FromPlugin,
                 FieldType = EffectArgumentFieldType.Integer,
                 DefaultValue = "0",
-            };
-        }
+            });
 
         protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields()
         {
@@ -149,7 +130,5 @@ namespace projectFrameCut.Render.Effect
         }
 
         protected override EffectImplementType[] SupportedImplementTypes() => [EffectImplementType.NotSpecified];
-
-
     }
 }

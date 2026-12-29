@@ -41,7 +41,7 @@ public abstract class ClipValueEndpointProvider : EffectProviderBase, IClipValue
     protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() => IsExport
         ? new Dictionary<string, EffectArgumentFieldDescriptor> { [PrimaryInputAnchorKey] = Field(PrimaryInputAnchorKey, ValueType | EffectArgumentFieldType.Mandatory, "") }
         : new Dictionary<string, EffectArgumentFieldDescriptor>();
-    protected override EffectArgumentFieldDescriptor DefineOutField() => Field(OutputAnchorKey, ValueType, "");
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => SingleOutput(Field(OutputAnchorKey, ValueType, ""));
     public new IEffect[] Build() => [CreateNewEffect()];
     public override IEffect CreateNewEffect() => new ClipValueEndpointEffect(TypeName, IsExport);
 }

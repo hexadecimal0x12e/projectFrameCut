@@ -838,113 +838,103 @@ public static class EffectTryoutRunner
             outputContracts[key] = provider.TryGetOutputField(key, out _) ? types.GetOutputContract(provider, key) : desc.TypeContract;
         }
 
-        var services = new TryoutFullDynamicServices(provider, resolvedInputs, inactiveInputs, initialPosition, width, height, trackPicture);
-        var invocationId = Guid.NewGuid();
+        var services = new TryoutFullDynamicServices(provider, initialPosition, width, height, trackPicture);
+        var variables = new Dictionary<Guid, ValueProviderFieldPayload>();
+        var inputDescriptors = new List<DynamicValueProviderEffectFieldDescriptor>(resolvedInputs.Count + inactiveInputs.Count);
+        var seenInputs = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (key, val) in resolvedInputs)
+        {
+            seenInputs.Add(key);
+            var type = inputTypes[key];
+            var payload = inactiveInputs.Contains(key)
+                ? ValueProviderFieldPayloadHelper.Inactive(DynamicValueProviderInactiveReason.UpstreamInactive)
+                : ValueProviderFieldPayloadHelper.FromObject(val, DynamicValueProviderInactiveReason.Unconnected);
+            inputDescriptors.Add(new(key, type, payload));
+        }
+        foreach (var key in inactiveInputs)
+        {
+            if (seenInputs.Add(key))
+                inputDescriptors.Add(new(key, inputTypes.GetValueOrDefault(key, EffectArgumentFieldType.Any),
+                    ValueProviderFieldPayloadHelper.Inactive(DynamicValueProviderInactiveReason.UpstreamInactive)));
+        }
+
+        var evalContext = new EffectExecutionContext
+        {
+            Clip = frameContext.Clip,
+            FrameIndex = frameContext.FrameIndex,
+            AudioSampleIndex = frameContext.AudioSampleIndex,
+            Progress = frameContext.Progress,
+            ClipProgress = frameContext.ClipProgress,
+            TargetWidth = frameContext.TargetWidth,
+            TargetHeight = frameContext.TargetHeight,
+            RelativeWidth = frameContext.RelativeWidth,
+            RelativeHeight = frameContext.RelativeHeight,
+            CancellationToken = frameContext.CancellationToken,
+            InputTypes = inputTypes,
+            OutputTypes = outputTypes,
+            OutputContracts = outputContracts,
+            Metadata = provider.MetaData ?? new Dictionary<string, object>(),
+            Variables = variables,
+            NodeServices = services,
+        };
+
+        DynamicValueProviderEffectFieldDescriptor[] evaluated;
         try
         {
-            var fdContext = new FullDynamicEffectContext
-            {
-                InvocationId = invocationId,
-                Frame = frameContext,
-                Services = services,
-                Metadata = provider.MetaData ?? new Dictionary<string, object>(),
-                InputTypes = inputTypes,
-                OutputTypes = outputTypes,
-                OutputContracts = outputContracts,
-            };
-
-            IReadOnlyDictionary<string, FullDynamicValueProviderEffectOutputResult> states;
-            try
-            {
-                states = effect.EvaluateState(fdContext);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                var err = EffectProviderFailure.Describe(ex);
-                foreach (var port in outputFields.Keys) results[port] = new OutputOutcome(null, Error: err);
-                return results;
-            }
-
-            foreach (var port in outputFields.Keys)
-            {
-                token.ThrowIfCancellationRequested();
-                if (!states.TryGetValue(port, out var state))
-                {
-                    results[port] = new OutputOutcome(null, Error: $"Effect did not report state for output port '{port}'.");
-                    continue;
-                }
-                if (state.State == FullDynamicValueProviderEffectOutputAnchorState.Inactive)
-                {
-                    results[port] = new OutputOutcome(null, Inactive: true);
-                    continue;
-                }
-                if (state.State is FullDynamicValueProviderEffectOutputAnchorState.CannotToCompute or FullDynamicValueProviderEffectOutputAnchorState.NotComputed)
-                {
-                    results[port] = new OutputOutcome(null, Error: string.IsNullOrWhiteSpace(state.Message) ? state.State.ToString() : state.Message);
-                    continue;
-                }
-                try
-                {
-                    var val = effect.ComputeValue(fdContext, port);
-                    if (val is IPicture p) trackPicture(p);
-                    results[port] = ReferenceEquals(val, EffectBranchState.Inactive)
-                        ? new OutputOutcome(null, Inactive: true) : new OutputOutcome(val);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    results[port] = new OutputOutcome(null, Error: EffectProviderFailure.Describe(ex));
-                }
-            }
+            evaluated = effect.Evaluate(evalContext, inputDescriptors.ToArray());
         }
-        finally
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            services.Dispose();
+            var err = EffectProviderFailure.Describe(ex);
+            foreach (var port in outputFields.Keys) results[port] = new OutputOutcome(null, Error: err);
+            return results;
+        }
+
+        var outputMap = new Dictionary<string, DynamicValueProviderEffectFieldDescriptor>(StringComparer.Ordinal);
+        foreach (var item in evaluated) outputMap[item.Key] = item;
+
+        foreach (var port in outputFields.Keys)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!outputMap.TryGetValue(port, out var desc))
+            {
+                results[port] = new OutputOutcome(null, Error: $"Effect did not report output for port '{port}'.");
+                continue;
+            }
+            if (ValueProviderFieldPayloadHelper.IsInactive(desc.Payload))
+            {
+                results[port] = new OutputOutcome(null, Inactive: true, Error: (desc.Payload is DynamicValueProviderEffectInactiveFieldDescriptor d) ? d.Reason.ToString() : null);
+                continue;
+            }
+            if (ValueProviderFieldPayloadHelper.IsFailed(desc.Payload, out var failed))
+            {
+                results[port] = new OutputOutcome(null, Error: failed.Exception is not null
+                    ? EffectProviderFailure.Describe(failed.Exception)
+                    : string.IsNullOrWhiteSpace(failed.Message) ? "Evaluation failed." : failed.Message);
+                continue;
+            }
+            var val = ValueProviderFieldPayloadHelper.ToObject(desc.Payload);
+            if (val is IPicture p) trackPicture(p);
+            results[port] = new OutputOutcome(val);
         }
         return results;
     }
 
     private sealed class TryoutFullDynamicServices(
         IEffectProvider provider,
-        Dictionary<string, object?> inputs,
-        HashSet<string> inactiveInputs,
         ClipPositionTuple initialPosition,
         int width,
         int height,
-        Func<IPicture, IPicture> trackPicture) : IFullDynamicExecutionServices, IDisposable
+        Func<IPicture, IPicture> trackPicture) : IFullDynamicNodeRuntimeServices
     {
-        private readonly Dictionary<Guid, object?> variables = [];
-        private readonly Dictionary<object, object?> computed = [];
-        private readonly List<Action> releases = [];
-
-        public IReadOnlyDictionary<Guid, object?> Variables => variables;
-        public void OnCompleted(Action release) => releases.Add(release);
-
-        public FullDynamicInput InspectInput(string port, bool request = true)
-        {
-            if (inactiveInputs.Contains(port))
-                return new FullDynamicInput(FullDynamicInputState.Inactive);
-            return new FullDynamicInput(FullDynamicInputState.Available, inputs.GetValueOrDefault(port));
-        }
-
-        public object? ReadInput(string port)
-        {
-            if (inactiveInputs.Contains(port)) return null;
-            return inputs.GetValueOrDefault(port);
-        }
-
-        public object? GetOrCompute(object key, Func<object?> compute)
-        {
-            if (!computed.TryGetValue(key, out var val)) computed[key] = val = compute();
-            return val;
-        }
-
-        public object? ReadVariable(Guid id, Func<object?> initialValue)
-        {
-            if (!variables.TryGetValue(id, out var val)) variables[id] = val = initialValue();
-            return val;
-        }
-
-        public void WriteVariable(Guid id, object? value) => variables[id] = value;
+        public IPicture TrackPicture(IPicture picture) => trackPicture(picture);
+        public ClipPositionTuple GetInputPosition(string port) => initialPosition;
+        public void UpdatePosition(ClipPositionTuple position, bool preserveAspect) { }
+        public object ReadSourcePicture() => throw new InvalidOperationException("Source picture unavailable in tryout.");
+        public IPicture ReadUnderPicture() => throw new InvalidOperationException("Underlying picture unavailable in tryout.");
+        public IAudioSamples<float> ReadSourceAudio() => throw new InvalidOperationException("Source audio unavailable in tryout.");
+        public IAudioSamples<float> ReadUnderAudio() => throw new InvalidOperationException("Underlying audio unavailable in tryout.");
+        public object? ReadClipValueEndpoint(IClipValueEndpointProvider endpoint) => throw new InvalidOperationException("Endpoint unavailable in tryout.");
 
         public object? ComputeEffect(IEffect effect, EffectExecutionContext context)
         {
@@ -1007,13 +997,6 @@ public static class EffectTryoutRunner
             if (result is ClipPositionTuple pos && effect is IClipPositionProvider or IContinuousClipPositionProvider)
                 result = initialPosition.Apply(pos);
             return result;
-        }
-
-        public void Dispose()
-        {
-            foreach (var r in releases)
-                try { r(); } catch { }
-            releases.Clear();
         }
     }
 
@@ -2015,12 +1998,15 @@ public static class EffectTryoutRunner
         public Guid Id { get; set; } = Guid.NewGuid();
         public string Name { get; set; } = "Tryout Input";
         public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> InFields { get; } = new Dictionary<string, EffectArgumentFieldDescriptor>();
-        public EffectArgumentFieldDescriptor OutField { get; } = new()
+        public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields { get; } = new Dictionary<string, EffectArgumentFieldDescriptor>
         {
-            Id = EffectProviderAnchorExtensions.OutputKey,
-            FieldType = outputType,
-            TypeContract = contract,
-            DataFormat = dataFormat,
+            [EffectProviderAnchorExtensions.OutputKey] = new()
+            {
+                Id = EffectProviderAnchorExtensions.OutputKey,
+                FieldType = outputType,
+                TypeContract = contract,
+                DataFormat = dataFormat,
+            },
         };
         public Dictionary<string, string> AnchorsBindingState { get; set; } = [];
         public Dictionary<string, IEffectArgumentField> Fields { get; set; } = [];

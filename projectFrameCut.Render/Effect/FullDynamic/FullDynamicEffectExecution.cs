@@ -3,36 +3,25 @@ using projectFrameCut.Drawing.Vector;
 using projectFrameCut.Render.Compose;
 using projectFrameCut.Render.RenderAPIBase.Context;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
-using projectFrameCut.Shared;
+using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.Rendering;
+using projectFrameCut.Shared;
 using static projectFrameCut.Render.RenderAPIBase.EffectAndMixture.IFullDynamicValueProviderEffect;
 
 namespace projectFrameCut.Render.Effect;
 
-internal sealed record FullDynamicValue(FullDynamicInputState State, object? Value, ClipPositionTuple Position,
-    bool PreserveAspect, Exception? Error = null);
+internal readonly record struct FullDynamicSlotResult(
+    ValueProviderFieldPayload Payload,
+    ClipPositionTuple Position,
+    bool PreserveAspect)
+{
+    public static FullDynamicSlotResult FromValue(object? value, ClipPositionTuple position, bool preserveAspect,
+        DynamicValueProviderInactiveReason nullReason = DynamicValueProviderInactiveReason.NullOutput) =>
+        new(ValueProviderFieldPayloadHelper.FromObject(value, nullReason), position, preserveAspect);
+}
 
 internal sealed class FullDynamicEffectExecution : IDisposable
 {
-    private sealed class Scope
-    {
-        public Dictionary<(Guid, string), FullDynamicValue> Outputs { get; } = [];
-        public Dictionary<(Guid, string), FullDynamicValue> Overrides { get; } = [];
-        public Dictionary<Guid, Invocation> Invocations { get; } = [];
-        public HashSet<(Guid, string)> Visiting { get; } = [];
-    }
-
-    private sealed class Invocation
-    {
-        public Guid Id { get; } = Guid.NewGuid();
-        public List<Action> Releases { get; } = [];
-        public Dictionary<string, FullDynamicValue> Inputs { get; } = [];
-        public Dictionary<object, object?> Computed { get; } = [];
-        public HashSet<string> Requested { get; } = [];
-        public ClipPositionTuple Position;
-        public bool PreserveAspect;
-    }
-
     private readonly FullDynamicEffectPipeline pipeline;
     private readonly EffectExecutionContext frame;
     private readonly object source;
@@ -45,9 +34,8 @@ internal sealed class FullDynamicEffectExecution : IDisposable
     private readonly Action<IEffect, object?>? observer;
     private readonly Action<Guid> countStep;
     private readonly IReadOnlyDictionary<string, object?>? initializedParameters;
-    private readonly Scope root = new();
-    private readonly Dictionary<Guid, object?> variables = [];
-    private readonly List<Scope> scopes = [];
+    private readonly Dictionary<(int NodeIndex, string OutputKey), FullDynamicSlotResult> outputs = [];
+    private readonly Dictionary<Guid, ValueProviderFieldPayload> variables = [];
     private IPicture? sourcePicture;
     private IAudioSamples<float>? audio;
     public HashSet<IPicture> Pictures { get; } = new(ReferenceEqualityComparer.Instance);
@@ -69,30 +57,6 @@ internal sealed class FullDynamicEffectExecution : IDisposable
         this.observer = observer;
         this.initializedParameters = initializedParameters;
         countStep = DynamicEffectCalculation.CreateCounter(frame.Clip, frame.FrameIndex, pipeline.Stage, DynamicEffectCalculation.MaxSteps);
-        scopes.Add(root);
-    }
-
-    public FullDynamicValue Resolve(string? binding) => Resolve(binding, root);
-    public void RunSideEffects() => RunSideEffects(root, null);
-    private void RunSideEffects(Scope scope, HashSet<Guid>? included)
-    {
-        if (!pipeline.HasSideEffectNodes) return;
-        HashSet<Guid>? excluded = null;
-        foreach (var (loop, dependents) in pipeline.FeedbackDependentsList)
-        {
-            if (included is not null && !included.Contains(loop)) continue;
-            excluded ??= [];
-            excluded.UnionWith(dependents);
-        }
-        var pending = new Queue<FullDynamicSideEffectNode>();
-        foreach (var sideEffect in pipeline.SideEffectNodes)
-        {
-            if (included is not null && !included.Contains(sideEffect.Node.State.Id)) continue;
-            if (excluded is not null && excluded.Contains(sideEffect.Node.State.Id)) continue;
-            pending.Enqueue(sideEffect);
-        }
-        while (pending.TryDequeue(out var sideEffect))
-            Require(Resolve(sideEffect.OutputSourceId, scope));
     }
 
     public object ReadPicture() => source is IPicture or VectorPicture ? source : sourcePicture ??= Track(
@@ -113,222 +77,380 @@ internal sealed class FullDynamicEffectExecution : IDisposable
         return picture;
     }
 
-    private object? Copy(object? value) => value is IPicture picture ? Track(EffectPictureProcessing.Copy(picture))
-        : value is VectorPicture vector ? VectorPictureEffectProcessing.Copy(vector) : value;
-    private FullDynamicValue Value(object? value) => new(FullDynamicInputState.Available, value, initialPosition, preserveAspect);
+    private ValueProviderFieldPayload CopyIfNeeded(ValueProviderFieldPayload payload, bool forceCopy)
+    {
+        if (!forceCopy) return payload;
+        if (payload.Value is IPicture picture) return Track(EffectPictureProcessing.Copy(picture));
+        if (payload.Value is VectorPicture vector) return VectorPictureEffectProcessing.Copy(vector);
+        if (payload.Value is ValueProviderFieldPayload[] array)
+        {
+            var copy = new ValueProviderFieldPayload[array.Length];
+            for (int i = 0; i < array.Length; i++) copy[i] = CopyIfNeeded(array[i], true);
+            return copy;
+        }
+        if (payload.Value is Dictionary<string, ValueProviderFieldPayload> dict)
+        {
+            var copy = new Dictionary<string, ValueProviderFieldPayload>(dict.Count, StringComparer.Ordinal);
+            foreach (var (k, v) in dict) copy[k] = CopyIfNeeded(v, true);
+            return copy;
+        }
+        return payload;
+    }
 
-    private FullDynamicValue Resolve(string? binding, Scope scope)
+    private void TrackPayloadPictures(ValueProviderFieldPayload payload)
+    {
+        if (payload.Value is IPicture pic) Track(pic);
+        else if (payload.Value is ValueProviderFieldPayload[] array)
+        {
+            for (int i = 0; i < array.Length; i++) TrackPayloadPictures(array[i]);
+        }
+        else if (payload.Value is Dictionary<string, ValueProviderFieldPayload> dict)
+        {
+            foreach (var v in dict.Values) TrackPayloadPictures(v);
+        }
+    }
+
+    private static void CollectPayloadPictures(ValueProviderFieldPayload payload, HashSet<IPicture> retained)
+    {
+        if (payload.Value is IPicture pic) retained.Add(pic);
+        else if (payload.Value is ValueProviderFieldPayload[] array)
+        {
+            for (int i = 0; i < array.Length; i++) CollectPayloadPictures(array[i], retained);
+        }
+        else if (payload.Value is Dictionary<string, ValueProviderFieldPayload> dict)
+        {
+            foreach (var v in dict.Values) CollectPayloadPictures(v, retained);
+        }
+    }
+
+    /// <summary>Executes all compiled pipeline steps sequentially in topological order.</summary>
+    public void ExecutePipeline() => ExecuteSteps(pipeline.Steps);
+
+    private void ExecuteSteps(ReadOnlySpan<FullDynamicExecutionStep> steps)
+    {
+        for (int i = 0; i < steps.Length; i++)
+        {
+            frame.CancellationToken.ThrowIfCancellationRequested();
+            switch (steps[i])
+            {
+                case FullDynamicNodeStep nodeStep:
+                    ExecuteNode(nodeStep.Node);
+                    break;
+                case FullDynamicLoopStep loopStep:
+                    ExecuteLoop(loopStep);
+                    break;
+            }
+        }
+    }
+
+    private void ExecuteNode(FullDynamicEffectNode node, Dictionary<string, FullDynamicSlotResult>? inputOverrides = null)
     {
         frame.CancellationToken.ThrowIfCancellationRequested();
-        if (binding is not null && initializedParameters?.TryGetValue(binding, out var initialized) == true)
-            return Value(initialized);
-        if (binding == IEffectProvider.InputAnchorGUID.ToString())
-            return Value(pipeline.Stage == EffectStage.SpeedVariance ? source : ReadPicture());
-        if (binding == ValueProviderFrameContext.ClipPositionProviderId) return Value(initialPosition);
-        if (binding == ValueProviderFrameContext.ClipAudioProviderId) return Value(ReadAudio());
-        if (binding is not null && ValueProviderFrameContext.IsBuiltInSource(binding)) return Value(ValueProviderFrameContext.Get(binding));
-        if (binding is null || !pipeline.TryResolveSource(binding, out var id, out var port)) return Value(null);
-        if (!pipeline.Nodes.TryGetValue(id, out var node))
+        countStep(node.State.Id);
+
+        // 1. Gather all inputs uniformly from pre-compiled bindings (or loop overrides).
+        var inputSlots = new Dictionary<string, FullDynamicSlotResult>(node.InputBindings.Length, StringComparer.Ordinal);
+        var inputDescriptors = new DynamicValueProviderEffectFieldDescriptor[node.InputBindings.Length];
+        var currentPosition = initialPosition;
+        bool currentPreserveAspect = preserveAspect;
+
+        for (int i = 0; i < node.InputBindings.Length; i++)
         {
-            if (ClipArgumentBinding.TryReadOutput(frame.Clip, frame.FrameIndex, binding!, out var parameter))
-                return Value(parameter);
-            return pipeline.ContentSources.Contains(id) ? Value(source)
-                : new(FullDynamicInputState.Failed, null, initialPosition, preserveAspect,
-                    new InvalidOperationException($"Source {binding} is unavailable in {pipeline.Stage}."));
+            var binding = node.InputBindings[i];
+            FullDynamicSlotResult slot;
+            if (inputOverrides is not null && inputOverrides.TryGetValue(binding.Key, out var overridden))
+                slot = overridden;
+            else
+                slot = ResolveInputBinding(node, binding);
+
+            if (!ValueProviderFieldPayloadHelper.IsFailed(slot.Payload)
+                && !ValueProviderFieldPayloadHelper.IsInactive(slot.Payload))
+            {
+                if (binding.FieldType.IsArray()
+                    && slot.Payload.Value is not ValueProviderFieldPayload[]
+                    and not Func<int, ValueProviderFieldPayload>)
+                    slot = slot with { Payload = ValueProviderFieldPayloadHelper.WrapAsArray(slot.Payload) };
+
+                var fieldDesc = node.State.Fields.GetValueOrDefault(binding.Key);
+                if (fieldDesc is not null)
+                {
+                    try
+                    {
+                        pipeline.Types.ValidateValue(node.Provider, binding.Key, true, fieldDesc,
+                            ValueProviderFieldPayloadHelper.ToObject(slot.Payload), frame.FrameIndex);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        EffectProviderFailure.Attach(ex, node.State.Id, binding.Key);
+                        slot = new(ValueProviderFieldPayloadHelper.Failed(ex), slot.Position, slot.PreserveAspect);
+                    }
+                }
+                if (slot.Payload.Value is IPicture or VectorPicture)
+                {
+                    currentPosition = slot.Position;
+                    currentPreserveAspect = slot.PreserveAspect;
+                }
+            }
+
+            inputSlots[binding.Key] = slot;
+            inputDescriptors[i] = new(binding.Key, binding.FieldType, slot.Payload);
         }
-        port ??= node.State.Outputs.Count == 1 ? node.State.Outputs.Keys.Single()
-            : throw new InvalidOperationException($"Source {binding} requires an output port.");
-        var key = (id, port);
-        if (scope.Overrides.TryGetValue(key, out var routed)) return routed;
-        if (scope.Outputs.TryGetValue(key, out var cached)) return cached;
-        if (!scope.Visiting.Add(key)) throw new InvalidOperationException($"Unscoped effect cycle at {id}/{port}, frame {frame.FrameIndex}.");
+
+        // 2. Handle disabled or out-of-scope nodes uniformly.
+        if (!node.State.Enabled || (node.Effects.Length > 0 && !IsActive(node.Effects[^1])))
+        {
+            var reason = node.State.Enabled ? DynamicValueProviderInactiveReason.OutOfScope : DynamicValueProviderInactiveReason.Disabled;
+            if (node.OutputTypes.Count == 1 && inputSlots.TryGetValue(EffectProviderAnchorExtensions.InputKey, out var passThrough))
+            {
+                string soleKey = node.OutputTypes.Keys.First();
+                outputs[(node.NodeIndex, soleKey)] = passThrough;
+            }
+            else
+            {
+                var inactive = new FullDynamicSlotResult(ValueProviderFieldPayloadHelper.Inactive(reason), currentPosition, currentPreserveAspect);
+                foreach (var outKey in node.OutputTypes.Keys) outputs[(node.NodeIndex, outKey)] = inactive;
+            }
+            return;
+        }
+
+        // 3. Execute Evaluate(context, inputs) once for this node.
+        var runtimeServices = new NodeRuntimeServices(this, node, inputSlots, currentPosition, currentPreserveAspect);
+        var effectFrame = node.Effects.Length > 0 && node.Effects[^1] is IContinuousEffect && frame.Clip is not null
+            ? FrameFor(node.Effects[^1]) : frame;
+        var context = new EffectExecutionContext
+        {
+            Clip = effectFrame.Clip,
+            FrameIndex = effectFrame.FrameIndex,
+            AudioSampleIndex = effectFrame.AudioSampleIndex,
+            Progress = effectFrame.Progress,
+            ClipProgress = effectFrame.ClipProgress,
+            TargetWidth = effectFrame.TargetWidth,
+            TargetHeight = effectFrame.TargetHeight,
+            RelativeWidth = effectFrame.RelativeWidth,
+            RelativeHeight = effectFrame.RelativeHeight,
+            CancellationToken = effectFrame.CancellationToken,
+            InputTypes = node.InputTypes,
+            OutputTypes = node.OutputTypes,
+            OutputContracts = node.OutputContracts,
+            Metadata = node.State.Metadata,
+            Variables = variables,
+            NodeServices = runtimeServices,
+        };
+
+        DynamicValueProviderEffectFieldDescriptor[] evaluated;
         try
         {
-            countStep(id);
-            FullDynamicValue result;
-            if (pipeline.Runtime(node).Feedback is { } feedback)
-                result = ExecuteFeedback(node, port, feedback, scope);
-            else result = Compute(node, port, scope);
-            scope.Outputs[key] = result;
-            return result;
+            evaluated = node.Computation.Evaluate(context, inputDescriptors);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not DynamicCalculationLimitException)
         {
-            EffectProviderFailure.Attach(ex, id, port);
-            var failed = new FullDynamicValue(FullDynamicInputState.Failed, null, initialPosition, preserveAspect, ex);
-            scope.Outputs[key] = failed;
-            return failed;
+            EffectProviderFailure.Attach(ex, node.State.Id);
+            var failedSlot = new FullDynamicSlotResult(ValueProviderFieldPayloadHelper.Failed(ex), runtimeServices.Position, runtimeServices.PreserveAspect);
+            foreach (var outKey in node.OutputTypes.Keys) outputs[(node.NodeIndex, outKey)] = failedSlot;
+            return;
         }
-        finally { scope.Visiting.Remove(key); }
+
+        // 4. Store every returned output descriptor into the output slot table.
+        Dictionary<string, object?>? multiObserved = observer is not null && node.OutputTypes.Count > 1 ? new(StringComparer.Ordinal) : null;
+        object? singleObserved = null;
+        foreach (var outDesc in evaluated)
+        {
+            var payload = outDesc.Payload;
+            TrackPayloadPictures(payload);
+            if (!ValueProviderFieldPayloadHelper.IsFailed(payload)
+                && !ValueProviderFieldPayloadHelper.IsInactive(payload)
+                && node.State.Outputs.TryGetValue(outDesc.Key, out var outMeta))
+            {
+                try
+                {
+                    pipeline.Types.ValidateValue(node.Provider, outDesc.Key, false, outMeta,
+                        ValueProviderFieldPayloadHelper.ToObject(payload), frame.FrameIndex);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    EffectProviderFailure.Attach(ex, node.State.Id, outDesc.Key);
+                    payload = ValueProviderFieldPayloadHelper.Failed(ex);
+                }
+            }
+            outputs[(node.NodeIndex, outDesc.Key)] = new(payload, runtimeServices.Position, runtimeServices.PreserveAspect);
+            if (observer is not null)
+            {
+                object? obj = ValueProviderFieldPayloadHelper.ToObject(payload);
+                if (multiObserved is not null) multiObserved[outDesc.Key] = obj;
+                else singleObserved = obj;
+            }
+        }
+        // Fill any declared outputs that were omitted with Inactive(NullOutput).
+        foreach (var outKey in node.OutputTypes.Keys)
+        {
+            if (!outputs.ContainsKey((node.NodeIndex, outKey)))
+                outputs[(node.NodeIndex, outKey)] = new(ValueProviderFieldPayloadHelper.Inactive(DynamicValueProviderInactiveReason.NullOutput),
+                    runtimeServices.Position, runtimeServices.PreserveAspect);
+        }
+
+        if (observer is not null && node.Effects.Length > 0)
+        {
+            if (!(node.Effects[^1] is CustomToSpeedVarianceEffect))
+                observer.Invoke(node.Effects[^1], multiObserved is not null ? multiObserved : singleObserved);
+        }
     }
 
-    private FullDynamicValue ExecuteFeedback(FullDynamicEffectNode node, string port, FullDynamicFeedback feedback, Scope outer)
+    private void ExecuteLoop(FullDynamicLoopStep loopStep)
     {
-        var input = ReadInput(node, feedback.StartInput, outer);
-        if (!node.State.Enabled) return input with { State = FullDynamicInputState.Inactive, Value = null };
-        while (input.State == FullDynamicInputState.Available)
+        var node = loopStep.LoopNode;
+        var feedback = loopStep.Feedback;
+        var startBinding = node.InputBindings.First(b => b.Key == feedback.StartInput);
+        var current = ResolveInputBinding(node, startBinding);
+
+        if (!node.State.Enabled)
+        {
+            var inactive = new FullDynamicSlotResult(ValueProviderFieldPayloadHelper.Inactive(DynamicValueProviderInactiveReason.Disabled),
+                current.Position, current.PreserveAspect);
+            outputs[(node.NodeIndex, feedback.BodyOutput)] = inactive;
+            outputs[(node.NodeIndex, feedback.ExitOutput)] = inactive;
+            return;
+        }
+
+        var feedbackBinding = node.InputBindings.First(b => b.Key == feedback.FeedbackInput);
+        while (!ValueProviderFieldPayloadHelper.IsFailed(current.Payload)
+            && !ValueProviderFieldPayloadHelper.IsInactive(current.Payload))
         {
             frame.CancellationToken.ThrowIfCancellationRequested();
             countStep(node.State.Id);
-            var iteration = new Scope();
-            foreach (var pair in outer.Overrides) iteration.Overrides[pair.Key] = pair.Value;
-            iteration.Overrides[(node.State.Id, feedback.BodyOutput)] = input;
-            iteration.Overrides[(node.State.Id, feedback.ExitOutput)] = input with { State = FullDynamicInputState.Inactive, Value = null };
-            scopes.Add(iteration);
-            try
-            {
-                var invocation = GetInvocation(node, iteration);
-                invocation.Inputs[EffectProviderAnchorExtensions.InputKey] = input;
-                invocation.Inputs[feedback.StartInput] = input;
-                var exit = Compute(node, feedback.ExitOutput, iteration);
-                if (exit.State == FullDynamicInputState.Available)
-                {
-                    outer.Outputs[(node.State.Id, feedback.ExitOutput)] = exit;
-                    outer.Outputs[(node.State.Id, feedback.BodyOutput)] = exit with { State = FullDynamicInputState.Inactive, Value = null };
-                    return outer.Outputs[(node.State.Id, port)];
-                }
-                var body = Compute(node, feedback.BodyOutput, iteration);
-                Require(body);
-                iteration.Overrides[(node.State.Id, feedback.BodyOutput)] = body;
-                RunSideEffects(iteration, pipeline.GetFeedbackDependents(node.State.Id));
-                input = ReadInput(node, feedback.FeedbackInput, iteration);
-                Require(input);
-            }
-            finally
-            {
-                scopes.Remove(iteration);
-                foreach (var call in iteration.Invocations.Values) Release(call);
-                ReleasePictures(input);
-            }
-        }
-        return input;
-    }
 
-    private Invocation GetInvocation(FullDynamicEffectNode node, Scope scope)
-    {
-        if (!scope.Invocations.TryGetValue(node.State.Id, out var invocation))
-            scope.Invocations[node.State.Id] = invocation = new() { Position = initialPosition, PreserveAspect = preserveAspect };
-        return invocation;
-    }
+            // Seed loop outputs for this iteration so body nodes see current value on BodyOutput.
+            outputs[(node.NodeIndex, feedback.BodyOutput)] = current;
+            outputs[(node.NodeIndex, feedback.ExitOutput)] = new(
+                ValueProviderFieldPayloadHelper.Inactive(DynamicValueProviderInactiveReason.ConditionNotMet),
+                current.Position, current.PreserveAspect);
 
-    private object? StaticInput(FullDynamicEffectNode node, string port)
-    {
-        var value = node.State.Parameters.GetValueOrDefault(port);
-        var field = node.State.Fields.GetValueOrDefault(port);
-        return value is string { Length: 0 } && field is not null && (field.FieldType.HasFlag(EffectArgumentFieldType.Any)
-            || field.FieldType.IsContent()) ? null : value;
-    }
+            // Re-evaluate loop condition subgraph (e.g., variable reads / comparisons that depend on loop-mutated variables).
+            if (loopStep.ConditionSteps.Length > 0)
+                ExecuteSteps(loopStep.ConditionSteps);
 
-    private FullDynamicValue ReadInput(FullDynamicEffectNode node, string port, Scope scope)
-    {
-        var invocation = GetInvocation(node, scope);
-        if (invocation.Inputs.TryGetValue(port, out var cached)) return cached;
-        var field = node.State.Fields.GetValueOrDefault(port);
-        var binding = node.State.Bindings.GetValueOrDefault(port);
-        var input = !string.IsNullOrWhiteSpace(binding) && binding != IEffectProvider.NoConnectionGUID.ToString()
-            ? Resolve(binding, scope) : Value(StaticInput(node, port));
-        if (input.State == FullDynamicInputState.Available && field is not null)
-        {
-            // Numeric overloads and equality consume the original runtime value. Conversion is an effect policy.
-            pipeline.Types.ValidateValue(node.Provider, port, true, field, input.Value, frame.FrameIndex);
-        }
-        invocation.Inputs[port] = input;
-        if (input.Value is IPicture or VectorPicture)
-        {
-            invocation.Position = input.Position;
-            invocation.PreserveAspect = input.PreserveAspect;
-        }
-        return input;
-    }
-
-    private FullDynamicValue Compute(FullDynamicEffectNode node, string port, Scope scope)
-    {
-        if (!node.State.Enabled)
-            return node.State.Outputs.Count == 1 && node.State.Fields.ContainsKey(EffectProviderAnchorExtensions.InputKey)
-                ? ReadInput(node, EffectProviderAnchorExtensions.InputKey, scope)
-                : Value(null) with { State = FullDynamicInputState.Inactive };
-        if (pipeline.Stage == EffectStage.SpeedVariance && node.Effects is [ISpeedVarianceProvider speed])
-        {
-            pipeline.Types.ValidateValue(node.Provider, port, false, node.State.Outputs[port], speed, frame.FrameIndex);
-            if (speed is not CustomToSpeedVarianceEffect) observer?.Invoke(speed, speed);
-            var input = node.State.Fields.ContainsKey(EffectProviderAnchorExtensions.InputKey)
-                ? ReadInput(node, EffectProviderAnchorExtensions.InputKey, scope).Value as ISpeedVarianceProvider
-                : null;
-            return Value(input is SpeedVarianceStage.InputProvider ? speed : SpeedVarianceComposition.Compose(speed, input));
-        }
-        if (node.Provider is Compose.MixtureSourceProvider mixtureSource)
-            return mixtureSource.IsUnder
-                ? new(FullDynamicInputState.Available, underPicture ?? throw new InvalidOperationException("Underlying picture unavailable."),
-                    new(0, 0, frame.TargetWidth, frame.TargetHeight, false), false)
-                : Value(source);
-        if (node.Provider is Compose.AudioMixtureSourceProvider audioSource)
-            return audioSource.IsUnder
-                ? new(FullDynamicInputState.Available, underAudio ?? throw new InvalidOperationException("Underlying audio unavailable."), initialPosition, preserveAspect)
-                : Value(source);
-        if (node.Provider is IClipValueEndpointProvider { IsExport: false } endpoint)
-            return Value(Copy(ClipValueFrameContext.Current?.Read(frame.Clip!, frame.FrameIndex, endpoint)
-                ?? throw new ClipValueBindingException($"Endpoint {node.State.Id} is unavailable.")));
-        if (node.Provider is IClipValueEndpointProvider { IsExport: true }) return ReadInput(node, EffectProviderAnchorExtensions.InputKey, scope);
-        if (!node.State.Enabled || node.Effects.Length == 0)
-            return node.State.Fields.ContainsKey(EffectProviderAnchorExtensions.InputKey)
-                ? ReadInput(node, EffectProviderAnchorExtensions.InputKey, scope)
-                : Value(null) with { State = FullDynamicInputState.Inactive };
-        var invocation = GetInvocation(node, scope);
-        var services = new Services(this, node, scope, invocation);
-        var nodeRuntime = pipeline.Runtime(node);
-        object? result = null;
-        for (int i = 0; i < node.Computations.Length; i++)
-        {
-            if (!IsActive(node.Effects[i]))
+            // Evaluate the loop condition by executing the loop node with StartValue overridden to current.
+            var overrides = new Dictionary<string, FullDynamicSlotResult>(StringComparer.Ordinal)
             {
-                if (node.State.Outputs.Count > 1) return Value(null) with { State = FullDynamicInputState.Inactive };
-                if (i == 0) result = Require(ReadInput(node, EffectProviderAnchorExtensions.InputKey, scope));
-                continue;
-            }
-            var effect = node.Computations[i];
-            var inputTypes = nodeRuntime.InputTypes;
-            if (invocation.Inputs.ContainsKey(EffectProviderAnchorExtensions.InputKey) && !inputTypes.ContainsKey(EffectProviderAnchorExtensions.InputKey))
-                inputTypes = new Dictionary<string, EffectArgumentFieldType>(inputTypes)
-                {
-                    [EffectProviderAnchorExtensions.InputKey] = pipeline.Types.GetOutputType(node.Provider, port),
-                };
-            var effectFrame = node.Effects[i] is IContinuousEffect && frame.Clip is not null ? FrameFor(node.Effects[i]) : frame;
-            var context = new FullDynamicEffectContext
-            {
-                InvocationId = invocation.Id, Frame = effectFrame, Services = services, Metadata = node.State.Metadata,
-                InputTypes = inputTypes,
-                OutputTypes = nodeRuntime.OutputTypes,
-                OutputContracts = nodeRuntime.OutputContracts,
+                [feedback.StartInput] = current,
+                [EffectProviderAnchorExtensions.InputKey] = current,
             };
-            if (!effect.EvaluateOutputPortType(context).TryGetValue(port, out var type) || type != context.OutputTypes[port])
-                throw new InvalidOperationException($"Effect {node.State.Id}/{port} disagrees with the resolved output type.");
-            while (true)
+            ExecuteNode(node, overrides);
+
+            var exitSlot = outputs[(node.NodeIndex, feedback.ExitOutput)];
+            if (ValueProviderFieldPayloadHelper.IsFailed(exitSlot.Payload))
+                return;
+            if (!ValueProviderFieldPayloadHelper.IsInactive(exitSlot.Payload))
             {
-                invocation.Requested.Clear();
-                var states = effect.EvaluateState(context);
-                if (!states.TryGetValue(port, out var state)) throw new InvalidOperationException($"Missing state for {node.State.Id}/{port}.");
-                if (state.State == FullDynamicValueProviderEffectOutputAnchorState.NotComputed)
-                {
-                    var pending = invocation.Requested.Where(k => !invocation.Inputs.ContainsKey(k)).ToArray();
-                    if (pending.Length == 0) throw new InvalidOperationException($"Effect {node.State.Id}/{port} cannot advance: {state.Message}");
-                    foreach (var input in pending) ReadInput(node, input, scope);
-                    continue;
-                }
-                if (state.State == FullDynamicValueProviderEffectOutputAnchorState.Inactive)
-                    return new(FullDynamicInputState.Inactive, null, invocation.Position, invocation.PreserveAspect);
-                if (state.State == FullDynamicValueProviderEffectOutputAnchorState.CannotToCompute)
-                    throw new InvalidOperationException($"Effect {node.State.Id}/{port}: {state.Message}");
-                result = effect.ComputeValue(context, port);
-                break;
+                // Exit condition met!
+                outputs[(node.NodeIndex, feedback.BodyOutput)] = new(
+                    ValueProviderFieldPayloadHelper.Inactive(DynamicValueProviderInactiveReason.ConditionNotMet),
+                    exitSlot.Position, exitSlot.PreserveAspect);
+                return;
             }
-            if (i + 1 < node.Computations.Length) invocation.Inputs[context.PrimaryInput] = Value(result);
+
+            // Execute loop body steps sequentially in topological order.
+            ExecuteSteps(loopStep.BodySteps);
+
+            // Read feedback input for the next iteration.
+            current = ResolveInputBinding(node, feedbackBinding);
+            ReleaseUnusedLoopPictures(current);
         }
-        if (ReferenceEquals(result, EffectBranchState.Inactive)) return Value(null) with { State = FullDynamicInputState.Inactive };
-        if (result is IPicture picture) Track(picture);
-        var output = node.State.Outputs[port];
-        pipeline.Types.ValidateValue(node.Provider, port, false, output, result, frame.FrameIndex);
-        observer?.Invoke(node.Effects[^1], node.State.Outputs.Count > 1 ? new Dictionary<string, object?> { [port] = result } : result);
-        return new(FullDynamicInputState.Available, result, invocation.Position, invocation.PreserveAspect);
+
+        // Propagate inactive/failed state to both outputs.
+        outputs[(node.NodeIndex, feedback.BodyOutput)] = current;
+        outputs[(node.NodeIndex, feedback.ExitOutput)] = current;
+    }
+
+    private FullDynamicSlotResult ResolveInputBinding(FullDynamicEffectNode consumer, FullDynamicInputBinding binding)
+    {
+        if (binding.RawBinding is not null && initializedParameters?.TryGetValue(binding.RawBinding, out var initialized) == true)
+            return FullDynamicSlotResult.FromValue(initialized, initialPosition, preserveAspect);
+
+        switch (binding.Kind)
+        {
+            case FullDynamicInputSourceKind.Static:
+                return FullDynamicSlotResult.FromValue(binding.StaticValue, initialPosition, preserveAspect,
+                    DynamicValueProviderInactiveReason.Unconnected);
+            case FullDynamicInputSourceKind.InputAnchor:
+                if (pipeline.Stage == EffectStage.Render && EmptySourceMigration.IsEmptyVideoSource(frame.Clip))
+                    return new(ValueProviderFieldPayloadHelper.Inactive(DynamicValueProviderInactiveReason.Unconnected),
+                        initialPosition, preserveAspect);
+                return FullDynamicSlotResult.FromValue(pipeline.Stage == EffectStage.SpeedVariance ? source : ReadPicture(),
+                    initialPosition, preserveAspect);
+            case FullDynamicInputSourceKind.ClipPosition:
+                return FullDynamicSlotResult.FromValue(initialPosition, initialPosition, preserveAspect);
+            case FullDynamicInputSourceKind.ClipAudio:
+                if (pipeline.Stage == EffectStage.Render && EmptySourceMigration.IsEmptyAudioSource(frame.Clip))
+                    return new(ValueProviderFieldPayloadHelper.Inactive(DynamicValueProviderInactiveReason.Unconnected),
+                        initialPosition, preserveAspect);
+                return FullDynamicSlotResult.FromValue(ReadAudio(), initialPosition, preserveAspect);
+            case FullDynamicInputSourceKind.BuiltIn:
+                return FullDynamicSlotResult.FromValue(ValueProviderFrameContext.Get(binding.RawBinding!), initialPosition, preserveAspect);
+            case FullDynamicInputSourceKind.ContentSource:
+                return FullDynamicSlotResult.FromValue(source, initialPosition, preserveAspect);
+            case FullDynamicInputSourceKind.ClipArgument:
+                if (ClipArgumentBinding.TryReadOutput(frame.Clip, frame.FrameIndex, binding.RawBinding!, out var parameter))
+                    return FullDynamicSlotResult.FromValue(parameter, initialPosition, preserveAspect);
+                return new(ValueProviderFieldPayloadHelper.Failed(
+                    new InvalidOperationException($"Source {binding.RawBinding} is unavailable in {pipeline.Stage}.")),
+                    initialPosition, preserveAspect);
+            case FullDynamicInputSourceKind.UpstreamNode:
+                var slotKey = (binding.UpstreamNodeIndex, binding.UpstreamOutputKey!);
+                if (!outputs.TryGetValue(slotKey, out var upstream))
+                    return new(ValueProviderFieldPayloadHelper.Inactive(DynamicValueProviderInactiveReason.Unconnected),
+                        initialPosition, preserveAspect);
+                bool needsCopy = pipeline.FanOutCounts.GetValueOrDefault(slotKey) > 1;
+                return upstream with { Payload = CopyIfNeeded(upstream.Payload, needsCopy) };
+            default:
+                return new(ValueProviderFieldPayloadHelper.Failed(
+                    new InvalidOperationException($"Source {binding.RawBinding} is unavailable in {pipeline.Stage}.")),
+                    initialPosition, preserveAspect);
+        }
+    }
+
+    public FullDynamicSlotResult ReadBinding(string? binding)
+    {
+        if (binding is not null && initializedParameters?.TryGetValue(binding, out var initialized) == true)
+            return FullDynamicSlotResult.FromValue(initialized, initialPosition, preserveAspect);
+        if (binding == IEffectProvider.InputAnchorGUID.ToString())
+            return pipeline.Stage == EffectStage.Render && EmptySourceMigration.IsEmptyVideoSource(frame.Clip)
+                ? new(ValueProviderFieldPayloadHelper.Inactive(DynamicValueProviderInactiveReason.Unconnected), initialPosition, preserveAspect)
+                : FullDynamicSlotResult.FromValue(pipeline.Stage == EffectStage.SpeedVariance ? source : ReadPicture(), initialPosition, preserveAspect);
+        if (binding == ValueProviderFrameContext.ClipPositionProviderId)
+            return FullDynamicSlotResult.FromValue(initialPosition, initialPosition, preserveAspect);
+        if (binding == ValueProviderFrameContext.ClipAudioProviderId)
+            return pipeline.Stage == EffectStage.Render && EmptySourceMigration.IsEmptyAudioSource(frame.Clip)
+                ? new(ValueProviderFieldPayloadHelper.Inactive(DynamicValueProviderInactiveReason.Unconnected), initialPosition, preserveAspect)
+                : FullDynamicSlotResult.FromValue(ReadAudio(), initialPosition, preserveAspect);
+        if (binding is not null && ValueProviderFrameContext.IsBuiltInSource(binding))
+            return FullDynamicSlotResult.FromValue(ValueProviderFrameContext.Get(binding), initialPosition, preserveAspect);
+        if (binding is null || !pipeline.TryResolveSource(binding, out var id, out var port))
+            return new(ValueProviderFieldPayloadHelper.Inactive(DynamicValueProviderInactiveReason.Unconnected), initialPosition, preserveAspect);
+        if (!pipeline.Nodes.TryGetValue(id, out var node))
+        {
+            if (ClipArgumentBinding.TryReadOutput(frame.Clip, frame.FrameIndex, binding, out var parameter))
+                return FullDynamicSlotResult.FromValue(parameter, initialPosition, preserveAspect);
+            return pipeline.ContentSources.Contains(id)
+                ? FullDynamicSlotResult.FromValue(source, initialPosition, preserveAspect)
+                : new(ValueProviderFieldPayloadHelper.Failed(new InvalidOperationException($"Source {binding} is unavailable in {pipeline.Stage}.")),
+                    initialPosition, preserveAspect);
+        }
+        port ??= node.OutputTypes.Count == 1 ? node.OutputTypes.Keys.First()
+            : throw new InvalidOperationException($"Source {binding} requires an output port.");
+        return outputs.TryGetValue((node.NodeIndex, port), out var slot)
+            ? slot
+            : new(ValueProviderFieldPayloadHelper.Inactive(DynamicValueProviderInactiveReason.Unconnected), initialPosition, preserveAspect);
+    }
+
+    public static object? Require(FullDynamicSlotResult slot)
+    {
+        if (ValueProviderFieldPayloadHelper.IsFailed(slot.Payload, out var failed))
+        {
+            if (failed.Exception is not null)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failed.Exception).Throw();
+            throw new InvalidOperationException(failed.Message);
+        }
+        return ValueProviderFieldPayloadHelper.ToObject(slot.Payload);
     }
 
     private bool IsActive(IEffect effect)
@@ -362,109 +484,80 @@ internal sealed class FullDynamicEffectExecution : IDisposable
         };
     }
 
-    public static object? Require(FullDynamicValue value)
-    {
-        if (value.State == FullDynamicInputState.Failed) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(value.Error!).Throw();
-        if (value.State == FullDynamicInputState.Waiting) throw new InvalidOperationException("Unresolved full dynamic input.");
-        return value.Value;
-    }
-
-    private static void Release(Invocation invocation)
-    {
-        foreach (var release in invocation.Releases)
-            try { release(); }
-            catch (Exception ex) { Logger.Log(ex, "Release full dynamic invocation", typeof(FullDynamicEffectExecution)); }
-        invocation.Releases.Clear();
-    }
-
-    private void ReleasePictures(FullDynamicValue? pending = null)
+    private void ReleaseUnusedLoopPictures(FullDynamicSlotResult pending)
     {
         var retained = new HashSet<IPicture>(ReferenceEqualityComparer.Instance);
-        void Keep(object? value)
-        {
-            if (value is IPicture picture) retained.Add(picture);
-            else if (value is FullDynamicValue output) Keep(output.Value);
-            else if (value is IReadOnlyDictionary<string, object?> outputs)
-                foreach (var item in outputs.Values) Keep(item);
-        }
-        foreach (var scope in scopes)
-        {
-            foreach (var output in scope.Outputs.Values) Keep(output);
-            foreach (var output in scope.Overrides.Values) Keep(output);
-            foreach (var call in scope.Invocations.Values)
-            {
-                foreach (var input in call.Inputs.Values) Keep(input);
-                foreach (var computed in call.Computed.Values) Keep(computed);
-            }
-        }
-        Keep(pending);
-        Keep(sourcePicture);
+        foreach (var slot in outputs.Values)
+            CollectPayloadPictures(slot.Payload, retained);
+        CollectPayloadPictures(pending.Payload, retained);
+        if (sourcePicture is not null) retained.Add(sourcePicture);
         foreach (var picture in Pictures.Where(p => !retained.Contains(p)).ToArray())
         {
             Pictures.Remove(picture);
             picture.Dispose();
         }
     }
-    public void Dispose()
-    {
-        foreach (var scope in scopes)
-            foreach (var call in scope.Invocations.Values) Release(call);
-    }
 
-    private sealed class Services(FullDynamicEffectExecution execution, FullDynamicEffectNode node, Scope scope, Invocation invocation) : IFullDynamicExecutionServices
+    public void Dispose() { }
+
+    private sealed class NodeRuntimeServices(
+        FullDynamicEffectExecution execution,
+        FullDynamicEffectNode node,
+        IReadOnlyDictionary<string, FullDynamicSlotResult> inputSlots,
+        ClipPositionTuple position,
+        bool preserveAspect) : IFullDynamicNodeRuntimeServices
     {
-        public IReadOnlyDictionary<Guid, object?> Variables => execution.variables;
-        public void OnCompleted(Action release) => invocation.Releases.Add(release);
-        public FullDynamicInput InspectInput(string port, bool request = true)
+        public ClipPositionTuple Position { get; private set; } = position;
+        public bool PreserveAspect { get; private set; } = preserveAspect;
+
+        public IPicture TrackPicture(IPicture picture) => execution.Track(picture);
+
+        public ClipPositionTuple GetInputPosition(string port) =>
+            inputSlots.TryGetValue(port, out var slot) ? slot.Position : execution.initialPosition;
+
+        public void UpdatePosition(ClipPositionTuple newPosition, bool newPreserveAspect)
         {
-            if (invocation.Inputs.TryGetValue(port, out var value)) return new(value.State, value.Value, value.Error);
-            if (!node.State.Bindings.TryGetValue(port, out var binding) || binding == IEffectProvider.NoConnectionGUID.ToString())
-                return new(FullDynamicInputState.Available, execution.StaticInput(node, port));
-            if (request) invocation.Requested.Add(port);
-            return new(FullDynamicInputState.Waiting);
+            Position = newPosition;
+            PreserveAspect = newPreserveAspect;
         }
 
-        public object? ReadInput(string port) => Require(execution.ReadInput(node, port, scope));
-        public object? GetOrCompute(object key, Func<object?> compute)
+        public object ReadSourcePicture() => execution.ReadPicture();
+
+        public IPicture ReadUnderPicture() =>
+            execution.underPicture ?? throw new InvalidOperationException("Underlying picture unavailable.");
+
+        public IAudioSamples<float> ReadSourceAudio() => execution.ReadAudio();
+
+        public IAudioSamples<float> ReadUnderAudio() =>
+            execution.underAudio ?? throw new InvalidOperationException("Underlying audio unavailable.");
+
+        public object? ReadClipValueEndpoint(IClipValueEndpointProvider endpoint)
         {
-            if (!invocation.Computed.TryGetValue(key, out var value)) invocation.Computed[key] = value = compute();
-            return value;
-        }
-        public object? ReadVariable(Guid id, Func<object?> initialValue)
-        {
-            if (!execution.variables.TryGetValue(id, out var value)) execution.variables[id] = value = initialValue();
-            return value;
-        }
-        public void WriteVariable(Guid id, object? value)
-        {
-            if (execution.variables.TryGetValue(id, out var old) && Equals(old, value)) return;
-            execution.variables[id] = value;
-            // Preserve completed side effects, invalidate pure results that may depend on variable reads.
-            foreach (var current in execution.scopes)
-                foreach (var pair in current.Invocations.ToArray())
-                {
-                    if (execution.pipeline.Runtime(execution.pipeline.Nodes[pair.Key]).HasSideEffects) continue;
-                    Release(pair.Value);
-                    current.Invocations.Remove(pair.Key);
-                    foreach (var key in current.Outputs.Keys.Where(k => k.Item1 == pair.Key).ToArray()) current.Outputs.Remove(key);
-                }
+            object? val = ClipValueFrameContext.Current?.Read(execution.frame.Clip!, execution.frame.FrameIndex, endpoint)
+                ?? throw new ClipValueBindingException($"Endpoint {node.State.Id} is unavailable.");
+            if (val is IPicture pic) return execution.Track(EffectPictureProcessing.Copy(pic));
+            if (val is VectorPicture vec) return VectorPictureEffectProcessing.Copy(vec);
+            return val;
         }
 
         public object? ComputeEffect(IEffect effect, EffectExecutionContext context)
         {
-            var parameters = context.Parameters.ToDictionary(p => p.Key, p => execution.Copy(p.Value));
+            var parameters = context.Parameters.ToDictionary(p => p.Key, p => p.Value is IPicture pic
+                ? execution.Track(EffectPictureProcessing.Copy(pic))
+                : p.Value is VectorPicture vec ? VectorPictureEffectProcessing.Copy(vec) : p.Value);
             object? input = parameters.GetValueOrDefault(EffectProviderAnchorExtensions.InputKey);
             if (execution.processFromCanvas && effect.CanProcessFromCanvas && input is IPicture picture
-                && invocation.Position.TargetWidth > 0 && invocation.Position.TargetHeight > 0
-                && (picture.Width != invocation.Position.TargetWidth || picture.Height != invocation.Position.TargetHeight))
-                input = execution.Track(EffectPictureProcessing.Resize(picture, invocation.Position.TargetWidth, invocation.Position.TargetHeight, invocation.PreserveAspect));
+                && Position.TargetWidth > 0 && Position.TargetHeight > 0
+                && (picture.Width != Position.TargetWidth || picture.Height != Position.TargetHeight))
+                input = execution.Track(EffectPictureProcessing.Resize(picture, Position.TargetWidth, Position.TargetHeight, PreserveAspect));
+
             var values = new Dictionary<string, object?>();
-            var runtime = execution.pipeline.Runtime(node);
             foreach (var p in parameters)
             {
-                values[runtime.FullValueKeys.TryGetValue(p.Key, out var fullKey) ? fullKey : $"full://{node.State.Id}/{p.Key}"] = p.Value;
+                values[node.FullValueKeys.TryGetValue(p.Key, out var fullKey) ? fullKey : $"full://{node.State.Id}/{p.Key}"] = p.Value;
                 if (node.State.Bindings.TryGetValue(p.Key, out var binding)) values[binding] = p.Value;
             }
+
             using var valueScope = ValueProviderFrameContext.PushValues(values);
             IRenderContext.CurrentFrameBuffer = input as IPicture;
             object? computed;
@@ -478,11 +571,13 @@ internal sealed class FullDynamicEffectExecution : IDisposable
             }
             else if (effect is IMixture mixture)
             {
-                var upper = parameters.GetValueOrDefault(MixtureProviderBase.UpperInputKey) as IPicture ?? throw new InvalidOperationException("Upper picture unavailable.");
-                var lower = parameters.GetValueOrDefault(MixtureProviderBase.LowerInputKey) as IPicture ?? throw new InvalidOperationException("Lower picture unavailable.");
+                var upper = parameters.GetValueOrDefault(MixtureProviderBase.UpperInputKey) as IPicture
+                    ?? throw new InvalidOperationException("Upper picture unavailable.");
+                var lower = parameters.GetValueOrDefault(MixtureProviderBase.LowerInputKey) as IPicture
+                    ?? throw new InvalidOperationException("Lower picture unavailable.");
                 var up = parameters.GetValueOrDefault(MixtureProviderBase.ContentPositionKey) is ClipPositionTuple contentPosition
-                    ? contentPosition : execution.ReadInput(node, MixtureProviderBase.UpperInputKey, scope).Position;
-                var lo = execution.ReadInput(node, MixtureProviderBase.LowerInputKey, scope).Position;
+                    ? contentPosition : GetInputPosition(MixtureProviderBase.UpperInputKey);
+                var lo = GetInputPosition(MixtureProviderBase.LowerInputKey);
                 var pixelMode = execution.pixelMode ?? lower.BitPerPixel;
                 if (mixture is ClassicOverlayMixture)
                 {
@@ -501,24 +596,28 @@ internal sealed class FullDynamicEffectExecution : IDisposable
                     computed = EffectPictureProcessing.Mix(mixture, lower, [new MixtureLayer(upper, up)],
                         pixelMode, context.TargetWidth, context.TargetHeight);
                 }
-                invocation.Position = new(0, 0, context.TargetWidth, context.TargetHeight, false);
+                Position = new(0, 0, context.TargetWidth, context.TargetHeight, false);
             }
-            else computed = EffectPictureProcessing.Compute(effect, new EffectExecutionContext
+            else
             {
-                Input = input, Parameters = parameters, InputTypes = context.InputTypes, Clip = context.Clip,
-                FrameIndex = context.FrameIndex, AudioSampleIndex = context.AudioSampleIndex,
-                Progress = context.Progress, ClipProgress = context.ClipProgress, TargetWidth = context.TargetWidth,
-                TargetHeight = context.TargetHeight, RelativeWidth = context.RelativeWidth, RelativeHeight = context.RelativeHeight,
-                CancellationToken = context.CancellationToken,
-            }, values);
-            if (computed is IReadOnlyDictionary<string, object?> outputs)
-                foreach (var output in outputs.Values)
-                    if (output is IPicture outputPicture) execution.Track(outputPicture);
+                computed = EffectPictureProcessing.Compute(effect, new EffectExecutionContext
+                {
+                    Input = input, Parameters = parameters, InputTypes = context.InputTypes, Clip = context.Clip,
+                    FrameIndex = context.FrameIndex, AudioSampleIndex = context.AudioSampleIndex,
+                    Progress = context.Progress, ClipProgress = context.ClipProgress, TargetWidth = context.TargetWidth,
+                    TargetHeight = context.TargetHeight, RelativeWidth = context.RelativeWidth, RelativeHeight = context.RelativeHeight,
+                    CancellationToken = context.CancellationToken,
+                }, values);
+            }
+
+            if (computed is IReadOnlyDictionary<string, object?> dict)
+                foreach (var item in dict.Values)
+                    if (item is IPicture outputPicture) execution.Track(outputPicture);
             if (computed is IPicture rendered) execution.Track(rendered);
-            if (computed is ClipPositionTuple position && effect is IClipPositionProvider or IContinuousClipPositionProvider)
+            if (computed is ClipPositionTuple pos && effect is IClipPositionProvider or IContinuousClipPositionProvider)
             {
-                invocation.Position = invocation.Position.Apply(position);
-                invocation.PreserveAspect &= effect is IClipPositionProvider p ? p.PreserveAspectRatio : ((IContinuousClipPositionProvider)effect).PreserveAspectRatio;
+                Position = Position.Apply(pos);
+                PreserveAspect &= effect is IClipPositionProvider p ? p.PreserveAspectRatio : ((IContinuousClipPositionProvider)effect).PreserveAspectRatio;
             }
             return computed;
         }

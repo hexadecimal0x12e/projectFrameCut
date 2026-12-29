@@ -74,10 +74,10 @@ namespace projectFrameCut.DraftStuff
                     {
                         foreach (var output in bundle.GetOutputFields().Values.Where(f => bundle.Stage == _provider.Stage
                             || EffectStages.CanReadParameterValue(bundle, _provider.Stage, f.FieldType)))
-                            sources.Add(new ValueBindingSource(bundle is IMultipleOutputEffectProvider
+                            sources.Add(new ValueBindingSource(bundle.HasNamedOutputs()
                                 ? EffectProviderOutputExtensions.CreateOutputSourceId(id, output.Id) : id.ToString(),
                                 bundle.Name ?? bundle.TypeName, EffectProviderUIHelper.FieldName(bundle, output.Id, false,
-                                    bundle is IMultipleOutputEffectProvider ? output.Id : output.TypeName)));
+                                    bundle.HasNamedOutputs() ? output.Id : output.TypeName)));
                     }
                 }
             }
@@ -106,7 +106,7 @@ namespace projectFrameCut.DraftStuff
                 || !DynamicEffectBindings.CanBindOutput(provider)
                 || !provider.TryGetOutputField(outputId, out var output)) return null;
             var anchor = EffectProviderUIHelper.FieldName(provider, output.Id, false,
-                provider is IMultipleOutputEffectProvider ? output.Id : output.TypeName);
+                provider.HasNamedOutputs() ? output.Id : output.TypeName);
             return string.IsNullOrEmpty(anchor) ? provider.Name ?? provider.TypeName : $"{provider.Name ?? provider.TypeName} ({anchor})";
         }
 

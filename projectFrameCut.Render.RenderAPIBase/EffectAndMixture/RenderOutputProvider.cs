@@ -24,7 +24,7 @@ public sealed class RenderOutputProvider : EffectProviderBase
         [ShouldRenderKey] = Field(ShouldRenderKey, EffectArgumentFieldType.Boolean, "true"),
     };
     protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields() => [];
-    protected override EffectArgumentFieldDescriptor DefineOutField() => new();
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => new Dictionary<string, EffectArgumentFieldDescriptor>();
     public override IEffect[] Build() => [];
     public override IEffect[] Build<TPicture>() => [];
 

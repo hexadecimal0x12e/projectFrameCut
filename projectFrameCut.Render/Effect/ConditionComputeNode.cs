@@ -4,7 +4,7 @@ using projectFrameCut.Shared;
 
 namespace projectFrameCut.Render.Effect;
 
-public sealed class ConditionComputeNodeEffectProvider : EffectProviderBase, IMultipleOutputEffectProvider
+public sealed class ConditionComputeNodeEffectProvider : EffectProviderBase
 {
     public override IReadOnlyList<EffectStage> SupportedStages => EffectStages.Values;
 
@@ -33,7 +33,7 @@ public sealed class ConditionComputeNodeEffectProvider : EffectProviderBase, IMu
                 EffectArgumentFieldType.Any | EffectArgumentFieldType.Mandatory | EffectArgumentFieldType.CanNotBeStatic, ""),
         };
 
-    public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields =>
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() =>
         new Dictionary<string, EffectArgumentFieldDescriptor>
         {
             [TrueOutputKey] = Field(TrueOutputKey, EffectArgumentFieldType.Any, ""),

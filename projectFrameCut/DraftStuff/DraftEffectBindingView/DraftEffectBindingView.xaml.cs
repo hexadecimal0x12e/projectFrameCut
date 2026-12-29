@@ -657,6 +657,34 @@ public partial class DraftEffectBindingView : ContentView
         return string.IsNullOrWhiteSpace(description) ? title : $"{title}\n{description}";
     }
 
+    private static View CreatePortIndicatorView(Color fillColor, double innerSize, EffectArgumentFieldType fieldType, bool isVisible = true)
+    {
+        var outlineColor = PortTypeHelper.GetCollectionOutlineColor(fieldType);
+        var box = new BoxView
+        {
+            Color = fillColor,
+            WidthRequest = innerSize,
+            HeightRequest = innerSize,
+            VerticalOptions = LayoutOptions.Center,
+            HorizontalOptions = LayoutOptions.Center,
+            InputTransparent = outlineColor is not null,
+            IsVisible = outlineColor is not null || isVisible,
+        };
+        if (outlineColor is null) return box;
+        return new Border
+        {
+            Stroke = outlineColor,
+            StrokeThickness = innerSize <= 10 ? 1.5 : 2,
+            Padding = innerSize <= 10 ? 1.5 : 2,
+            StrokeShape = new RoundRectangle { CornerRadius = 2 },
+            BackgroundColor = Colors.Transparent,
+            VerticalOptions = LayoutOptions.Center,
+            HorizontalOptions = LayoutOptions.Center,
+            IsVisible = isVisible,
+            Content = box,
+        };
+    }
+
     private View CreateNodeView(NodeViewModel node)
     {
         ArgumentNullException.ThrowIfNull(node);
@@ -770,8 +798,7 @@ public partial class DraftEffectBindingView : ContentView
                     new ColumnDefinition { Width = GridLength.Auto },
                     new ColumnDefinition { Width = GridLength.Star },
                 } };
-            var box = new BoxView { Color = value is null ? PortTypeHelper.GetTypeColor(port.FieldType) : Colors.Gray,
-                WidthRequest = PortSize, HeightRequest = PortSize, VerticalOptions = LayoutOptions.Center };
+            var box = CreatePortIndicatorView(value is null ? PortTypeHelper.GetTypeColor(port.FieldType) : Colors.Gray, PortSize, port.FieldType);
             int index = i;
             Graph.AttachPortSurface(GraphPort(node, PortKind.AnchorInput, index), box);
             ToolTipProperties.SetText(box, PortTooltip(node, port));
@@ -861,8 +888,7 @@ public partial class DraftEffectBindingView : ContentView
                 ToolTipProperties.SetText(nameLabel, PortTooltip(node, port));
                 row.Add(nameLabel);
             }
-            var box = new BoxView { Color = PortTypeHelper.GetTypeColor(port.FieldType), WidthRequest = PortSize,
-                HeightRequest = PortSize, VerticalOptions = LayoutOptions.Center };
+            var box = CreatePortIndicatorView(PortTypeHelper.GetTypeColor(port.FieldType), PortSize, port.FieldType);
             ToolTipProperties.SetText(box, PortTooltip(node, port));
             int index = i;
             Graph.AttachPortSurface(GraphPort(node, PortKind.AnchorOutput, index), box);
@@ -1013,8 +1039,8 @@ public partial class DraftEffectBindingView : ContentView
 
             var row = new HorizontalStackLayout { Spacing = 4, HeightRequest = ParamRowHeight, VerticalOptions = LayoutOptions.Center };
 
-            var dot = new BoxView { Color = PortTypeHelper.GetTypeColor(p.FieldType), WidthRequest = 9, HeightRequest = 9,
-                VerticalOptions = LayoutOptions.Center, IsVisible = isBound || !p.DeclaredFieldType.HasFlag(EffectArgumentFieldType.CannotBeDynamic) };
+            var dot = CreatePortIndicatorView(PortTypeHelper.GetTypeColor(p.FieldType), 9, p.FieldType,
+                isBound || !p.DeclaredFieldType.HasFlag(EffectArgumentFieldType.CannotBeDynamic));
             int rowIndex = i;
             Graph.AttachPortSurface(GraphPort(node, PortKind.ParamBind, rowIndex), dot);
             node.ParamPortViews.Add(dot);
@@ -1304,7 +1330,7 @@ public partial class DraftEffectBindingView : ContentView
             || targetPort.DeclaredFieldType.HasFlag(EffectArgumentFieldType.CannotBeDynamic)
             || sourcePort.FieldType.HasFlag(EffectArgumentFieldType.Any) && target.Kind == NodeKind.Output
             || !sourcePort.FieldType.HasFlag(EffectArgumentFieldType.Any)
-                && !targetPort.DeclaredFieldType.HasFlag(EffectArgumentFieldType.Any)
+                && !(targetPort.DeclaredFieldType.HasFlag(EffectArgumentFieldType.Any) && !targetPort.DeclaredFieldType.IsCollection())
                 && !PortTypeHelper.IsPortTypeCompatible(sourcePort.FieldType, targetPort.FieldType,
                     sourcePort.TypeContract, targetPort.TypeContract))
         {
@@ -1317,7 +1343,7 @@ public partial class DraftEffectBindingView : ContentView
         var targetProviderId = PortProviderId(target, targetPort);
         var sourceProvider = providers.GetValueOrDefault(sourceProviderId);
         var targetProvider = providers.GetValueOrDefault(targetProviderId);
-        string? sourcePortKey = sourceProvider is IMultipleOutputEffectProvider ? sourcePort.Key : null;
+        string? sourcePortKey = sourceProvider?.HasNamedOutputs() == true ? sourcePort.Key : null;
         string targetKey = targetPort?.Key ?? EffectProviderAnchorExtensions.InputKey;
         var owner = _clip;
         int version = _fieldTypeVersion;
@@ -1402,7 +1428,7 @@ public partial class DraftEffectBindingView : ContentView
         }
         else if (portKind == PortKind.AnchorOutput)
         {
-            removed = RemoveUIBindingsFrom(BindingIdOf(node), node.Provider is IMultipleOutputEffectProvider ? node.OutputPorts[portIndex].Key : null,
+            removed = RemoveUIBindingsFrom(BindingIdOf(node), node.Provider?.HasNamedOutputs() == true ? node.OutputPorts[portIndex].Key : null,
                 currentPipelineOnly: _stage == EffectStage.Composition);
         }
 
@@ -2160,9 +2186,11 @@ public partial class DraftEffectBindingView : ContentView
                 int version = _fieldTypeVersion;
                 var providers = new Dictionary<Guid, IEffectProvider>(clip.EffectProviders ?? []) { [instance.Id] = instance };
                 bool transformPipeline = stage == EffectStage.Composition && pipeline != CompositionPipeline.Mixture;
+                bool emptyVideoRender = stage == EffectStage.Render && projectFrameCut.Render.RenderAPIBase.Project.EmptySourceMigration.IsEmptyVideoSource(clip.SourcePath, clip.ExtraData);
                 var source = transformPipeline ? IEffectProvider.NoConnectionGUID.ToString()
                     : providers.Values.FirstOrDefault(p => p.Id != instance.Id && p.Stage == stage && p.IsFinalOutputSource())
-                    ?.GetFinalOutputSourceId() ?? IEffectProvider.InputAnchorGUID.ToString();
+                    ?.GetFinalOutputSourceId()
+                    ?? (emptyVideoRender ? IEffectProvider.NoConnectionGUID.ToString() : IEffectProvider.InputAnchorGUID.ToString());
                 var types = await EffectFieldTypeResolution.ResolveAsync(providers, bindingOverrides: new Dictionary<Guid, IReadOnlyDictionary<string, string>>
                 {
                     [instance.Id] = new Dictionary<string, string>(instance.AnchorsBindingState) { [EffectProviderAnchorExtensions.InputKey] = source },
@@ -2170,6 +2198,8 @@ public partial class DraftEffectBindingView : ContentView
                 if (!ReferenceEquals(_clip, clip)) return;
                 if (version != _fieldTypeVersion) continue;
                 if (!transformPipeline) EffectBindingHelper.AutoConnectProviderToOutput(providers, instance, clip.GetEffectTarget(), types);
+                if (emptyVideoRender && instance.GetMainInputSource() == IEffectProvider.InputAnchorGUID.ToString())
+                    instance.DisconnectMainInput();
                 clip.EffectProviders = providers;
                 if (stage == _stage && (stage != EffectStage.Composition || pipeline == _compositionPipeline)) AddProviderNode(instance);
                 OnBindingConfigurationChanged();
@@ -2522,12 +2552,19 @@ public partial class DraftEffectBindingView : ContentView
                 targetKind = PortKind.ParamBind;
             }
             if (inputIndex < 0) continue;
-            var fieldType = b.Kind == UIBindingKind.Value ? PortOf(to, targetKind, inputIndex)!.FieldType : from.OutputPorts[sourceIndex].FieldType;
+            var sourceType = from.OutputPorts[sourceIndex].FieldType;
+            var targetType = PortOf(to, targetKind, inputIndex)!.FieldType;
+            var fieldType = b.Kind == UIBindingKind.Value
+                && !targetType.HasFlag(EffectArgumentFieldType.Any)
+                && targetType.BaseType() != EffectArgumentFieldType.Unknown
+                    ? targetType
+                    : sourceType;
+            var outlineColor = PortTypeHelper.GetCollectionOutlineColor(targetType) ?? PortTypeHelper.GetCollectionOutlineColor(sourceType);
             bool dashed = b.Kind == UIBindingKind.Value && (to.TerminalField is null || to.Provider is not (RenderOutputProvider or AudioOutputProvider))
                 && (targetKind == PortKind.ParamBind
                     || fieldType.BaseType() is not (EffectArgumentFieldType.AudioSample or EffectArgumentFieldType.SizeAndPosition));
             connections.Add(new GraphConnection(GraphPort(from, PortKind.AnchorOutput, sourceIndex),
-                GraphPort(to, targetKind, inputIndex), PortTypeHelper.GetTypeColor(fieldType), dashed, dashed ? 1.5 : 2.5));
+                GraphPort(to, targetKind, inputIndex), PortTypeHelper.GetTypeColor(fieldType), dashed, dashed ? 1.5 : 2.5, outlineColor));
         }
         Graph.SetConnections(connections);
     }

@@ -509,15 +509,29 @@ public sealed class BindableGraphView : ContentView, IBindableGraph
         foreach (var port in node.Ports)
         {
             var row = new HorizontalStackLayout { Spacing = 4, HeightRequest = 24 };
-            var dot = new BoxView { Color = port.Color, WidthRequest = port.Kind == GraphPortKind.Parameter ? 9 : 15,
-                HeightRequest = port.Kind == GraphPortKind.Parameter ? 9 : 15, VerticalOptions = LayoutOptions.Center };
-            AttachPortSurface(new(node.Id, port.Kind, port.Key), dot);
-            ToolTipProperties.SetText(dot, port.Tooltip ?? port.DisplayName);
+            var dotSize = port.Kind == GraphPortKind.Parameter ? 9 : 15;
+            var dot = new BoxView { Color = port.Color, WidthRequest = dotSize,
+                HeightRequest = dotSize, VerticalOptions = LayoutOptions.Center,
+                InputTransparent = port.OutlineColor is not null };
+            View portView = port.OutlineColor is { } outline
+                ? new Border
+                {
+                    Stroke = outline,
+                    StrokeThickness = port.Kind == GraphPortKind.Parameter ? 1.5 : 2,
+                    Padding = port.Kind == GraphPortKind.Parameter ? 1.5 : 2,
+                    StrokeShape = new RoundRectangle { CornerRadius = 2 },
+                    BackgroundColor = Colors.Transparent,
+                    VerticalOptions = LayoutOptions.Center,
+                    Content = dot,
+                }
+                : dot;
+            AttachPortSurface(new(node.Id, port.Kind, port.Key), portView);
+            ToolTipProperties.SetText(portView, port.Tooltip ?? port.DisplayName);
             var label = new Label { Text = port.DisplayName, TextColor = Colors.LightGray, FontSize = 10, VerticalOptions = LayoutOptions.Center };
-            if (port.Kind == GraphPortKind.Output) { row.Add(label); row.Add(dot); outputs.Add(row); }
+            if (port.Kind == GraphPortKind.Output) { row.Add(label); row.Add(portView); outputs.Add(row); }
             else
             {
-                row.Add(dot);
+                row.Add(portView);
                 row.Add(label);
                 if (port.Value is not null) row.Add(new Label { Text = port.Value, TextColor = Colors.White, FontSize = 10, VerticalOptions = LayoutOptions.Center });
                 if (port.Kind == GraphPortKind.Parameter) parameters.Add(row);
@@ -554,23 +568,47 @@ public sealed class BindableGraphView : ContentView, IBindableGraph
                 if (graph.GetPortPosition(c.Source) is not { } start || graph.GetPortPosition(c.Target) is not { } end) continue;
                 float emphasis = 1;
                 var color = c.Color;
+                var outline = c.OutlineColor;
                 if (graph.HighlightedNodeId is { } id)
                 {
                     if (c.Target.NodeId == id) { color = Color.FromArgb("#00E5FF"); emphasis = 1.8f; }
-                    else if (c.Source.NodeId == id) { color = color.WithAlpha(0.75f); emphasis = 1.4f; }
-                    else color = color.WithAlpha(0.12f);
+                    else if (c.Source.NodeId == id) { color = color.WithAlpha(0.75f); outline = outline?.WithAlpha(0.75f); emphasis = 1.4f; }
+                    else { color = color.WithAlpha(0.12f); outline = outline?.WithAlpha(0.12f); }
+                }
+                var viewStart = graph.CanvasToView(start);
+                var viewEnd = graph.CanvasToView(end);
+                if (outline is { } outlineColor)
+                {
+                    canvas.StrokeDashPattern = null;
+                    canvas.StrokeColor = outlineColor;
+                    canvas.StrokeSize = (float)((c.Thickness + 4.5) * scale * emphasis);
+                    DrawCurve(canvas, viewStart, viewEnd);
+                    canvas.StrokeColor = Color.FromArgb("#1e1e1e");
+                    canvas.StrokeSize = (float)((c.Thickness + 2.0) * scale * emphasis);
+                    DrawCurve(canvas, viewStart, viewEnd);
                 }
                 canvas.StrokeColor = color;
                 canvas.StrokeSize = (float)(c.Thickness * scale * emphasis);
                 canvas.StrokeDashPattern = c.IsDashed ? [4, 3] : null;
-                DrawCurve(canvas, graph.CanvasToView(start), graph.CanvasToView(end));
+                DrawCurve(canvas, viewStart, viewEnd);
             }
             canvas.StrokeDashPattern = null;
             if (graph._dragPort is { } port && graph._dragPoint is { } drop && graph.GetPortPosition(port) is { } position)
             {
-                canvas.StrokeColor = graph.PortOf(port)?.Color ?? Colors.Gray;
+                var viewStart = graph.CanvasToView(position);
+                var dragPort = graph.PortOf(port);
+                if (dragPort?.OutlineColor is { } dragOutline)
+                {
+                    canvas.StrokeColor = dragOutline;
+                    canvas.StrokeSize = (float)((2 + 4.5) * scale);
+                    DrawCurve(canvas, viewStart, drop);
+                    canvas.StrokeColor = Color.FromArgb("#1e1e1e");
+                    canvas.StrokeSize = (float)((2 + 2.0) * scale);
+                    DrawCurve(canvas, viewStart, drop);
+                }
+                canvas.StrokeColor = dragPort?.Color ?? Colors.Gray;
                 canvas.StrokeSize = (float)(2 * scale);
-                DrawCurve(canvas, graph.CanvasToView(position), drop);
+                DrawCurve(canvas, viewStart, drop);
             }
             canvas.RestoreState();
         }

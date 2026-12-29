@@ -154,7 +154,7 @@ public sealed class VirtualVideoSourceProvider : VirtualSourceProviderBase
     protected override bool IsAudio => false;
     public override EffectType TypeOfEffect => EffectType.NormalEffect;
     public override EffectTarget Target => EffectTarget.Pipeline | EffectTarget.Video;
-    protected override EffectArgumentFieldDescriptor DefineOutField() => Field(OutputAnchorKey, EffectArgumentFieldType.IPicture, "");
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => SingleOutput(Field(OutputAnchorKey, EffectArgumentFieldType.IPicture, ""));
     protected override IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> CreateArgumentFields()
     {
         using var source = PluginManager.CreateVirtualVideoSource(SourceType, SourcePlugin);
@@ -170,7 +170,7 @@ public sealed class VirtualAudioSourceProvider : VirtualSourceProviderBase
     protected override bool IsAudio => true;
     public override EffectType TypeOfEffect => EffectType.AudioNormalEffect;
     public override EffectTarget Target => EffectTarget.Pipeline | EffectTarget.Audio;
-    protected override EffectArgumentFieldDescriptor DefineOutField() => Field(OutputAnchorKey, EffectArgumentFieldType.AudioSample, "");
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => SingleOutput(Field(OutputAnchorKey, EffectArgumentFieldType.AudioSample, ""));
     protected override IReadOnlyDictionary<string, ClipArgumentFieldDescriptor> CreateArgumentFields()
     {
         using var source = PluginManager.CreateVirtualAudioSource(SourceType, SourcePlugin);

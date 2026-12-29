@@ -1,3 +1,4 @@
+using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Shared;
 
 namespace projectFrameCut.Render.RenderAPIBase.Project;
@@ -13,6 +14,26 @@ public static class EmptySourceMigration
     public const string LegacyAudioPath = "#EmptyAudioSource";
     public const string VirtualVideoSourceType = "EmptyVirtualVideoSource";
     public const string VirtualAudioSourceType = "EmptyVirtualAudioSource";
+
+    public static bool IsEmptyVideoSource(IClip? clip) =>
+        clip is not null && IsEmptyVideoSource(clip.FilePath, clip.ExtraData);
+
+    public static bool IsEmptyAudioSource(IClip? clip) =>
+        clip is not null && IsEmptyAudioSource(clip.FilePath, clip.ExtraData);
+
+    public static bool IsEmptySource(IClip? clip) =>
+        clip is not null && (IsEmptyVideoSource(clip.FilePath, clip.ExtraData) || IsEmptyAudioSource(clip.FilePath, clip.ExtraData));
+
+    public static bool IsEmptyVideoSource(string? filePath, IReadOnlyDictionary<string, object>? extraData) =>
+        filePath?.StartsWith(LegacyVideoPathPrefix, StringComparison.Ordinal) == true
+        || extraData?.GetValueOrDefault("VirtualSourceType")?.ToString() == VirtualVideoSourceType;
+
+    public static bool IsEmptyAudioSource(string? filePath, IReadOnlyDictionary<string, object>? extraData) =>
+        filePath == LegacyAudioPath
+        || extraData?.GetValueOrDefault("VirtualSourceType")?.ToString() == VirtualAudioSourceType;
+
+    public static bool IsEmptySource(string? filePath, IReadOnlyDictionary<string, object>? extraData) =>
+        IsEmptyVideoSource(filePath, extraData) || IsEmptyAudioSource(filePath, extraData);
 
     public static int MigrateDraft(DraftStructureJSON draft, ProjectJSONStructure? project = null)
     {

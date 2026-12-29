@@ -24,8 +24,8 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
                 [LowerInputKey] = Field(LowerInputKey, EffectArgumentFieldType.IPicture | EffectArgumentFieldType.Mandatory, ""),
             };
 
-        protected sealed override EffectArgumentFieldDescriptor DefineOutField() =>
-            Field(OutputAnchorKey, EffectArgumentFieldType.IPicture, "");
+        protected sealed override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() =>
+            SingleOutput(Field(OutputAnchorKey, EffectArgumentFieldType.IPicture, ""));
     }
 
     public interface IMixture : IEffect

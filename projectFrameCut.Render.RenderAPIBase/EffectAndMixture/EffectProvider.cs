@@ -105,9 +105,12 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
         public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> InFields { get; }
 
         /// <summary>
-        /// The output field's descriptor of the effect provider.
+        /// All output fields of the effect provider, which is used to determine what kind of input data the effect can accept.
+        /// The key is the field id, and the value is the field descriptor.
         /// </summary>
-        public EffectArgumentFieldDescriptor OutField { get; }
+        /// <remarks>
+        /// </remarks>
+        public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields { get; }
 
         /// <summary>Resolves a declared Any input or output from the complete editing state.</summary>
         public virtual EffectArgumentFieldType ResolveFieldType(string fieldId, bool isInput, EffectFieldTypeContext context) =>
@@ -153,7 +156,7 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
         /// <b>DO NOT</b> set the output effect's <see cref="IEffect.Id"/>, <see cref="IEffect.BindedEffectProvidingSystemID"/> and <see cref="IEffect.Index"/> property manually.
         /// It will be set when the effect is created.
         /// <para/>
-        /// Value-provider effects are built here too; their output is described by <see cref="OutField"/>.
+        /// Value-provider effects are built here too; their outputs are described by <see cref="OutFields"/>.
         /// </remarks>
         public IEffect[] Build();
 
@@ -224,37 +227,40 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
             .ToDictionary(c => c.Key, c => EffectProviderContractMapping.FieldTypeToParamType(c.Value.FieldType));
     }
 
-    /// <summary>A provider with explicitly selected, named output ports.</summary>
-    public interface IMultipleOutputEffectProvider : IEffectProvider
-    {
-        public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields { get; }
-
-        EffectArgumentFieldDescriptor IEffectProvider.OutField => throw new NotSupportedException("Select a named output port.");
-    }
-
     public static class EffectProviderOutputExtensions
     {
         public static void ValidateOutputFields(this IEffectProvider provider)
         {
-            if (provider is IMultipleOutputEffectProvider multiple && (multiple.OutFields.Count == 0
-                || multiple.OutFields.Any(p => string.IsNullOrWhiteSpace(p.Key) || p.Key != p.Value.Id)))
+            if (provider.OutFields is null
+                || provider.OutFields.Any(p => string.IsNullOrWhiteSpace(p.Key) || p.Key != p.Value.Id))
                 throw new InvalidOperationException($"Provider {provider.Id} must declare valid named output ports.");
         }
 
         public static IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> GetOutputFields(this IEffectProvider provider) =>
-            provider is IMultipleOutputEffectProvider multiple ? multiple.OutFields
-                : new Dictionary<string, EffectArgumentFieldDescriptor> { [provider.OutField.Id] = provider.OutField };
+            provider.OutFields;
+
+        public static bool HasMultipleOutputs(this IEffectProvider provider) =>
+            provider.OutFields.Count > 1;
+
+        public static bool HasNamedOutputs(this IEffectProvider provider) =>
+            provider.OutFields.Count > 1
+            || (provider.OutFields.Count == 1 && !provider.OutFields.ContainsKey(EffectProviderAnchorExtensions.OutputKey));
 
         public static bool TryGetOutputField(this IEffectProvider provider, string? outputId, out EffectArgumentFieldDescriptor field)
         {
-            if (provider is IMultipleOutputEffectProvider multiple)
+            field = null!;
+            if (outputId is not null)
+                return provider.OutFields.TryGetValue(outputId, out field!);
+            if (provider.OutFields.Count == 1)
             {
-                field = null!;
-                return outputId is not null && multiple.OutFields.TryGetValue(outputId, out field!);
+                field = provider.OutFields.Values.First();
+                return true;
             }
-            field = provider.OutField;
-            return outputId is null || outputId == field.Id;
+            return false;
         }
+
+        public static EffectArgumentFieldDescriptor? GetSingleOutputField(this IEffectProvider provider) =>
+            provider.TryGetOutputField(null, out var field) ? field : null;
 
         public static string CreateOutputSourceId(Guid providerId, string outputId)
         {

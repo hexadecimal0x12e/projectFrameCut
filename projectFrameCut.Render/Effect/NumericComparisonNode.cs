@@ -30,7 +30,7 @@ public sealed class NumericComparisonNodeEffectProvider : EffectProviderBase
             ["B"] = Field("B", EffectArgumentFieldType.Numeric, "0"),
         };
 
-    protected override EffectArgumentFieldDescriptor DefineOutField() => Field(OutputAnchorKey, EffectArgumentFieldType.Boolean, "false");
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => SingleOutput(Field(OutputAnchorKey, EffectArgumentFieldType.Boolean, "false"));
 }
 
 public sealed class NumericComparisonNodeEffect : IEffect

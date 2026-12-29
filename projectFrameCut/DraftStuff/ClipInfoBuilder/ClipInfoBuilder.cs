@@ -941,11 +941,14 @@ namespace projectFrameCut.DraftStuff
             public EffectStage Stage { get; set; } = EffectStage.Render;
 
             public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> InFields => new Dictionary<string, EffectArgumentFieldDescriptor>();
-            public EffectArgumentFieldDescriptor OutField => new EffectArgumentFieldDescriptor
+            public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields => new Dictionary<string, EffectArgumentFieldDescriptor>
             {
-                Id = EffectProviderAnchorExtensions.OutputKey,
-                TypeName = "IPicture",
-                FieldType = EffectArgumentFieldType.IPicture,
+                [EffectProviderAnchorExtensions.OutputKey] = new EffectArgumentFieldDescriptor
+                {
+                    Id = EffectProviderAnchorExtensions.OutputKey,
+                    TypeName = "IPicture",
+                    FieldType = EffectArgumentFieldType.IPicture,
+                },
             };
             public Dictionary<string, string> AnchorsBindingState { get; set; } = new();
             public Dictionary<string, IEffectArgumentField> Fields { get; set; } = new();

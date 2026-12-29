@@ -79,15 +79,25 @@ public partial class DraftEffectBindingView
         foreach (var id in members)
         {
             var p = providers[id];
-            var ports = DynamicEffectBindings.InputFields(p).Select(f => new GraphPort(f.Key,
-                IsNodeInput(p, f.Key) ? GraphPortKind.Input : GraphPortKind.Parameter,
-                EffectProviderUIHelper.FieldName(p, f.Key, true, HumanizePortName(f.Key)),
-                PortTypeHelper.GetTypeColor(_groupGraphTypes?.GetInputType(p, f.Key) ?? f.Value.FieldType),
-                CanConnect: !f.Value.FieldType.HasFlag(EffectArgumentFieldType.CannotBeDynamic))).ToList();
+            var ports = DynamicEffectBindings.InputFields(p).Select(f =>
+            {
+                var inputType = _groupGraphTypes?.GetInputType(p, f.Key) ?? f.Value.FieldType;
+                return new GraphPort(f.Key,
+                    IsNodeInput(p, f.Key) ? GraphPortKind.Input : GraphPortKind.Parameter,
+                    EffectProviderUIHelper.FieldName(p, f.Key, true, HumanizePortName(f.Key)),
+                    PortTypeHelper.GetTypeColor(inputType),
+                    CanConnect: !f.Value.FieldType.HasFlag(EffectArgumentFieldType.CannotBeDynamic),
+                    OutlineColor: PortTypeHelper.GetCollectionOutlineColor(inputType));
+            }).ToList();
             if (DynamicEffectBindings.CanBindOutput(p))
-                ports.AddRange(p.GetOutputFields().Select(f => new GraphPort(f.Key, GraphPortKind.Output,
-                    EffectProviderUIHelper.FieldName(p, f.Key, false, HumanizePortName(f.Key)),
-                    PortTypeHelper.GetTypeColor(_groupGraphTypes?.GetOutputType(p, f.Key) ?? f.Value.FieldType))));
+                ports.AddRange(p.GetOutputFields().Select(f =>
+                {
+                    var outputType = _groupGraphTypes?.GetOutputType(p, f.Key) ?? f.Value.FieldType;
+                    return new GraphPort(f.Key, GraphPortKind.Output,
+                        EffectProviderUIHelper.FieldName(p, f.Key, false, HumanizePortName(f.Key)),
+                        PortTypeHelper.GetTypeColor(outputType),
+                        OutlineColor: PortTypeHelper.GetCollectionOutlineColor(outputType));
+                }));
             SetGroupGraphNode(id, p.Name, ports, _nodes[id].X - minX + 340, _nodes[id].Y - minY + 30);
             foreach (var binding in p.AnchorsBindingState.Where(b => !EffectProviderAnchorExtensions.IsOutputBindingKey(b.Key)))
                 if (EffectProviderOutputExtensions.TryParseOutputSourceId(binding.Value, out var sourceId, out var output)
@@ -96,7 +106,10 @@ public partial class DraftEffectBindingView
                 {
                     var source = new GraphPortReference(sourceId, GraphPortKind.Output, field.Id);
                     var target = new GraphPortReference(id, IsNodeInput(p, binding.Key) ? GraphPortKind.Input : GraphPortKind.Parameter, binding.Key);
-                    connections.Add(new(source, target, PortTypeHelper.GetTypeColor(GroupGraphPortType(source)), target.Kind == GraphPortKind.Parameter));
+                    var sourceType = GroupGraphPortType(source);
+                    var targetType = GroupGraphPortType(target);
+                    var outline = PortTypeHelper.GetCollectionOutlineColor(targetType) ?? PortTypeHelper.GetCollectionOutlineColor(sourceType);
+                    connections.Add(new(source, target, PortTypeHelper.GetTypeColor(sourceType), target.Kind == GraphPortKind.Parameter, OutlineColor: outline));
                 }
         }
         foreach (var port in group.Ports)
@@ -108,7 +121,9 @@ public partial class DraftEffectBindingView
         {
             var endpoint = GroupGraphEndpoint(port);
             var kind = port.IsInput ? GraphPortKind.Output : GraphPortKind.Input;
-            var color = PortTypeHelper.GetTypeColor(GroupGraphPortType(endpoint));
+            var endpointType = GroupGraphPortType(endpoint);
+            var color = PortTypeHelper.GetTypeColor(endpointType);
+            var outline = PortTypeHelper.GetCollectionOutlineColor(endpointType);
             var reference = new GraphPortReference(id, kind, port.FieldId);
             string? tooltip = null;
             if (port.IsInput && providers[port.ProviderId].AnchorsBindingState.TryGetValue(port.FieldId, out var source)
@@ -125,11 +140,11 @@ public partial class DraftEffectBindingView
                 tooltip = string.Join("\n", targets);
             }
             SetGroupGraphNode(id, $"{Localized.EffectGroup_PublicPorts} · {(port.IsInput ? Localized.EffectGroup_Input : Localized.EffectGroup_Output)}",
-                [new(port.FieldId, kind, port.Name, color, Tooltip: tooltip)], port.IsInput ? 20 : right,
+                [new(port.FieldId, kind, port.Name, color, Tooltip: tooltip, OutlineColor: outline)], port.IsInput ? 20 : right,
                 30 + (port.IsInput ? inputIndex++ : outputIndex++) * 130, Colors.CornflowerBlue);
             if (group.Ports.Any(p => EffectGroupHelper.SamePort(p, port)))
-                connections.Add(port.IsInput ? new(reference, endpoint, color, endpoint.Kind == GraphPortKind.Parameter)
-                    : new(endpoint, reference, color));
+                connections.Add(port.IsInput ? new(reference, endpoint, color, endpoint.Kind == GraphPortKind.Parameter, OutlineColor: outline)
+                    : new(endpoint, reference, color, OutlineColor: outline));
         }
         GroupGraph.SetConnections(connections);
         if (_groupGraphFitPending) Dispatcher.Dispatch(FitGroupGraphWhenReady);
@@ -205,7 +220,8 @@ public partial class DraftEffectBindingView
         var declared = boundaryTarget ? tp.GetOutputFields().GetValueOrDefault(to.Key) : DynamicEffectBindings.InputFields(tp).GetValueOrDefault(to.Key);
         if (declared is null || !boundaryTarget && declared.FieldType.HasFlag(EffectArgumentFieldType.CannotBeDynamic)) return false;
         var sourceType = GroupGraphPortType(source);
-        return sourceType.HasFlag(EffectArgumentFieldType.Any) || declared.FieldType.HasFlag(EffectArgumentFieldType.Any)
+        return sourceType.HasFlag(EffectArgumentFieldType.Any)
+            || (declared.FieldType.HasFlag(EffectArgumentFieldType.Any) && !declared.FieldType.IsCollection())
             || PortTypeHelper.IsPortTypeCompatible(sourceType, GroupGraphPortType(target),
                 boundarySource ? _groupGraphTypes?.GetInputContract(sp, from.Key) : _groupGraphTypes?.GetOutputContract(sp, from.Key),
                 boundaryTarget ? _groupGraphTypes?.GetOutputContract(tp, to.Key) : _groupGraphTypes?.GetInputContract(tp, to.Key));
@@ -242,7 +258,7 @@ public partial class DraftEffectBindingView
         }, validateTypes: false);
     }
 
-    private string GroupGraphSource(Guid id, string key) => _clip!.EffectProviders![id] is IMultipleOutputEffectProvider
+    private string GroupGraphSource(Guid id, string key) => _clip!.EffectProviders![id].HasNamedOutputs()
         ? EffectProviderOutputExtensions.CreateOutputSourceId(id, key) : id.ToString();
 
     private bool GroupGraphSourceMatches(string source, EffectGroupPort port) =>

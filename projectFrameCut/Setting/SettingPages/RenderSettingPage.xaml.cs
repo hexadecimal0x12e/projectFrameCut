@@ -175,7 +175,7 @@ public partial class RenderSettingPage : ContentPage
             .AddPicker("render_preferredAntiAliasMode", SettingLocalizedResources.Render_AntiAliasMode, AntiAliasModeMapping.Keys.ToArray(), AntiAliasModeMapping.ReverseLookup(GetSetting("render_preferredAntiAliasMode", "ssaa4x"), "SSAA 4x"), null)
             .AddCheckbox("render_chunkResume", SettingLocalizedResources.Render_ChunkRender_Resume, IsBoolSettingTrueOrDefault("render_chunkResume", true))
             .AddPicker(DynamicEffectCalculation.EnabledSetting, SettingLocalizedResources.Render_DynamicCalculationMode,
-                DynamicCalculationOptions.Keys.ToArray(), DynamicCalculationOptions.ReverseLookup(IsBoolSettingTrueOrDefault(DynamicEffectCalculation.EnabledSetting, false), SettingLocalizedResources.Render_DynamicCalculationOriginal))
+                DynamicCalculationOptions.Keys.ToArray(), DynamicCalculationOptions.ReverseLookup(IsBoolSettingTrueOrDefault(DynamicEffectCalculation.EnabledSetting, true), SettingLocalizedResources.Render_DynamicCalculation))
             .AddEntry(DynamicEffectCalculation.StepsSetting, SettingLocalizedResources.Render_DynamicCalculationSteps,
                 GetSetting(DynamicEffectCalculation.StepsSetting, "10000"), "10000", c => c.Keyboard = Keyboard.Numeric)
             .AddCheckbox("render_reuseDynamicPreviewCache", SettingLocalizedResources.Render_ReuseDynamicPreviewCache, IsBoolSettingTrueOrDefault("render_reuseDynamicPreviewCache", false))
@@ -319,7 +319,7 @@ public partial class RenderSettingPage : ContentPage
             switch (args.Id)
             {
                 case DynamicEffectCalculation.EnabledSetting:
-                    WriteSetting(args.Id, DynamicCalculationOptions.GetValueOrDefault(args.Value?.ToString() ?? "", false).ToString());
+                    WriteSetting(args.Id, DynamicCalculationOptions.GetValueOrDefault(args.Value?.ToString() ?? "", true).ToString());
                     await DraftPage.RefreshCalculationSettingsAsync();
                     return;
                 case DynamicEffectCalculation.StepsSetting:

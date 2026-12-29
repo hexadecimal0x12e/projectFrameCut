@@ -4,6 +4,7 @@ using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
+using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Shared;
 using static LocalizedResources.SimpleLocalizerBaseGeneratedHelper_PropertyPanel;
 
@@ -29,6 +30,11 @@ public partial class DraftEffectBindingView
             || _stage != EffectStage.Composition && ValueProviderFrameContext.SupportsAudioSample(_stage));
 
     private bool IsFixedSpeedEndpoint(string key) => _stage == EffectStage.SpeedVariance && key == "content";
+
+    private bool IsEmptyVideoSourceClip => EmptySourceMigration.IsEmptyVideoSource(_clip?.SourcePath, _clip?.ExtraData);
+    private bool IsEmptyAudioSourceClip => EmptySourceMigration.IsEmptyAudioSource(_clip?.SourcePath, _clip?.ExtraData);
+    private bool HideRenderContentSource => _stage == EffectStage.Composition || _stage == EffectStage.Render && IsEmptyVideoSourceClip;
+    private bool HideRenderAudioSource => _stage == EffectStage.Render && IsEmptyAudioSourceClip;
 
     private bool HasContentStage => !IsTransformPipeline
         && (_clip?.ClipType != ClipMode.AudioClip || _stage == EffectStage.SpeedVariance)
@@ -83,12 +89,15 @@ public partial class DraftEffectBindingView
     {
         if (_clip is null) yield break;
         if (HasContentStage)
-            yield return new("content", _stage == EffectStage.Composition ? ContentOutputName
+            yield return new("content", HideRenderContentSource ? ContentOutputName
                 : $"{ContentSourceName} → {ContentOutputName}");
         if (_stage == EffectStage.SpeedVariance) yield break;
         if (_stage == EffectStage.Render)
         {
-            if (HasClipAudio) yield return new("audio", $"{Localized.Effect_RenderSourceAudio} → {Localized.Effect_RenderFinalAudio}");
+            if (HasClipAudio)
+                yield return new("audio", HideRenderAudioSource
+                    ? Localized.Effect_RenderFinalAudio
+                    : $"{Localized.Effect_RenderSourceAudio} → {Localized.Effect_RenderFinalAudio}");
             if (_clip.ClipType != ClipMode.AudioClip)
                 yield return new("position", $"{Localized.Effect_RenderSourcePosition} → {Localized.Effect_RenderFinalPosition}");
         }
@@ -123,8 +132,12 @@ public partial class DraftEffectBindingView
             && (!available.Contains(key) || !IsSourceOutputEnabled(key)
                 || n.TerminalField is not null && _clip?.EffectProviders?.ContainsKey(n.Provider!.Id) != true)).ToArray())
             RemoveSourceOutputNode(node);
+        if (HideRenderContentSource && _nodes.TryGetValue(IEffectProvider.InputAnchorGUID, out var inputSourceNode))
+            RemoveSourceOutputNode(inputSourceNode);
+        if (HideRenderAudioSource && _nodes.TryGetValue(AudioSampleNodeId, out var audioSourceNode))
+            RemoveSourceOutputNode(audioSourceNode);
         AddContentNodes();
-        if (_stage == EffectStage.Render && HasClipAudio && IsSourceOutputEnabled("audio") && !_nodes.ContainsKey(AudioSampleNodeId))
+        if (_stage == EffectStage.Render && HasClipAudio && !HideRenderAudioSource && IsSourceOutputEnabled("audio") && !_nodes.ContainsKey(AudioSampleNodeId))
             AddSourceNode(AudioSampleNodeId, ValueProviderFrameContext.ClipAudioProviderId, Localized.Effect_RenderSourceAudio, "audioSource", 350);
         AddRenderPositionSource();
         AddStageTerminals();

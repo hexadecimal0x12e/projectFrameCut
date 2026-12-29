@@ -72,5 +72,5 @@ public abstract class AudioTransformProviderBase : TransformEffectProviderBase
     public override EffectTarget Target => EffectTarget.Audio | EffectTarget.Transform | EffectTarget.IsNotVisibleInNewEffectSelector;
     protected override EffectImplementType[] SupportedImplementTypes() => [EffectImplementType.NotSpecified];
     protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields() => [];
-    protected override EffectArgumentFieldDescriptor DefineOutField() => Field(OutputAnchorKey, EffectArgumentFieldType.Unknown, "");
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => SingleOutput(Field(OutputAnchorKey, EffectArgumentFieldType.Unknown, ""));
 }

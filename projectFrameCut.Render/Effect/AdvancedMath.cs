@@ -8,7 +8,7 @@ using System.Text.Json;
 
 namespace projectFrameCut.Render.Effect;
 
-public sealed class AdvancedMathEffectProvider : EffectProviderBase, IMultipleOutputEffectProvider
+public sealed class AdvancedMathEffectProvider : EffectProviderBase, IEffectProvider
 {
     public AdvancedMathEffectProvider(int inputCount)
     {
@@ -39,8 +39,6 @@ public sealed class AdvancedMathEffectProvider : EffectProviderBase, IMultipleOu
     protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() =>
         Enumerable.Range(0, InputCount).ToDictionary(i => "ABC"[i].ToString(),
             i => NamedField("ABC"[i].ToString(), InputName(i)));
-
-    protected override EffectArgumentFieldDescriptor DefineOutField() => OutFields["Value"];
 
     private EffectArgumentFieldDescriptor NamedField(string id, string name) =>
         Field(id, EffectArgumentFieldType.Numeric, "0") with
@@ -127,21 +125,18 @@ public sealed class AdvancedMathEffectProvider : EffectProviderBase, IMultipleOu
         _ => "Result",
     };
 
-    public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields()
     {
-        get
+        var fields = new Dictionary<string, EffectArgumentFieldDescriptor>
         {
-            var fields = new Dictionary<string, EffectArgumentFieldDescriptor>
-            {
-                ["Value"] = NamedField("Value", OutputName),
-            };
-            if (Operation is "SinCos" or "DivRem")
-            {
-                string key = Operation == "SinCos" ? "Cos" : "Remainder";
-                fields[key] = NamedField(key, Operation == "SinCos" ? "Cosine" : "Remainder");
-            }
-            return fields;
+            ["Value"] = NamedField("Value", OutputName),
+        };
+        if (Operation is "SinCos" or "DivRem")
+        {
+            string key = Operation == "SinCos" ? "Cos" : "Remainder";
+            fields[key] = NamedField(key, Operation == "SinCos" ? "Cosine" : "Remainder");
         }
+        return fields;
     }
 }
 

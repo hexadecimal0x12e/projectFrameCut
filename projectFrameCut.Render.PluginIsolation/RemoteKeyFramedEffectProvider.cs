@@ -71,9 +71,3 @@ public class RemoteKeyFramedEffectProvider(IPluginIsolationSession session, Isol
         }
     }
 }
-
-public sealed class RemoteKeyFramedMultipleOutputEffectProvider(IPluginIsolationSession session, IsolationProviderDescriptor descriptor)
-    : RemoteKeyFramedEffectProvider(session, descriptor), IMultipleOutputEffectProvider
-{
-    public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields { get; } = descriptor.OutputFields.ToDictionary(f => f.Id, ToDescriptor);
-}

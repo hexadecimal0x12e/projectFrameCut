@@ -13,7 +13,22 @@ namespace projectFrameCut.DraftStuff
         /// Strip high-bit flags (HasMinValue, HasMaxValue, Mandatory, etc.) to get the base type.
         /// </summary>
         public static EffectArgumentFieldType GetBaseType(EffectArgumentFieldType ft)
-            => ft.IsHwAccelPicture() ? EffectArgumentFieldType.IPicture : ft.BaseType();
+        {
+            var baseType = ft.BaseType();
+            return baseType == EffectArgumentFieldType.HwAccelPicture ? EffectArgumentFieldType.IPicture : baseType;
+        }
+
+        /// <summary>
+        /// Gets the outer frame color used to indicate collection ports and connections:
+        /// green for <see cref="EffectArgumentFieldType.Array"/>, blue for <see cref="EffectArgumentFieldType.StringDictionary"/>,
+        /// or <see langword="null"/> for single-value ports.
+        /// </summary>
+        public static Color? GetCollectionOutlineColor(EffectArgumentFieldType ft)
+        {
+            if (ft.IsArray()) return Color.FromArgb("#2ECC71");            // Green
+            if (ft.IsStringDictionary()) return Color.FromArgb("#3B82F6"); // Blue
+            return null;
+        }
 
         /// <summary>
         /// Get the display color for a port type.
@@ -74,7 +89,7 @@ namespace projectFrameCut.DraftStuff
         public static string HumanizeTypeName(EffectArgumentFieldType ft)
         {
             var baseType = GetBaseType(ft);
-            return PluginManager.GetLocalizationItem("Effect_PortType_" + baseType, baseType switch
+            var name = PluginManager.GetLocalizationItem("Effect_PortType_" + baseType, baseType switch
             {
                 EffectArgumentFieldType.Any => "Any",
                 EffectArgumentFieldType.CustomType => "Custom",
@@ -95,10 +110,25 @@ namespace projectFrameCut.DraftStuff
                 EffectArgumentFieldType.SizeAndPosition => "Size&Pos",
                 _ => "?",
             });
+            return FormatCollectionTypeName(ft, baseType, name);
         }
 
-        public static string HumanizeTypeName(EffectArgumentFieldType ft, EffectPortTypeContract? contract) =>
-            ft.BaseType() == EffectArgumentFieldType.CustomType && contract is not null ? contract.DisplayName : HumanizeTypeName(ft);
+        public static string HumanizeTypeName(EffectArgumentFieldType ft, EffectPortTypeContract? contract)
+        {
+            var baseType = GetBaseType(ft);
+            if (ft.BaseType() == EffectArgumentFieldType.CustomType && contract is not null)
+                return FormatCollectionTypeName(ft, baseType, contract.DisplayName);
+            return HumanizeTypeName(ft);
+        }
+
+        private static string FormatCollectionTypeName(EffectArgumentFieldType ft, EffectArgumentFieldType baseType, string baseName)
+        {
+            if (ft.IsArray())
+                return baseType == EffectArgumentFieldType.Unknown ? "Array" : $"{baseName}[]";
+            if (ft.IsStringDictionary())
+                return baseType == EffectArgumentFieldType.Unknown ? "Dict<string, Any>" : $"Dict<string, {baseName}>";
+            return baseName;
+        }
 
         /// <summary>
         /// Check whether two port types are compatible for connection.

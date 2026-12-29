@@ -5,10 +5,12 @@ public enum GraphPortKind { Input, Output, Parameter }
 public readonly record struct GraphPortReference(Guid NodeId, GraphPortKind Kind, string Key);
 
 public sealed record GraphPort(string Key, GraphPortKind Kind, string DisplayName,
-    Color Color, string? Value = null, string? Tooltip = null, bool CanConnect = true);
+    Color Color, string? Value = null, string? Tooltip = null, bool CanConnect = true,
+    Color? OutlineColor = null);
 
 public sealed record GraphConnection(GraphPortReference Source, GraphPortReference Target,
-    Color Color, bool IsDashed = false, double Thickness = 2.5);
+    Color Color, bool IsDashed = false, double Thickness = 2.5,
+    Color? OutlineColor = null);
 
 public readonly record struct GraphViewport(double Scale = 1, double X = 0, double Y = 0)
 {

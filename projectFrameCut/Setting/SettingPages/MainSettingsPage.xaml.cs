@@ -251,6 +251,7 @@ namespace projectFrameCut
                 IVectorContentClip.GlobalDefaultRasterizer = IsBoolSettingTrueOrDefault("render_enableHwAccelRasterizer", true) ? new VectorToPictureHwAccel() : new projectFrameCut.Render.RenderAPIBase.VectorContent.CpuVectorPictureRasterizer();
                 NormalTypesettingEngine.DebugDumpAdvance = Debugger.IsAttached && IsBoolSettingTrue("diag_TypesettingEngineDiagMode");
                 TextClip.DiagMode = IsBoolSettingTrue("diag_TypesettingEngineDiagMode");
+                IntArithmeticValueProviderEffect.ReturnZeroWhenDividedByZero = IsBoolSettingTrue("diag_ReturnZeroWhenDividedByZeroInIntArithmeticNode");
 
                 ProjectOpenLock.EnabledProjectLocking = !IsBoolSettingTrueOrDefault("Edit_DisableProjectLocking", false);
 

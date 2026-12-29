@@ -12,7 +12,7 @@ public sealed class MultipleOutputEffectTests
 {
     internal sealed class MultipleOutputProvider(EffectArgumentFieldType? input,
         EffectArgumentFieldDescriptor[] outputs, Func<EffectExecutionContext, IReadOnlyDictionary<string, object?>> compute,
-        params EffectArgumentFieldDescriptor[] fields) : EffectProviderBase, IEffectProvider, IMultipleOutputEffectProvider
+        params EffectArgumentFieldDescriptor[] fields) : EffectProviderBase, IEffectProvider
     {
         public override bool IsDeterministic => true;
         public override IReadOnlyList<EffectStage> SupportedStages => EffectStages.Values;
@@ -21,7 +21,7 @@ public sealed class MultipleOutputEffectTests
         public override string FromPlugin => "test.multiple";
         public override EffectType TypeOfEffect => EffectType.NormalEffect;
         public override EffectTarget Target => outputs.Any(p => p.FieldType.IsPicture()) ? EffectTarget.Video : EffectTarget.ValueProvider;
-        public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields => outputs.ToDictionary(p => p.Id);
+        protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => outputs.ToDictionary(p => p.Id);
         public Func<MultipleOutputEffect>? Factory { get; init; }
         public Func<string, bool, EffectFieldTypeContext, EffectArgumentFieldType>? TypeResolver { get; init; }
         public override EffectArgumentFieldType ResolveFieldType(string fieldId, bool isInput, EffectFieldTypeContext context) =>

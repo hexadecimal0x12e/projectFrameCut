@@ -4,7 +4,7 @@ using projectFrameCut.Shared;
 
 namespace projectFrameCut.Render.Effect;
 
-public sealed class ConditionalLoopNodeEffectProvider : EffectProviderBase, IMultipleOutputEffectProvider
+public sealed class ConditionalLoopNodeEffectProvider : EffectProviderBase
 {
     public const string StartValueKey = "StartValue";
     public const string LoopInputKey = "LoopInput";
@@ -32,7 +32,7 @@ public sealed class ConditionalLoopNodeEffectProvider : EffectProviderBase, IMul
             [LoopInputKey] = Field(LoopInputKey, EffectArgumentFieldType.Any | EffectArgumentFieldType.Mandatory | EffectArgumentFieldType.CanNotBeStatic, ""),
         };
 
-    public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields =>
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() =>
         new Dictionary<string, EffectArgumentFieldDescriptor>
         {
             [LoopOutputKey] = Field(LoopOutputKey, EffectArgumentFieldType.Any, ""),

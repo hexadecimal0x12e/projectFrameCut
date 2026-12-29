@@ -40,7 +40,7 @@ public abstract class EffectVariableProvider : EffectProviderBase
         return EffectFieldTypes.ConvertInput(type, value, false);
     }
 
-    protected override EffectArgumentFieldDescriptor DefineOutField() => Field(OutputAnchorKey, ValueType, "");
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => SingleOutput(Field(OutputAnchorKey, ValueType, ""));
     public override IEffect[] Build() => [CreateNewEffect()];
     public override IEffect CreateNewEffect() => new EffectVariableEffect(TypeName);
 }

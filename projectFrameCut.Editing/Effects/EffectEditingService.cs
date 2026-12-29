@@ -184,9 +184,9 @@ internal sealed partial class EffectEditingService(IEffectEditingRuntime runtime
         var outputId = action.OutputId;
         if (action.OutputProviderId is null)
         {
-            if (target is IMultipleOutputEffectProvider multiple && outputId is not null)
+            if (target.HasNamedOutputs() && outputId is not null)
             {
-                if (!multiple.OutFields.ContainsKey(outputId))
+                if (!target.OutFields.ContainsKey(outputId))
                     throw new ArgumentException($"Output port '{outputId}' was not found on provider '{target.Name}'.");
                 _runtime.RemoveReferencesTo(providers.Values, EffectProviderOutputExtensions.CreateOutputSourceId(target.Id, outputId));
                 if (target.IsFinalOutputSource() && target.GetFinalOutputFieldId() == outputId) target.SetFinalOutputSource(false);
@@ -403,7 +403,7 @@ internal sealed partial class EffectEditingService(IEffectEditingRuntime runtime
             .Where(p => showInternal || !p.Target.HasFlag(EffectTarget.IsNotVisibleInEffectEditor))
             .SelectMany(p => types.GetContext(p.Id).State.Outputs.Keys.Select(key =>
             {
-                string? outputId = p is IMultipleOutputEffectProvider ? key : null;
+                string? outputId = p.HasNamedOutputs() ? key : null;
                 return (Provider: p, OutputId: outputId,
                     Source: outputId is null ? p.Id.ToString() : EffectProviderOutputExtensions.CreateOutputSourceId(p.Id, outputId));
             })).ToArray();
@@ -487,15 +487,15 @@ internal sealed partial class EffectEditingService(IEffectEditingRuntime runtime
         var result = new List<EffectPanelOutput>();
         foreach (var (outputId, field) in provider.GetOutputFields())
         {
-            var source = provider is IMultipleOutputEffectProvider
+            var source = provider.HasNamedOutputs()
                 ? EffectProviderOutputExtensions.CreateOutputSourceId(provider.Id, outputId)
                 : provider.Id.ToString();
             var isFinal = provider.IsFinalOutputSource()
-                && (provider is not IMultipleOutputEffectProvider || provider.GetFinalOutputFieldId() == outputId);
+                && (!provider.HasNamedOutputs() || provider.GetFinalOutputFieldId() == outputId);
             var targets = outputTargets.TryGetValue(source, out var bound) ? new List<EffectPanelOutputTarget>(bound) : [];
             result.Add(new EffectPanelOutput
             {
-                OutputId = provider is IMultipleOutputEffectProvider ? outputId : "",
+                OutputId = provider.HasNamedOutputs() ? outputId : "",
                 FieldType = (types?.GetOutputType(provider, outputId) ?? field.FieldType).ToString(),
                 IsContent = (types?.GetOutputType(provider, outputId) ?? field.FieldType).IsContent(),
                 IsFinal = isFinal,

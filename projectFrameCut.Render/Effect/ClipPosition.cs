@@ -97,7 +97,7 @@ public sealed class SplitClipPositionEffect : IMultipleOutputEffect
     }
 }
 
-public sealed class SplitClipPositionProvider : EffectProviderBase, IMultipleOutputEffectProvider
+public sealed class SplitClipPositionProvider : EffectProviderBase
 {
     public SplitClipPositionProvider() => Name = "Split Clip Position";
     public override bool IsDeterministic => true;
@@ -116,7 +116,7 @@ public sealed class SplitClipPositionProvider : EffectProviderBase, IMultipleOut
             [PrimaryInputAnchorKey] = Field(PrimaryInputAnchorKey, EffectArgumentFieldType.SizeAndPosition, ""),
         };
 
-    public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields =>
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() =>
         new Dictionary<string, EffectArgumentFieldDescriptor>
         {
             ["TargetX"] = Field("TargetX", EffectArgumentFieldType.Integer, "0"),

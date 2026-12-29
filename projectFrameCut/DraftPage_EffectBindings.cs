@@ -791,7 +791,7 @@ public partial class DraftPage
                         {
                             return true;
                         }
-                        return output is null && provider is not IMultipleOutputEffectProvider;
+                        return output is null && !provider.HasNamedOutputs();
                     }
 
                     foreach (var target in providers.Values)
@@ -809,7 +809,7 @@ public partial class DraftPage
                         }
                     }
                     if (provider.IsFinalOutputSource() && (!HasParameter("OutputFieldId") || provider.GetFinalOutputFieldId() == GetString("OutputFieldId")
-                        || provider.GetFinalOutputFieldId() is null && provider is not IMultipleOutputEffectProvider))
+                        || provider.GetFinalOutputFieldId() is null && !provider.HasNamedOutputs()))
                     {
                         provider.SetFinalOutputSource(false);
                     }
@@ -1253,7 +1253,7 @@ public partial class DraftPage
                 if ((provider.Stage != inputStage && !EffectStages.CanReadParameterValue(provider, inputStage, types.GetOutputType(provider, output.Id)))
                     || filterStage && provider.Stage != stage) continue;
                 string sourceId = provider.Id.ToString();
-                if (provider is IMultipleOutputEffectProvider)
+                if (provider.HasNamedOutputs())
                 {
                     sourceId = EffectProviderOutputExtensions.CreateOutputSourceId(provider.Id, output.Id);
                 }

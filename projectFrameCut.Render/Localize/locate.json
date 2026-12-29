@@ -8015,6 +8015,54 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "DisplayName_Effect_LinearRangeFunctionNode",
+        "Value": "\u7ebf\u6027\u533a\u95f4\u51fd\u6570\u8fd0\u7b97",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Effect_LinearRangeFunctionNode",
+        "Value": "\u6839\u636e\u8f93\u5165\u6570\u503c\u547d\u4e2d\u7684\u533a\u95f4\uff0c\u6309 JSON \u914d\u7f6e\u4f9d\u6b21\u6267\u884c\u6570\u5b66\u8fd0\u7b97\u5e76\u8f93\u51fa\u7ed3\u679c\uff1b\u672a\u547d\u4e2d\u4efb\u4f55\u533a\u95f4\u4e14\u6ca1\u6709 Default \u65f6\u539f\u6837\u8fd4\u56de\u8f93\u5165\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Input",
+        "Value": "\u8f93\u5165",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Config",
+        "Value": "\u914d\u7f6e",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Input",
+        "Value": "\u7528\u4e8e\u5339\u914d\u533a\u95f4\u5e76\u53c2\u4e0e\u8fd0\u7b97\u7684\u6570\u5b57\u8f93\u5165\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Config",
+        "Value": "JSON \u5bf9\u8c61\uff0c\u952e\u4e3a\u6570\u503c\u533a\u95f4\uff08\u5982 [0,1)\uff09\u6216 Default\uff0c\u503c\u4e3a\u6309\u987a\u5e8f\u6267\u884c\u7684\u8fd0\u7b97\u6570\u7ec4\u3002",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "en-US": [
@@ -16191,6 +16239,54 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "DisplayName_Effect_LinearRangeFunctionNode",
+        "Value": "Linear range function operation",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Effect_LinearRangeFunctionNode",
+        "Value": "Selects a numeric interval from the JSON config and runs its chained math operations on the input; returns the input unchanged when nothing matches and no Default is provided.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Input",
+        "Value": "Input",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Config",
+        "Value": "Config",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Input",
+        "Value": "Numeric input matched against the configured intervals and fed into the operations.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Config",
+        "Value": "JSON object mapping numeric intervals (such as [0,1)) or Default to ordered operation arrays.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "zh-TW": [
@@ -24358,6 +24454,54 @@
       {
         "Id": "Effect_AudioVolume___Output__",
         "Value": "\u8F38\u51FA\u97F3\u8A0A",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "DisplayName_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:DisplayName_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:Description_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Config()",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -32532,6 +32676,54 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "DisplayName_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:DisplayName_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:Description_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "ko-KR": [
@@ -40701,6 +40893,54 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "DisplayName_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:DisplayName_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:Description_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "fr-FR": [
@@ -48861,6 +49101,54 @@
       {
         "Id": "Effect_AudioVolume___Output__",
         "Value": "Audio de sortie",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "DisplayName_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:DisplayName_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:Description_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Config()",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -57039,6 +57327,54 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "DisplayName_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:DisplayName_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:Description_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "de-DE": [
@@ -65196,6 +65532,54 @@
       {
         "Id": "Effect_AudioVolume___Output__",
         "Value": "Audioausgang",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "DisplayName_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:DisplayName_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:Description_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Config()",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -73360,6 +73744,54 @@
       {
         "Id": "Effect_AudioVolume___Output__",
         "Value": "Audio de salida",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "DisplayName_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:DisplayName_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:Description_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Config()",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -81534,6 +81966,54 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "DisplayName_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:DisplayName_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:Description_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "pl-PL": [
@@ -89699,6 +90179,54 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "DisplayName_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:DisplayName_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:Description_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "pt-BR": [
@@ -97857,6 +98385,54 @@
       {
         "Id": "Effect_AudioVolume___Output__",
         "Value": "\u00C1udio de sa\u00EDda",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "DisplayName_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:DisplayName_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:Description_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Config()",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -106033,6 +106609,54 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "DisplayName_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:DisplayName_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:Description_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "tr-TR": [
@@ -114191,6 +114815,54 @@
       {
         "Id": "Effect_AudioVolume___Output__",
         "Value": "\u00C7\u0131k\u0131\u015F sesi",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "DisplayName_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:DisplayName_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Effect_LinearRangeFunctionNode",
+        "Value": "Unset localization item:Description_Effect_LinearRangeFunctionNode()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Effect_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Effect_LinearRangeFunctionNode_Config()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Input",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Input()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Description_Field_LinearRangeFunctionNode_Config",
+        "Value": "Unset localization item:Description_Field_LinearRangeFunctionNode_Config()",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],

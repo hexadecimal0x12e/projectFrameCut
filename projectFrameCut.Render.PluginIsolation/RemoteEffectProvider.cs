@@ -30,7 +30,11 @@ public class RemoteEffectProvider : IEffectProvider
         Id = Guid.TryParse(descriptor.InstanceId, out var id) ? id : Guid.NewGuid();
         Name = descriptor.Name;
         InFields = descriptor.InputFields.ToDictionary(x => x.Id, ToDescriptor);
-        OutField = ToDescriptor(descriptor.OutputField);
+        OutFields = descriptor.OutputFields.Count > 0
+            ? descriptor.OutputFields.ToDictionary(x => x.Id, ToDescriptor)
+            : !string.IsNullOrWhiteSpace(descriptor.OutputField.Id)
+                ? new Dictionary<string, EffectArgumentFieldDescriptor> { [descriptor.OutputField.Id] = ToDescriptor(descriptor.OutputField) }
+                : new Dictionary<string, EffectArgumentFieldDescriptor>();
         Fields = (descriptor.Fields.Count > 0 ? descriptor.Fields : descriptor.InputFields)
             .Where(x => x.Id != EffectProviderAnchorExtensions.InputKey)
             .ToDictionary(x => x.Id, ToField);
@@ -47,7 +51,7 @@ public class RemoteEffectProvider : IEffectProvider
     public Guid Id { get; set; }
     public string Name { get; set; }
     public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> InFields { get; }
-    public EffectArgumentFieldDescriptor OutField { get; }
+    public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields { get; }
     public Dictionary<string, string> AnchorsBindingState { get; set; } = [];
     public Dictionary<string, IEffectArgumentField> Fields { get; set; }
     public Dictionary<string, object> MetaData { get; set; } = [];
@@ -100,7 +104,7 @@ public class RemoteEffectProvider : IEffectProvider
     private IEffect[] BuildCore<TPicture>(PictureDataFormat format) where TPicture : IPicture
     {
         this.ValidateOutputFields();
-        if (this is IMultipleOutputEffectProvider)
+        if (this.HasNamedOutputs())
         {
             List<IsolationPayloadLease> leases = [];
             try
@@ -232,12 +236,4 @@ public class RemoteEffectProvider : IEffectProvider
                 Remarks = string.IsNullOrEmpty(value.Remarks) ? null : value.Remarks,
             };
     }
-}
-
-public class RemoteMultipleOutputEffectProvider : RemoteEffectProvider, IMultipleOutputEffectProvider
-{
-    public RemoteMultipleOutputEffectProvider(IPluginIsolationSession session, IsolationProviderDescriptor descriptor) : base(session, descriptor)
-        => OutFields = descriptor.OutputFields.ToDictionary(x => x.Id, ToDescriptor);
-
-    public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields { get; }
 }

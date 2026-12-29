@@ -49,7 +49,7 @@ public sealed class ClipValuePassThroughTests
         {
             observe(c);
             return c.Input;
-        }, Port("Amount", input.OutField.FieldType));
+        }, Port("Amount", input.GetSingleOutputField()!.FieldType));
         consumer.SetMainInputSource(IEffectProvider.InputAnchorGUID);
         consumer.SetFieldBinding("Amount", input.Id.ToString());
         consumer.SetFinalOutputSource(true);

@@ -31,7 +31,7 @@ public sealed class ClipArgumentProvider : IEffectProvider
     public Dictionary<string, string> AnchorsBindingState { get; set; } = new();
     public Dictionary<string, object> MetaData { get; set; } = new();
     public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> InFields => descriptors?.ToDictionary(p => p.Key, p => (EffectArgumentFieldDescriptor)p.Value) ?? new();
-    public EffectArgumentFieldDescriptor OutField => new();
+    public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields => new Dictionary<string, EffectArgumentFieldDescriptor>();
     public IReadOnlyDictionary<string, object> StaticValues => staticValues;
 
     public void Attach(IClip clip)

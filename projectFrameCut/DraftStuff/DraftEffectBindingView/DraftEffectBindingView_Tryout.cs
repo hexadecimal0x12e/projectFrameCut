@@ -618,18 +618,21 @@ public partial class DraftEffectBindingView
             .Where(x => !IsTryoutAnchorInput(provider, x.Key))
             .Select(x => (x.Key,
                 EffectProviderUIHelper.FieldName(provider, x.Key, true, x.Desc.DisplayName ?? HumanizePortName(x.Key)),
-                PortTypeHelper.GetTypeColor(x.Desc.FieldType)))
+                PortTypeHelper.GetTypeColor(x.Desc.FieldType),
+                x.Desc.FieldType))
             .ToList();
         var anchorInputs = _tryoutCurrentInputs
             .Where(x => IsTryoutAnchorInput(provider, x.Key))
             .Select(x => (x.Key,
                 EffectProviderUIHelper.FieldName(provider, x.Key, true, x.Desc.DisplayName ?? HumanizePortName(x.Key)),
-                PortTypeHelper.GetTypeColor(x.Desc.FieldType)))
+                PortTypeHelper.GetTypeColor(x.Desc.FieldType),
+                x.Desc.FieldType))
             .ToList();
         var outputs = _tryoutCurrentOutputs
             .Select(x => (x.Key,
                 EffectProviderUIHelper.FieldName(provider, x.Key, false, x.Desc.DisplayName ?? HumanizePortName(x.Key)),
-                PortTypeHelper.GetTypeColor(x.Desc.FieldType)))
+                PortTypeHelper.GetTypeColor(x.Desc.FieldType),
+                x.Desc.FieldType))
             .ToList();
 
         BuildOverlayNodeCard(ProviderNodeName(provider), null, paramInputs, anchorInputs, outputs);
@@ -638,9 +641,9 @@ public partial class DraftEffectBindingView
     private void BuildOverlayNodeCard(
         string title,
         string? subtitle,
-        IReadOnlyList<(string Key, string DisplayName, Color Color)> paramInputs,
-        IReadOnlyList<(string Key, string DisplayName, Color Color)> anchorInputs,
-        IReadOnlyList<(string Key, string DisplayName, Color Color)> outputs,
+        IReadOnlyList<(string Key, string DisplayName, Color Color, EffectArgumentFieldType FieldType)> paramInputs,
+        IReadOnlyList<(string Key, string DisplayName, Color Color, EffectArgumentFieldType FieldType)> anchorInputs,
+        IReadOnlyList<(string Key, string DisplayName, Color Color, EffectArgumentFieldType FieldType)> outputs,
         Color? frameStroke = null,
         double frameStrokeThickness = 2)
     {
@@ -665,15 +668,9 @@ public partial class DraftEffectBindingView
                 MinimumWidthRequest = NodeDefaultWidth,
                 HorizontalOptions = LayoutOptions.Start,
             };
-            foreach (var (key, displayName, color) in paramInputs)
+            foreach (var (key, displayName, color, fieldType) in paramInputs)
             {
-                var dot = new BoxView
-                {
-                    Color = color,
-                    WidthRequest = 9,
-                    HeightRequest = 9,
-                    VerticalOptions = LayoutOptions.Center,
-                };
+                var dot = CreatePortIndicatorView(color, 9, fieldType);
                 dot.SizeChanged += (_, _) => InvalidateTryoutConnections();
                 _tryoutNodeInputPortViews[key] = dot;
 
@@ -708,15 +705,9 @@ public partial class DraftEffectBindingView
             VerticalOptions = LayoutOptions.Center,
             MinimumWidthRequest = anchorInputs.Count > 0 ? PortSize : 0,
         };
-        foreach (var (key, displayName, color) in anchorInputs)
+        foreach (var (key, displayName, color, fieldType) in anchorInputs)
         {
-            var box = new BoxView
-            {
-                Color = color,
-                WidthRequest = PortSize,
-                HeightRequest = PortSize,
-                VerticalOptions = LayoutOptions.Center,
-            };
+            var box = CreatePortIndicatorView(color, PortSize, fieldType);
             box.SizeChanged += (_, _) => InvalidateTryoutConnections();
             _tryoutNodeInputPortViews[key] = box;
 
@@ -740,15 +731,9 @@ public partial class DraftEffectBindingView
             VerticalOptions = LayoutOptions.Center,
             MinimumWidthRequest = outputs.Count > 0 ? PortSize : 0,
         };
-        foreach (var (key, displayName, color) in outputs)
+        foreach (var (key, displayName, color, fieldType) in outputs)
         {
-            var box = new BoxView
-            {
-                Color = color,
-                WidthRequest = PortSize,
-                HeightRequest = PortSize,
-                VerticalOptions = LayoutOptions.Center,
-            };
+            var box = CreatePortIndicatorView(color, PortSize, fieldType);
             box.SizeChanged += (_, _) => InvalidateTryoutConnections();
             _tryoutNodeOutputPortViews[key] = box;
 

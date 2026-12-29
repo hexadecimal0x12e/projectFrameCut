@@ -289,6 +289,8 @@ namespace projectFrameCut.Render.Effect
                     Value = (provider is EffectVariableProvider ? EffectVariableProvider.ConvertValue(descriptor.FieldType.BaseType(), rawValue)
                         : provider is AdvancedMathEffectProvider && (fieldId is "A" or "B" or "C")
                         ? AdvancedMathEffectProvider.ParseNumber(rawValue)
+                        : provider is LinearRangeFunctionNodeEffectProvider && fieldId == LinearRangeFunctionNodeEffectProvider.InputKey
+                        ? LinearRangeFunctionNodeEffectProvider.ParseNumber(rawValue)
                         : descriptor.TypeContract is not null ? EffectFieldTypes.ConvertInput(descriptor.FieldType, rawValue)
                         : descriptor.FieldType.HasFlag(EffectArgumentFieldType.Any)
                         ? rawValue : EffectParamConvert.Normalize(rawValue)) ?? (descriptor.TypeContract is null ? new object() : null!),
@@ -366,7 +368,19 @@ namespace projectFrameCut.Render.Effect
                     IValueProviderEffect? injected = null;
                     try
                     {
-                        injected = source.Build().OfType<IValueProviderEffect>().FirstOrDefault();
+                        var built = source.Build();
+                        injected = built.OfType<IValueProviderEffect>().FirstOrDefault();
+                        if (injected is null && built.OfType<IFullDynamicValueProviderEffect>().FirstOrDefault() is { } fullDynamic
+                            && source.GetSingleOutputField() is { } singleOut)
+                        {
+                            injected = new FullDynamicToStaticValueProviderWrapper(
+                                fullDynamic,
+                                singleOut.FieldType,
+                                singleOut.Id,
+                                source.InFields.ToDictionary(p => p.Key, p => p.Value.FieldType),
+                                singleOut.TypeContract,
+                                source.MetaData);
+                        }
                     }
                     catch
                     {
@@ -1083,7 +1097,7 @@ namespace projectFrameCut.Render.Effect
                     var output = RenderOutputProvider.Ensure(effectProviders);
                     newProvider.SetMainInputSource(output.AnchorsBindingState.GetValueOrDefault(field)
                         ?? (field == RenderOutputProvider.AudioKey ? ValueProviderFrameContext.ClipAudioProviderId : ValueProviderFrameContext.ClipPositionProviderId));
-                    output.SetFieldBinding(field, newProvider is IMultipleOutputEffectProvider
+                    output.SetFieldBinding(field, newProvider.HasNamedOutputs()
                         ? EffectProviderOutputExtensions.CreateOutputSourceId(newProvider.Id, outputs[0].Key) : newProvider.Id.ToString());
                     return;
                 }
@@ -1103,7 +1117,7 @@ namespace projectFrameCut.Render.Effect
                         source = effectProviders.Values.LastOrDefault(p => p.TypeOfEffect == EffectType.AudioMixtureProvider)?.GetFinalOutputSourceId()
                             ?? IEffectProvider.NoConnectionGUID.ToString();
                     newProvider.SetMainInputSource(source);
-                    output.SetFieldBinding(AudioOutputProvider.AudioKey, newProvider is IMultipleOutputEffectProvider
+                    output.SetFieldBinding(AudioOutputProvider.AudioKey, newProvider.HasNamedOutputs()
                         ? EffectProviderOutputExtensions.CreateOutputSourceId(newProvider.Id, outputs[0].Key) : newProvider.Id.ToString());
                     return;
                 }

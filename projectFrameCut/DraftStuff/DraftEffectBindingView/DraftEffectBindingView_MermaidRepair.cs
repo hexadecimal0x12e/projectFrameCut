@@ -164,7 +164,10 @@ public partial class DraftEffectBindingView
                 ports.Add(target);
                 bool invalid = diagnostics.Any(d => d.ProviderId is null || d.ProviderId == p.Id && (d.FieldId is null || d.FieldId == binding.Key)
                     || d.ProviderId == source.NodeId && (d.FieldId is null || d.FieldId == source.Key));
-                connections.Add(new(source, target, invalid ? Colors.OrangeRed : PortTypeHelper.GetTypeColor(MermaidPortType(source)), Thickness: invalid ? 3.5 : 2.5));
+                var sourceType = MermaidPortType(source);
+                var targetType = MermaidPortType(target);
+                var outline = PortTypeHelper.GetCollectionOutlineColor(targetType) ?? PortTypeHelper.GetCollectionOutlineColor(sourceType);
+                connections.Add(new(source, target, invalid ? Colors.OrangeRed : PortTypeHelper.GetTypeColor(sourceType), Thickness: invalid ? 3.5 : 2.5, OutlineColor: outline));
             }
         var problemNodes = diagnostics.Where(d => d.ProviderId.HasValue).Select(d => d.ProviderId!.Value).ToHashSet();
         foreach (var connection in connections.Where(c => c.Color == Colors.OrangeRed))
@@ -180,7 +183,9 @@ public partial class DraftEffectBindingView
             {
                 bool actual = providers.TryGetValue(p.Id, out var provider) && (port.Kind == GraphPortKind.Output
                     ? provider.GetOutputFields().ContainsKey(port.Key) : DynamicEffectBindings.InputFields(provider).ContainsKey(port.Key));
-                return new GraphPort(port.Key, port.Kind, port.Key, actual ? PortTypeHelper.GetTypeColor(MermaidPortType(port)) : Colors.OrangeRed);
+                var portType = MermaidPortType(port);
+                return new GraphPort(port.Key, port.Kind, port.Key, actual ? PortTypeHelper.GetTypeColor(portType) : Colors.OrangeRed,
+                    OutlineColor: actual ? PortTypeHelper.GetCollectionOutlineColor(portType) : null);
             }).ToArray();
             bool invalid = problemNodes.Contains(p.Id) || diagnostics.Any(d => d.ProviderId is null);
             var node = new BindableGraphNode
@@ -197,11 +202,13 @@ public partial class DraftEffectBindingView
         index = 0;
         foreach (var source in _mermaidRepairSources)
         {
+            var srcType = ValueProviderFrameContext.SourceType(source.Key);
             var node = new BindableGraphNode
             {
                 Id = source.Value, DisplayName = source.Key, X = positions.TryGetValue(source.Value, out var point) ? point.X : 20,
                 Y = positions.ContainsKey(source.Value) ? point.Y : 30 + index++ * 150,
-                Ports = [new(EffectProviderAnchorExtensions.OutputKey, GraphPortKind.Output, "", PortTypeHelper.GetTypeColor(ValueProviderFrameContext.SourceType(source.Key)))],
+                Ports = [new(EffectProviderAnchorExtensions.OutputKey, GraphPortKind.Output, "", PortTypeHelper.GetTypeColor(srcType),
+                    OutlineColor: PortTypeHelper.GetCollectionOutlineColor(srcType))],
                 BorderColor = problemNodes.Contains(source.Value) ? Colors.OrangeRed : Colors.Gray,
             };
             AddMermaidRepairNode(node);

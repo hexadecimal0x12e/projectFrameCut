@@ -30,10 +30,10 @@ public sealed class CustomToSpeedVarianceProvider : EffectProviderBase
             with { LocalizedNameKey = "Effect_SpeedVarianceToCustom_OutputLength" },
     };
     protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields() => [];
-    protected override EffectArgumentFieldDescriptor DefineOutField() => Field(SpeedKey, EffectArgumentFieldType.SpeedVariance, "");
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => SingleOutput(Field(SpeedKey, EffectArgumentFieldType.SpeedVariance, ""));
 }
 
-public sealed class SpeedVarianceToCustomProvider : EffectProviderBase, IMultipleOutputEffectProvider
+public sealed class SpeedVarianceToCustomProvider : EffectProviderBase
 {
     public const string ProviderTypeName = "SpeedVarianceToCustom";
     public const string SpeedKey = "Speed";
@@ -54,14 +54,13 @@ public sealed class SpeedVarianceToCustomProvider : EffectProviderBase, IMultipl
             | EffectArgumentFieldType.CanNotBeStatic | EffectArgumentFieldType.NotVisibleInEffectPanel, ""),
     };
     protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields() => [];
-    public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields => new Dictionary<string, EffectArgumentFieldDescriptor>
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => new Dictionary<string, EffectArgumentFieldDescriptor>
     {
         [FrameKey] = Field(FrameKey, EffectArgumentFieldType.UnsignedInteger, "0")
             with { LocalizedNameKey = "Effect_SpeedVarianceToCustom_SourceFrame" },
         [LengthKey] = Field(LengthKey, EffectArgumentFieldType.UnsignedInteger, "0")
             with { LocalizedNameKey = "Effect_SpeedVarianceToCustom_OutputLength" },
     };
-    protected override EffectArgumentFieldDescriptor DefineOutField() => OutFields[FrameKey];
 }
 
 public sealed class SpeedVarianceToCustomEffect : IMultipleOutputEffect

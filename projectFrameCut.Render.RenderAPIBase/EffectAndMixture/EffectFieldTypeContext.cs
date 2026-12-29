@@ -34,7 +34,7 @@ public sealed class EffectProviderTypeState
         var parameterReaders = fields.ToDictionary(p => p.Key, p => ReadParameter(p.Value));
         var descriptors = new ReadOnlyDictionary<string, EffectArgumentFieldDescriptor>(fields.ToDictionary(p => p.Key,
             p => Describe(p.Key, p.Value) with { IsDynamic = p.Value.IsDynamic || IsBound(p.Key) }));
-        var outputs = new ReadOnlyDictionary<string, EffectArgumentFieldDescriptor>(provider.GetOutputFields().ToDictionary(p => p.Key, p => p.Value with { }));
+        var outputs = new ReadOnlyDictionary<string, EffectArgumentFieldDescriptor>(provider.OutFields.ToDictionary(p => p.Key, p => p.Value with { }));
         var metadata = new ReadOnlyDictionary<string, object>(new Dictionary<string, object>(provider.MetaData));
         return () => new()
         {
@@ -173,18 +173,20 @@ public sealed class EffectFieldTypeResolution
         void Resolve(string key, bool input, EffectArgumentFieldDescriptor field)
         {
             var type = field.FieldType;
+            var collectionFlags = field.FieldType & (EffectArgumentFieldType.Array | EffectArgumentFieldType.StringDictionary);
             if (type.HasFlag(EffectArgumentFieldType.Any) || type.IsPicture())
             {
                 try
                 {
                     type = provider.ResolveFieldType(key, input, context);
-                    if (type.BaseType() == EffectArgumentFieldType.Unknown || type.HasFlag(EffectArgumentFieldType.Any)) type = EffectArgumentFieldType.Any;
+                    if ((!type.IsCollection() && type.BaseType() == EffectArgumentFieldType.Unknown) || type.HasFlag(EffectArgumentFieldType.Any))
+                        type = EffectArgumentFieldType.Any | (type & (EffectArgumentFieldType.Array | EffectArgumentFieldType.StringDictionary));
                 }
                 catch (Exception ex)
                 {
                     Logger.Log(ex, $"Resolve {(input ? "input" : "output")} '{key}' on provider {provider.Id}", this);
                     diagnostics.Add(new(provider.Id, "InvalidFieldType", $"Cannot resolve field '{key}' on provider {provider.Id}: {ex.Message}") { FieldId = key });
-                    type = EffectArgumentFieldType.Any;
+                    type = EffectArgumentFieldType.Any | collectionFlags;
                 }
             }
             types[(provider.Id, input, key)] = type;
@@ -361,7 +363,7 @@ public sealed class EffectFieldTypeResolution
             return provider.TryGetOutputField(outputId, out field);
         }
         field = null!;
-        if (provider is IMultipleOutputEffectProvider && outputId is null) return false;
+        if (outputId is null && context.State.Outputs.Count != 1) return false;
         outputId ??= context.State.Outputs.Keys.SingleOrDefault();
         if (outputId is null) return false;
         var key = (provider.Id, outputId);

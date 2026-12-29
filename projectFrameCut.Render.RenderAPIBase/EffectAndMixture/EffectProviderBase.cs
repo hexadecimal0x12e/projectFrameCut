@@ -102,7 +102,7 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
 
         public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> InFields => DefineInFields();
 
-        public EffectArgumentFieldDescriptor OutField => DefineOutField();
+        public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields => DefineOutFields();
 
         public virtual EffectArgumentFieldType ResolveFieldType(string fieldId, bool isInput, EffectFieldTypeContext context) =>
             (isInput ? context.State.Fields : context.State.Outputs).TryGetValue(fieldId, out var field)
@@ -266,7 +266,11 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
             _ => Stage.GetContentType(),
         };
 
-        protected virtual EffectArgumentFieldDescriptor DefineOutField() => Field(OutputAnchorKey, ContentType, "");
+        protected virtual IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() =>
+            SingleOutput(Field(OutputAnchorKey, ContentType, ""));
+
+        protected static IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> SingleOutput(EffectArgumentFieldDescriptor field) =>
+            new Dictionary<string, EffectArgumentFieldDescriptor> { [field.Id] = field };
 
         /// <summary>
         /// A compact helper for subclasses to declare a settable argument field.

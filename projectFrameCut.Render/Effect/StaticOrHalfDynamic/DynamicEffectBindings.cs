@@ -16,8 +16,8 @@ public static class DynamicEffectBindings
             || p.IsRenderingPictureEffect() || p.Target.HasFlag(EffectTarget.ValueProvider))
         || p.Stage is EffectStage.Render or EffectStage.VectorContent && p is not ClipArgumentProvider && p.TypeOfEffect is
         EffectType.NormalEffect or EffectType.ContinuousEffect or EffectType.ClipPositionProvider
-        or EffectType.ContinuousClipPositionProvider or EffectType.NonIPictureOutputValueProvider or EffectType.VectorPictureEffect
-        or EffectType.AudioNormalEffect or EffectType.AudioContinuousEffect;
+        or EffectType.ContinuousClipPositionProvider or EffectType.NonIPictureOutputValueProvider or EffectType.FullDynamicValueProviderEffect
+        or EffectType.VectorPictureEffect or EffectType.AudioNormalEffect or EffectType.AudioContinuousEffect;
 
     public static bool CanBindOutput(IEffectProvider p) => p is not (ClipArgumentProvider or RenderOutputProvider or AudioOutputProvider or EffectVariableWriteProvider or IClipValueEndpointProvider { IsExport: true })
         && (p.Target.HasFlag(EffectTarget.ValueProvider)
@@ -36,7 +36,7 @@ public static class DynamicEffectBindings
     {
         if (providers is null) return false;
         if (providers.Values.Any(p => p is RenderOutputProvider || p.Stage is EffectStage.Render or EffectStage.Composition or EffectStage.SpeedVariance or EffectStage.Parameters)) return true;
-        if (providers.Values.Any(p => p is IClipValueEndpointProvider or IMultipleOutputEffectProvider || p.GetFinalOutputFieldId() is not null
+        if (providers.Values.Any(p => p is IClipValueEndpointProvider || p.HasNamedOutputs() || p.GetFinalOutputFieldId() is not null
             || InputFields(p).Values.Any(f => f.FieldType.HasFlag(EffectArgumentFieldType.Any)
                 || f.TypeContract is not null
                 || f.FieldType.BaseType() == EffectArgumentFieldType.AudioSample)
@@ -49,10 +49,10 @@ public static class DynamicEffectBindings
         var consumers = new Dictionary<string, int>();
         foreach (var p in providers.Values.Where(IsGraphProvider))
         {
-            if (p is IMultipleOutputEffectProvider) return true;
+            if (p.HasNamedOutputs()) return true;
             var fields = InputFields(p);
             if ((p.TypeOfEffect is EffectType.NormalEffect or EffectType.ContinuousEffect)
-                && (!p.HasMainPictureInput() || !p.OutField.FieldType.IsContent())) return true;
+                && (!p.HasMainPictureInput() || !(p.GetSingleOutputField()?.FieldType.IsContent() ?? false))) return true;
             if (fields.TryGetValue(EffectProviderAnchorExtensions.InputKey, out var main)
                 && (!main.FieldType.IsContent() || p.TypeOfEffect == EffectType.NonIPictureOutputValueProvider)) return true;
             if (fields.Any(x => x.Key != EffectProviderAnchorExtensions.InputKey && x.Value.FieldType.IsContent())) return true;
@@ -257,18 +257,18 @@ public static class DynamicEffectBindings
             if (p.TypeOfEffect == EffectType.MixtureProvider
                 && (!fields.TryGetValue(MixtureProviderBase.UpperInputKey, out var upper) || !upper.FieldType.HasFlag(EffectArgumentFieldType.IPicture)
                     || !fields.TryGetValue(MixtureProviderBase.LowerInputKey, out var lower) || !lower.FieldType.HasFlag(EffectArgumentFieldType.IPicture)
-                    || !p.OutField.FieldType.HasFlag(EffectArgumentFieldType.IPicture)))
+                    || !(p.GetSingleOutputField()?.FieldType.HasFlag(EffectArgumentFieldType.IPicture) ?? false)))
                 errors.Add(new(p.Id, "InvalidMixturePorts", $"Mixture {p.Id} must declare upper and lower picture inputs and a picture output."));
             if (p.TypeOfEffect == EffectType.AudioMixtureProvider
                 && (!fields.TryGetValue(AudioMixtureProviderBase.UpperInputKey, out var upperAudio) || !upperAudio.FieldType.HasFlag(EffectArgumentFieldType.AudioSample)
                     || !fields.TryGetValue(AudioMixtureProviderBase.LowerInputKey, out var lowerAudio) || !lowerAudio.FieldType.HasFlag(EffectArgumentFieldType.AudioSample)
-                    || !p.OutField.FieldType.HasFlag(EffectArgumentFieldType.AudioSample)))
+                    || !(p.GetSingleOutputField()?.FieldType.HasFlag(EffectArgumentFieldType.AudioSample) ?? false)))
                 errors.Add(new(p.Id, "InvalidAudioMixturePorts", $"Audio mixture {p.Id} must declare upper and lower audio inputs and an audio output."));
-            if (p is IMultipleOutputEffectProvider multiple)
+            if (p.HasNamedOutputs())
             {
                 if (!IsGraphProvider(p) && !CanInlineValue(p, providers, types: types))
                     errors.Add(new(p.Id, "UnsupportedMultipleOutputStage", $"Provider {p.Id} cannot produce values in stage {p.Stage}."));
-                if (multiple.OutFields.Count == 0 || multiple.OutFields.Any(x => string.IsNullOrWhiteSpace(x.Key) || x.Key != x.Value.Id))
+                if (p.OutFields.Count == 0 || p.OutFields.Any(x => string.IsNullOrWhiteSpace(x.Key) || x.Key != x.Value.Id))
                     errors.Add(new(p.Id, "InvalidOutputPorts", $"Provider {p.Id} must declare nonempty output IDs matching their descriptors."));
             }
             bool WrongContent(EffectArgumentFieldType type) =>
@@ -378,7 +378,7 @@ public static class DynamicEffectBindings
             if (!outputs.TryGetValue(key, out var value))
                 throw new InvalidOperationException($"Provider {provider.Id} returned a missing output '{key}', frame {frame}.");
             if (ReferenceEquals(value, EffectBranchState.Inactive)) continue;
-            if (provider is IMultipleOutputEffectProvider && types.GetOutputType(provider, key).HasFlag(EffectArgumentFieldType.Any))
+            if (provider.HasNamedOutputs() && types.GetOutputType(provider, key).HasFlag(EffectArgumentFieldType.Any))
             {
                 if (value is null && field.FieldType.HasFlag(EffectArgumentFieldType.Mandatory))
                     throw new InvalidOperationException($"Provider {provider.Id} returned no value for mandatory output '{key}', frame {frame}.");
@@ -390,10 +390,10 @@ public static class DynamicEffectBindings
 
     public static void ValidateMultipleOutputEffects(IEffectProvider provider, IEffect[] effects)
     {
-        if (provider is IMultipleOutputEffectProvider && (effects.Length == 0 || effects[^1] is not IMultipleOutputEffect
-            || effects.Take(effects.Length - 1).Any(e => e is IMultipleOutputEffect)))
+        if (provider.HasNamedOutputs() && (effects.Length == 0 || effects[^1] is not (IMultipleOutputEffect or IFullDynamicValueProviderEffect)
+            || effects.Take(effects.Length - 1).Any(e => e is IMultipleOutputEffect or IFullDynamicValueProviderEffect)))
             throw new InvalidOperationException($"Provider {provider.Id} must end with exactly one multiple-output effect.");
-        if (provider is not IMultipleOutputEffectProvider && effects.Any(e => e is IMultipleOutputEffect))
+        if (!provider.HasNamedOutputs() && effects.Any(e => e is IMultipleOutputEffect))
             throw new InvalidOperationException($"Provider {provider.Id} must declare its multiple output ports.");
     }
 }

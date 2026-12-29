@@ -55,7 +55,7 @@ public static class DynamicEffectCalculation
     {
         "dynamic" => true,
         "original" => false,
-        _ => bool.TryParse(Setting(EnabledSetting), out var enabled) && enabled,
+        _ => !bool.TryParse(Setting(EnabledSetting), out var enabled) || enabled,
     };
     public static bool HasTypeErrors(EffectFieldTypeResolution types, IReadOnlyDictionary<string, object>? data) =>
         types.Diagnostics.Any(d => d.Code != "BindingCycle" || !Enabled(data));

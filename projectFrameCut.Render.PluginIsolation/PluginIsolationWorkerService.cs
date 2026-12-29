@@ -120,6 +120,7 @@ internal sealed partial class PluginIsolationWorkerService(
                     RenderOperation.IsolationGetClipPosition => GetClipPosition(request),
                     RenderOperation.IsolationGetEffectValue => GetEffectValue(request),
                     RenderOperation.IsolationFullDynamicEffect => await ComputeFullDynamicEffectAsync(request, cancellationToken).ConfigureAwait(false),
+                    RenderOperation.IsolationReadDynamicCollectionItem => await ReadDynamicCollectionItemAsync(request, cancellationToken).ConfigureAwait(false),
                     RenderOperation.IsolationComputeEffect => await ComputeEffectAsync(request, cancellationToken).ConfigureAwait(false),
                     RenderOperation.IsolationShutdown => Shutdown(request),
                     _ => UnsupportedOperation(request),
@@ -1277,9 +1278,6 @@ internal sealed partial class PluginIsolationWorkerService(
         foreach (var item in _objects.Values.OfType<IDisposable>())
             try { item.Dispose(); } catch { }
         _objects.Clear();
-        foreach (var invocation in fullDynamicInvocations.Values)
-            try { invocation.Dispose(); } catch { }
-        fullDynamicInvocations.Clear();
         try { _plugin?.OnClosing(); } catch { }
         if (_pluginDependencyResolver is not null) AppDomain.CurrentDomain.AssemblyResolve -= _pluginDependencyResolver;
         if (_plugin is not null) IPluginBase.EffectImplementations.Unregister(_plugin.PluginID);
@@ -1367,10 +1365,10 @@ internal sealed partial class PluginIsolationWorkerService(
             Name = provider.Name,
             InputFields = provider.InFields.Select(x => DescribeField(x.Value)).ToList(),
             Fields = provider.Fields.Values.Select(DescribeField).ToList(),
-            OutputField = provider is IMultipleOutputEffectProvider ? new() : DescribeField(provider.OutField),
-            HasMultipleOutputs = provider is IMultipleOutputEffectProvider,
+            OutputField = provider.GetSingleOutputField() is { } singleOut ? DescribeField(singleOut) : new(),
+            HasMultipleOutputs = provider.HasNamedOutputs(),
             HasKeyFrames = provider is IKeyFramedEffectProvider,
-            OutputFields = provider.GetOutputFields().Values.Select(DescribeField).ToList(),
+            OutputFields = provider.OutFields.Values.Select(DescribeField).ToList(),
             SupportedImplementTypes = provider.SupportsImplementTypes.Select(x => (int)x).ToList(),
             DefaultImplementType = (int)provider.DefaultImplementType,
         };

@@ -293,7 +293,7 @@ internal static class ProjectModeEditingService
         {
             if (EffectProviderOutputExtensions.TryParseOutputSourceId(provider.GetMainInputSource(), out var sourceId, out _) && sourceId == providerId)
             {
-                if (removedProvider is IMultipleOutputEffectProvider) provider.DisconnectMainInput();
+                if (removedProvider.HasNamedOutputs()) provider.DisconnectMainInput();
                 else provider.SetMainInputSource(upstream);
             }
             foreach (var binding in provider.EnumerateFieldBindings().Where(binding =>
@@ -471,7 +471,7 @@ internal static class ProjectModeEditingService
             ["FromValue"] = JsonSerializer.SerializeToElement(RequiredSingle(arguments, "fromValue")),
             ["ToValue"] = JsonSerializer.SerializeToElement(RequiredSingle(arguments, "toValue")),
         });
-        if (!ArePortTypesCompatible(animation.OutField.FieldType, targetField.FieldType)) throw new ArgumentException("The animation output is incompatible with the target field.");
+        if (!ArePortTypesCompatible(animation.GetSingleOutputField()!.FieldType, targetField.FieldType)) throw new ArgumentException("The animation output is incompatible with the target field.");
         target.SetFieldBinding(fieldId, animation.Id.ToString());
         CommitProviders(clip, providers);
         return new { target = DescribeProvider(target.TypeName, target, providers), animation = DescribeProvider(animation.TypeName, animation, providers) };
@@ -881,7 +881,7 @@ internal static class ProjectModeEditingService
                 ? configuredImplementType?.ToString()
                 : null,
             inputPorts = provider.InFields.Values.Select(field => DescribeDescriptor(field, types.GetInputType(provider, field.Id), types.GetInputContract(provider, field.Id))).ToArray(),
-            outputPort = provider is IMultipleOutputEffectProvider ? null : DescribeDescriptor(provider.OutField, types.GetOutputType(provider), types.GetOutputContract(provider)),
+            outputPort = provider.HasNamedOutputs() || provider.GetSingleOutputField() is not { } singleOut ? null : DescribeDescriptor(singleOut, types.GetOutputType(provider), types.GetOutputContract(provider)),
             outputPorts = provider.GetOutputFields().Values.Select(field => DescribeDescriptor(field, types.GetOutputType(provider, field.Id), types.GetOutputContract(provider, field.Id))).ToArray(),
             finalOutputFieldId = provider.GetFinalOutputFieldId(),
             fields = provider.Fields.Values.Select(field => new

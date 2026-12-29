@@ -272,6 +272,18 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
         SpeedVariance = 1 << 26,
 
         /// <summary>
+        /// Indicates that the field carries an array of dynamic payloads (<see cref="IFullDynamicValueProviderEffect.ValueProviderFieldPayload"/>[]).
+        /// Combine with a base element type (e.g. <see cref="Integer"/> | <see cref="Array"/>) or with <see cref="Any"/> / <see cref="Unknown"/>.
+        /// </summary>
+        Array = 1 << 27,
+
+        /// <summary>
+        /// Indicates that the field carries a string-keyed dictionary of dynamic payloads (<see cref="Dictionary{TKey, TValue}"/> of <see langword="string"/> to <see cref="IFullDynamicValueProviderEffect.ValueProviderFieldPayload"/>).
+        /// Mutually exclusive with <see cref="Array"/>; combine with a base value type (e.g. <see cref="Numeric"/> | <see cref="StringDictionary"/>) or with <see cref="Any"/> / <see cref="Unknown"/>.
+        /// </summary>
+        StringDictionary = 1 << 28,
+
+        /// <summary>
         /// A custom port carrying <see cref="CustomEffectPortValue"/> under <see cref="IEffectArgumentField.TypeContract"/>.
         /// </summary>
         /// <remarks>

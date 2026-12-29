@@ -25,7 +25,7 @@ public sealed class AudioOutputProvider : EffectProviderBase
         [AudioKey] = Field(AudioKey, EffectArgumentFieldType.AudioSample, ""),
     };
     protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields() => [];
-    protected override EffectArgumentFieldDescriptor DefineOutField() => new();
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => new Dictionary<string, EffectArgumentFieldDescriptor>();
     public override IEffect[] Build() => [];
 
     public static AudioOutputProvider Ensure(IDictionary<Guid, IEffectProvider> providers)

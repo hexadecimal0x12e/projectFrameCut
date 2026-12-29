@@ -182,6 +182,7 @@ public enum RenderOperation
     [ProtoEnum] IsolationCreateVirtualVideoSource = 2069,
     [ProtoEnum] IsolationInitVirtualVideoSource = 2070,
     [ProtoEnum] IsolationGenerateVirtualVideoFrame = 2071,
+    [ProtoEnum] IsolationReadDynamicCollectionItem = 2072,
 
     [ProtoEnum] ForceCollect = int.MaxValue - 1,
     [ProtoEnum] TestingBackendCrash = int.MaxValue,

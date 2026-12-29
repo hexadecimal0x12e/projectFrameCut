@@ -11,7 +11,7 @@ public partial class DraftEffectBindingView
     private void AddContentNodes()
     {
         if (_clip is null || !HasContentStage || !IsSourceOutputEnabled("content")) return;
-        if (_stage != EffectStage.Composition && !_nodes.ContainsKey(IEffectProvider.InputAnchorGUID))
+        if (!HideRenderContentSource && !_nodes.ContainsKey(IEffectProvider.InputAnchorGUID))
         {
             bool inputHasPosition = _clip.ExtraData.ContainsKey(StagePositionKey("input", "X")) || _clip.ExtraData.ContainsKey(ExtraDataInputXKey);
             var inputX = GetExtraDataDouble(StagePositionKey("input", "X"), GetExtraDataDouble(ExtraDataInputXKey, 50));

@@ -31,7 +31,7 @@ public sealed class IfConditionNodeEffectProvider : EffectProviderBase
             ["FalseValue"] = Field("FalseValue", EffectArgumentFieldType.Any, ""),
         };
 
-    protected override EffectArgumentFieldDescriptor DefineOutField() => Field(OutputAnchorKey, EffectArgumentFieldType.Any, "");
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => SingleOutput(Field(OutputAnchorKey, EffectArgumentFieldType.Any, ""));
 
     public override object? ResolveDataFormat(string fieldId, bool isInput, EffectFieldTypeContext context)
     {

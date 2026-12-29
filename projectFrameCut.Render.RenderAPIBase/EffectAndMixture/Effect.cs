@@ -179,6 +179,7 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
                 return EffectPictureProcessing.Compute(this, context);
             return this switch
             {
+                IFullDynamicValueProviderEffect fullDynamic => ComputeFullDynamic(fullDynamic, context),
                 IMultipleOutputEffect multiple => multiple.ComputeOutputs(context),
                 IVectorPictureEffect vector when context.Input is projectFrameCut.Drawing.Vector.VectorPicture picture => vector.Process(picture, context.Progress),
                 IValueProviderEffect value => value.GetGetter()(),
@@ -193,6 +194,50 @@ namespace projectFrameCut.Render.RenderAPIBase.EffectAndMixture
                 INormalEffect normal when context.Input is IPicture picture => normal.Render(picture, context.TargetWidth, context.TargetHeight),
                 _ => throw new NotSupportedException($"Effect '{TypeName}' does not support automated processing in such case. Override Compute(EffectExecutionContext context) to handle it."),
             };
+        }
+
+        private static object? ComputeFullDynamic(IFullDynamicValueProviderEffect fullDynamic, EffectExecutionContext context)
+        {
+            var inputs = new List<IFullDynamicValueProviderEffect.DynamicValueProviderEffectFieldDescriptor>(context.Parameters.Count + 1);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (key, value) in context.Parameters)
+            {
+                seen.Add(key);
+                var type = context.InputTypes.TryGetValue(key, out var declared) ? declared : EffectFieldTypes.InferValueType(value);
+                var normalized = value is string { Length: 0 } && (type.HasFlag(EffectArgumentFieldType.Any) || type.IsContent())
+                    ? null
+                    : value;
+                inputs.Add(new(key, type, ValueProviderFieldPayloadHelper.FromObject(normalized, DynamicValueProviderInactiveReason.Unconnected)));
+            }
+            if (context.Input is not null && seen.Add(context.PrimaryInput))
+            {
+                var type = context.InputTypes.TryGetValue(context.PrimaryInput, out var declared) ? declared : EffectFieldTypes.InferValueType(context.Input);
+                inputs.Add(new(context.PrimaryInput, type, ValueProviderFieldPayloadHelper.FromObject(context.Input, DynamicValueProviderInactiveReason.Unconnected)));
+            }
+            var outputs = fullDynamic.Evaluate(context, inputs.ToArray());
+            if (outputs.Length == 0) return null;
+            if (outputs.Length == 1)
+            {
+                if (ValueProviderFieldPayloadHelper.IsFailed(outputs[0].Payload, out var failed))
+                {
+                    if (failed.Exception is not null)
+                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failed.Exception).Throw();
+                    throw new InvalidOperationException(failed.Message);
+                }
+                return ValueProviderFieldPayloadHelper.ToObject(outputs[0].Payload);
+            }
+            var dict = new Dictionary<string, object?>(outputs.Length, StringComparer.Ordinal);
+            foreach (var output in outputs)
+            {
+                if (ValueProviderFieldPayloadHelper.IsFailed(output.Payload, out var failed))
+                {
+                    if (failed.Exception is not null)
+                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failed.Exception).Throw();
+                    throw new InvalidOperationException(failed.Message);
+                }
+                dict[output.Key] = ValueProviderFieldPayloadHelper.ToObject(output.Payload);
+            }
+            return dict;
         }
     }
 

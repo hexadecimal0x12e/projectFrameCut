@@ -9,7 +9,7 @@ using System.Linq;
 
 namespace projectFrameCut.Render.Effect;
 
-public sealed class SplitPictureChannelsEffectProvider : EffectProviderBase, IMultipleOutputEffectProvider
+public sealed class SplitPictureChannelsEffectProvider : EffectProviderBase
 {
     public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.Render];
 
@@ -25,7 +25,7 @@ public sealed class SplitPictureChannelsEffectProvider : EffectProviderBase, IMu
     public override EffectType TypeOfEffect => EffectType.NormalEffect;
     public override EffectTarget Target => EffectTarget.Video;
 
-    public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields => ChannelIds.ToDictionary(
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => ChannelIds.ToDictionary(
         id => id,
         id => Field(id, EffectArgumentFieldType.IPicture, "", remarks: $"Isolated {id} channel."));
 
@@ -42,9 +42,8 @@ public sealed class SplitPictureChannelsEffectProvider : EffectProviderBase, IMu
 
     protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields() => [];
 
-    public new IEffect[] Build() => [new SplitPictureChannelsEffect()];
+    public override IEffect[] Build() => [new SplitPictureChannelsEffect()];
     public override IEffect[] Build<TPicture>() => [new SplitPictureChannelsEffect<TPicture>()];
-    IEffect[] IEffectProvider.Build() => Build();
 }
 
 public class SplitPictureChannelsEffect : SplitPictureChannelsEffect<IPicture> { }

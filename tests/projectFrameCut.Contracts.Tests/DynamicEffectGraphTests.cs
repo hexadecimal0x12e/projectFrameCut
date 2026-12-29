@@ -32,7 +32,7 @@ public sealed class DynamicEffectGraphTests
         protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields() => fields;
         protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() => input is { } type
             ? new Dictionary<string, EffectArgumentFieldDescriptor> { [PrimaryInputAnchorKey] = Field(PrimaryInputAnchorKey, type, "") } : new();
-        protected override EffectArgumentFieldDescriptor DefineOutField() => Field(OutputAnchorKey, output, "");
+        protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => SingleOutput(Field(OutputAnchorKey, output, ""));
         public new IEffect[] Build()
         {
             Builds++;

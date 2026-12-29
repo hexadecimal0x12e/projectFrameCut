@@ -603,28 +603,69 @@ public sealed class IsolationEffectComputeRequest
 }
 
 [ProtoContract]
+public enum IsolationFullDynamicFieldKind
+{
+    [ProtoEnum] Value = 0,
+    [ProtoEnum] Picture = 1,
+    [ProtoEnum] Audio = 2,
+    [ProtoEnum] CustomContract = 3,
+    [ProtoEnum] Inactive = 4,
+    [ProtoEnum] Failed = 5,
+    [ProtoEnum] Array = 6,
+    [ProtoEnum] StringDictionary = 7,
+    [ProtoEnum] ReadOnlyArray = 8,
+    [ProtoEnum] ReadOnlyStringDictionary = 9,
+}
+
+[ProtoContract]
+public sealed class IsolationFullDynamicField
+{
+    [ProtoMember(1)] public string Key { get; set; } = "";
+    [ProtoMember(2)] public int FieldType { get; set; }
+    [ProtoMember(3)] public IsolationFullDynamicFieldKind PayloadKind { get; set; }
+    [ProtoMember(4)] public IsolationValue Value { get; set; } = new();
+    [ProtoMember(5)] public IsolationPayloadReference? Picture { get; set; }
+    [ProtoMember(6)] public IsolationAudioSamplesResponse? Audio { get; set; }
+    [ProtoMember(7)] public string ContractId { get; set; } = "";
+    [ProtoMember(8)] public string ContractDataJson { get; set; } = "";
+    [ProtoMember(9)] public int InactiveReason { get; set; }
+    [ProtoMember(10)] public string ErrorMessage { get; set; } = "";
+    [ProtoMember(11)] public List<IsolationFullDynamicField> ArrayItems { get; set; } = [];
+    [ProtoMember(12)] public Dictionary<string, IsolationFullDynamicField> DictionaryItems { get; set; } = [];
+    [ProtoMember(13)] public long AccessorObjectId { get; set; }
+}
+
+[ProtoContract]
+public sealed class IsolationReadDynamicCollectionItemRequest
+{
+    [ProtoMember(1)] public long ObjectId { get; set; }
+    [ProtoMember(2)] public bool IsStringKey { get; set; }
+    [ProtoMember(3)] public int IntKey { get; set; }
+    [ProtoMember(4)] public string StringKey { get; set; } = "";
+    [ProtoMember(5)] public int FieldType { get; set; }
+}
+
+[ProtoContract]
+public sealed class IsolationReadDynamicCollectionItemResponse
+{
+    [ProtoMember(1)] public IsolationFullDynamicField Item { get; set; } = new();
+}
+
+[ProtoContract]
 public sealed class IsolationFullDynamicRequest
 {
-    [ProtoMember(1)] public bool Inspect { get; set; }
-    [ProtoMember(2)] public string Port { get; set; } = "";
-    [ProtoMember(3)] public Dictionary<string, int> InputStates { get; set; } = [];
-    [ProtoMember(4)] public Dictionary<string, string> InputErrors { get; set; } = [];
-    [ProtoMember(5)] public Dictionary<string, int> OutputTypes { get; set; } = [];
-    [ProtoMember(6)] public Dictionary<string, IsolationValue> Metadata { get; set; } = [];
-    [ProtoMember(7)] public Dictionary<string, IsolationValue> Variables { get; set; } = [];
-    [ProtoMember(8)] public Dictionary<string, IsolationPortTypeContract> OutputContracts { get; set; } = [];
-    [ProtoMember(9)] public string InvocationId { get; set; } = "";
-    [ProtoMember(10)] public bool Release { get; set; }
+    [ProtoMember(1)] public List<IsolationFullDynamicField> Inputs { get; set; } = [];
+    [ProtoMember(2)] public Dictionary<string, int> OutputTypes { get; set; } = [];
+    [ProtoMember(3)] public Dictionary<string, IsolationPortTypeContract> OutputContracts { get; set; } = [];
+    [ProtoMember(4)] public Dictionary<string, IsolationValue> Metadata { get; set; } = [];
+    [ProtoMember(5)] public Dictionary<string, IsolationValue> Variables { get; set; } = [];
 }
 
 [ProtoContract]
 public sealed class IsolationFullDynamicResponse
 {
-    [ProtoMember(1)] public Dictionary<string, int> OutputStates { get; set; } = [];
-    [ProtoMember(2)] public Dictionary<string, string> Messages { get; set; } = [];
-    [ProtoMember(3)] public Dictionary<string, int> OutputTypes { get; set; } = [];
-    [ProtoMember(4)] public List<string> RequestedInputs { get; set; } = [];
-    [ProtoMember(5)] public Dictionary<string, IsolationValue> VariableWrites { get; set; } = [];
+    [ProtoMember(1)] public List<IsolationFullDynamicField> Outputs { get; set; } = [];
+    [ProtoMember(2)] public Dictionary<string, IsolationValue> VariableWrites { get; set; } = [];
 }
 
 [ProtoContract]

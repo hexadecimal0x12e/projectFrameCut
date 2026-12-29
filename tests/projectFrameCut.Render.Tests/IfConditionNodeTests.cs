@@ -98,7 +98,7 @@ public sealed class IfConditionNodeTests
         target.SetFieldBinding("FalseValue", source.Id.ToString());
         consumer.SetMainInputSource(target.Id);
         consumer.SetFinalOutputSource(true);
-        Assert.AreEqual(EffectArgumentFieldType.Any, target.OutField.FieldType);
+        Assert.AreEqual(EffectArgumentFieldType.Any, target.GetSingleOutputField()!.FieldType);
         Assert.AreEqual(EffectArgumentFieldType.Long, new EffectFieldTypeResolution(Providers(target, condition, source, consumer)).GetOutputType(target));
         Assert.IsFalse(EffectBindingHelper.SerializeProvider(target).StaticFields!.ContainsKey("OutputType"));
         using var graph = Graph(target, condition, source, consumer);

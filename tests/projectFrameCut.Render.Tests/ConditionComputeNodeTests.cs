@@ -375,7 +375,7 @@ public sealed class ConditionComputeNodeTests
             var dtos = new[] { EffectBindingHelper.SerializeProvider(gate), EffectBindingHelper.SerializeProvider(join) };
             var restored = EffectBindingHelper.MigrateToEffectProviders(JsonSerializer.Deserialize<EffectProviderJSONStructure[]>(JsonSerializer.Serialize(dtos)), null, out var diagnostics);
             Assert.AreEqual(0, diagnostics.Count);
-            Assert.IsInstanceOfType<IMultipleOutputEffectProvider>(restored[gate.Id]);
+            Assert.IsTrue(restored[gate.Id].HasNamedOutputs());
             Assert.AreEqual(Output(gate, true), restored[join.Id].GetMainInputSource());
             Assert.IsTrue(restored[join.Id].TryGetFieldBinding("DefaultValue", out var fallback));
             Assert.AreEqual(Output(gate, false), fallback);

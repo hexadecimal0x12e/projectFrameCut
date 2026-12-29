@@ -80,7 +80,7 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                 foreach (var effect in node.Effects) frame.AfterNode?.Invoke(effect, imported);
                 return new(imported, initialPosition, preserveAspect);
             }
-            bool multiple = provider is IMultipleOutputEffectProvider;
+            bool multiple = provider.HasNamedOutputs();
             if (multiple && (!node.Enabled || node.Effects.Length == 0 || !frame.EffectProgress(node.Effects[^1]).HasValue))
                 return new(null, initialPosition, preserveAspect, new Dictionary<string, object?>());
             bool useDefault = provider is IsUpstreamAvailableOrDefaultEffectProvider;
@@ -164,13 +164,17 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                         if (ReferenceEquals(resolved, EffectBranchState.Inactive)) return frame.CreateInactive(node);
                         if (provider is EqualityComparisonNodeEffectProvider && (key is "A" or "B")
                             && string.IsNullOrEmpty(binding) && StaticValue(field) is { } staticOperand) resolved = staticOperand;
+                        var fallback = provider.TypeOfEffect == EffectType.MixtureProvider && key == MixtureProviderBase.ContentPositionKey
+                            ? null : frame.Fallback(field);
+                        if (fallback is string { Length: 0 } && (field.FieldType.IsCollection() || field.FieldType.HasFlag(EffectArgumentFieldType.Any)))
+                            fallback = null;
                         parameter = key == selectedKey || provider is EqualityComparisonNodeEffectProvider && (key is "A" or "B")
-                            ? resolved : resolved ?? (provider.TypeOfEffect == EffectType.MixtureProvider && key == MixtureProviderBase.ContentPositionKey
-                                ? null : frame.Fallback(field));
+                            ? resolved : resolved ?? fallback;
                     }
                     // Preserve operand types for numeric comparison and overload selection.
                     if (!(provider is NumericComparisonNodeEffectProvider && (key is "A" or "B")
-                        || provider is AdvancedMathEffectProvider && (key is "A" or "B" or "C")))
+                        || provider is AdvancedMathEffectProvider && (key is "A" or "B" or "C")
+                        || provider is LinearRangeFunctionNodeEffectProvider && key == LinearRangeFunctionNodeEffectProvider.InputKey))
                         parameter = EffectFieldTypes.ConvertInput(field.FieldType, parameter, false);
                     if (parameter is IHwAccelPicture hardwareParameter) frame.Track(hardwareParameter);
                     frame.Types.ValidateValue(provider, key, true, field, parameter, frame.Frame);
@@ -198,12 +202,21 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                     }
                     var effectInput = value;
                     IRenderContext.CurrentFrameBuffer = value as IPicture;
+                    var outputTypes = provider.OutFields.Keys.ToDictionary(
+                        outKey => outKey,
+                        outKey => frame.Types.GetOutputType(provider, outKey),
+                        StringComparer.Ordinal);
+                    var outputContracts = provider.OutFields.Keys.ToDictionary(
+                        outKey => outKey,
+                        outKey => frame.Types.GetOutputContract(provider, outKey),
+                        StringComparer.Ordinal);
                     var context = new EffectExecutionContext
                     {
                         Input = value, Parameters = parameters, Clip = frame.Clip, FrameIndex = frame.Frame,
                         AudioSampleIndex = frame.AudioOffset(), Progress = nodeProgress, ClipProgress = frame.Progress,
                         TargetWidth = width, TargetHeight = height, RelativeWidth = relativeWidth, RelativeHeight = relativeHeight,
                         CancellationToken = cancellationToken, InputTypes = inputTypes,
+                        OutputTypes = outputTypes, OutputContracts = outputContracts,
                     };
                     object? computed;
                     object? Compute()
@@ -241,7 +254,7 @@ internal sealed class DynamicEffectNodeEvaluator(DynamicEffectFrame frame, Guid 
                     computed = frame.Stage != EffectStage.SpeedVariance && effect is not (IMixture or IAudioMixture) && FrameHashContext.Current is { } hashes
                         ? hashes.ComputeEffect(effect, context, Compute, provider.IsDeterministic, provider, effectIndex)
                         : Compute();
-                    if (effect is IMultipleOutputEffect)
+                    if (effect is IMultipleOutputEffect || multiple && effect is IFullDynamicValueProviderEffect)
                     {
                         outputs = computed as IReadOnlyDictionary<string, object?>
                             ?? throw new InvalidOperationException($"Provider {id} returned no output map.");

@@ -6,7 +6,7 @@ using System.Numerics;
 
 namespace projectFrameCut.Render.Effect;
 
-public sealed class PictureChannelAverageEffectProvider : EffectProviderBase, IMultipleOutputEffectProvider
+public sealed class PictureChannelAverageEffectProvider : EffectProviderBase
 {
     public override IReadOnlyList<EffectStage> SupportedStages => EffectStages.Values;
 
@@ -20,7 +20,7 @@ public sealed class PictureChannelAverageEffectProvider : EffectProviderBase, IM
     public override EffectType TypeOfEffect => EffectType.NormalEffect;
     public override EffectTarget Target => EffectTarget.Pipeline | EffectTarget.ValueProvider;
 
-    public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields => new Dictionary<string, EffectArgumentFieldDescriptor>
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => new Dictionary<string, EffectArgumentFieldDescriptor>
     {
         ["R"] = Field("R", EffectArgumentFieldType.Numeric, "0", remarks: "Mean red channel value in the input's original range."),
         ["G"] = Field("G", EffectArgumentFieldType.Numeric, "0", remarks: "Mean green channel value in the input's original range."),

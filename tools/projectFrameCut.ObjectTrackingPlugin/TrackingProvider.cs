@@ -3,7 +3,7 @@ using projectFrameCut.Shared;
 
 namespace projectFrameCut.ObjectTrackingPlugin;
 
-internal sealed class TrackingProvider : EffectProviderBase, IMultipleOutputEffectProvider
+internal sealed class TrackingProvider : EffectProviderBase
 {
     public const string ProviderType = "ObjectTracking";
     public static readonly EffectPortTypeContract TargetContract = new(TrackingPlugin.PluginId + ".target.v1", "Tracked object");
@@ -29,7 +29,7 @@ internal sealed class TrackingProvider : EffectProviderBase, IMultipleOutputEffe
             ["CanvasCoordinates"] = Field("CanvasCoordinates", EffectArgumentFieldType.Boolean, "true"),
             ["ImagePlacement"] = Field("ImagePlacement", EffectArgumentFieldType.SizeAndPosition, "", remarks: "Optional image placement in project coordinates; defaults to the full canvas."),
         };
-    public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields => new Dictionary<string, EffectArgumentFieldDescriptor>
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => new Dictionary<string, EffectArgumentFieldDescriptor>
     {
         ["Position"] = Field("Position", EffectArgumentFieldType.SizeAndPosition, ""),
         ["Found"] = Field("Found", EffectArgumentFieldType.Boolean, "false"),

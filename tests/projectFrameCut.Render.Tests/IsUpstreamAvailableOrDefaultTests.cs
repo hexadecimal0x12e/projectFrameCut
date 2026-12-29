@@ -102,7 +102,7 @@ public sealed class IsUpstreamAvailableOrDefaultTests
         target.SetMainInputSource(source.Id);
         consumer.SetMainInputSource(target.Id);
         consumer.SetFinalOutputSource(true);
-        Assert.AreEqual(EffectArgumentFieldType.Any, target.OutField.FieldType);
+        Assert.AreEqual(EffectArgumentFieldType.Any, target.GetSingleOutputField()!.FieldType);
         Assert.AreEqual(EffectArgumentFieldType.Long, new EffectFieldTypeResolution(Providers(target, source, consumer)).GetOutputType(target));
         Assert.IsFalse(EffectBindingHelper.SerializeProvider(target).StaticFields!.ContainsKey("OutputType"));
         using var graph = Graph(target, source, consumer);

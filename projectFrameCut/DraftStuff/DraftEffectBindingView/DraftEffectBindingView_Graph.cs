@@ -88,7 +88,8 @@ public partial class DraftEffectBindingView
         node.ViewFactory = _ => CreateNodeView(node);
         node.Ports = node.InputPorts.Concat(node.OutputPorts).Concat(node.ParamPorts).Select(p => new GraphPort(
             GraphPortKey(p), (GraphPortKind)p.Kind, p.DisplayName, PortTypeHelper.GetTypeColor(p.FieldType),
-            Tooltip: PortTooltip(node, p), CanConnect: NodePort.IsValidPort(p))).ToArray();
+            Tooltip: PortTooltip(node, p), CanConnect: NodePort.IsValidPort(p),
+            OutlineColor: PortTypeHelper.GetCollectionOutlineColor(p.FieldType))).ToArray();
     }
 
     private static string GraphPortKey(NodePort port) => $"{port.Id}:{port.Key}";
@@ -121,7 +122,8 @@ public partial class DraftEffectBindingView
         return NodePort.IsValidPort(sp) && NodePort.IsValidPort(tp)
             && !tp.DeclaredFieldType.HasFlag(EffectArgumentFieldType.CannotBeDynamic)
             && !(sp.FieldType.HasFlag(EffectArgumentFieldType.Any) && to.Kind == NodeKind.Output)
-            && (sp.FieldType.HasFlag(EffectArgumentFieldType.Any) || tp.DeclaredFieldType.HasFlag(EffectArgumentFieldType.Any)
+            && (sp.FieldType.HasFlag(EffectArgumentFieldType.Any)
+                || (tp.DeclaredFieldType.HasFlag(EffectArgumentFieldType.Any) && !tp.DeclaredFieldType.IsCollection())
                 || PortTypeHelper.IsPortTypeCompatible(sp.FieldType, tp.FieldType, sp.TypeContract, tp.TypeContract));
     }
 

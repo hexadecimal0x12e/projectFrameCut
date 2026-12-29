@@ -1,10 +1,11 @@
 using projectFrameCut.Render.Plugin;
-using projectFrameCut.Render.RenderAPIBase.Context;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Shared;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
+using static projectFrameCut.Render.RenderAPIBase.EffectAndMixture.IFullDynamicValueProviderEffect;
 
 namespace projectFrameCut.Render.Effect
 {
@@ -21,28 +22,28 @@ namespace projectFrameCut.Render.Effect
 
     /// <summary>
     /// A value provider effect that computes the arithmetic result of two numeric inputs
-    /// (<c>A</c> and <c>B</c>). Each input can be a static value or a dynamic binding to another
-    /// value provider; the result is exposed as a numeric output field (<c>Value</c>).
-    /// Two integer operands use integer arithmetic (division truncates); any other operand uses floating point.
+    /// (<c>A</c> and <c>B</c>). Implements <see cref="IFullDynamicValueProviderEffect"/>; wrap with
+    /// <see cref="FullDynamicToStaticValueProviderWrapper"/> for the <c>StaticOrHalfDynamic</c> pipeline.
     /// </summary>
-    public class IntArithmeticValueProviderEffect : IValueProviderEffect
+    public class IntArithmeticValueProviderEffect : IFullDynamicValueProviderEffect
     {
+        /// <summary>
+        /// allow returning zero when divided by zero, instead of throwing an exception. 
+        /// This is a global setting that affects all instances of this effect.
+        /// </summary>
+        public static bool ReturnZeroWhenDividedByZero = false;
+
         public bool IsDeterministic => true;
         public bool IsFrameIndependent => true;
 
         public bool Enabled { get; set; } = true;
         public int Index { get; set; }
         public string Name { get; set; } = "Int Arithmetic";
-
-        // IEffect.Id: effect instance id (provider bundle Guid)
         public string Id { get; set; } = Guid.NewGuid().ToString();
-
         public string TypeName { get; set; } = "IntArithmeticAdd";
-
         public string? BindedEffectProvidingSystemID { get; set; }
-
         public string FromPlugin => InternalPluginBase.InternalPluginBaseID;
-        public EffectImplementType ImplementType => EffectImplementType.NotSpecified;
+        public EffectImplementType ImplementType => EffectImplementType.FullDynamicValueProvider;
         public bool IsReorderable => false;
         public int RelativeWidth { get; set; }
         public int RelativeHeight { get; set; }
@@ -68,24 +69,47 @@ namespace projectFrameCut.Render.Effect
         public IEffect WithParameters(Dictionary<string, object> parameters) => FromParametersDictionary(TypeName, Operation, parameters);
         public void Initialize() { }
 
-        // ── IEffectArgumentField members ────────────────────────────────
+        public DynamicValueProviderEffectFieldDescriptor[] Evaluate(EffectExecutionContext context, DynamicValueProviderEffectFieldDescriptor[] inputs)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            string outKey = context.OutputTypes.Count == 1 ? context.OutputTypes.Keys.First() : EffectProviderAnchorExtensions.OutputKey;
+            var outType = context.OutputTypes.GetValueOrDefault(outKey, EffectArgumentFieldType.Numeric);
 
-        // IEffectArgumentField.Id: field id (used as the output field name)
-        string IEffectArgumentField.Id => "Value";
+            object? a = Parameters.GetValueOrDefault("A");
+            object? b = Parameters.GetValueOrDefault("B");
+            if (ValueProviderFieldPayloadHelper.TryFindInput(inputs, "A", out var inputA))
+            {
+                if (ValueProviderFieldPayloadHelper.IsFailed(inputA.Payload, out var failedA))
+                    return [new(outKey, outType, failedA)];
+                if (ValueProviderFieldPayloadHelper.IsInactive(inputA.Payload, out var inactiveA))
+                {
+                    if (inactiveA.Reason != DynamicValueProviderInactiveReason.Unconnected)
+                        return [new(outKey, outType, ValueProviderFieldPayloadHelper.Inactive(DynamicValueProviderInactiveReason.UpstreamInactive))];
+                }
+                else a = ValueProviderFieldPayloadHelper.ToObject(inputA.Payload);
+            }
+            if (ValueProviderFieldPayloadHelper.TryFindInput(inputs, "B", out var inputB))
+            {
+                if (ValueProviderFieldPayloadHelper.IsFailed(inputB.Payload, out var failedB))
+                    return [new(outKey, outType, failedB)];
+                if (ValueProviderFieldPayloadHelper.IsInactive(inputB.Payload, out var inactiveB))
+                {
+                    if (inactiveB.Reason != DynamicValueProviderInactiveReason.Unconnected)
+                        return [new(outKey, outType, ValueProviderFieldPayloadHelper.Inactive(DynamicValueProviderInactiveReason.UpstreamInactive))];
+                }
+                else b = ValueProviderFieldPayloadHelper.ToObject(inputB.Payload);
+            }
 
-        string IEffectArgumentField.TypeName => "float";
-
-        string IEffectArgumentField.FromPlugin => InternalPluginBase.InternalPluginBaseID;
-
-        EffectArgumentFieldType IEffectArgumentField.FieldType => EffectArgumentFieldType.Numeric;
-
-        bool IEffectArgumentField.IsDynamicAtRenderTime => true;
-
-        string IEffectArgumentField.DefaultValue { get => "0"; set { } }
-        string IEffectArgumentField.MinValue { get => "0"; set { } }
-        string IEffectArgumentField.MaxValue { get => "0"; set { } }
-        string[]? IEffectArgumentField.PresetOptions { get => null; set { } }
-        string? IEffectArgumentField.Remarks { get => null; set { } }
+            try
+            {
+                object result = Calculate(a, b, Operation);
+                return [new(outKey, outType, ValueProviderFieldPayloadHelper.FromObject(result))];
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return [new(outKey, outType, ValueProviderFieldPayloadHelper.Failed(ex))];
+            }
+        }
 
         internal static object Calculate(object? a, object? b, IntArithmeticOperation operation)
         {
@@ -104,7 +128,7 @@ namespace projectFrameCut.Render.Effect
                 IntArithmeticOperation.Add => da + db,
                 IntArithmeticOperation.Subtract => da - db,
                 IntArithmeticOperation.Multiply => da * db,
-                IntArithmeticOperation.Divide => db == 0 ? 0d : da / db,
+                IntArithmeticOperation.Divide => db == 0 && ReturnZeroWhenDividedByZero ? 0 : da / db,
                 _ => 0d,
             };
         }
@@ -148,13 +172,6 @@ namespace projectFrameCut.Render.Effect
                 default: value = 0d; return false;
             }
         }
-
-        public Func<object> GetGetter() => () =>
-        {
-            var parameters = Parameters;
-            return Calculate(parameters.GetValueOrDefault("A"), parameters.GetValueOrDefault("B"), Operation);
-
-        };
     }
 
     /// <summary>
@@ -194,12 +211,11 @@ namespace projectFrameCut.Render.Effect
                 ["B"] = Field("B", EffectArgumentFieldType.Numeric, "0"),
             };
 
-        protected override EffectArgumentFieldDescriptor DefineOutField() => Field(OutputAnchorKey, EffectArgumentFieldType.Numeric, "0");
+        protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() =>
+            SingleOutput(Field(OutputAnchorKey, EffectArgumentFieldType.Numeric, "0"));
 
         protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields() => [];
 
         protected override EffectImplementType[] SupportedImplementTypes() => [EffectImplementType.NotSpecified];
-
-
     }
 }

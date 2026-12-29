@@ -97,8 +97,8 @@ internal sealed class InlineValueGraph(IReadOnlyDictionary<Guid, IEffectProvider
             OrderedFields = orderedFields,
             EffectInputTypes = inputTypes,
             MainOutputId = mainField?.Id ?? "",
-            InactiveOutputs = provider is IMultipleOutputEffectProvider
-                ? provider.GetOutputFields().Keys.ToDictionary(key => key, _ => (object?)EffectBranchState.Inactive) : null,
+            InactiveOutputs = provider.HasNamedOutputs()
+                ? provider.OutFields.Keys.ToDictionary(key => key, _ => (object?)EffectBranchState.Inactive) : null,
         };
     }
 
@@ -187,7 +187,7 @@ internal sealed class InlineValueGraph(IReadOnlyDictionary<Guid, IEffectProvider
         if (node.Provider is IClipValueEndpointProvider { IsExport: false } input)
             return new Dictionary<string, object?>
             {
-                [input.OutField.Id] = (ClipValueFrameContext.Current
+                [input.GetSingleOutputField()!.Id] = (ClipValueFrameContext.Current
                     ?? throw new ClipValueBindingException($"Endpoint {input.Id} requires a frame context.")).Read(frame, input),
             };
         var parameters = new Dictionary<string, object?>();
@@ -214,6 +214,7 @@ internal sealed class InlineValueGraph(IReadOnlyDictionary<Guid, IEffectProvider
                         ?? node.Provider.GetOutputFields().Keys.ToDictionary(k => k, _ => (object?)EffectBranchState.Inactive);
                 }
                 parameters[key] = node.Provider is AdvancedMathEffectProvider && (key is "A" or "B" or "C")
+                    || node.Provider is LinearRangeFunctionNodeEffectProvider && key == LinearRangeFunctionNodeEffectProvider.InputKey
                     ? inputValue : EffectFieldTypes.ConvertInput(field.FieldType, inputValue, false);
                 if (parameters[key] is null && field.FieldType.HasFlag(EffectArgumentFieldType.Mandatory)
                     || !EffectFieldTypes.Accepts(Types.GetInputType(node.Provider, key), parameters[key], Types.GetInputContract(node.Provider, key)))
@@ -238,10 +239,10 @@ internal sealed class InlineValueGraph(IReadOnlyDictionary<Guid, IEffectProvider
                 var context = new EffectExecutionContext
                 {
                     Input = value, Parameters = parameters, FrameIndex = frame, Progress = nodeProgress, ClipProgress = progress,
-                    InputTypes = inputTypes, Clip = ValueProviderFrameContext.CurrentClip,
+                    InputTypes = inputTypes, OutputTypes = node.Provider.OutFields.Keys.ToDictionary(k => k, k => Types.GetOutputType(node.Provider, k), StringComparer.Ordinal), OutputContracts = node.Provider.OutFields.Keys.ToDictionary(k => k, k => Types.GetOutputContract(node.Provider, k), StringComparer.Ordinal), Clip = ValueProviderFrameContext.CurrentClip,
                     CancellationToken = ValueProviderFrameContext.CancellationToken,
                 };
-                if (effect is IMultipleOutputEffect multiple)
+                if (effect is IMultipleOutputEffect || node.Provider.HasNamedOutputs() && effect is IFullDynamicValueProviderEffect)
                 {
                     var outputs = (FrameHashContext.Current is { } hashes
                         ? hashes.ComputeEffect(effect, context, () => EffectPictureProcessing.Compute(effect, context, values), node.Provider.IsDeterministic, node.Provider, effectIndex)

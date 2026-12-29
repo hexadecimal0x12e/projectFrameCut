@@ -110,7 +110,7 @@ public sealed class ComparisonNodeTests
         var plugin = new InternalPluginBase();
         foreach (var name in new[] { "NumericComparisonNode", "EqualityComparisonNode" })
         {
-            Assert.AreEqual(EffectArgumentFieldType.Boolean, plugin.EffectProviderProvider[name]().OutField.FieldType);
+            Assert.AreEqual(EffectArgumentFieldType.Boolean, plugin.EffectProviderProvider[name]().GetSingleOutputField()!.FieldType);
             var effect = plugin.EffectImplementationProvider[new(name, EffectImplementType.NotSpecified)]();
             Assert.ThrowsExactly<OperationCanceledException>(() => effect.Compute(new()
             {

@@ -2,6 +2,7 @@ using projectFrameCut.Drawing.Base;
 using projectFrameCut.Drawing.Vector;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
+using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.Rendering;
 using projectFrameCut.Shared;
 
@@ -124,8 +125,8 @@ internal sealed class DynamicEffectFrame
     public DynamicEffectValue Empty() => new(null, InitialPosition, PreserveAspect);
 
     public DynamicEffectValue CreateInactive(IEffectProvider provider) => new(EffectBranchState.Inactive,
-        InitialPosition, PreserveAspect, provider is IMultipleOutputEffectProvider
-            ? provider.GetOutputFields().Keys.ToDictionary(key => key, _ => (object?)EffectBranchState.Inactive) : null);
+        InitialPosition, PreserveAspect, provider.HasNamedOutputs()
+            ? provider.OutFields.Keys.ToDictionary(key => key, _ => (object?)EffectBranchState.Inactive) : null);
 
     public DynamicEffectValue CreateInactive(DynamicEffectNode node) => new(EffectBranchState.Inactive,
         InitialPosition, PreserveAspect, node.InactiveOutputs);
@@ -218,7 +219,9 @@ internal sealed class DynamicEffectFrame
         value = default!;
         if (sourceId == IEffectProvider.InputAnchorGUID.ToString())
         {
-            value = Stage == EffectStage.SpeedVariance ? new(Source, InitialPosition, PreserveAspect) : InputValue();
+            value = Stage == EffectStage.Render && EmptySourceMigration.IsEmptyVideoSource(Clip)
+                ? Empty()
+                : Stage == EffectStage.SpeedVariance ? new(Source, InitialPosition, PreserveAspect) : InputValue();
             return true;
         }
         if (sourceId == ValueProviderFrameContext.ClipPositionProviderId)
@@ -228,7 +231,9 @@ internal sealed class DynamicEffectFrame
         }
         if (sourceId == ValueProviderFrameContext.ClipAudioProviderId)
         {
-            value = new(ReadClipAudio(), InitialPosition, PreserveAspect);
+            value = Stage == EffectStage.Render && EmptySourceMigration.IsEmptyAudioSource(Clip)
+                ? Empty()
+                : new(ReadClipAudio(), InitialPosition, PreserveAspect);
             return true;
         }
         if (sourceId is not null && ValueProviderFrameContext.IsBuiltInSource(sourceId))

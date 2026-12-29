@@ -22,7 +22,7 @@ public abstract class CreateFP16PictureProvider : EffectProviderBase
         ["Height"] = Field("Height", EffectArgumentFieldType.Integer | EffectArgumentFieldType.Mandatory, "1080"),
     };
 
-    protected override EffectArgumentFieldDescriptor DefineOutField() => Field(OutputAnchorKey, EffectArgumentFieldType.IPicture, "");
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => SingleOutput(Field(OutputAnchorKey, EffectArgumentFieldType.IPicture, ""));
 
     internal static (int Width, int Height) GetSize(EffectExecutionContext context)
     {
@@ -77,7 +77,7 @@ public sealed class CreateFP16PictureEffect(string typeName, bool hdr) : IEffect
     }
 }
 
-public sealed class ReadPictureFP16PixelProvider : EffectProviderBase, IMultipleOutputEffectProvider
+public sealed class ReadPictureFP16PixelProvider : EffectProviderBase
 {
     private static readonly string[] Channels = ["R", "G", "B", "A", "Brightness"];
     public override IReadOnlyList<EffectStage> SupportedStages => EffectStages.Values;
@@ -88,9 +88,9 @@ public sealed class ReadPictureFP16PixelProvider : EffectProviderBase, IMultiple
     public override string FromPlugin => InternalPluginBase.InternalPluginBaseID;
     public override EffectType TypeOfEffect => EffectType.NormalEffect;
     public override EffectTarget Target => EffectTarget.Pipeline | EffectTarget.ValueProvider;
-    public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields => Channels.ToDictionary(
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => Channels.ToDictionary(
         channel => channel, channel => Field(channel, EffectArgumentFieldType.Numeric, channel is "A" or "Brightness" ? "1" : "0"));
-    EffectArgumentFieldDescriptor IEffectProvider.OutField => throw new NotSupportedException("Select a channel output.");
+
     protected override IReadOnlyList<EffectArgumentFieldDescriptor> DefineFields() => [];
     protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineInFields() => new Dictionary<string, EffectArgumentFieldDescriptor>
     {

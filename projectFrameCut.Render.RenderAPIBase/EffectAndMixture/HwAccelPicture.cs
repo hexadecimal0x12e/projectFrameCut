@@ -425,6 +425,8 @@ public static class EffectPictureProcessing
                 RelativeHeight = context.RelativeHeight,
                 CancellationToken = context.CancellationToken,
                 InputTypes = context.InputTypes,
+                OutputTypes = context.OutputTypes,
+                OutputContracts = context.OutputContracts,
                 PicturesPrepared = true,
             };
             IRenderContext.CurrentFrameBuffer = input as IPicture;

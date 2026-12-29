@@ -6,7 +6,7 @@ using projectFrameCut.Shared;
 
 namespace projectFrameCut.Render.Effect;
 
-public sealed class MergePictureChannelsEffectProvider : EffectProviderBase, IMultipleOutputEffectProvider
+public sealed class MergePictureChannelsEffectProvider : EffectProviderBase
 {
     public override IReadOnlyList<EffectStage> SupportedStages => [EffectStage.Render];
 
@@ -20,13 +20,11 @@ public sealed class MergePictureChannelsEffectProvider : EffectProviderBase, IMu
     public override EffectType TypeOfEffect => EffectType.NormalEffect;
     public override EffectTarget Target => EffectTarget.Video;
 
-    public IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> OutFields => new Dictionary<string, EffectArgumentFieldDescriptor>
+    protected override IReadOnlyDictionary<string, EffectArgumentFieldDescriptor> DefineOutFields() => new Dictionary<string, EffectArgumentFieldDescriptor>
     {
         ["Picture"] = Field("Picture", EffectArgumentFieldType.IPicture | EffectArgumentFieldType.Mandatory, "",
             remarks: "Merged picture. Supplying Brightness produces HDR output.")
     };
-
-    EffectArgumentFieldDescriptor IEffectProvider.OutField => throw new NotSupportedException("Select the Picture output port.");
 
     public override object? ResolveDataFormat(string fieldId, bool isInput, EffectFieldTypeContext context)
     {
