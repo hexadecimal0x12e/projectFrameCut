@@ -188,7 +188,7 @@ namespace projectFrameCut.Render.RenderAPIBase.Project
         }
 
         /// <summary>
-        /// Rebuild <see cref="SnapshotIDMapping"/> from save slot timeline.json files.
+        /// Rebuild <see cref="SnapshotIDMapping"/> from save slot manifests or legacy timeline.json files.
         /// Used as a fallback when migrating from older project files that stored the mapping inline.
         /// </summary>
         public static Dictionary<Guid, SnapshotIDMappingStructure> RebuildSnapshotMappingFromSlots(string projectDir, System.Text.Json.JsonSerializerOptions? options = null)
@@ -198,25 +198,17 @@ namespace projectFrameCut.Render.RenderAPIBase.Project
             if (!System.IO.Directory.Exists(slotsDir))
                 return mapping;
 
+            var effectiveOptions = options ?? new System.Text.Json.JsonSerializerOptions();
             foreach (var slotDir in System.IO.Directory.GetDirectories(slotsDir, "slot_*"))
             {
-                var timelinePath = System.IO.Path.Combine(slotDir, "timeline.json");
-                if (!System.IO.File.Exists(timelinePath))
+                var metadata = ProjectSnapshotStore.TryReadMetadata(slotDir, effectiveOptions);
+                if (metadata is null || metadata.SnapshotID == Guid.Empty)
                     continue;
 
-                try
+                mapping.TryAdd(metadata.SnapshotID, new SnapshotIDMappingStructure
                 {
-                    var json = System.IO.File.ReadAllText(timelinePath);
-                    var draft = System.Text.Json.JsonSerializer.Deserialize<DraftStructureJSON>(json, options);
-                    if (draft is null || draft.SnapshotID == Guid.Empty)
-                        continue;
-
-                    mapping.TryAdd(draft.SnapshotID, new SnapshotIDMappingStructure
-                    {
-                        Previous = draft.PreviousSnapshot
-                    });
-                }
-                catch { }
+                    Previous = metadata.PreviousSnapshot
+                });
             }
 
             // Link Next pointers
@@ -400,9 +392,6 @@ namespace projectFrameCut.Render.RenderAPIBase.Project
         public float Opacity { get; set; } = 1;
         public int StartingX { get; set; }
         public int StartingY { get; set; }
-        public EffectAndMixtureJSONStructure[]? Effects { get; set; }
-        [Obsolete("Use EffectProviders instead. Keep for auto migration use only.")]
-        public EffectBundleJSONStructure[]? EffectBundles { get; set; }
         public EffectProviderJSONStructure[]? EffectProviders { get; set; }
 
         [JsonExtensionData]
@@ -410,6 +399,11 @@ namespace projectFrameCut.Render.RenderAPIBase.Project
 
         void IJsonOnSerializing.OnSerializing() => MetaData = ClipInitializationMetadata.ForPersistence(MetaData);
 
+        [Obsolete("No longer suggested to operate raw effect directly. Use hidden EffectProviders.")]
+        public EffectAndMixtureJSONStructure[]? Effects { get; set; }
+        [Obsolete("Use EffectProviders instead. Keep for auto migration use only.")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull | JsonIgnoreCondition.WhenWritingDefault)]
+        public EffectBundleJSONStructure[]? EffectBundles { get; set; }
     }
 
     public class SoundtrackDTO : IJsonOnSerializing
@@ -440,9 +434,9 @@ namespace projectFrameCut.Render.RenderAPIBase.Project
     /// <summary>
     /// Represents an asset item in the project. 
     /// </summary>
-    [DebuggerDisplay("{Name}: {DurationDisplay}")]
     public sealed record RemoteAssetReference(Guid SourceId, string AssetId);
 
+    [DebuggerDisplay("{Name}: {DurationDisplay}")]
     public record AssetItem
     {
         public string Name { get; set; } = string.Empty;

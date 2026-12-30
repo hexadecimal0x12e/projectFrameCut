@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
 		<OutputType>Library</OutputType>
@@ -17,7 +17,7 @@
 		<AssemblyDescription>projectFrameCut's core render library</AssemblyDescription>
 		<AssemblyTitle>projectFrameCut's core render library</AssemblyTitle>
 		<Title>projectFrameCut's CRL</Title>
-		<Copyright>Copyright (c) hexadecimal0x12e 2025-2026</Copyright>
+		<Copyright>Copyright (c) hexadecimal0x12e 2025-2027</Copyright>
 		<PackageProjectUrl>hexadecimal0x12e.com</PackageProjectUrl>
 		<Features>runtime-async=on</Features>
 	</PropertyGroup>

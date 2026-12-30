@@ -27,7 +27,7 @@ using Microsoft.Maui.Controls.Shapes;
 
 namespace projectFrameCut.InteractableEditor
 {
-    public partial class InteractableEditor : ContentView, IInteractableEditor
+    public partial class InteractableEditor : ContentView, IInteractableEditor, IAndroidViewportGestureTarget
     {
         public bool IsPreviewBusy
         {
@@ -139,6 +139,7 @@ namespace projectFrameCut.InteractableEditor
         private Func<Task>? _dynamicPreviewTargetResolutionChangedCallback;
         private List<string> _previewResolutionOptions = [];
         private Dictionary<string, long> _dynamicPreviewTargetResolutionOptions = [];
+        private Dictionary<string, string> _previewPlaybackModeOptions = [];
         private bool _suppressPreviewResolutionChanged;
         public Func<bool>? ProjectHdrEnabled { get; set; }
 #if WINDOWS
@@ -219,17 +220,23 @@ namespace projectFrameCut.InteractableEditor
         public bool ShowRenderRectOverlay { get; set; } = true;
         public bool EnableSnapping { get; set { if (field == value) return; field = value; OnPropertyChanged(); } } = true;
         public bool LockLayout { get; set { if (field == value) return; field = value; OnPropertyChanged(); } } = false;
-        private bool? _realtimePreviewModeOverride;
-        public bool RealtimePreviewMode
+        private DynamicPreviewPlaybackMode? _previewPlaybackModeOverride;
+        internal DynamicPreviewPlaybackMode PreviewPlaybackMode
         {
-            get => _realtimePreviewModeOverride ?? DynamicPreviewSettings.RealtimeMode;
+            get => _previewPlaybackModeOverride ?? DynamicPreviewSettings.PlaybackMode;
             set
             {
-                if (value == RealtimePreviewMode) return;
-                _realtimePreviewModeOverride = value;
+                if (value == PreviewPlaybackMode) return;
+                _previewPlaybackModeOverride = value;
                 OnPropertyChanged();
-                LogDiagnostic($"Realtime preview mode override now is {value} (current session only).");
+                OnPropertyChanged(nameof(RealtimePreviewMode));
+                LogDiagnostic($"Preview playback mode override now is {value} (current session only).");
             }
+        }
+        public bool RealtimePreviewMode
+        {
+            get => PreviewPlaybackMode != DynamicPreviewPlaybackMode.BufferedOnly;
+            set => PreviewPlaybackMode = value ? DynamicPreviewPlaybackMode.RealtimeOnly : DynamicPreviewPlaybackMode.BufferedOnly;
         }
         public bool EnableKeyframeRecording { get; set { if (field == value) return; field = value; OnPropertyChanged(); } } = false;
         public bool AllowClipOutOfBounds
@@ -1269,6 +1276,58 @@ namespace projectFrameCut.InteractableEditor
                     UpdateOverviewViewport();
                     LogDiagnostic($"[Zoom] Two-finger panned viewport at {ZoomScale:F2}x");
                     break;
+            }
+        }
+
+        void IAndroidViewportGestureTarget.BeginAndroidViewportGesture(Point focalPoint) => BeginAndroidViewportGesture(focalPoint);
+        void IAndroidViewportGestureTarget.UpdateAndroidViewportGesture(double scale, Point focalPoint) => UpdateAndroidViewportGesture(scale, focalPoint);
+        void IAndroidViewportGestureTarget.EndAndroidViewportGesture() => EndAndroidViewportGesture();
+
+        internal EditorViewportState GetViewportState() => new(
+            ZoomScale,
+            ZoomContent.TranslationX,
+            ZoomContent.TranslationY,
+            _overviewDismissedByDoubleTap,
+            OverviewImage.Source);
+
+        internal void ApplyViewportState(EditorViewportState state)
+        {
+            var targetScale = Math.Clamp(state.Scale, MinZoomScale, MaxZoomScale);
+            _zoomScale = targetScale;
+            ZoomContent.Scale = targetScale;
+            ZoomContent.TranslationX = state.TranslationX;
+            ZoomContent.TranslationY = state.TranslationY;
+            _overviewDismissedByDoubleTap = state.OverviewDismissed;
+            if (_canvasWidth > 0d && _canvasHeight > 0d)
+            {
+                ClampViewportTranslation();
+            }
+
+            if (targetScale > MinZoomScale)
+            {
+                OverviewHost.Opacity = _isPointerOverOverview ? 1d : 0.5d;
+                if (state.OverviewImageSource is not null)
+                {
+                    Interlocked.Increment(ref _overviewImageSourceVersion);
+                    _overviewImageSourceRequested = true;
+                    OverviewImage.Source = state.OverviewImageSource;
+                }
+                else
+                {
+                    EnsureOverviewImageSource();
+                }
+            }
+            else
+            {
+                ReleaseOverviewImageSource();
+            }
+
+            UpdateOverviewVisibility();
+            UpdateZoomControls();
+            UpdateOverviewViewport();
+            if (_videoWidth > 0d && _videoHeight > 0d && _canvasWidth > 0d && _canvasHeight > 0d)
+            {
+                UpdateBottomControlsVisibility(GetRenderRect());
             }
         }
 
@@ -5421,6 +5480,7 @@ namespace projectFrameCut.InteractableEditor
 
         private void OptionsButton_Clicked(object sender, EventArgs e)
         {
+            UpdatePreviewPlaybackModeOptions();
             UpdateDynamicPreviewResolutionOptions();
             SdrHdrBrightnessSlider.Value = DynamicPreview.SdrHdrBrightness;
             SdrHdrBrightnessValue.Text = $"{DynamicPreview.SdrHdrBrightness:F0} nit";
@@ -5469,9 +5529,39 @@ namespace projectFrameCut.InteractableEditor
             LogDiagnostic($"SDR preview brightness changed to {DynamicPreview.SdrHdrBrightness:F0} nits.");
         }
 
+        private void UpdatePreviewPlaybackModeOptions()
+        {
+            PreviewPlaybackModeLabel.Text = SettingsManager.SettingLocalizedResources.Edit_PreviewPlaybackMode;
+            _previewPlaybackModeOptions = DynamicPreviewSettings.PlaybackModeOptions;
+            _suppressPreviewResolutionChanged = true;
+            try
+            {
+                PreviewPlaybackModePicker.ItemsSource = _previewPlaybackModeOptions.Keys.ToList();
+                PreviewPlaybackModePicker.SelectedItem = _previewPlaybackModeOptions.FirstOrDefault(p => p.Value == PreviewPlaybackMode.ToString()).Key
+                    ?? _previewPlaybackModeOptions.Keys.First();
+            }
+            finally
+            {
+                _suppressPreviewResolutionChanged = false;
+            }
+        }
+
+        private void PreviewPlaybackModePicker_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            if (_suppressPreviewResolutionChanged
+                || PreviewPlaybackModePicker.SelectedItem is not string selected
+                || !_previewPlaybackModeOptions.TryGetValue(selected, out var modeName)
+                || !Enum.TryParse<DynamicPreviewPlaybackMode>(modeName, out var mode))
+            {
+                return;
+            }
+
+            PreviewPlaybackMode = mode;
+        }
+
         private void UpdateDynamicPreviewResolutionOptions()
         {
-            DynamicPreviewResolutionOptions.IsVisible = ShowClipPreviewOverlays && DynamicPreview.IgnorePreviewWindowSize;
+            DynamicPreviewResolutionOptions.IsVisible = ShowClipPreviewOverlays;
             if (!DynamicPreviewResolutionOptions.IsVisible) return;
 
             DynamicPreviewTargetResolutionLabel.Text = SettingsManager.SettingLocalizedResources.Edit_DynamicPreviewTargetResolution;
@@ -5524,7 +5614,7 @@ namespace projectFrameCut.InteractableEditor
 
         private async void DynamicPreviewTargetResolutionPicker_SelectedIndexChanged(object sender, EventArgs e)
         {
-            if (_suppressPreviewResolutionChanged || !DynamicPreview.IgnorePreviewWindowSize || !ShowClipPreviewOverlays
+            if (_suppressPreviewResolutionChanged || !ShowClipPreviewOverlays
                 || DynamicPreviewTargetResolutionPicker.SelectedItem is not string selected
                 || !_dynamicPreviewTargetResolutionOptions.TryGetValue(selected, out var pixels)
                 || pixels == DynamicPreview.TargetResolutionPixels)

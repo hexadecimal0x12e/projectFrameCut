@@ -133,6 +133,10 @@ public sealed class ProjectHistoryNode
     [ProtoMember(6)] public string ChangedBy { get; set; } = string.Empty;
     [ProtoMember(7)] public Guid ChangedByUserId { get; set; }
     [ProtoMember(8)] public bool IsCurrentSnapshot { get; set; }
+    [ProtoMember(9)] public string NodeKind { get; set; } = "snapshot";
+    [ProtoMember(10)] public string RpcOperation { get; set; } = string.Empty;
+    [ProtoMember(11)] public string SnapshotReason { get; set; } = string.Empty;
+    [ProtoMember(12)] public int ResourceCount { get; set; }
 }
 
 [ProtoContract]

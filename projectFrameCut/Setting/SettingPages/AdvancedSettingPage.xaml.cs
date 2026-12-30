@@ -144,6 +144,8 @@ public partial class AdvancedSettingPage : ContentPage
         .AddCheckbox("edit_IgnoreEffectsTargetInEffectTab", SettingLocalizedResources.Edit_IgnoreEffectsTargetInEffectTab, SettingsManager.IsBoolSettingTrue("edit_IgnoreEffectsTargetInEffectTab"), null)
         .AddCheckbox("Edit_UseCommunityToolkitPopupInsteadOfOverlayLayer", SettingLocalizedResources.Edit_UseCommunityToolkitPopupInsteadOfOverlayLayer, SettingsManager.IsBoolSettingTrue("Edit_UseCommunityToolkitPopupInsteadOfOverlayLayer"), null)
         .AddCheckbox("Edit_DisableProjectLocking", SettingLocalizedResources.Edit_DisableProjectLocking, SettingsManager.IsBoolSettingTrue("Edit_DisableProjectLocking"), null)
+        .AddEntry(EditingRpcBootstrap.HistoryCacheSizeSettingKey, SettingLocalizedResources.Edit_HistoryMemoryCacheSize,
+            GetSetting(EditingRpcBootstrap.HistoryCacheSizeSettingKey, projectFrameCut.Editing.ProjectHistoryStore.DefaultMemorySnapshotCacheCapacity.ToString()), "10")
 
         .AddText(SettingLocalizedResources.Misc_Remote, fontSize: 20)
         .AddCheckbox("render_RpcServerEnableHttp", SettingLocalizedResources.Render_RpcServerEnableHttp, SettingsManager.IsBoolSettingTrue("render_RpcServerEnableHttp"), null)
@@ -423,6 +425,26 @@ public partial class AdvancedSettingPage : ContentPage
                         WriteSetting("render_SaveCheckpoint", "false");
                     }
                     break;
+                case EditingRpcBootstrap.HistoryCacheSizeSettingKey:
+                {
+                    var raw = e.Value?.ToString()?.Trim() ?? "";
+                    if (!int.TryParse(raw, out var capacity) || capacity < 0 || capacity > projectFrameCut.Editing.ProjectHistoryStore.MaxMemorySnapshotCacheCapacity)
+                    {
+                        await DisplayAlertAsync(Localized._Error, SettingLocalizedResources.Edit_HistoryMemoryCacheSize_Invalid, Localized._OK);
+                        var fallback = GetSetting(EditingRpcBootstrap.HistoryCacheSizeSettingKey,
+                            projectFrameCut.Editing.ProjectHistoryStore.DefaultMemorySnapshotCacheCapacity.ToString());
+                        ppb.Properties[e.Id] = fallback;
+                        if (ppb.Components[e.Id] is Entry cacheEntry) cacheEntry.Text = fallback;
+                        return;
+                    }
+                    WriteSetting(EditingRpcBootstrap.HistoryCacheSizeSettingKey, capacity.ToString());
+                    if (EditingRpcBootstrap.HasActiveClient)
+                    {
+                        try { await EditingRpcBootstrap.Client.ConfigureHistoryCacheAsync(capacity); }
+                        catch (Exception ex) { Log(ex, "Apply live history memory cache capacity", this); }
+                    }
+                    break;
+                }
                 case "render_RpcServerExtraArguments":
                 case "render_RpcServerEnvironmentVariables":
                     try

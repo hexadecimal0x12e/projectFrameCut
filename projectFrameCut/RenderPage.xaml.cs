@@ -1098,7 +1098,7 @@ public partial class RenderPage : ContentPage
     private async Task ReloadSavedTimelineAsync()
     {
         if (_isRemoteProject) return;
-        var (draft, assets) = ProjectSnapshotStore.ReadForRender(_workingPath, _project, DraftPage.DraftJSONOption);
+        var (draft, assets) = projectFrameCut.Editing.ProjectHistoryStore.ReadForRender(_workingPath, _project, DraftPage.DraftJSONOption);
         foreach (var clip in draft.Clips)
             DraftImportAndExportHelper.MigrateLegacyPlaceResizeToTargetRect(clip, _project);
         _draft = draft;

@@ -49,14 +49,14 @@
 		<MauiXamlInflator>SourceGen</MauiXamlInflator>
 		<Features>runtime-async=on</Features>
 
-		<AssemblyVersion>1.8.0.0</AssemblyVersion>
-		<FileVersion>1.8.0.0</FileVersion>
+		<AssemblyVersion>1.9.0.0</AssemblyVersion>
+		<FileVersion>1.9.0.0</FileVersion>
 		<Authors>hexadecimal0x12e</Authors>
 		<Product>projectFrameCut</Product>
 		<Description>projectFrameCut Application</Description>
 		<AssemblyTitle>projectFrameCut Application</AssemblyTitle>
 		<AssemblyDescription>projectFrameCut Main Application</AssemblyDescription>
-		<Copyright>Copyright (c) hexadecimal0x12e 2025-2026</Copyright>
+		<Copyright>Copyright (c) hexadecimal0x12e 2025-2027</Copyright>
 		<PackageProjectUrl>hexadecimal0x12e.com/projectFrameCut</PackageProjectUrl>
 		<Title>projectFrameCut Application</Title>
 

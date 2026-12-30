@@ -2062,9 +2062,7 @@ public partial class DraftSettingPage
         {
             if (!IsStandaloneJsonMode)
             {
-                await parent.DeleteEditingSnapshotsAsync(snapshotIdsToDelete);
-                parent.SetStateOK(Localized._Done);
-                tabView.SelectedItem.Content = BuildHistoryGraphTab();
+                parent.SetStateFail("Deleting history nodes via Editing RPC is disabled.");
                 return;
             }
             await MaintenanceClient.MaintainProjectAsync(new()
@@ -2143,9 +2141,7 @@ public partial class DraftSettingPage
             var pastSnapshotIds = CollectPastSnapshotIds(currentSnapshotId, mapping);
             if (!IsStandaloneJsonMode)
             {
-                await parent.DeleteEditingSnapshotsAsync(pastSnapshotIds);
-                parent.SetStateOK(Localized._Done);
-                tabView.SelectedItem.Content = BuildHistoryGraphTab();
+                parent.SetStateFail("Deleting history nodes via Editing RPC is disabled.");
                 return;
             }
             await MaintenanceClient.MaintainProjectAsync(new()

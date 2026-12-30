@@ -7,11 +7,14 @@ public static class StandaloneProjectEditing
 {
     public static async Task SaveSettingsAsync(string root, string projectPath, ProjectJSONStructure project, JsonSerializerOptions options)
     {
-        await WriteFilesAsync(new()
+        var writes = new Dictionary<string, string>
         {
-            [projectPath] = JsonSerializer.Serialize(project, options),
-            [Path.Combine(root, ProjectJSONStructure.SnapshotMappingFileName)] = JsonSerializer.Serialize(project.SnapshotIDMapping, options)
-        }).ConfigureAwait(false);
+            [projectPath] = JsonSerializer.Serialize(project, options)
+        };
+        var historyRoot = Path.Combine(root, ProjectHistoryService.HistoryDirectoryName);
+        if (!ProjectHistoryIndexDatabase.Exists(historyRoot))
+            writes[Path.Combine(root, ProjectJSONStructure.SnapshotMappingFileName)] = JsonSerializer.Serialize(project.SnapshotIDMapping, options);
+        await WriteFilesAsync(writes).ConfigureAwait(false);
     }
 
     public static async Task SaveRelinkAsync(string root, string projectPath, DraftStructureJSON draft, List<AssetItem> assets, string changeReason,
@@ -19,32 +22,46 @@ public static class StandaloneProjectEditing
     {
         project ??= JsonSerializer.Deserialize<ProjectJSONStructure>(File.ReadAllText(projectPath), options)
             ?? throw new InvalidDataException("Project metadata is invalid.");
-        project.SnapshotIDMapping = ProjectJSONStructure.LoadSnapshotMapping(root, options);
-        if (project.SnapshotIDMapping.Count == 0)
-            project.SnapshotIDMapping = ProjectJSONStructure.RebuildSnapshotMappingFromSlots(root, options);
-        draft.PreviousSnapshot = draft.SnapshotID;
-        draft.SnapshotID = Guid.NewGuid();
-        draft.SavedAt = DateTime.Now;
-        draft.ChangeReason = changeReason;
+
+        var storage = new ProjectPersistenceService(root);
+        if (ProjectHistoryMigration.DetectLegacy(root).Needed)
+            await ProjectHistoryMigration.MigrateAsync(root).ConfigureAwait(false);
+
+        var history = new ProjectHistoryService(storage);
+        history.OpenOrCreate(readOnly: false, preferredCurrentId: project.LastSnapshotID);
+
+        var parentId = draft.SnapshotID != Guid.Empty && history.Exists(draft.SnapshotID)
+            ? draft.SnapshotID
+            : (project.LastSnapshotID != Guid.Empty && history.Exists(project.LastSnapshotID) ? project.LastSnapshotID : Guid.Empty);
+        var state = new HistoryMaterializedState
+        {
+            Project = HistoryProjectMetadata.Capture(project, draft),
+            Timeline = JsonSerializer.Deserialize<DraftStructureJSON>(JsonSerializer.Serialize(draft, options), options)!,
+            Assets = JsonSerializer.Deserialize<List<AssetItem>>(JsonSerializer.Serialize(assets, options), options)!,
+            Resources = [],
+            ResourceRevision = 0
+        };
+        var node = await history.CommitChangeAsync(
+            parentId, state,
+            new HistoryCommitMetadata(ChangeReason: changeReason, RpcDomain: HistoryDomains.Project, RpcOperation: "Standalone.SaveRelink"),
+            isDirty: false,
+            skipIfNoDiff: false).ConfigureAwait(false);
+        if (node is not null)
+        {
+            draft.SnapshotID = node.Id;
+            draft.PreviousSnapshot = node.ParentId;
+            draft.SavedAt = node.SavedAtLocal;
+            draft.ChangeReason = changeReason;
+        }
         project.LastSnapshotID = draft.SnapshotID;
         project.LastChanged = draft.SavedAt;
         project.NormallyExited = true;
-        project.SnapshotIDMapping[draft.SnapshotID] = new() { Previous = draft.PreviousSnapshot };
-        if (project.SnapshotIDMapping.TryGetValue(draft.PreviousSnapshot, out var previous)) previous.Next.Add(draft.SnapshotID);
-        string slotName = $"slot_{draft.SnapshotID}";
-        string slotPath = System.IO.Path.Combine(root, "saveSlots", slotName);
-        var record = ProjectSnapshotStore.CreateRecord(draft, slotName, false);
-        record.Sequence = (ProjectSnapshotStore.ReadCurrentRecords(root, options, out _).FirstOrDefault()?.Sequence ?? 0) + 1;
-        record.UpdatedAtUtc = DateTime.UtcNow;
+
         var writes = new Dictionary<string, string>
         {
-            [System.IO.Path.Combine(slotPath, "timeline.json")] = JsonSerializer.Serialize(draft, options),
-            [System.IO.Path.Combine(slotPath, "assets.json")] = JsonSerializer.Serialize(assets, options),
-            [System.IO.Path.Combine(root, "timeline.json")] = JsonSerializer.Serialize(draft, options),
-            [System.IO.Path.Combine(root, "assets.json")] = JsonSerializer.Serialize(assets, options),
-            [System.IO.Path.Combine(root, ProjectJSONStructure.SnapshotMappingFileName)] = JsonSerializer.Serialize(project.SnapshotIDMapping, options),
+            [Path.Combine(root, "timeline.json")] = JsonSerializer.Serialize(draft, options),
+            [Path.Combine(root, "assets.json")] = JsonSerializer.Serialize(assets, options),
             [projectPath] = JsonSerializer.Serialize(project, options),
-            [System.IO.Path.Combine(root, "saveSlots", $"current-{(record.Sequence - 1) % ProjectSnapshotStore.CurrentSnapshotSlotCount}.json")] = JsonSerializer.Serialize(record, options)
         };
         await WriteFilesAsync(writes).ConfigureAwait(false);
     }
@@ -58,7 +75,7 @@ public static class StandaloneProjectEditing
             foreach (var (path, json) in writes)
             {
                 originals[path] = File.Exists(path) ? await File.ReadAllTextAsync(path) : null;
-                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 await File.WriteAllTextAsync(path + ".tmp", json);
                 File.Move(path + ".tmp", path, true);
                 committed.Add(path);

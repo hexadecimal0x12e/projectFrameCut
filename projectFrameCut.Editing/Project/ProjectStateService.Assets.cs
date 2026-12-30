@@ -165,6 +165,7 @@ internal sealed partial class ProjectStateService
                 throw new ArgumentException("Unsupported project asset operation.");
         }
 
+        await FlushPendingSaveIfNeededAsync().ConfigureAwait(false);
         var next = _assets.Where(a => !ReferenceEquals(a, previous)).ToList();
         if (operation != AssetLibraryOperation.Remove) next.Add(updated);
         _assets = next;
@@ -180,18 +181,17 @@ internal sealed partial class ProjectStateService
             _dirty = true;
             if (operation == AssetLibraryOperation.RefreshRemote)
             {
-                if (_scheduledSave is null) ScheduleSave(noSlot: true);
+                _pendingChange = request.Change ?? new() { ChangeReason = "RefreshRemoteAsset", Detail = updated.Name };
+                CancelScheduledSave();
+                await SaveCoreAsync(noSlot: true, rpcDomain: HistoryDomains.Asset, rpcOperation: $"ManageAssets.{operation}").ConfigureAwait(false);
+                _pendingChange = null;
             }
             else
             {
-                _pendingChange = request.Change ?? new() { ChangeReason = "PropertyChanged", Detail = updated.Name };
-                if (request.Persist)
-                {
-                    CancelScheduledSave();
-                    await SaveCoreAsync(noSlot: true).ConfigureAwait(false);
-                    _pendingChange = null;
-                }
-                else ScheduleSave(noSlot: false);
+                _pendingChange = request.Change ?? new() { ChangeReason = $"ManageAssets.{operation}", Detail = updated.Name };
+                CancelScheduledSave();
+                await SaveCoreAsync(noSlot: request.Persist, rpcDomain: HistoryDomains.Asset, rpcOperation: $"ManageAssets.{operation}").ConfigureAwait(false);
+                _pendingChange = null;
             }
         }
         return new() { Json = Encode(updated), Version = Version(true) };

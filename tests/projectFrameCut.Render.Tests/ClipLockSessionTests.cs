@@ -247,8 +247,7 @@ public sealed class ClipLockSessionTests
 
         // Inspect the persisted snapshot file directly: it must have B-committed and ClipA (NOT A-wip).
         var snapBId = unlockB.Version!.SnapshotId;
-        var snapBDraft = JsonSerializer.Deserialize<DraftStructureJSON>(
-            File.ReadAllText(Path.Combine(fixture.Root, "saveSlots", $"slot_{snapBId}", "timeline.json")), JsonOptions)!;
+        var snapBDraft = ProjectHistoryStore.ReadForRender(fixture.Root, new(), JsonOptions, $"snapshot:{snapBId}").Timeline;
         Assert.AreEqual("B-committed", snapBDraft.Clips.Single(c => c.Id == fixture.ClipB.Id).Name);
         Assert.AreEqual("ClipA", snapBDraft.Clips.Single(c => c.Id == fixture.ClipA.Id).Name);
 
@@ -260,8 +259,7 @@ public sealed class ClipLockSessionTests
         // Now Slave A unlocks Clip A: second snapshot contains both A-wip and B-committed.
         var unlockA = await slaveA.ReleaseClipLocksAsync(new() { ClipIds = [fixture.ClipA.Id] });
         Assert.IsTrue(unlockA.SnapshotCommitted);
-        var snapADraft = JsonSerializer.Deserialize<DraftStructureJSON>(
-            File.ReadAllText(Path.Combine(fixture.Root, "saveSlots", $"slot_{unlockA.Version!.SnapshotId}", "timeline.json")), JsonOptions)!;
+        var snapADraft = ProjectHistoryStore.ReadForRender(fixture.Root, new(), JsonOptions, $"snapshot:{unlockA.Version!.SnapshotId}").Timeline;
         Assert.AreEqual("A-wip", snapADraft.Clips.Single(c => c.Id == fixture.ClipA.Id).Name);
         Assert.AreEqual("B-committed", snapADraft.Clips.Single(c => c.Id == fixture.ClipB.Id).Name);
     }
@@ -764,8 +762,7 @@ public sealed class ClipLockSessionTests
         });
         Assert.IsTrue(unlock.SnapshotCommitted);
 
-        var committedDraft = JsonSerializer.Deserialize<DraftStructureJSON>(
-            File.ReadAllText(Path.Combine(fixture.Root, "saveSlots", $"slot_{unlock.Version!.SnapshotId}", "timeline.json")), JsonOptions)!;
+        var committedDraft = ProjectHistoryStore.ReadForRender(fixture.Root, new(), JsonOptions, $"snapshot:{unlock.Version!.SnapshotId}").Timeline;
         var committedA = committedDraft.Clips.Single(c => c.Id == fixture.ClipA.Id);
         var committedB = committedDraft.Clips.Single(c => c.Id == fixture.ClipB.Id);
         Assert.AreEqual(90u, committedA.Duration);

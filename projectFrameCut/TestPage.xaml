@@ -162,6 +162,9 @@
                     <Label Text="LightweightInteractableEditor" />
                     <Button x:Name="BenchmarkLightweightEditorButton" Text="Start LightweightInteractableEditor" Clicked="BenchmarkLightweightEditorButton_Clicked" />
                     <editor:LightweightInteractableEditor x:Name="BenchmarkLightweightInteractableEditor" HeightRequest="500" />
+                    <Label Text="NativeLightweightInteractableEditor" />
+                    <Button x:Name="BenchmarkNativeLightweightEditorButton" Text="Start NativeLightweightInteractableEditor" Clicked="BenchmarkNativeLightweightEditorButton_Clicked" />
+                    <editor:NativeLightweightInteractableEditor x:Name="BenchmarkNativeLightweightInteractableEditor" HeightRequest="500" />
                 </VerticalStackLayout>
             </Border>
 

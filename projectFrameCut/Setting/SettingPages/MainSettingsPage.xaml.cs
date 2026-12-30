@@ -42,7 +42,7 @@ namespace projectFrameCut
             HintLabel.Text = SettingLocalizedResources.General_SelectAPageToGo;
             string channelStr = "";
 #if WINDOWS
-            channelStr = $" ({Helper.HelperProgram.AppChannel} channel)";
+            channelStr = $" ({WinUI.Program.ChannelId} channel)";
 #endif
             VersionLabel.Text = $"{Localized.AppBrand} v{Assembly.GetExecutingAssembly()?.GetName()?.Version?.ToString() ?? "Unknown"}{channelStr}";
             CopyrightText.Text += DateTime.Now.Year.ToString();
@@ -256,7 +256,6 @@ namespace projectFrameCut
                 ProjectOpenLock.EnabledProjectLocking = !IsBoolSettingTrueOrDefault("Edit_DisableProjectLocking", false);
 
                 DynamicPreview.DefaultOutputMode = ParsePreviewOutputMode(GetSetting("Edit_PreviewOutputMode", nameof(NativePreviewOutputMode.Required)));
-                DynamicPreview.IgnorePreviewWindowSize = IsBoolSettingTrue("Edit_IgnorePreviewWindowSize");
                 DynamicPreview.TargetResolutionPixels = Math.Max(0, GetSettingAs<long>(DynamicPreviewSettings.TargetPixelsSettingKey, 0, 0));
                 LivePreviewer.DefaultOutputMode = DynamicPreview.DefaultOutputMode;
                 IColorAdjustEffect.AllowColorAdjustAppearInEffectEditor = IsBoolSettingTrue("Edit_AllowColorAdjustAppearInEffectEditor");

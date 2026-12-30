@@ -204,8 +204,14 @@ public sealed class EditingClient : IAsyncDisposable, IRpcDispatcher
         => SnapshotAsync(EditingOperation.Redo, Guid.Empty, ct);
     public ValueTask<EditingRevision> RestoreSnapshotAsync(Guid id, CancellationToken ct = default)
         => SnapshotAsync(EditingOperation.RestoreSnapshot, id, ct);
-    public ValueTask<EditingRevision> DeleteSnapshotsAsync(IEnumerable<Guid> ids, CancellationToken ct = default)
-        => SendAsync<EditingSnapshotRequest, EditingRevision>(EditingOperation.DeleteSnapshot, new() { SnapshotIds = ids.ToList() }, ct);
+    public ValueTask<HistoryMigrationStatus> StartHistoryMigrationAsync(CancellationToken ct = default)
+        => SendAsync<HistoryMigrationStatus>(EditingOperation.StartHistoryMigration, ct);
+    public ValueTask<HistoryMigrationStatus> GetHistoryMigrationStatusAsync(CancellationToken ct = default)
+        => SendAsync<HistoryMigrationStatus>(EditingOperation.GetHistoryMigrationStatus, ct);
+    public ValueTask<HistoryMigrationStatus> CancelHistoryMigrationAsync(CancellationToken ct = default)
+        => SendAsync<HistoryMigrationStatus>(EditingOperation.CancelHistoryMigration, ct);
+    public ValueTask<EmptyResponse> ConfigureHistoryCacheAsync(int capacity, CancellationToken ct = default)
+        => SendAsync<ConfigureHistoryCacheRequest, EmptyResponse>(EditingOperation.ConfigureHistoryCache, new() { Capacity = capacity }, ct);
     public ValueTask<EditingProjectState> BeginBatchAsync(Guid id, CancellationToken ct = default)
         => SendAsync<EditingSnapshotRequest, EditingProjectState>(EditingOperation.BeginBatch, new() { SnapshotId = id }, ct);
     public ValueTask<EmptyResponse> PrepareBatchAsync(Guid snapshotId, string settingsJson, CancellationToken ct = default)

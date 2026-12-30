@@ -13,7 +13,7 @@ internal sealed class InteractableEditorHandler : ContentViewHandler
     protected override void ConnectHandler(ContentViewGroup platformView)
     {
         base.ConnectHandler(platformView);
-        ((AndroidViewportContentViewGroup)platformView).Editor = VirtualView as InteractableEditor.InteractableEditor;
+        ((AndroidViewportContentViewGroup)platformView).Editor = VirtualView as InteractableEditor.IAndroidViewportGestureTarget;
     }
 
     protected override void DisconnectHandler(ContentViewGroup platformView)
@@ -30,7 +30,7 @@ internal sealed class AndroidViewportContentViewGroup : ContentViewGroup
 
     public AndroidViewportContentViewGroup(Context context) : base(context) { }
 
-    public InteractableEditor.InteractableEditor? Editor { get; set; }
+    public InteractableEditor.IAndroidViewportGestureTarget? Editor { get; set; }
 
     public override bool DispatchTouchEvent(MotionEvent? e)
     {

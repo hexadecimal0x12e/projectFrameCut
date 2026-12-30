@@ -15,6 +15,9 @@ internal sealed class ProjectPersistenceService(string root)
 
     internal string Root { get; } = root;
     internal string SlotsRoot => Path.Combine(Root, "saveSlots");
+    internal string HistoryRoot => Path.Combine(Root, ProjectHistoryService.HistoryDirectoryName);
+    internal string HistoryIndexPath => Path.Combine(HistoryRoot, ProjectHistoryIndexDatabase.FileName);
+    internal bool HasHistoryIndex => ProjectHistoryIndexDatabase.Exists(HistoryRoot);
     internal string ProjectPath => Path.Combine(Root, "project.pjfc");
 
     internal static T Decode<T>(string json) => JsonSerializer.Deserialize<T>(json, Options)
@@ -25,16 +28,19 @@ internal sealed class ProjectPersistenceService(string root)
     {
         var path = File.Exists(ProjectPath) ? ProjectPath : Path.Combine(Root, "project.json");
         var project = Read<ProjectJSONStructure>(path);
-        try { project.SnapshotIDMapping = ProjectJSONStructure.LoadSnapshotMapping(Root, Options); }
-        catch (Exception ex) { Logger.Log(ex, "Read snapshot mapping"); }
-        foreach (var (id, entry) in ProjectJSONStructure.RebuildSnapshotMappingFromSlots(Root, Options))
+        if (!HasHistoryIndex)
         {
-            if (!project.SnapshotIDMapping.TryGetValue(id, out var existing) || existing is null)
-                project.SnapshotIDMapping[id] = entry;
-            else
+            try { project.SnapshotIDMapping = ProjectJSONStructure.LoadSnapshotMapping(Root, Options); }
+            catch (Exception ex) { Logger.Log(ex, "Read snapshot mapping"); }
+            foreach (var (id, entry) in ProjectJSONStructure.RebuildSnapshotMappingFromSlots(Root, Options))
             {
-                existing.Previous = entry.Previous;
-                existing.Next = (existing.Next ?? []).Union(entry.Next).ToList();
+                if (!project.SnapshotIDMapping.TryGetValue(id, out var existing) || existing is null)
+                    project.SnapshotIDMapping[id] = entry;
+                else
+                {
+                    existing.Previous = entry.Previous;
+                    existing.Next = (existing.Next ?? []).Union(entry.Next).ToList();
+                }
             }
         }
         return project;
@@ -48,8 +54,10 @@ internal sealed class ProjectPersistenceService(string root)
 
     internal (DraftStructureJSON Draft, List<AssetItem> Assets) ReadTimeline(string directory, Guid expected = default)
     {
-        var draft = Read<DraftStructureJSON>(Path.Combine(directory, "timeline.json"));
-        var assets = Read<List<AssetItem>>(Path.Combine(directory, "assets.json"));
+        if (expected == Guid.Empty && !File.Exists(Path.Combine(directory, ProjectSnapshotStore.ManifestFileName))
+            && !File.Exists(Path.Combine(directory, "assets.json")))
+            throw new FileNotFoundException("Invalid project timeline.", Path.Combine(directory, "assets.json"));
+        var (draft, assets) = ProjectSnapshotStore.ReadSlot(directory, expected, Options);
         if (draft.Clips is null || draft.SoundTracks is null || draft.Clips.Any(c => c is null)
             || draft.SoundTracks.Any(t => t is null) || expected != Guid.Empty && draft.SnapshotID != expected)
             throw new InvalidDataException("Invalid project timeline.");
@@ -94,10 +102,22 @@ internal sealed class ProjectPersistenceService(string root)
         await WriteAsync(Path.Combine(path, "assets.json"), assets).ConfigureAwait(false);
     }
 
+    internal Task<SnapshotManifest> WriteSnapshotAsync(string path, DraftStructureJSON draft, List<AssetItem> assets)
+        => ProjectSnapshotStore.WriteSlotAsync(SlotsRoot, path, draft, assets, Options);
+
+    internal Task<CurrentSnapshotRecord> UpdateSnapshotPreviousAsync(string path, Guid previousSnapshot)
+        => ProjectSnapshotStore.UpdatePreviousSnapshotAsync(path, previousSnapshot, Options);
+
+    internal Task UpdateSnapshotSettingsIfMissingAsync(string path, ProjectSettingsSnapshot settings)
+        => ProjectSnapshotStore.UpdateSettingsIfMissingAsync(SlotsRoot, path, settings, Options);
+
+    internal int CollectGarbage() => ProjectSnapshotStore.CollectGarbage(SlotsRoot, Options);
+
     internal async Task WriteProjectAsync(ProjectJSONStructure project)
     {
         await WriteAsync(ProjectPath, project).ConfigureAwait(false);
-        await WriteMappingAsync(project).ConfigureAwait(false);
+        if (!HasHistoryIndex)
+            await WriteMappingAsync(project).ConfigureAwait(false);
     }
 
     internal Task WriteMappingAsync(ProjectJSONStructure project)
@@ -116,11 +136,5 @@ internal sealed class ProjectPersistenceService(string root)
         return record;
     }
 
-    internal static void DeleteSlot(string path)
-    {
-        if (!Directory.Exists(path)) return;
-        foreach (var file in new[] { "timeline.json", "assets.json", "timeline.json.tmp", "assets.json.tmp" })
-            File.Delete(Path.Combine(path, file));
-        if (!Directory.EnumerateFileSystemEntries(path).Any()) Directory.Delete(path);
-    }
+    internal static void DeleteSlot(string path) => ProjectSnapshotStore.DeleteSlotFiles(path);
 }

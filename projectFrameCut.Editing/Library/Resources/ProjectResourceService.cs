@@ -30,11 +30,67 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
     private const string PreviewFileName = "preview.png";
 
     private readonly string? _globalRoot = NormalizeRoot(userDataRoot);
-    private readonly string? _projectRoot = NormalizeRoot(projectRoot);
+    private string? _projectRoot = NormalizeRoot(projectRoot);
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<Guid, UploadState> _uploads = [];
     private readonly Dictionary<string, DownloadState> _downloads = new(StringComparer.Ordinal);
     private readonly HashSet<string> _synchronizedScopes = new(StringComparer.Ordinal);
+    private ProjectHistoryService? _projectHistory;
+    private Func<Task>? _flushPendingAsync;
+    private Func<ProjectResourceHistoryCommit, Task>? _commitProjectHistoryAsync;
+    private bool _projectReadOnly;
+
+    internal void BindProject(string? projectRoot, ProjectHistoryService? history, bool readOnly,
+        Func<Task>? flushPendingAsync, Func<ProjectResourceHistoryCommit, Task>? commitHistoryAsync)
+    {
+        _projectRoot = NormalizeRoot(projectRoot);
+        _projectHistory = history;
+        _projectReadOnly = readOnly;
+        _flushPendingAsync = flushPendingAsync;
+        _commitProjectHistoryAsync = commitHistoryAsync;
+        _synchronizedScopes.Remove(ProjectScope);
+    }
+
+    internal async Task<(List<ResourceHistoryEntry> Resources, long Revision)> CaptureProjectSnapshotAsync(CancellationToken ct = default)
+    {
+        if (_projectRoot is not { } root) return ([], 0);
+        await EnsureSynchronizedAsync(ProjectScope, force: false, ct).ConfigureAwait(false);
+        var index = await ReadIndexAsync(root, ct).ConfigureAwait(false);
+        return (index.Resources.Select(r => r.ToHistoryEntry()).ToList(), index.Revision);
+    }
+
+    internal async Task ApplyRestoredProjectStateAsync(List<ResourceHistoryEntry> entries, long revision, CancellationToken ct = default)
+    {
+        if (_projectRoot is not { } root) return;
+        var index = new LibraryIndex
+        {
+            SchemaVersion = IndexSchema,
+            Revision = revision,
+            Resources = entries.Select(IndexEntry.FromHistoryEntry).ToList()
+        };
+        await SaveIndexAsync(root, index, ct).ConfigureAwait(false);
+        _synchronizedScopes.Add(ProjectScope);
+    }
+
+    private bool HasProjectHistory => _projectRoot is not null && _projectHistory?.Database is not null && !_projectReadOnly;
+
+    private async Task FlushPendingIfProjectAsync(string scope)
+    {
+        if (scope == ProjectScope && HasProjectHistory && _flushPendingAsync is not null)
+            await _flushPendingAsync().ConfigureAwait(false);
+    }
+
+    private async Task CommitProjectHistoryAsync(string scope, LibraryIndex index, string rpcOperation,
+        string changeReason, string detail, string paramsSummary, IReadOnlyCollection<Guid>? extraRefs = null)
+    {
+        if (scope != ProjectScope || !HasProjectHistory || _commitProjectHistoryAsync is null) return;
+        var resources = index.Resources.Select(r => r.ToHistoryEntry()).ToList();
+        var refs = ProjectHistoryIndexDatabase.CollectResourceRefs(resources);
+        if (extraRefs is not null)
+            refs = refs.Concat(extraRefs).Where(v => v != Guid.Empty).Distinct().ToList();
+        await _commitProjectHistoryAsync(new ProjectResourceHistoryCommit(
+            rpcOperation, changeReason, detail, paramsSummary, resources, index.Revision, refs)).ConfigureAwait(false);
+    }
 
     private sealed class LibraryIndex
     {
@@ -60,12 +116,31 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
         public string Directory { get; set; } = "";
         public bool External { get; set; }
         public long ManifestStamp { get; set; }
+        public Guid VersionId { get; set; }
+        public Guid PreviewVersionId { get; set; }
 
         public ProjectResourceRecord ToRecord() => new()
         {
             Id = Id, Kind = Kind, PayloadSchema = PayloadSchema, Name = Name, Description = Description,
             ContentHash = ContentHash, Size = Size, CreatedAtUtc = CreatedAtUtc, ModifiedAtUtc = ModifiedAtUtc,
             Origin = Origin, HasPreview = HasPreview
+        };
+
+        public ResourceHistoryEntry ToHistoryEntry() => new()
+        {
+            Id = Id, Kind = Kind, PayloadSchema = PayloadSchema, Name = Name, Description = Description,
+            Origin = Origin, ContentHash = ContentHash, Size = Size, CreatedAtUtc = CreatedAtUtc,
+            ModifiedAtUtc = ModifiedAtUtc, HasPreview = HasPreview, Directory = Directory,
+            External = External, ManifestStamp = ManifestStamp, VersionId = VersionId, PreviewVersionId = PreviewVersionId
+        };
+
+        public static IndexEntry FromHistoryEntry(ResourceHistoryEntry entry) => new()
+        {
+            Id = entry.Id, Kind = entry.Kind, PayloadSchema = entry.PayloadSchema, Name = entry.Name,
+            Description = entry.Description, Origin = entry.Origin, ContentHash = entry.ContentHash,
+            Size = entry.Size, CreatedAtUtc = entry.CreatedAtUtc, ModifiedAtUtc = entry.ModifiedAtUtc,
+            HasPreview = entry.HasPreview, Directory = entry.Directory, External = entry.External,
+            ManifestStamp = entry.ManifestStamp, VersionId = entry.VersionId, PreviewVersionId = entry.PreviewVersionId
         };
     }
 
@@ -367,6 +442,23 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
         {
             index.Revision++;
             await SaveIndexAsync(root, index, ct).ConfigureAwait(false);
+            if (string.Equals(root, _projectRoot, StringComparison.OrdinalIgnoreCase) && HasProjectHistory)
+            {
+                var nowUtc = DateTime.UtcNow;
+                var nowLocal = nowUtc.ToLocalTime();
+                var db = _projectHistory!.Database!;
+                foreach (var entry in index.Resources)
+                {
+                    if (!entry.External && entry.VersionId == Guid.Empty && !string.IsNullOrEmpty(entry.Directory))
+                        entry.VersionId = ProjectHistoryResourceFiles.RegisterLiveDirectory(db, entry.Id, entry.Kind, entry.ContentHash, entry.Directory, nowUtc, nowLocal).VersionId;
+                    if (entry.HasPreview && entry.PreviewVersionId == Guid.Empty && !string.IsNullOrEmpty(entry.Directory))
+                        entry.PreviewVersionId = ProjectHistoryResourceFiles.RegisterLivePreview(db, entry.Id, entry.Kind, entry.ContentHash, $"{entry.Directory.Replace('\\', '/')}/{PreviewFileName}", nowUtc, nowLocal).VersionId;
+                }
+                await SaveIndexAsync(root, index, ct).ConfigureAwait(false);
+                await CommitProjectHistoryAsync(ProjectScope, index, "ProjectResources.Scan",
+                    "Scan project resources", $"+{result.Added} ~{result.Updated} -{result.Removed}",
+                    $"{{\"added\":{result.Added},\"updated\":{result.Updated},\"removed\":{result.Removed}}}").ConfigureAwait(false);
+            }
         }
         result.Revision = index.Revision;
         return result;
@@ -759,13 +851,19 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
     private async Task<ProjectResourceLibraryInfo> MutateAsync(string scope, ProjectResourceMutation mutation, CancellationToken ct)
     {
         var root = RequireRoot(scope);
+        await FlushPendingIfProjectAsync(scope).ConfigureAwait(false);
         var index = await ReadIndexAsync(root, ct).ConfigureAwait(false);
         CheckRevision(index, mutation.ExpectedRevision);
+        string changeReason;
+        string detail = "";
+        string summary = "{}";
+        var extraRefs = new List<Guid>();
         switch (mutation.Action)
         {
             case "renameResource":
             {
                 var entry = FindEntry(index, mutation.Id);
+                var oldName = entry.Name;
                 entry.Name = ResourceName(mutation.Name);
                 entry.Description = mutation.Description.Trim();
                 entry.ModifiedAtUtc = DateTimeOffset.UtcNow;
@@ -779,6 +877,9 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
                     await WriteManifestAsync(directory, manifest, ct).ConfigureAwait(false);
                     entry.ManifestStamp = File.GetLastWriteTimeUtc(Path.Combine(directory, ProjectResourceManifest.FileName)).Ticks;
                 }
+                changeReason = $"Rename resource {entry.Name}";
+                detail = $"{oldName} -> {entry.Name}";
+                summary = JsonSerializer.Serialize(new { action = mutation.Action, id = entry.Id, oldName, newName = entry.Name }, ProjectResourceJson.Options);
                 break;
             }
             case "deleteResource":
@@ -787,16 +888,40 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
                 if (!entry.External)
                 {
                     var directory = ResolveDirectory(root, entry);
-                    try
+                    if (scope == ProjectScope && HasProjectHistory)
                     {
-                        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+                        var nowUtc = DateTime.UtcNow;
+                        var nowLocal = nowUtc.ToLocalTime();
+                        var db = _projectHistory!.Database!;
+                        if (entry.HasPreview)
+                        {
+                            var pRec = ProjectHistoryResourceFiles.ArchiveExistingPreview(root, _projectHistory.HistoryRoot, db,
+                                entry.Id, entry.Kind, entry.ContentHash, $"{entry.Directory.Replace('\\', '/')}/{PreviewFileName}",
+                                nowUtc, nowLocal, entry.PreviewVersionId);
+                            entry.PreviewVersionId = pRec.VersionId;
+                            extraRefs.Add(pRec.VersionId);
+                        }
+                        var rec = ProjectHistoryResourceFiles.ArchiveExistingDirectory(root, _projectHistory.HistoryRoot, db,
+                            entry.Id, entry.Kind, entry.ContentHash, entry.Directory, nowUtc, nowLocal, entry.VersionId);
+                        entry.VersionId = rec.VersionId;
+                        extraRefs.Add(rec.VersionId);
                     }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    else
                     {
-                        Logger.Log(ex, "Delete resource directory");
+                        try
+                        {
+                            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            Logger.Log(ex, "Delete resource directory");
+                        }
                     }
                 }
                 index.Resources.Remove(entry);
+                changeReason = $"Delete resource {entry.Name}";
+                detail = entry.Id.ToString("D");
+                summary = JsonSerializer.Serialize(new { action = mutation.Action, id = entry.Id, name = entry.Name }, ProjectResourceJson.Options);
                 break;
             }
             case "duplicateResource":
@@ -815,9 +940,22 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
                 manifest.ModifiedAtUtc = now;
                 await WriteManifestAsync(directory, manifest, ct).ConfigureAwait(false);
                 CopyPreview(sourceDirectory, directory);
-                index.Resources.Add(CreateEntry(manifest, VerifyManifestFiles(directory, manifest),
+                var created = CreateEntry(manifest, VerifyManifestFiles(directory, manifest),
                     Path.GetRelativePath(root, directory), external: false,
-                    File.GetLastWriteTimeUtc(Path.Combine(directory, ProjectResourceManifest.FileName)).Ticks, directory));
+                    File.GetLastWriteTimeUtc(Path.Combine(directory, ProjectResourceManifest.FileName)).Ticks, directory);
+                if (scope == ProjectScope && HasProjectHistory)
+                {
+                    var db = _projectHistory!.Database!;
+                    var nowUtc = now.UtcDateTime;
+                    var nowLocal = nowUtc.ToLocalTime();
+                    created.VersionId = ProjectHistoryResourceFiles.RegisterLiveDirectory(db, created.Id, created.Kind, created.ContentHash, created.Directory, nowUtc, nowLocal).VersionId;
+                    if (created.HasPreview)
+                        created.PreviewVersionId = ProjectHistoryResourceFiles.RegisterLivePreview(db, created.Id, created.Kind, created.ContentHash, $"{created.Directory.Replace('\\', '/')}/{PreviewFileName}", nowUtc, nowLocal).VersionId;
+                }
+                index.Resources.Add(created);
+                changeReason = $"Duplicate resource {name}";
+                detail = $"{source.Id:D} -> {id:D}";
+                summary = JsonSerializer.Serialize(new { action = mutation.Action, sourceId = source.Id, id, name }, ProjectResourceJson.Options);
                 break;
             }
             default:
@@ -825,6 +963,7 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
         }
         index.Revision++;
         await SaveIndexAsync(root, index, ct).ConfigureAwait(false);
+        await CommitProjectHistoryAsync(scope, index, $"ProjectResources.Mutate.{mutation.Action}", changeReason, detail, summary, extraRefs).ConfigureAwait(false);
         return InfoFor(scope, index);
     }
 
@@ -1011,6 +1150,8 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
     {
         if (!_uploads.TryGetValue(uploadId, out var upload)) throw new KeyNotFoundException("The upload session was not found.");
         if (upload.Written != upload.Metadata.Length) throw new InvalidOperationException("The resource package has not been fully uploaded.");
+        var scope = upload.Metadata.Scope;
+        await FlushPendingIfProjectAsync(scope).ConfigureAwait(false);
         var hash = await HashFileAsync(upload.Path, ct).ConfigureAwait(false);
         if (upload.Metadata.ContentHash.Length > 0 && !string.Equals(hash, upload.Metadata.ContentHash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("The uploaded resource package does not match its declared hash.");
@@ -1025,6 +1166,9 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
         var description = upload.Metadata.Description.Trim();
         var kind = upload.Metadata.Kind.Trim();
         var now = DateTimeOffset.UtcNow;
+        var nowUtc = now.UtcDateTime;
+        var nowLocal = nowUtc.ToLocalTime();
+        var extraRefs = new List<Guid>();
         var staging = Path.Combine(DatabasePath(upload.Root), ".staging", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staging);
         try
@@ -1040,24 +1184,71 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
                 && ProjectResourceTemplateLayout.NeedsNormalize(staging, manifest))
                 ProjectResourceTemplateLayout.Normalize(staging, manifest);
             var contentHash = ProjectResourceContentHash.Compute(kind, manifest.PayloadSchema, manifest.Files);
+            bool copiedPreview = false;
             if (entry is not null && string.Equals(entry.ContentHash, contentHash, StringComparison.OrdinalIgnoreCase))
             {
                 var preview = Path.Combine(ResolveDirectory(upload.Root, entry), PreviewFileName);
-                if (File.Exists(preview)) File.Copy(preview, Path.Combine(staging, PreviewFileName), overwrite: true);
+                if (File.Exists(preview))
+                {
+                    File.Copy(preview, Path.Combine(staging, PreviewFileName), overwrite: true);
+                    copiedPreview = true;
+                }
             }
             await WriteManifestAsync(staging, manifest, ct).ConfigureAwait(false);
             var directory = entry is not null && !entry.External && Directory.Exists(ResolveDirectory(upload.Root, entry))
                 ? ResolveDirectory(upload.Root, entry)
                 : UniqueResourceDirectory(upload.Root, kind, name, id);
-            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+            bool recordHistory = scope == ProjectScope && HasProjectHistory;
+            if (entry is not null && !entry.External && Directory.Exists(directory))
+            {
+                if (recordHistory)
+                {
+                    var db = _projectHistory!.Database!;
+                    if (entry.HasPreview && !copiedPreview)
+                    {
+                        var oldPrev = ProjectHistoryResourceFiles.ArchiveExistingPreview(upload.Root, _projectHistory.HistoryRoot, db,
+                            entry.Id, entry.Kind, entry.ContentHash, $"{entry.Directory.Replace('\\', '/')}/{PreviewFileName}",
+                            nowUtc, nowLocal, entry.PreviewVersionId);
+                        extraRefs.Add(oldPrev.VersionId);
+                    }
+                    var oldDir = ProjectHistoryResourceFiles.ArchiveExistingDirectory(upload.Root, _projectHistory.HistoryRoot, db,
+                        entry.Id, entry.Kind, entry.ContentHash, entry.Directory, nowUtc, nowLocal, entry.VersionId);
+                    extraRefs.Add(oldDir.VersionId);
+                }
+                else
+                {
+                    Directory.Delete(directory, recursive: true);
+                }
+            }
+            else if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
             Directory.CreateDirectory(Path.GetDirectoryName(directory)!);
             Directory.Move(staging, directory);
             var scanned = CreateEntry(manifest, manifest.Files, Path.GetRelativePath(upload.Root, directory), external: false,
                 File.GetLastWriteTimeUtc(Path.Combine(directory, ProjectResourceManifest.FileName)).Ticks, directory);
+            if (recordHistory)
+            {
+                var db = _projectHistory!.Database!;
+                scanned.VersionId = ProjectHistoryResourceFiles.RegisterLiveDirectory(db, scanned.Id, scanned.Kind, scanned.ContentHash, scanned.Directory, nowUtc, nowLocal).VersionId;
+                if (scanned.HasPreview)
+                {
+                    scanned.PreviewVersionId = copiedPreview && entry?.PreviewVersionId is { } prevVid && prevVid != Guid.Empty
+                        ? prevVid
+                        : ProjectHistoryResourceFiles.RegisterLivePreview(db, scanned.Id, scanned.Kind, scanned.ContentHash, $"{scanned.Directory.Replace('\\', '/')}/{PreviewFileName}", nowUtc, nowLocal).VersionId;
+                }
+            }
             if (entry is null) index.Resources.Add(scanned);
             else index.Resources[index.Resources.IndexOf(entry)] = scanned;
             index.Revision++;
             await SaveIndexAsync(upload.Root, index, ct).ConfigureAwait(false);
+            await CommitProjectHistoryAsync(scope, index,
+                entry is null ? "ProjectResources.Import" : "ProjectResources.Replace",
+                entry is null ? $"Import resource {name}" : $"Replace resource {name}",
+                $"{kind}:{id:D}",
+                JsonSerializer.Serialize(new { id, name, kind, replaced = entry is not null, contentHash = scanned.ContentHash }, ProjectResourceJson.Options),
+                extraRefs).ConfigureAwait(false);
             File.Delete(upload.Path);
             _uploads.Remove(uploadId);
             return new()
@@ -1206,22 +1397,45 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
         if (content.Length is 0 or > MaxPreviewBytes || content.AsSpan(0, Math.Min(8, content.Length)).SequenceEqual(new byte[] { 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a }) == false)
             throw new ArgumentException("Previews must be PNG images no larger than 4 MB.");
         var root = RequireRoot(scope);
+        await FlushPendingIfProjectAsync(scope).ConfigureAwait(false);
         var index = await ReadIndexAsync(root, ct).ConfigureAwait(false);
         var entry = FindEntry(index, id);
         var directory = ResolveDirectory(root, entry);
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, PreviewFileName);
+        var extraRefs = new List<Guid>();
+        bool recordHistory = scope == ProjectScope && HasProjectHistory && !entry.External;
+        var nowUtc = DateTime.UtcNow;
+        var nowLocal = nowUtc.ToLocalTime();
+        if (recordHistory && File.Exists(path))
+        {
+            var archived = ProjectHistoryResourceFiles.ArchiveExistingPreview(root, _projectHistory!.HistoryRoot, _projectHistory.Database!,
+                entry.Id, entry.Kind, entry.ContentHash, $"{entry.Directory.Replace('\\', '/')}/{PreviewFileName}",
+                nowUtc, nowLocal, entry.PreviewVersionId);
+            extraRefs.Add(archived.VersionId);
+        }
         var temp = path + ".tmp";
         await File.WriteAllBytesAsync(temp, content, ct).ConfigureAwait(false);
         File.Move(temp, path, overwrite: true);
         entry.HasPreview = true;
+        if (recordHistory)
+        {
+            var live = ProjectHistoryResourceFiles.RegisterLivePreview(_projectHistory!.Database!,
+                entry.Id, entry.Kind, entry.ContentHash, $"{entry.Directory.Replace('\\', '/')}/{PreviewFileName}",
+                nowUtc, nowLocal);
+            entry.PreviewVersionId = live.VersionId;
+        }
         await SaveIndexAsync(root, index, ct).ConfigureAwait(false);
+        await CommitProjectHistoryAsync(scope, index, "ProjectResources.SetPreview",
+            $"Update preview for {entry.Name}", entry.Id.ToString("D"),
+            JsonSerializer.Serialize(new { id = entry.Id, bytes = content.Length }, ProjectResourceJson.Options), extraRefs).ConfigureAwait(false);
         return new() { ContentHash = entry.ContentHash, Done = true };
     }
 
     private async Task<ProjectResourceScanResult> RegisterDirectoryAsync(string scope, ProjectResourceDirectoryImport request, CancellationToken ct)
     {
         var root = RequireRoot(scope);
+        await FlushPendingIfProjectAsync(scope).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(request.Path)) throw new ArgumentException("A directory path is required.");
         var path = Path.GetFullPath(request.Path);
         if (!Directory.Exists(path)) throw new DirectoryNotFoundException($"找不到资源目录：{path}");
@@ -1236,7 +1450,11 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
         var index = await ReadIndexAsync(root, ct).ConfigureAwait(false);
         var result = new ProjectResourceScanResult();
         var seen = new HashSet<Guid>();
+        var extraRefs = new List<Guid>();
         var link = string.Equals(request.Mode, "link", StringComparison.OrdinalIgnoreCase);
+        bool recordHistory = scope == ProjectScope && HasProjectHistory;
+        var nowUtc = DateTime.UtcNow;
+        var nowLocal = nowUtc.ToLocalTime();
         foreach (var directory in directories.OrderBy(item => item, StringComparer.OrdinalIgnoreCase))
         {
             try
@@ -1251,8 +1469,23 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
                 }
                 else
                 {
-                    Upsert(index, await CopyIntoLibraryAsync(root, directory, manifest, files, index, ct).ConfigureAwait(false),
-                        seen, result, manifest.Name);
+                    var existing = index.Resources.FirstOrDefault(item => item.Id == manifest.Id);
+                    if (recordHistory && existing is not null && !existing.External && Directory.Exists(ResolveDirectory(root, existing)))
+                    {
+                        var oldDir = ProjectHistoryResourceFiles.ArchiveExistingDirectory(root, _projectHistory!.HistoryRoot, _projectHistory.Database!,
+                            existing.Id, existing.Kind, existing.ContentHash, existing.Directory, nowUtc, nowLocal, existing.VersionId);
+                        extraRefs.Add(oldDir.VersionId);
+                    }
+                    var imported = await CopyIntoLibraryAsync(root, directory, manifest, files, index, ct).ConfigureAwait(false);
+                    if (recordHistory)
+                    {
+                        imported.VersionId = ProjectHistoryResourceFiles.RegisterLiveDirectory(_projectHistory!.Database!,
+                            imported.Id, imported.Kind, imported.ContentHash, imported.Directory, nowUtc, nowLocal).VersionId;
+                        if (imported.HasPreview)
+                            imported.PreviewVersionId = ProjectHistoryResourceFiles.RegisterLivePreview(_projectHistory.Database!,
+                                imported.Id, imported.Kind, imported.ContentHash, $"{imported.Directory.Replace('\\', '/')}/{PreviewFileName}", nowUtc, nowLocal).VersionId;
+                    }
+                    Upsert(index, imported, seen, result, manifest.Name);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -1265,6 +1498,11 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
         {
             index.Revision++;
             await SaveIndexAsync(root, index, ct).ConfigureAwait(false);
+            await CommitProjectHistoryAsync(scope, index, "ProjectResources.RegisterDirectory",
+                $"Register resources ({result.Added} added, {result.Updated} updated)",
+                request.Mode,
+                JsonSerializer.Serialize(new { mode = request.Mode, added = result.Added, updated = result.Updated }, ProjectResourceJson.Options),
+                extraRefs).ConfigureAwait(false);
         }
         result.Revision = index.Revision;
         return result;

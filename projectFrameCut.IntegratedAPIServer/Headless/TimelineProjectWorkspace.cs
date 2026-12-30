@@ -87,12 +87,13 @@ public sealed class TimelineProjectWorkspace
         Directory.CreateDirectory(ProjectRoot);
         EffectBindingHelper.NormalizeDraftProviders(Draft);
 
+        var savedAt = DateTimeOffset.UtcNow;
         if (Draft.SnapshotID == Guid.Empty)
         {
-            Draft.SnapshotID = Guid.NewGuid();
+            Draft.SnapshotID = Guid.CreateVersion7(savedAt);
         }
 
-        Draft.SavedAt = DateTime.Now;
+        Draft.SavedAt = savedAt.LocalDateTime;
         if (!string.IsNullOrWhiteSpace(changeReason))
         {
             Draft.ChangeReason = changeReason.Trim();
@@ -105,10 +106,10 @@ public sealed class TimelineProjectWorkspace
         File.WriteAllText(Path.Combine(ProjectRoot, "project.pjfc"), JsonSerializer.Serialize(ProjectInfo, JsonOptions));
         File.WriteAllText(Path.Combine(ProjectRoot, "assets.json"), JsonSerializer.Serialize(Assets, JsonOptions));
 
-        string slotDir = Path.Combine(ProjectRoot, "saveSlots", $"slot_{Draft.SnapshotID}");
-        Directory.CreateDirectory(slotDir);
-        File.WriteAllText(Path.Combine(slotDir, "timeline.json"), JsonSerializer.Serialize(Draft, JsonOptions));
-        File.WriteAllText(Path.Combine(slotDir, "assets.json"), JsonSerializer.Serialize(Assets, JsonOptions));
+        projectFrameCut.Editing.StandaloneProjectEditing.SaveRelinkAsync(
+            ProjectRoot, Path.Combine(ProjectRoot, "project.pjfc"), Draft, Assets,
+            string.IsNullOrWhiteSpace(changeReason) ? "HeadlessSave" : changeReason.Trim(),
+            JsonOptions, ProjectInfo).GetAwaiter().GetResult();
     }
 
     public void ReplaceDraft(DraftStructureJSON draft)

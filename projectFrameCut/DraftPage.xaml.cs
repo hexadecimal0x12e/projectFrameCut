@@ -305,7 +305,8 @@ public partial class DraftPage : ContentPage, IDraftPage
     public LivePreviewer previewer = new();
     public ClipInfoBuilder infoBuilder;
     public InteractableEditor.InteractableEditor ClipEditor;
-    public LightweightInteractableEditor FastPreviewEditor;
+    public ILightweightInteractableEditor FastPreviewEditor;
+    public ILightweightInteractableEditor PreviewFormEditor;
     public InteractableEditor.DynamicPreview DynamicPreviewProvider;
     private CancellationTokenSource? _dynamicPreviewCts;
     private readonly object _dynamicPreviewCtsLock = new();
@@ -416,7 +417,6 @@ public partial class DraftPage : ContentPage, IDraftPage
     public bool ShowShadow { get; set; } = true;
     public bool LogUIMessageToLogger { get; set; } = false;
     public bool Denoise { get; set; } = false;
-    public int MaximumSaveSlot { get; set; } = 8;
     public Guid CurrentSnapshotID { get; set; } = Guid.Empty;
     public bool IsReadonly { get; set; } = false;
     public bool IsRemoteProject => _remoteProjectSession is not null;
@@ -520,9 +520,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         SetStateBusy();
         SetStatusText(Localized.DraftPage_PleaseWait);
         ClipEditor = new InteractableEditor.InteractableEditor { IsVisible = true, HorizontalOptions = LayoutOptions.Fill, VerticalOptions = LayoutOptions.Fill };
-        FastPreviewEditor = new LightweightInteractableEditor { HorizontalOptions = LayoutOptions.Fill, VerticalOptions = LayoutOptions.Fill };
-        FastPreviewEditor.SetBinding(LightweightInteractableEditor.AllowClipOutOfBoundsProperty,
-            new Binding(nameof(ClipEditor.AllowClipOutOfBounds), source: ClipEditor, mode: BindingMode.OneWay));
+        InitializeLightweightPreviewEditors();
         DynamicPreviewProvider = new InteractableEditor.DynamicPreview();
         DynamicPreviewProvider.ClipInitializationFailed += OnClipInitializationFailed;
         DynamicPreviewProvider.ClipInitializationRecovered += OnClipInitializationRecovered;
@@ -609,9 +607,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         SetStateBusy();
         SetStatusText(Localized.DraftPage_PleaseWait);
         ClipEditor = new InteractableEditor.InteractableEditor { IsVisible = true, HorizontalOptions = LayoutOptions.Fill, VerticalOptions = LayoutOptions.Fill };
-        FastPreviewEditor = new LightweightInteractableEditor { HorizontalOptions = LayoutOptions.Fill, VerticalOptions = LayoutOptions.Fill };
-        FastPreviewEditor.SetBinding(LightweightInteractableEditor.AllowClipOutOfBoundsProperty,
-            new Binding(nameof(ClipEditor.AllowClipOutOfBounds), source: ClipEditor, mode: BindingMode.OneWay));
+        InitializeLightweightPreviewEditors();
         DynamicPreviewProvider = new InteractableEditor.DynamicPreview();
         DynamicPreviewProvider.ClipInitializationFailed += OnClipInitializationFailed;
         DynamicPreviewProvider.ClipInitializationRecovered += OnClipInitializationRecovered;
@@ -1385,10 +1381,32 @@ public partial class DraftPage : ContentPage, IDraftPage
         }
     }
 
+    private void InitializeLightweightPreviewEditors()
+    {
+        var useNative = LightweightInteractableEditorFactory.IsNativeViewEnabled();
+        FastPreviewEditor = LightweightInteractableEditorFactory.Create(useNative);
+        var fastView = (View)FastPreviewEditor;
+        fastView.HorizontalOptions = LayoutOptions.Fill;
+        fastView.VerticalOptions = LayoutOptions.Fill;
+        fastView.SetBinding(
+            LightweightInteractableEditorFactory.GetAllowClipOutOfBoundsProperty(FastPreviewEditor),
+            new Binding(nameof(ClipEditor.AllowClipOutOfBounds), source: ClipEditor, mode: BindingMode.OneWay));
+
+        FastPreviewEditor.ConfigureOverviewImageSource(RenderOverviewImageSourceAsync);
+
+        PreviewFormEditor = LightweightInteractableEditorFactory.Create(useNative);
+        PreviewFormEditor.ConfigureOverviewImageSource(RenderOverviewImageSourceAsync);
+        var previewFormView = (View)PreviewFormEditor;
+        previewFormView.HorizontalOptions = LayoutOptions.Fill;
+        previewFormView.VerticalOptions = LayoutOptions.Fill;
+        previewFormView.AutomationId = "Draft_PreviewFormEditor";
+        PreviewFormEditorHost.Content = previewFormView;
+    }
+
     private void HookPreviewSurfaceSizeSync()
     {
         ClipEditorHost.SizeChanged += PreviewSurface_SizeChanged;
-        PreviewFormEditor.SizeChanged += PreviewSurface_SizeChanged;
+        ((VisualElement)PreviewFormEditor).SizeChanged += PreviewSurface_SizeChanged;
         SyncPreviewSurfaceSize();
     }
 
@@ -1407,13 +1425,10 @@ public partial class DraftPage : ContentPage, IDraftPage
     {
         if (ClipEditorHost is null || ClipEditor is null || FastPreviewEditor is null) return;
 
+        var previous = ClipEditorHost.Content;
         var next = ShouldUseLightweightPreviewHost
             ? (View)FastPreviewEditor
             : ClipEditor;
-        if (!ReferenceEquals(ClipEditorHost.Content, next))
-        {
-            ClipEditorHost.Content = next;
-        }
 
         FastPreviewEditor.SetVideoSize(ProjectInfo?.RelativeWidth > 0 ? ProjectInfo.RelativeWidth : 1920,
             ProjectInfo?.RelativeHeight > 0 ? ProjectInfo.RelativeHeight : 1080);
@@ -1421,6 +1436,21 @@ public partial class DraftPage : ContentPage, IDraftPage
             ProjectInfo?.RelativeHeight > 0 ? ProjectInfo.RelativeHeight : 1080);
         SyncClipEditorCurrentFrame();
         SyncPreviewSurfaceSize();
+
+        if (!ReferenceEquals(previous, next))
+        {
+            if (previous is InteractableEditor.InteractableEditor fromEditor
+                && next is InteractableEditor.LightweightInteractableEditor toLight)
+            {
+                toLight.ApplyViewportState(fromEditor.GetViewportState());
+            }
+            else if (previous is InteractableEditor.LightweightInteractableEditor fromLight
+                && next is InteractableEditor.InteractableEditor toEditor)
+            {
+                toEditor.ApplyViewportState(fromLight.GetViewportState());
+            }
+            ClipEditorHost.Content = next;
+        }
     }
 
     private void SyncPreviewSurfaceSize()
@@ -1527,7 +1557,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         _workspace
             .RegisterModule(new ProjectModule(ProjectInfo, WorkingPath, IsReadonly))
             .RegisterModule(new TimelineModule(draft))
-            .RegisterModule(new HistoryModule(MaximumSaveSlot))
+            .RegisterModule(new HistoryModule())
             .RegisterModule(new AssetModule(Assets.Values))
             .RegisterModule(new PreviewModule())
             .RegisterModule(new PropertyModule());
@@ -10610,7 +10640,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             this.Window.SizeChanged -= Window_SizeChanged;
         }
         OverlayLayer.SizeChanged -= OverlayLayer_SizeChanged;
-        PreviewFormEditor.SizeChanged -= PreviewSurface_SizeChanged;
+        ((VisualElement)PreviewFormEditor).SizeChanged -= PreviewSurface_SizeChanged;
         MainMultiWindowView.SizeChanged -= MainMultiWindowView_SizeChanged;
         MainMultiWindowView.WindowAdded -= WorkspaceWindowsChanged;
         MainMultiWindowView.WindowClosed -= WorkspaceWindowsChanged;
@@ -11572,7 +11602,6 @@ public partial class DraftPage : ContentPage, IDraftPage
         public double SnapGridPixels = 10.0;
         public double SnapThresholdPixels = 8.0;
         public bool SnapEnabled = true;
-        public int MaximumSaveSlot { get; set; } = 8;
         public TimeSpan SyncCooldown { get; set; } = TimeSpan.FromMilliseconds(500);
         public int LiveVideoPreviewBufferLength { get; set; } = 50;
         public int LivePreviewResolutionFactor { get; set; } = 15;

@@ -9,7 +9,6 @@ public sealed partial class DynamicPreview
 {
     public static string DiskCacheRoot { get; set { if (Directory.Exists(value)) field = value; } } = Path.Combine(MauiProgram.DataPath, "RenderCache", "legacyFallBackCache");
     public static NativePreviewOutputMode DefaultOutputMode { get; set; } = NativePreviewOutputMode.Required;
-    public static bool IgnorePreviewWindowSize { get; set; }
     public static long TargetResolutionPixels { get; set; }
 
     /// <summary>
@@ -23,33 +22,70 @@ public sealed partial class DynamicPreview
     public static int GroupRasterizationChildThreshold { get; set; } = 128;
 }
 
+internal enum DynamicPreviewPlaybackMode
+{
+    RealtimeFirst,
+    RealtimeOnly,
+    BufferedOnly,
+}
+
 internal static class DynamicPreviewSettings
 {
     public const string TargetPixelsSettingKey = "Edit_DynamicPreviewTargetPixels";
     public const string CacheSourceFramesSettingKey = "Edit_CacheDecodedPreviewFrames";
 
+    public const string PlaybackModeSettingKey = "Edit_PreviewPlaybackMode";
+    public const string RealtimeFallbackSecondsSettingKey = "Edit_RealtimeFallbackSeconds";
     public const string DiskCacheSettingKey = "Edit_PreviewDiskCache";
     public const string BufferSecondsSettingKey = "Edit_DynamicPreviewBufferSeconds";
     public const string RealtimeModeSettingKey = "Edit_PreviewRealtimeMode";
     public static int BufferSeconds => Math.Max(1, SettingsManager.GetSettingAs(BufferSecondsSettingKey, 5, 5));
-    public static bool RealtimeMode => SettingsManager.IsBoolSettingTrue(RealtimeModeSettingKey);
+    public static int RealtimeFallbackSeconds => Math.Max(1, SettingsManager.GetSettingAs(RealtimeFallbackSecondsSettingKey, 5, 5));
+    public static DynamicPreviewPlaybackMode PlaybackMode
+    {
+        get
+        {
+            var raw = SettingsManager.GetSetting(PlaybackModeSettingKey, "");
+            if (Enum.TryParse<DynamicPreviewPlaybackMode>(raw, ignoreCase: true, out var mode))
+                return mode;
+            if (SettingsManager.IsBoolSettingTrue(RealtimeModeSettingKey))
+                return DynamicPreviewPlaybackMode.RealtimeOnly;
+            var legacyCache = SettingsManager.GetSetting(DiskCacheSettingKey, "");
+            if (legacyCache is "preview" or "previewAndSource")
+                return DynamicPreviewPlaybackMode.BufferedOnly;
+            return DynamicPreviewPlaybackMode.RealtimeFirst;
+        }
+    }
+    public static bool RealtimeMode => PlaybackMode != DynamicPreviewPlaybackMode.BufferedOnly;
     public static string DiskCacheMode
     {
         get
         {
             var mode = SettingsManager.GetSetting(DiskCacheSettingKey, "");
-            return mode is "none" or "preview" or "previewAndSource" ? mode
+            return mode is "preview" or "previewAndSource" ? mode
+                : mode == "none" ? "preview"
                 : SettingsManager.IsBoolSettingTrueOrDefault(CacheSourceFramesSettingKey, true) ? "previewAndSource" : "preview";
         }
     }
-    public static bool MemoryOnly => DiskCacheMode == "none";
+    public static bool MemoryOnly => false;
     public static bool CacheSourceFrames => DiskCacheMode == "previewAndSource";
+    public static Dictionary<string, string> PlaybackModeOptions => new()
+    {
+        [SettingsManager.SettingLocalizedResources.Edit_PreviewPlaybackMode_RealtimeFirst] = nameof(DynamicPreviewPlaybackMode.RealtimeFirst),
+        [SettingsManager.SettingLocalizedResources.Edit_PreviewPlaybackMode_RealtimeOnly] = nameof(DynamicPreviewPlaybackMode.RealtimeOnly),
+        [SettingsManager.SettingLocalizedResources.Edit_PreviewPlaybackMode_BufferedOnly] = nameof(DynamicPreviewPlaybackMode.BufferedOnly),
+    };
     public static Dictionary<string, string> DiskCacheOptions => new()
     {
-        [SettingsManager.SettingLocalizedResources.Edit_PreviewDiskCache_None] = "none",
         [SettingsManager.SettingLocalizedResources.Edit_PreviewDiskCache_Preview] = "preview",
         [SettingsManager.SettingLocalizedResources.Edit_PreviewDiskCache_All] = "previewAndSource"
     };
+
+    public static void SetPlaybackMode(DynamicPreviewPlaybackMode mode)
+    {
+        SettingsManager.WriteSetting(PlaybackModeSettingKey, mode.ToString());
+        LogDiagnostic($"Preview playback mode changed to {mode}.");
+    }
 
     public static Dictionary<string, long> TargetResolutionOptions => new()
     {
@@ -66,6 +102,6 @@ internal static class DynamicPreviewSettings
     {
         SettingsManager.WriteSetting(TargetPixelsSettingKey, pixels.ToString(CultureInfo.InvariantCulture));
         DynamicPreview.TargetResolutionPixels = pixels;
-        LogDiagnostic($"Dynamic preview target resolution changed to {pixels} pixels (0 = project resolution).");
+        LogDiagnostic($"Dynamic preview target resolution changed to {pixels} pixels (0 = fit preview area).");
     }
 }

@@ -22,6 +22,10 @@ public partial class HistoryGraphView : ContentView
         public Guid ChangedByUser { get; init; }
         public bool IsCurrentSnapshot { get; set; }
         public bool IsHead { get; set; }
+        public string NodeKind { get; init; } = "snapshot";
+        public string RpcOperation { get; init; } = string.Empty;
+        public string SnapshotReason { get; init; } = string.Empty;
+        public int ResourceCount { get; init; }
 
         // Layout
         public double X { get; set; }
@@ -293,6 +297,10 @@ public partial class HistoryGraphView : ContentView
                 ChangedByUser = node.ChangedByUser,
                 IsCurrentSnapshot = node.SnapshotID == currentSnapshotId,
                 IsHead = node.IsHead,
+                NodeKind = node.NodeKind,
+                RpcOperation = node.RpcOperation,
+                SnapshotReason = node.SnapshotReason,
+                ResourceCount = node.ResourceCount,
             };
             _nodeViewModels.Add(vm);
             nodeDict[vm.SnapshotID] = vm;
@@ -756,7 +764,7 @@ public partial class HistoryGraphView : ContentView
             ? "Unknown time"
             : vm.SavedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
         DetailsAuthorLabel.Text = $"By: {vm.ChangedByUserDisplayName}";
-        DetailsChangeReasonLabel.Text = vm.ChangeReason;
+        DetailsChangeReasonLabel.Text = FormatDetailsReason(vm.ChangeReason, vm.RpcOperation, vm.SnapshotReason);
         DetailsRestoreButton.IsEnabled = !vm.IsCurrentSnapshot;
         DetailsRestoreButton.Text = vm.IsCurrentSnapshot ? "(Current)" : Localized._Apply;
 
@@ -774,6 +782,10 @@ public partial class HistoryGraphView : ContentView
                 ChangedByUser = vm.ChangedByUser,
                 IsCurrentSnapshot = vm.IsCurrentSnapshot,
                 IsHead = vm.IsHead,
+                NodeKind = vm.NodeKind,
+                RpcOperation = vm.RpcOperation,
+                SnapshotReason = vm.SnapshotReason,
+                ResourceCount = vm.ResourceCount,
             });
         if (extension is not null)
         {
@@ -788,7 +800,7 @@ public partial class HistoryGraphView : ContentView
             ? "Unknown time"
             : node.SavedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
         DetailsAuthorLabel.Text = $"By: {node.ChangedByUserDisplayName}";
-        DetailsChangeReasonLabel.Text = node.ChangeReason;
+        DetailsChangeReasonLabel.Text = FormatDetailsReason(node.ChangeReason, node.RpcOperation, node.SnapshotReason);
         DetailsRestoreButton.IsEnabled = !node.IsCurrentSnapshot;
         DetailsRestoreButton.Text = node.IsCurrentSnapshot ? "(Current)" : Localized._Apply;
 
@@ -798,6 +810,22 @@ public partial class HistoryGraphView : ContentView
         {
             DetailsExtensionContainer.Children.Add(extension);
         }
+    }
+
+    private static string FormatDetailsReason(string reason, string rpcOp, string snapshotReason)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(reason)) parts.Add(reason);
+        if (!string.IsNullOrWhiteSpace(rpcOp)) parts.Add($"{Localized.DraftSettingPage_Tab_History_RpcOperation}: {rpcOp}");
+        var snapLabel = snapshotReason switch
+        {
+            "branch_divergence" => Localized.DraftSettingPage_Tab_History_Reason_Branch,
+            "periodic_count" => Localized.DraftSettingPage_Tab_History_Reason_Count,
+            "periodic_time" => Localized.DraftSettingPage_Tab_History_Reason_Time,
+            _ => ""
+        };
+        if (!string.IsNullOrWhiteSpace(snapLabel)) parts.Add(snapLabel);
+        return string.Join(" · ", parts);
     }
 
     private void ClearDetailsPanelExtension()

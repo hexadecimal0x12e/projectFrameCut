@@ -76,6 +76,7 @@ public partial class TestPage : ContentPage
 
         ((IInteractableEditor)BenchmarkInteractableEditor).SetVideoSize(1920, 1080);
         BenchmarkLightweightInteractableEditor.SetVideoSize(1920, 1080);
+        BenchmarkNativeLightweightInteractableEditor.SetVideoSize(1920, 1080);
 
         Loaded += TestPage_Loaded;
 
@@ -93,13 +94,23 @@ public partial class TestPage : ContentPage
 #endif
     }
 
+    private enum InteractableBenchmarkTarget
+    {
+        Full,
+        Lightweight,
+        NativeLightweight
+    }
+
     private async void BenchmarkFullEditorButton_Clicked(object? sender, EventArgs e)
-        => await RunInteractableBenchmarkAsync(useLightweightEditor: false);
+        => await RunInteractableBenchmarkAsync(InteractableBenchmarkTarget.Full);
 
     private async void BenchmarkLightweightEditorButton_Clicked(object? sender, EventArgs e)
-        => await RunInteractableBenchmarkAsync(useLightweightEditor: true);
+        => await RunInteractableBenchmarkAsync(InteractableBenchmarkTarget.Lightweight);
 
-    private async Task RunInteractableBenchmarkAsync(bool useLightweightEditor)
+    private async void BenchmarkNativeLightweightEditorButton_Clicked(object? sender, EventArgs e)
+        => await RunInteractableBenchmarkAsync(InteractableBenchmarkTarget.NativeLightweight);
+
+    private async Task RunInteractableBenchmarkAsync(InteractableBenchmarkTarget target)
     {
         if (_interactableBenchmarkCancellation is { } running)
         {
@@ -115,14 +126,36 @@ public partial class TestPage : ContentPage
 
         using var cancellation = new CancellationTokenSource();
         _interactableBenchmarkCancellation = cancellation;
-        var startButton = useLightweightEditor ? BenchmarkLightweightEditorButton : BenchmarkFullEditorButton;
-        var otherButton = useLightweightEditor ? BenchmarkFullEditorButton : BenchmarkLightweightEditorButton;
-        var editor = useLightweightEditor
-            ? (IInteractableEditor)BenchmarkLightweightInteractableEditor
-            : BenchmarkInteractableEditor;
-        var editorName = useLightweightEditor ? "LightweightInteractableEditor" : "InteractableEditor";
+        var (startButton, editor, editorName) = target switch
+        {
+            InteractableBenchmarkTarget.Full => (
+                BenchmarkFullEditorButton,
+                (IInteractableEditor)BenchmarkInteractableEditor,
+                "InteractableEditor"),
+            InteractableBenchmarkTarget.Lightweight => (
+                BenchmarkLightweightEditorButton,
+                (IInteractableEditor)BenchmarkLightweightInteractableEditor,
+                "LightweightInteractableEditor"),
+            InteractableBenchmarkTarget.NativeLightweight => (
+                BenchmarkNativeLightweightEditorButton,
+                (IInteractableEditor)BenchmarkNativeLightweightInteractableEditor,
+                "NativeLightweightInteractableEditor"),
+            _ => throw new ArgumentOutOfRangeException(nameof(target), target, null)
+        };
+        var allButtons = new[]
+        {
+            BenchmarkFullEditorButton,
+            BenchmarkLightweightEditorButton,
+            BenchmarkNativeLightweightEditorButton
+        };
         startButton.Text = $"Stop {editorName}";
-        otherButton.IsEnabled = false;
+        foreach (var button in allButtons)
+        {
+            if (button != startButton)
+            {
+                button.IsEnabled = false;
+            }
+        }
         InteractableBenchmarkCountEntry.IsEnabled = false;
 
         var elements = Enumerable.Range(0, elementCount)
@@ -191,7 +224,13 @@ public partial class TestPage : ContentPage
         {
             _interactableBenchmarkCancellation = null;
             startButton.Text = $"Start {editorName}";
-            otherButton.IsEnabled = true;
+            foreach (var button in allButtons)
+            {
+                if (button != startButton)
+                {
+                    button.IsEnabled = true;
+                }
+            }
             InteractableBenchmarkCountEntry.IsEnabled = true;
         }
     }

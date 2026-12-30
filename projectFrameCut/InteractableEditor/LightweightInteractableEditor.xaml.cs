@@ -1,14 +1,12 @@
 using projectFrameCut.ApplicationAPIBase.Interaction;
 using projectFrameCut.Controls;
 using projectFrameCut.Render.ClipsAndTracks;
-using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
-using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Shared;
 
 namespace projectFrameCut.InteractableEditor;
 
-public partial class LightweightInteractableEditor : ContentView, IInteractableEditor
+public partial class LightweightInteractableEditor : ContentView, ILightweightInteractableEditor, IAndroidViewportGestureTarget
 {
     public static readonly BindableProperty AllowClipOutOfBoundsProperty = BindableProperty.Create(
         nameof(AllowClipOutOfBounds), typeof(bool), typeof(LightweightInteractableEditor), false,
@@ -22,6 +20,9 @@ public partial class LightweightInteractableEditor : ContentView, IInteractableE
         propertyChanged: static (bindable, _, _) =>
             ((LightweightInteractableEditor)bindable).CheckerboardBackgroundView.Invalidate());
 
+    private const double MinZoomScale = 1d;
+    private const double MaxZoomScale = 8d;
+
     private readonly Dictionary<Guid, PreviewState> _states = new();
     private readonly Dictionary<Guid, IInteractableElement> _elements = new();
     private double _canvasWidth;
@@ -32,6 +33,35 @@ public partial class LightweightInteractableEditor : ContentView, IInteractableE
     private int _generation;
     private uint _pendingFrame;
     private Dictionary<Guid, Rect>? _pendingFrameLayouts;
+
+    private double _zoomScale = 1d;
+    private double _pinchStartScale = 1d;
+    private bool _isViewportPinching;
+    private bool _isViewportPanning;
+    private double _androidViewportStartTranslationX;
+    private double _androidViewportStartTranslationY;
+    private Point _androidViewportStartFocalPoint;
+    private double _viewportPanLastX;
+    private double _viewportPanLastY;
+    private double _overviewPanStartX;
+    private double _overviewPanStartY;
+    private bool _overviewDismissedByDoubleTap;
+    private bool _isPointerOverOverview;
+    private Func<Task<ImageSource?>>? _overviewImageSourceProvider;
+    private bool _overviewImageSourceRequested;
+    private int _overviewImageSourceVersion;
+    private bool _autoHideZoomControls;
+    private bool _isPointerOverZoomControls;
+    private CancellationTokenSource? _hideZoomControlsCts;
+#if WINDOWS
+    private Microsoft.UI.Xaml.UIElement? _windowsZoomTarget;
+#endif
+#if LINUX
+    private Gtk.Widget? _linuxZoomTarget;
+    private Gtk.EventControllerScroll? _linuxScrollController;
+#endif
+
+    private double ZoomScale => Math.Max(MinZoomScale, _zoomScale);
 
     public LightweightInteractableEditor()
     {
@@ -45,6 +75,57 @@ public partial class LightweightInteractableEditor : ContentView, IInteractableE
                 SetCanvasSize(Width, Height);
             }
         };
+
+#if !ANDROID
+        var viewportPinch = new PinchGestureRecognizer();
+        viewportPinch.PinchUpdated += OnViewportPinchUpdated;
+        ViewportRoot.GestureRecognizers.Add(viewportPinch);
+
+        var viewportPan = new PanGestureRecognizer { TouchPoints = 2 };
+        viewportPan.PanUpdated += OnViewportPanUpdated;
+        ViewportRoot.GestureRecognizers.Add(viewportPan);
+#endif
+
+        var zoomHoverPointer = new PointerGestureRecognizer();
+        zoomHoverPointer.PointerEntered += OnZoomControlsHostEntered;
+        zoomHoverPointer.PointerExited += OnZoomControlsHostExited;
+        ZoomControlsHost.GestureRecognizers.Add(zoomHoverPointer);
+
+        UpdateZoomControls();
+    }
+
+    protected override void OnHandlerChanged()
+    {
+        base.OnHandlerChanged();
+#if WINDOWS
+        if (_windowsZoomTarget is not null)
+        {
+            _windowsZoomTarget.PointerWheelChanged -= OnWindowsPointerWheelChanged;
+        }
+
+        _windowsZoomTarget = Handler?.PlatformView as Microsoft.UI.Xaml.UIElement;
+        if (_windowsZoomTarget is not null)
+        {
+            _windowsZoomTarget.PointerWheelChanged += OnWindowsPointerWheelChanged;
+        }
+#endif
+#if LINUX
+        if (_linuxZoomTarget is not null && _linuxScrollController is not null)
+        {
+            _linuxZoomTarget.RemoveController(_linuxScrollController);
+            _linuxScrollController.Dispose();
+        }
+
+        _linuxZoomTarget = Handler?.PlatformView as Gtk.Widget;
+        _linuxScrollController = null;
+        if (_linuxZoomTarget is not null)
+        {
+            _linuxScrollController = Gtk.EventControllerScroll.New(
+                Gtk.EventControllerScrollFlags.Vertical | Gtk.EventControllerScrollFlags.Discrete);
+            _linuxScrollController.OnScroll += OnLinuxPointerWheelChanged;
+            _linuxZoomTarget.AddController(_linuxScrollController);
+        }
+#endif
     }
 
     public bool UseCheckerboardBackground
@@ -81,7 +162,11 @@ public partial class LightweightInteractableEditor : ContentView, IInteractableE
         if (width <= 0 || height <= 0 || (_canvasWidth == width && _canvasHeight == height)) return;
         _canvasWidth = width;
         _canvasHeight = height;
+        ClampViewportTranslation();
         LayoutPreviews();
+        UpdateOverviewVisibility();
+        UpdateOverviewViewport();
+        UpdateZoomControlsVisibility();
     }
 
     public void SetVideoSize(double width, double height)
@@ -91,6 +176,8 @@ public partial class LightweightInteractableEditor : ContentView, IInteractableE
         _videoHeight = height;
         _pendingFrameLayouts = null;
         LayoutPreviews();
+        UpdateOverviewViewport();
+        UpdateZoomControlsVisibility();
     }
 
     public void SetCurrentFrame(uint frame)
@@ -101,20 +188,11 @@ public partial class LightweightInteractableEditor : ContentView, IInteractableE
         LayoutPreviews();
     }
 
-    internal void PrepareFrameLayout(uint frame, IReadOnlyList<IClip>? clips, bool reusePrepared = false)
+    public void PrepareFrameLayout(uint frame, IReadOnlyList<IClip>? clips, bool reusePrepared = false)
     {
         if (reusePrepared && _pendingFrame == frame && _pendingFrameLayouts is not null) return;
-        var layouts = new Dictionary<Guid, Rect>();
-        if (clips is not null)
-        {
-            foreach (var clip in clips)
-            {
-                if (clip.ClipType is ClipMode.AudioClip or ClipMode.MarkingClip || !clip.ContainsFrame(frame)) continue;
-                layouts[clip.Id] = ResolveClipRect(ClipArgumentBinding.InitializeFrame(clip, frame), frame);
-            }
-        }
         _pendingFrame = frame;
-        _pendingFrameLayouts = layouts;
+        _pendingFrameLayouts = LightweightPreviewLayoutHelper.BuildFrameLayouts(frame, clips, _videoWidth, _videoHeight);
     }
 
     public async Task<bool> ApplyPreparedPreviewsAsync(IReadOnlyList<PreparedPreview> previews)
@@ -132,7 +210,7 @@ public partial class LightweightInteractableEditor : ContentView, IInteractableE
 
     public void ApplyPreparedPreviews(IReadOnlyList<PreparedPreview> previews) => ApplyPreviews(previews);
 
-    internal bool ApplyPreparedPreviews(IReadOnlyList<PreparedPreview> previews, uint frame)
+    public bool ApplyPreparedPreviews(IReadOnlyList<PreparedPreview> previews, uint frame)
         => ApplyPreviews(previews, frame);
 
     private bool ApplyPreviews(IReadOnlyList<PreparedPreview> previews, uint? frame = null)
@@ -213,7 +291,7 @@ public partial class LightweightInteractableEditor : ContentView, IInteractableE
     {
         if (_canvasWidth > 0 && _canvasHeight > 0 && _videoWidth > 0 && _videoHeight > 0)
         {
-            var rect = GetRenderRect();
+            var rect = LightweightPreviewLayoutHelper.GetRenderRect(_canvasWidth, _canvasHeight, _videoWidth, _videoHeight);
             AbsoluteLayout.SetLayoutBounds(CanvasBackground, rect);
             PreviewCanvas.ClipBounds = AllowClipOutOfBounds ? null : rect;
         }
@@ -228,100 +306,529 @@ public partial class LightweightInteractableEditor : ContentView, IInteractableE
     {
         if (_canvasWidth <= 0 || _canvasHeight <= 0 || _videoWidth <= 0 || _videoHeight <= 0) return;
 
-        var renderRect = GetRenderRect();
+        var renderRect = LightweightPreviewLayoutHelper.GetRenderRect(_canvasWidth, _canvasHeight, _videoWidth, _videoHeight);
         if (state.IsCanvasPreview)
         {
             state.SetBounds(renderRect);
             return;
         }
 
-        double x = 0;
-        double y = 0;
-        double w = _videoWidth;
-        double h = _videoHeight;
-
-        if (state.Source is not null)
-        {
-            var rect = preparedRect ?? ResolveClipRect(state.Source, _currentFrame);
-            (x, y, w, h) = (rect.X, rect.Y, rect.Width, rect.Height);
-        }
-        else if (_elements.TryGetValue(state.Id, out var element))
-        {
-            var rect = element.LogicalRect;
-            x = rect.X;
-            y = rect.Y;
-            w = rect.Width;
-            h = rect.Height;
-            if (element is ClipElementUIInteractableAdapter adapter)
-                (x, y, w, h) = VideoClipRotation.GetBounds(adapter.Source.Rotation, x, y, w, h);
-        }
-
-        var scale = renderRect.Width / _videoWidth;
-        state.SetBounds(new Rect(
-            renderRect.X + x * scale,
-            renderRect.Y + y * scale,
-            Math.Max(0, w * scale),
-            Math.Max(0, h * scale)));
+        state.SetBounds(LightweightPreviewLayoutHelper.ComputeItemBounds(
+            state.Id, state.Source, renderRect, _videoWidth, _videoHeight, _currentFrame, _elements, preparedRect));
     }
 
-    private Rect ResolveClipRect(IClip clip, uint frame)
-    {
-        double x = clip.TargetX;
-        double y = clip.TargetY;
-        double w = clip.TargetWidth > 0 ? clip.TargetWidth : _videoWidth;
-        double h = clip.TargetHeight > 0 ? clip.TargetHeight : _videoHeight;
-        float rotation = clip.Rotation;
-        ApplyPositionProviders(clip, frame, ref x, ref y, ref w, ref h, ref rotation);
-        (x, y, w, h) = VideoClipRotation.GetBounds(rotation, x, y, w, h);
-        return new Rect(x, y, w, h);
-    }
+    #region Zoom / Pan / Overview
 
-    private void ApplyPositionProviders(IClip clip, uint frame, ref double x, ref double y, ref double w, ref double h, ref float rotation)
-    {
-        if (clip.EffectsInstances is null) return;
+    internal EditorViewportState GetViewportState() => new(
+        ZoomScale,
+        ZoomContent.TranslationX,
+        ZoomContent.TranslationY,
+        _overviewDismissedByDoubleTap,
+        OverviewImage.Source);
 
-        foreach (var effect in clip.EffectsInstances.Where(e => e.Enabled).OrderBy(e => e.Index))
+    internal void ApplyViewportState(EditorViewportState state)
+    {
+        var targetScale = Math.Clamp(state.Scale, MinZoomScale, MaxZoomScale);
+        _zoomScale = targetScale;
+        ZoomContent.Scale = targetScale;
+        ZoomContent.TranslationX = state.TranslationX;
+        ZoomContent.TranslationY = state.TranslationY;
+        _overviewDismissedByDoubleTap = state.OverviewDismissed;
+        if (_canvasWidth > 0d && _canvasHeight > 0d)
         {
-            ClipPositionTuple position;
-            if (effect is IContinuousClipPositionProvider continuous)
+            ClampViewportTranslation();
+        }
+
+        if (targetScale > MinZoomScale)
+        {
+            OverviewHost.Opacity = _isPointerOverOverview ? 1d : 0.5d;
+            if (state.OverviewImageSource is not null)
             {
-                position = continuous.GetPosition(clip, frame, (int)_videoWidth, (int)_videoHeight);
-            }
-            else if (effect is IClipPositionProvider provider)
-            {
-                position = provider.GetPosition(clip, (int)_videoWidth, (int)_videoHeight);
+                Interlocked.Increment(ref _overviewImageSourceVersion);
+                _overviewImageSourceRequested = true;
+                OverviewImage.Source = state.OverviewImageSource;
             }
             else
             {
-                continue;
+                EnsureOverviewImageSource();
             }
+        }
+        else
+        {
+            ReleaseOverviewImageSource();
+        }
 
-            if (position.IsDelta)
+        UpdateOverviewVisibility();
+        UpdateZoomControls();
+        UpdateOverviewViewport();
+        UpdateZoomControlsVisibility();
+    }
+
+    void IAndroidViewportGestureTarget.BeginAndroidViewportGesture(Point focalPoint)
+    {
+        _isViewportPinching = true;
+        _pinchStartScale = ZoomScale;
+        _androidViewportStartTranslationX = ZoomContent.TranslationX;
+        _androidViewportStartTranslationY = ZoomContent.TranslationY;
+        _androidViewportStartFocalPoint = focalPoint;
+    }
+
+    void IAndroidViewportGestureTarget.UpdateAndroidViewportGesture(double scale, Point focalPoint)
+    {
+        if (!_isViewportPinching) return;
+
+        var oldScale = ZoomScale;
+        var targetScale = Math.Clamp(_pinchStartScale * scale, MinZoomScale, MaxZoomScale);
+        if (targetScale != oldScale)
+        {
+            _overviewDismissedByDoubleTap = false;
+            OverviewHost.Opacity = _isPointerOverOverview ? 1d : 0.5d;
+        }
+        var contentX = (_androidViewportStartFocalPoint.X - _androidViewportStartTranslationX) / _pinchStartScale;
+        var contentY = (_androidViewportStartFocalPoint.Y - _androidViewportStartTranslationY) / _pinchStartScale;
+        _zoomScale = targetScale;
+        ZoomContent.Scale = targetScale;
+        ZoomContent.TranslationX = focalPoint.X - contentX * targetScale;
+        ZoomContent.TranslationY = focalPoint.Y - contentY * targetScale;
+        ClampViewportTranslation();
+        if (ZoomScale > MinZoomScale)
+        {
+            EnsureOverviewImageSource();
+        }
+        else
+        {
+            ReleaseOverviewImageSource();
+        }
+        UpdateOverviewVisibility();
+        UpdateZoomControls();
+        UpdateOverviewViewport();
+    }
+
+    void IAndroidViewportGestureTarget.EndAndroidViewportGesture()
+    {
+        if (!_isViewportPinching) return;
+        _isViewportPinching = false;
+    }
+
+    private void OnViewportPinchUpdated(object? sender, PinchGestureUpdatedEventArgs e)
+    {
+        switch (e.Status)
+        {
+            case GestureStatus.Started:
+                _isViewportPinching = true;
+                _pinchStartScale = ZoomScale;
+                break;
+            case GestureStatus.Running:
+                ApplyZoom(
+                    Math.Clamp(_pinchStartScale * e.Scale, MinZoomScale, MaxZoomScale),
+                    e.ScaleOrigin.X * _canvasWidth,
+                    e.ScaleOrigin.Y * _canvasHeight);
+                break;
+            case GestureStatus.Completed:
+            case GestureStatus.Canceled:
+                _isViewportPinching = false;
+                break;
+        }
+    }
+
+    private void OnViewportPanUpdated(object? sender, PanUpdatedEventArgs e)
+    {
+        switch (e.StatusType)
+        {
+            case GestureStatus.Started:
+                _isViewportPanning = true;
+                _viewportPanLastX = 0d;
+                _viewportPanLastY = 0d;
+                break;
+            case GestureStatus.Running:
+                if (!_isViewportPanning) return;
+                PanViewportBy(e.TotalX - _viewportPanLastX, e.TotalY - _viewportPanLastY);
+                _viewportPanLastX = e.TotalX;
+                _viewportPanLastY = e.TotalY;
+                break;
+            case GestureStatus.Completed:
+            case GestureStatus.Canceled:
+                if (!_isViewportPanning) return;
+                _isViewportPanning = false;
+                ClampViewportTranslation();
+                UpdateOverviewViewport();
+                break;
+        }
+    }
+
+#if WINDOWS
+    private void OnWindowsPointerWheelChanged(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        var ctrlState = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
+            Windows.System.VirtualKey.Control);
+        var point = e.GetCurrentPoint(_windowsZoomTarget);
+        if ((ctrlState & Windows.UI.Core.CoreVirtualKeyStates.Down) == 0)
+        {
+            if (ZoomScale <= MinZoomScale || point.Properties.MouseWheelDelta == 0) return;
+
+            var delta = point.Properties.MouseWheelDelta / 120d * 48d;
+            if (point.Properties.IsHorizontalMouseWheel)
             {
-                x += position.TargetX;
-                y += position.TargetY;
-                w += position.TargetWidth;
-                h += position.TargetHeight;
-                rotation += position.Rotation;
+                PanViewportBy(delta, 0d);
             }
             else
             {
-                x = position.TargetX;
-                y = position.TargetY;
-                if (position.TargetWidth > 0) w = position.TargetWidth;
-                if (position.TargetHeight > 0) h = position.TargetHeight;
-                rotation = position.Rotation;
+                PanViewportBy(0d, -delta);
+            }
+            e.Handled = true;
+            return;
+        }
+
+        if (point.Properties.IsHorizontalMouseWheel) return;
+
+        ApplyZoom(
+            Math.Clamp(ZoomScale * Math.Pow(1.15d, point.Properties.MouseWheelDelta / 120d), MinZoomScale, MaxZoomScale),
+            point.Position.X,
+            point.Position.Y);
+        e.Handled = true;
+    }
+#endif
+
+#if LINUX
+    private bool OnLinuxPointerWheelChanged(Gtk.EventControllerScroll sender, Gtk.EventControllerScroll.ScrollSignalArgs e)
+    {
+        if (!sender.GetCurrentEventState().HasFlag(Gdk.ModifierType.ControlMask)) return false;
+
+        var currentEvent = sender.GetCurrentEvent();
+        if (!currentEvent.GetPosition(out var x, out var y))
+        {
+            x = _canvasWidth / 2d;
+            y = _canvasHeight / 2d;
+        }
+        else if (_linuxZoomTarget?.Root is Gtk.Widget root
+            && root.TranslateCoordinates(_linuxZoomTarget, x, y, out var localX, out var localY))
+        {
+            x = localX;
+            y = localY;
+        }
+        else
+        {
+            x = _canvasWidth / 2d;
+            y = _canvasHeight / 2d;
+        }
+
+        ApplyZoom(
+            Math.Clamp(ZoomScale * Math.Pow(1.15d, -e.Dy), MinZoomScale, MaxZoomScale),
+            x,
+            y);
+        return true;
+    }
+#endif
+
+    private void ApplyZoom(double targetScale, double focalX, double focalY)
+    {
+        var oldScale = ZoomScale;
+        targetScale = Math.Clamp(targetScale, MinZoomScale, MaxZoomScale);
+        if (targetScale != oldScale)
+        {
+            _overviewDismissedByDoubleTap = false;
+            OverviewHost.Opacity = _isPointerOverOverview ? 1d : 0.5d;
+        }
+        var contentX = (focalX - ZoomContent.TranslationX) / oldScale;
+        var contentY = (focalY - ZoomContent.TranslationY) / oldScale;
+
+        _zoomScale = targetScale;
+        ZoomContent.Scale = _zoomScale;
+        ZoomContent.TranslationX = focalX - contentX * _zoomScale;
+        ZoomContent.TranslationY = focalY - contentY * _zoomScale;
+        ClampViewportTranslation();
+        if (ZoomScale > MinZoomScale)
+        {
+            EnsureOverviewImageSource();
+        }
+        else
+        {
+            ReleaseOverviewImageSource();
+        }
+        UpdateOverviewVisibility();
+        UpdateZoomControls();
+        UpdateOverviewViewport();
+    }
+
+    private void UpdateZoomControls()
+    {
+        ZoomOutButton.IsEnabled = ZoomScale > MinZoomScale;
+        ZoomInButton.IsEnabled = ZoomScale < MaxZoomScale;
+    }
+
+    private void ZoomOutButton_Clicked(object? sender, EventArgs e)
+    {
+        ApplyZoom(
+            Math.Max(MinZoomScale, ZoomScale / 1.25d),
+            _canvasWidth / 2d,
+            _canvasHeight / 2d);
+    }
+
+    private void ZoomInButton_Clicked(object? sender, EventArgs e)
+    {
+        ApplyZoom(
+            Math.Min(MaxZoomScale, ZoomScale * 1.25d),
+            _canvasWidth / 2d,
+            _canvasHeight / 2d);
+    }
+
+    private void EnsureOverviewImageSource()
+    {
+        if (_overviewImageSourceRequested || _overviewImageSourceProvider is null) return;
+        _overviewImageSourceRequested = true;
+        _ = LoadOverviewImageSourceAsync(_overviewImageSourceProvider, _overviewImageSourceVersion);
+    }
+
+    private async Task LoadOverviewImageSourceAsync(Func<Task<ImageSource?>> provider, int version)
+    {
+        try
+        {
+            var source = await provider();
+            if (version != Volatile.Read(ref _overviewImageSourceVersion)
+                || ZoomScale <= MinZoomScale
+                || !ReferenceEquals(provider, _overviewImageSourceProvider)) return;
+
+            await Dispatcher.DispatchAsync(() =>
+            {
+                OverviewImage.Source = source;
+                UpdateOverviewVisibility();
+                UpdateOverviewViewport();
+                UpdateZoomControlsVisibility();
+            });
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "Get overview image source", this);
+        }
+    }
+
+    private void ReleaseOverviewImageSource()
+    {
+        if (!_overviewImageSourceRequested && !OverviewHost.IsVisible) return;
+        Interlocked.Increment(ref _overviewImageSourceVersion);
+        _overviewImageSourceRequested = false;
+        OverviewImage.Source = null;
+        UpdateOverviewVisibility();
+        UpdateZoomControlsVisibility();
+    }
+
+    private void UpdateOverviewVisibility()
+    {
+        var viewportWidth = ViewportRoot.Width > 0d ? ViewportRoot.Width : _canvasWidth;
+        var overviewWidth = OverviewHost.Width > 0d ? OverviewHost.Width : OverviewHost.WidthRequest;
+        OverviewHost.IsVisible = OverviewImage.Source is not null
+            && ZoomScale > MinZoomScale
+            && !_overviewDismissedByDoubleTap
+            && (viewportWidth <= 0d || overviewWidth <= viewportWidth * 0.5d);
+    }
+
+    private void ClampViewportTranslation()
+    {
+        ZoomContent.TranslationX = Math.Clamp(
+            ZoomContent.TranslationX,
+            _canvasWidth * (1d - ZoomScale),
+            0d);
+        ZoomContent.TranslationY = Math.Clamp(
+            ZoomContent.TranslationY,
+            _canvasHeight * (1d - ZoomScale),
+            0d);
+    }
+
+    private void PanViewportBy(double deltaX, double deltaY)
+    {
+        if (ZoomScale <= MinZoomScale) return;
+        ZoomContent.TranslationX += deltaX;
+        ZoomContent.TranslationY += deltaY;
+        ClampViewportTranslation();
+        UpdateOverviewViewport();
+    }
+
+    private Point GetViewportCenterNormalized()
+    {
+        if (_canvasWidth <= 0d || _canvasHeight <= 0d) return new Point(0.5d, 0.5d);
+        return new Point(
+            Math.Clamp((-ZoomContent.TranslationX + _canvasWidth / 2d) / (_canvasWidth * ZoomScale), 0d, 1d),
+            Math.Clamp((-ZoomContent.TranslationY + _canvasHeight / 2d) / (_canvasHeight * ZoomScale), 0d, 1d));
+    }
+
+    private void SetViewportCenter(double normalizedX, double normalizedY)
+    {
+        ZoomContent.TranslationX = _canvasWidth / 2d - Math.Clamp(normalizedX, 0d, 1d) * _canvasWidth * ZoomScale;
+        ZoomContent.TranslationY = _canvasHeight / 2d - Math.Clamp(normalizedY, 0d, 1d) * _canvasHeight * ZoomScale;
+        ClampViewportTranslation();
+        UpdateOverviewViewport();
+    }
+
+    private Rect GetOverviewImageRect()
+    {
+        var width = OverviewCanvas.Width;
+        var height = OverviewCanvas.Height;
+        if (width <= 0d || height <= 0d || _videoWidth <= 0d || _videoHeight <= 0d)
+            return Rect.Zero;
+
+        var scale = Math.Min(width / _videoWidth, height / _videoHeight);
+        var imageWidth = _videoWidth * scale;
+        var imageHeight = _videoHeight * scale;
+        return new Rect((width - imageWidth) / 2d, (height - imageHeight) / 2d, imageWidth, imageHeight);
+    }
+
+    private void UpdateOverviewViewport()
+    {
+        var imageRect = GetOverviewImageRect();
+        if (imageRect.Width <= 0d || imageRect.Height <= 0d || _canvasWidth <= 0d || _canvasHeight <= 0d) return;
+
+        var viewportWidth = imageRect.Width / ZoomScale;
+        var viewportHeight = imageRect.Height / ZoomScale;
+        var x = imageRect.X - ZoomContent.TranslationX / (_canvasWidth * ZoomScale) * imageRect.Width;
+        var y = imageRect.Y - ZoomContent.TranslationY / (_canvasHeight * ZoomScale) * imageRect.Height;
+        AbsoluteLayout.SetLayoutBounds(OverviewViewportIndicator, new Rect(x, y, viewportWidth, viewportHeight));
+    }
+
+    private void OnOverviewCanvasSizeChanged(object? sender, EventArgs e) => UpdateOverviewViewport();
+
+    private void OnOverviewTapped(object? sender, TappedEventArgs e)
+    {
+        if (e.GetPosition(OverviewCanvas) is not Point point) return;
+        var imageRect = GetOverviewImageRect();
+        if (imageRect.Width <= 0d || imageRect.Height <= 0d) return;
+        SetViewportCenter(
+            (point.X - imageRect.X) / imageRect.Width,
+            (point.Y - imageRect.Y) / imageRect.Height);
+    }
+
+    private void OnOverviewDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        _overviewDismissedByDoubleTap = true;
+        _isPointerOverOverview = false;
+        OverviewHost.Opacity = 0.5d;
+        UpdateOverviewVisibility();
+        UpdateZoomControlsVisibility();
+    }
+
+    private void OnOverviewPointerEntered(object? sender, PointerEventArgs e)
+    {
+        _isPointerOverOverview = true;
+        OverviewHost.Opacity = 1d;
+    }
+
+    private void OnOverviewPointerExited(object? sender, PointerEventArgs e)
+    {
+        _isPointerOverOverview = false;
+        OverviewHost.Opacity = 0.5d;
+    }
+
+    private void OnOverviewPanUpdated(object? sender, PanUpdatedEventArgs e)
+    {
+        var imageRect = GetOverviewImageRect();
+        if (imageRect.Width <= 0d || imageRect.Height <= 0d) return;
+
+        switch (e.StatusType)
+        {
+            case GestureStatus.Started:
+                var center = GetViewportCenterNormalized();
+                _overviewPanStartX = center.X;
+                _overviewPanStartY = center.Y;
+                break;
+            case GestureStatus.Running:
+                SetViewportCenter(
+                    _overviewPanStartX + e.TotalX / imageRect.Width,
+                    _overviewPanStartY + e.TotalY / imageRect.Height);
+                break;
+        }
+    }
+
+    private void UpdateZoomControlsVisibility()
+    {
+        if (_canvasWidth <= 0d || _canvasHeight <= 0d || _videoWidth <= 0d || _videoHeight <= 0d)
+            return;
+
+        var renderRect = LightweightPreviewLayoutHelper.GetRenderRect(_canvasWidth, _canvasHeight, _videoWidth, _videoHeight);
+        var bottomGap = _canvasHeight - (renderRect.Y + renderRect.Height);
+        var leftGap = renderRect.X;
+        var zoomControlsWidth = Math.Max(
+            ZoomControlsHost.Width,
+            OverviewHost.IsVisible ? OverviewHost.WidthRequest : 0d);
+        var zoomControlsHeight = ZoomControlsHost.Height;
+        var zoomStackHeight = zoomControlsHeight
+            + (OverviewHost.IsVisible ? OverviewHost.HeightRequest + 8d : 0d);
+        var hasZoomHorizontalRoom = zoomControlsWidth > 0d
+            && leftGap >= zoomControlsWidth + LeftControlsHost.Margin.Left;
+        var hasZoomVerticalRoom = zoomControlsHeight > 0d
+            && bottomGap >= zoomStackHeight + LeftControlsHost.Margin.Bottom;
+
+        _autoHideZoomControls = !hasZoomVerticalRoom && !hasZoomHorizontalRoom;
+
+        Dispatcher.Dispatch(() =>
+        {
+            if (!_autoHideZoomControls)
+            {
+                CancelHideZoomControlsDebounce();
+                ZoomControlsHost.Opacity = 1d;
+            }
+            else if (!_isPointerOverZoomControls)
+            {
+                ZoomControlsHost.Opacity = 0d;
+            }
+        });
+    }
+
+    private void OnZoomControlsHostSizeChanged(object? sender, EventArgs e) => UpdateZoomControlsVisibility();
+
+    private void OnZoomControlsHostEntered(object? sender, PointerEventArgs e)
+    {
+        _isPointerOverZoomControls = true;
+        CancelHideZoomControlsDebounce();
+        ZoomControlsHost.Opacity = 1d;
+    }
+
+    private void OnZoomControlsHostExited(object? sender, PointerEventArgs e)
+    {
+        _isPointerOverZoomControls = false;
+        if (_autoHideZoomControls)
+        {
+            ScheduleZoomControlsHide(250);
+        }
+    }
+
+    private void ScheduleZoomControlsHide(int delayMs)
+    {
+        CancelHideZoomControlsDebounce();
+        var cts = new CancellationTokenSource();
+        _hideZoomControlsCts = cts;
+        _ = HideZoomControlsAfterDelayAsync(delayMs, cts);
+    }
+
+    private async Task HideZoomControlsAfterDelayAsync(int delayMs, CancellationTokenSource cts)
+    {
+        try
+        {
+            await Task.Delay(delayMs, cts.Token);
+            if (!_isPointerOverZoomControls && _autoHideZoomControls)
+            {
+                Dispatcher.Dispatch(() => ZoomControlsHost.Opacity = 0d);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _hideZoomControlsCts, null, cts), cts))
+            {
+                cts.Dispose();
             }
         }
     }
 
-    private Rect GetRenderRect()
+    private void CancelHideZoomControlsDebounce()
     {
-        var scale = Math.Min(_canvasWidth / _videoWidth, _canvasHeight / _videoHeight);
-        var width = _videoWidth * scale;
-        var height = _videoHeight * scale;
-        return new Rect((_canvasWidth - width) / 2, (_canvasHeight - height) / 2, width, height);
+        var cts = Interlocked.Exchange(ref _hideZoomControlsCts, null);
+        if (cts is null) return;
+        cts.Cancel();
+        cts.Dispose();
     }
+
+    #endregion
 
     public void AddReferenceLine(ReferenceLineOrientation? orientation) { }
     public void RemoveReferenceLine(string id) { }
@@ -329,7 +836,20 @@ public partial class LightweightInteractableEditor : ContentView, IInteractableE
     public string SerializeReferenceLines() => "[]";
     public void RestoreReferenceLines(string? json) { }
     public IInteractableEditor ConfigurePreviewRefresh(Func<Task>? callback) => this;
-    public IInteractableEditor ConfigureOverviewImageSource(Func<Task<ImageSource?>>? provider) => this;
+    public IInteractableEditor ConfigureOverviewImageSource(Func<Task<ImageSource?>>? provider)
+    {
+        Interlocked.Increment(ref _overviewImageSourceVersion);
+        _overviewImageSourceProvider = provider;
+        _overviewImageSourceRequested = false;
+        OverviewImage.Source = null;
+        UpdateOverviewVisibility();
+        if (provider is not null && ZoomScale > MinZoomScale)
+        {
+            EnsureOverviewImageSource();
+        }
+        UpdateZoomControlsVisibility();
+        return this;
+    }
     public IInteractableEditor ConfigureInfoIndicator(bool isVisible, string? message) => this;
     public IInteractableEditor ConfigureElementClicked(InteractiveElementClickedHandler? callback) => this;
     public IInteractableEditor ConfigureBlankAreaClicked(Func<Task>? callback) => this;

@@ -3,6 +3,8 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 
 namespace projectFrameCut;
+#pragma warning disable CA2211 // we need to expose these stuff
+#pragma warning disable CS8618 // these will be initialized in the initializer
 
 public static partial class MauiProgram
 {
@@ -31,6 +33,8 @@ public static partial class MauiProgram
 
     public static string ProgramConfig = "?", ProgramCommit = "?", AssemblyName = "projectFrameCut", ProgramVersion = "0.0.0.0";
 
+    public const string ReleaseCodeName = "GA 1";
+
     public static string AppIdentifier =>
 #if MAUISDK
         AppInfo.PackageName;
@@ -43,7 +47,12 @@ public static partial class MauiProgram
         "My Drafts",
         "My Assets",
         "My Templates",
+        "My TextStyles",
+        "My EffectGroups",
+        "My VectorCompositions",
+        "My AssemblySource",
         "RenderCache",
+        "ResourceDatabase",
 #if WINDOWS
         "My Assets\\.database",
         "My Assets\\.thumbnails",
@@ -62,7 +71,9 @@ public static partial class MauiProgram
 
     public static bool IsStoreMode { get; private set; } = true;
 
+#pragma warning disable CA2255 // yes this is application
     [ModuleInitializer]
+#pragma warning restore CA2255 
     public static void LoadModuleConfig()
     {
         try
@@ -71,7 +82,7 @@ public static partial class MauiProgram
             ProgramCommit = (Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.1.2+unknown commit").Split('+').Last();
             AssemblyName = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? "projectFrameCut";
             CachePath = GetInitialCachePath();
-            ProgramVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString();
+            ProgramVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.0.0.0";
         }
         catch { }
     }

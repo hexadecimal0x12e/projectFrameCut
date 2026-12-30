@@ -10,7 +10,7 @@ public sealed class HistoryChangedEventArgs(Guid currentSnapshotId, bool canUndo
     public bool CanRedo { get; } = canRedo;
 }
 
-public sealed class HistoryModule(int maximumSnapshots = 100) : WorkspaceModuleBase, IWorkspaceModuleDependencies
+public sealed class HistoryModule : WorkspaceModuleBase, IWorkspaceModuleDependencies
 {
     private readonly List<DraftStructureJSON> _snapshots = [];
     private int _index = -1;
@@ -28,7 +28,6 @@ public sealed class HistoryModule(int maximumSnapshots = 100) : WorkspaceModuleB
         if (CanRedo) _snapshots.RemoveRange(_index + 1, _snapshots.Count - _index - 1);
         var snapshot = timeline.Export(Guid.CreateVersion7(), CurrentSnapshotId, reason);
         _snapshots.Add(snapshot); _index = _snapshots.Count - 1;
-        while (_snapshots.Count > Math.Max(1, maximumSnapshots)) { _snapshots.RemoveAt(0); _index--; }
         RaiseChanged(); return snapshot;
     }
     public DraftStructureJSON Undo() { if (!CanUndo) throw new InvalidOperationException("No earlier snapshot is available."); return Apply(--_index); }

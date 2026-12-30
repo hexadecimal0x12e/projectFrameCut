@@ -117,20 +117,32 @@ public sealed class ProjectMaintenanceService : IRpcDispatcher, IAsyncDisposable
         }
         var project = _storage.ReadProject();
         var metadata = File.Exists(_storage.ProjectPath) ? _storage.ProjectPath : Path.Combine(root, "project.json");
+        var hasHistoryIndex = _storage.HasHistoryIndex || ProjectHistoryIndexDatabase.HasHistoryJsonFiles(_storage.HistoryRoot);
         switch (request.Operation)
         {
             case ProjectMaintenanceOperation.ReadMetadata: return new() { Json = Encode(project) };
             case ProjectMaintenanceOperation.ReadHistory:
-                var history = new ProjectHistoryService(_storage);
-                history.Load();
-                return new() { History = history.GetGraph(project, project.LastSnapshotID) };
+            {
+                if (hasHistoryIndex)
+                {
+                    var history = new ProjectHistoryService(_storage);
+                    history.OpenOrCreate(readOnly: true, preferredCurrentId: project.LastSnapshotID);
+                    try
+                    {
+                        if (history.HasDatabase)
+                            return new() { History = history.GetGraph(project.LastSnapshotID) };
+                    }
+                    finally { history.ReleaseDatabase(); }
+                }
+                return new() { History = ProjectHistoryStore.ReadLegacyGraph(root, project) };
+            }
             case ProjectMaintenanceOperation.ReadStatistics: return ReadStatistics(_storage, project, ct);
             case ProjectMaintenanceOperation.ReadCover: return ReadCover(root, project, false);
             case ProjectMaintenanceOperation.ReadWorkspace:
                 var (draft, assets) = _storage.ReadTimeline(root);
                 return new() { State = Snapshot(project, draft, assets, root) };
             case ProjectMaintenanceOperation.ListAssetFiles:
-                var (assetDraft, assetItems) = ProjectSnapshotStore.ReadForRender(root, project, Options, "latest");
+                var (assetDraft, assetItems) = ProjectHistoryStore.ReadForRender(root, project, Options, "latest");
                 return ListAssetFiles(assetDraft, assetItems, root, _library);
             case ProjectMaintenanceOperation.ApplySettings:
                 using (var patch = JsonDocument.Parse(request.Json)) ProjectSettingsEditing.Apply(project, root, patch.RootElement);
@@ -147,15 +159,36 @@ public sealed class ProjectMaintenanceService : IRpcDispatcher, IAsyncDisposable
                 project.UserDefinedProperties = [];
                 break;
             case ProjectMaintenanceOperation.RebuildHistory:
-                project.SnapshotIDMapping = ProjectJSONStructure.RebuildSnapshotMappingFromSlots(root, Options);
-                if (project.SnapshotIDMapping.Count == 0) throw new InvalidDataException("No valid save slots found.");
-                if (!project.SnapshotIDMapping.ContainsKey(project.LastSnapshotID))
-                    project.LastSnapshotID = project.SnapshotIDMapping.First(e => e.Value.Next.Count == 0).Key;
+                if (Directory.Exists(_storage.HistoryRoot))
+                {
+                    var db = new ProjectHistoryIndexDatabase(_storage.HistoryRoot);
+                    var count = db.RebuildFromFiles(project.LastSnapshotID);
+                    if (count == 0) throw new InvalidDataException("No valid history files found.");
+                    var (currentId, _, _, _, _) = db.ReadStateMeta();
+                    if (currentId != Guid.Empty) project.LastSnapshotID = currentId;
+                }
+                else
+                {
+                    project.SnapshotIDMapping = ProjectJSONStructure.RebuildSnapshotMappingFromSlots(root, Options);
+                    if (project.SnapshotIDMapping.Count == 0) throw new InvalidDataException("No valid save slots found.");
+                    if (!project.SnapshotIDMapping.ContainsKey(project.LastSnapshotID))
+                        project.LastSnapshotID = project.SnapshotIDMapping.First(e => e.Value.Next.Count == 0).Key;
+                }
                 break;
             case ProjectMaintenanceOperation.ClearHistory:
                 project.SnapshotIDMapping.Clear();
-                return await RemoveHistoryAsync([_storage.SlotsRoot], metadata, project).ConfigureAwait(false);
+                project.LastSnapshotID = Guid.Empty;
+                return await RemoveHistoryAsync([_storage.HistoryRoot, _storage.SlotsRoot], metadata, project).ConfigureAwait(false);
             case ProjectMaintenanceOperation.DeleteSnapshots:
+            {
+                if (hasHistoryIndex)
+                {
+                    var history = new ProjectHistoryService(_storage);
+                    history.OpenOrCreate(readOnly: false, preferredCurrentId: project.LastSnapshotID);
+                    history.DeleteNodesOffline(request.SnapshotIds, project.LastSnapshotID);
+                    _revision++;
+                    return new() { Json = Encode(project) };
+                }
                 var ids = request.SnapshotIds.Distinct().Where(id => id != Guid.Empty && id != project.LastSnapshotID).ToArray();
                 foreach (var id in ids)
                 {
@@ -170,13 +203,32 @@ public sealed class ProjectMaintenanceService : IRpcDispatcher, IAsyncDisposable
                         if (project.SnapshotIDMapping.TryGetValue(next, out var child))
                             project.SnapshotIDMapping[next] = child with { Previous = removed.Previous };
                 }
-                return await RemoveHistoryAsync(ids.Select(_storage.SlotPath), metadata, project).ConfigureAwait(false);
+                var deletedResponse = await RemoveHistoryAsync(ids.Select(_storage.SlotPath), metadata, project).ConfigureAwait(false);
+                ProjectSnapshotStore.CollectGarbage(_storage.SlotsRoot, Options);
+                return deletedResponse;
+            }
             case ProjectMaintenanceOperation.RestoreSnapshot:
-                var (restored, restoredAssets) = _storage.ReadTimeline(_storage.SlotPath(request.Id), request.Id);
-                restored.ProjectSettings?.ApplyTo(project);
+            {
+                DraftStructureJSON restored;
+                List<AssetItem> restoredAssets;
+                if (hasHistoryIndex)
+                {
+                    var history = new ProjectHistoryService(_storage);
+                    history.OpenOrCreate(readOnly: false, preferredCurrentId: project.LastSnapshotID);
+                    var st = history.MaterializeState(request.Id, useCache: false);
+                    restored = st.Timeline;
+                    restoredAssets = st.Assets;
+                    st.Project.ApplyTo(project);
+                }
+                else
+                {
+                    (restored, restoredAssets) = _storage.ReadTimeline(_storage.SlotPath(request.Id), request.Id);
+                    restored.ProjectSettings?.ApplyTo(project);
+                }
                 await StandaloneProjectEditing.SaveRelinkAsync(root, metadata, restored, restoredAssets, request.Reason, Options, project).ConfigureAwait(false);
                 _revision++;
                 return new() { State = Snapshot(project, restored, restoredAssets, root) };
+            }
             case ProjectMaintenanceOperation.SaveWorkspace:
                 var saved = Decode<DraftStructureJSON>(request.Json);
                 var savedAssets = Decode<List<AssetItem>>(request.AssetsJson);
@@ -184,7 +236,7 @@ public sealed class ProjectMaintenanceService : IRpcDispatcher, IAsyncDisposable
                 _revision++;
                 return new() { State = Snapshot(project, saved, savedAssets, root) };
             case ProjectMaintenanceOperation.RelinkAsset:
-                var (timeline, currentAssets) = ProjectSnapshotStore.ReadForRender(root, project, Options, "latest");
+                var (timeline, currentAssets) = ProjectHistoryStore.ReadForRender(root, project, Options, "latest");
                 var global = ReadGlobalAssets(_library);
                 var file = ProjectAssetFile.Collect(timeline, currentAssets, root, global)
                     .FirstOrDefault(f => ProjectAssetFile.PathComparer.Equals(f.Path, request.Path))
@@ -258,8 +310,22 @@ public sealed class ProjectMaintenanceService : IRpcDispatcher, IAsyncDisposable
             && string.Equals(Path.GetDirectoryName(path), ProjectOpenLock.Canonicalize(Path.GetDirectoryName(path)!), ProjectOpenLock.PathComparison);
     }
 
-    internal static ProjectMaintenanceResponse ReadStatistics(ProjectPersistenceService storage, ProjectJSONStructure project, CancellationToken ct)
+    internal static ProjectMaintenanceResponse ReadStatistics(ProjectPersistenceService storage, ProjectJSONStructure project,
+        CancellationToken ct, ProjectHistoryService? openHistory = null)
     {
+        if (openHistory?.HasDatabase == true)
+            return new() { Json = Encode(openHistory.BuildStatistics(project)) };
+        if (storage.HasHistoryIndex || ProjectHistoryIndexDatabase.HasHistoryJsonFiles(storage.HistoryRoot))
+        {
+            var history = new ProjectHistoryService(storage);
+            history.OpenOrCreate(readOnly: true, preferredCurrentId: project.LastSnapshotID);
+            try
+            {
+                if (history.HasDatabase)
+                    return new() { Json = Encode(history.BuildStatistics(project)) };
+            }
+            finally { history.ReleaseDatabase(); }
+        }
         List<DraftStatisticsSnapshot> snapshots = [];
         int invalid = 0;
         foreach (var slot in storage.EnumerateSlots())
@@ -267,18 +333,18 @@ public sealed class ProjectMaintenanceService : IRpcDispatcher, IAsyncDisposable
             ct.ThrowIfCancellationRequested();
             try
             {
-                var draft = Read<DraftStructureJSON>(Path.Combine(slot, "timeline.json"));
-                if (draft.SnapshotID == Guid.Empty) { invalid++; continue; }
+                var manifest = ProjectSnapshotStore.ReadMetadata(slot, Options, includeCounts: true);
+                if (manifest.SnapshotID == Guid.Empty) { invalid++; continue; }
                 snapshots.Add(new()
                 {
-                    SnapshotId = draft.SnapshotID, PreviousSnapshotId = draft.PreviousSnapshot, SavedAt = draft.SavedAt,
-                    ChangeReason = draft.ChangeReason?.Trim() ?? "", ChangedBy = draft.ChangedByUserDisplayName?.Trim() ?? "",
-                    ChangedByUserId = draft.ChangedByUser, Operator = draft.Operator, OperatorDetailName = draft.OperatorDetailName?.Trim() ?? "",
-                    ClipCount = draft.Clips?.Length ?? 0, SoundtrackCount = draft.SoundTracks?.Length ?? 0,
-                    Duration = Math.Max(draft.Duration, draft.AudioDuration)
+                    SnapshotId = manifest.SnapshotID, PreviousSnapshotId = manifest.PreviousSnapshot, SavedAt = manifest.SavedAt,
+                    ChangeReason = manifest.ChangeReason?.Trim() ?? "", ChangedBy = manifest.ChangedByUserDisplayName?.Trim() ?? "",
+                    ChangedByUserId = manifest.ChangedByUser, Operator = manifest.Operator, OperatorDetailName = manifest.OperatorDetailName?.Trim() ?? "",
+                    ClipCount = manifest.ClipCount, SoundtrackCount = manifest.SoundtrackCount,
+                    Duration = Math.Max(manifest.Duration, manifest.AudioDuration)
                 });
             }
-            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 invalid++;
                 Logger.Log(ex, "Read project statistics");

@@ -37,7 +37,7 @@ public static class HeadlessProgram
             }
 
             Console.WriteLine($"{MauiProgram.AssemblyName} {Assembly.GetExecutingAssembly().GetName().Version} {MauiProgram.ProgramConfig}@{MauiProgram.ProgramCommit}");
-            Console.WriteLine($"Copyright (c) hexadecimal0x12e 2025-2026.");
+            Console.WriteLine($"Copyright (c) hexadecimal0x12e 2025-2027.");
             MauiProgram.InitializeHeadless(args);
             return CLIProgram.CLIMain(args);
         }

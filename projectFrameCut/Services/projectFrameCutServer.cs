@@ -109,7 +109,11 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
             editingProcess = StartProcess("editing", "editing_server", "Editing", _projectName, gui, reader, _ffmpegRoot, [.. editingArgs]);
             var transport = new NamedPipeRenderClientTransport(gui.PipeName, gui.Token, "managed-editing");
             editingClient = new(transport, "managed-editing");
-            var open = new OpenEditingProjectRequest { ProjectRoot = resume && _canonicalRoot.Length > 0 ? _canonicalRoot : _root };
+            var open = new OpenEditingProjectRequest
+            {
+                ProjectRoot = resume && _canonicalRoot.Length > 0 ? _canonicalRoot : _root,
+                HistoryMemoryCacheCapacity = EditingRpcBootstrap.ReadConfiguredHistoryCacheCapacity()
+            };
             if (resume && _editingSessionId != Guid.Empty)
             {
                 open.ResumeSessionId = _editingSessionId;

@@ -32,13 +32,19 @@ public sealed partial class DynamicPreview
         projectWidth = Math.Max(1, projectWidth);
         projectHeight = Math.Max(1, projectHeight);
 
-        var viewportWidth = IgnorePreviewWindowSize ? projectWidth : ResolveCanvasSize(CanvasWidth, _viewportWidth, projectWidth);
-        var viewportHeight = IgnorePreviewWindowSize ? projectHeight : ResolveCanvasSize(CanvasHeight, _viewportHeight, projectHeight);
-        var fittedRect = CalculateAspectFitRect(viewportWidth, viewportHeight, projectWidth, projectHeight);
         var targetPixels = TargetResolutionPixels;
-        var scale = IgnorePreviewWindowSize && targetPixels > 0
-            ? Math.Sqrt(targetPixels / ((double)projectWidth * projectHeight))
-            : Math.Min(fittedRect.Width / projectWidth, fittedRect.Height / projectHeight);
+        double scale;
+        if (targetPixels > 0)
+        {
+            scale = Math.Sqrt(targetPixels / ((double)projectWidth * projectHeight));
+        }
+        else
+        {
+            var viewportWidth = ResolveCanvasSize(CanvasWidth, _viewportWidth, projectWidth);
+            var viewportHeight = ResolveCanvasSize(CanvasHeight, _viewportHeight, projectHeight);
+            var fittedRect = CalculateAspectFitRect(viewportWidth, viewportHeight, projectWidth, projectHeight);
+            scale = Math.Min(fittedRect.Width / projectWidth, fittedRect.Height / projectHeight);
+        }
 
         var canvasWidth = Math.Max(1, (int)Math.Round(projectWidth * scale, MidpointRounding.AwayFromZero));
         var canvasHeight = Math.Max(1, (int)Math.Round(projectHeight * scale, MidpointRounding.AwayFromZero));

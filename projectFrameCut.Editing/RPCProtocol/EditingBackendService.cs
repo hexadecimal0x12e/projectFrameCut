@@ -132,17 +132,36 @@ internal sealed class EditingBackendService(
                         or ProjectResourceOperation.Query or ProjectResourceOperation.Get
                         or ProjectResourceOperation.ReadPackage or ProjectResourceOperation.GetPreview))
                         return Error(RenderErrorCode.Unsupported, "The render endpoint allows only read-only resource queries.");
-                    return Reply(await resources.HandleAsync(resourceRequest, cancellationToken).ConfigureAwait(false));
+                    bool isProjectWrite = string.Equals(resourceRequest.Scope, "project", StringComparison.OrdinalIgnoreCase)
+                        && resourceRequest.Operation is ProjectResourceOperation.Mutate or ProjectResourceOperation.CommitUpload
+                            or ProjectResourceOperation.SetPreview or ProjectResourceOperation.RegisterDirectory or ProjectResourceOperation.Scan;
+                    if (resourceRequest.Operation == ProjectResourceOperation.CommitUpload)
+                        isProjectWrite = true;
+                    if (!isProjectWrite)
+                        return Reply(await resources.HandleAsync(resourceRequest, cancellationToken).ConfigureAwait(false));
+                    await state.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        if (state.IsHistoryMigrationRunning)
+                            throw new InvalidOperationException("Project history migration is currently running.");
+                        return Reply(await resources.HandleAsync(resourceRequest, cancellationToken).ConfigureAwait(false));
+                    }
+                    finally { state.Gate.Release(); }
                 }
             }
             await state.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 if (state.HasProjectEditBatch && operation is EditingOperation.ApplyDraftState or EditingOperation.SaveProject
-                    or EditingOperation.Undo or EditingOperation.Redo or EditingOperation.RestoreSnapshot or EditingOperation.DeleteSnapshot
+                    or EditingOperation.Undo or EditingOperation.Redo or EditingOperation.RestoreSnapshot
                     or EditingOperation.BeginBatch or EditingOperation.PrepareBatch or EditingOperation.CommitBatch
                     or EditingOperation.FinalizeBatch or EditingOperation.RollbackBatch)
                     throw new InvalidOperationException("A project batch is active.");
+                if (state.IsHistoryMigrationRunning && operation is not (EditingOperation.GetCapabilities or EditingOperation.GetSessionInfo
+                    or EditingOperation.GetHistoryMigrationStatus or EditingOperation.CancelHistoryMigration or EditingOperation.CloseProject
+                    or EditingOperation.GetRevision or EditingOperation.GetProjectState or EditingOperation.GetProjectHistory
+                    or EditingOperation.GetHistoryGraph))
+                    throw new InvalidOperationException("Project history migration is currently running.");
                 switch (operation)
                 {
                     case EditingOperation.GetCapabilities:
@@ -256,8 +275,15 @@ internal sealed class EditingBackendService(
                     case EditingOperation.Redo:
                     case EditingOperation.RestoreSnapshot:
                         return Reply(await state.NavigateAsync(operation, Read<EditingSnapshotRequest>().SnapshotId, authenticated).ConfigureAwait(false));
-                    case EditingOperation.DeleteSnapshot:
-                        return Reply(await state.DeleteSnapshotsAsync(Read<EditingSnapshotRequest>(), authenticated).ConfigureAwait(false));
+                    case EditingOperation.StartHistoryMigration:
+                        return Reply(await state.StartHistoryMigrationAsync(authenticated).ConfigureAwait(false));
+                    case EditingOperation.GetHistoryMigrationStatus:
+                        return Reply(state.GetHistoryMigrationStatus());
+                    case EditingOperation.CancelHistoryMigration:
+                        return Reply(state.CancelHistoryMigration(authenticated));
+                    case EditingOperation.ConfigureHistoryCache:
+                        state.ConfigureHistoryCache(Read<ConfigureHistoryCacheRequest>(), authenticated);
+                        return Reply(new EmptyResponse());
                     case EditingOperation.BeginBatch:
                         if (!authenticated.Role.IsMasterOrOwner())
                             throw new UnauthorizedAccessException("Only an Owner or Master session can begin a batch.");
@@ -321,19 +347,19 @@ internal sealed class EditingBackendService(
                     {
                         var panelReq = Read<EffectPanelRequest>();
                         var caller = Sessions.ResolveEffectiveCaller(authenticated, panelReq.OnBehalfOfSessionId);
-                        return Reply(state.HandleEffectPanel(panelReq, effects, edit: false, caller));
+                        return Reply(await state.HandleEffectPanelAsync(panelReq, effects, edit: false, caller).ConfigureAwait(false));
                     }
                     case EditingOperation.ApplyClipEffectEdit:
                     {
                         var panelReq = Read<EffectPanelRequest>();
                         var caller = Sessions.ResolveEffectiveCaller(authenticated, panelReq.OnBehalfOfSessionId);
-                        return Reply(state.HandleEffectPanel(panelReq, effects, edit: true, caller));
+                        return Reply(await state.HandleEffectPanelAsync(panelReq, effects, edit: true, caller).ConfigureAwait(false));
                     }
                     case EditingOperation.CopyClipEffectStage:
                     {
                         var copyReq = Read<EffectStageCopyRequest>();
                         var caller = Sessions.ResolveEffectiveCaller(authenticated, copyReq.OnBehalfOfSessionId);
-                        return Reply(state.HandleEffectStageCopy(copyReq, effects, caller));
+                        return Reply(await state.HandleEffectStageCopyAsync(copyReq, effects, caller).ConfigureAwait(false));
                     }
                     case EditingOperation.ValidateEffectGraph:
                         return Reply(effects.ValidateGraph(Read<EffectGraphRequest>()));

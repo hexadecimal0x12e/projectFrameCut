@@ -1219,7 +1219,7 @@ Configure auto-run behavior through the OS's Setting.
                 if (projectPluginLoad.Failed.Count > 0)
                     throw new InvalidOperationException("Project plugins failed to load: " + string.Join("; ", projectPluginLoad.Failed.Select(x => $"{x.Key}: {x.Value}")));
             }
-            var (timeline, projectAssets) = ProjectSnapshotStore.ReadForRender(projectRoot, project, jsonOptions,
+            var (timeline, projectAssets) = ProjectHistoryStore.ReadForRender(projectRoot, project, jsonOptions,
                 switches.GetValueOrDefault("timelineSource", "timeline"));
             await using var externalSources = await ProjectExternalSourceRuntime.OpenAsync(projectRoot,
                 switches.TryGetValue("externalSourceApprovals", out var sourceApprovals)

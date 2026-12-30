@@ -425,6 +425,49 @@ public sealed class InteractableEditorInteractiveUnitTests
         Assert.HasCount(1, canvas.Children.OfType<ContentView>().Where(v => v.IsVisible));
     });
 
+    [TestMethod]
+    public void NativeLightweightInteractableEditor_ClippingAndStalePreviewCleanup_Work()
+        => MauiUnitTestEnvironment.RunOnUiThread(() =>
+    {
+        var editor = new NativeLightweightInteractableEditor();
+        editor.SetCanvasSize(800, 450);
+        editor.SetVideoSize(1920, 1080);
+
+        Assert.IsInstanceOfType<LightweightInteractableView>(editor);
+        Assert.IsNotNull(editor.ClipBounds, "Default AllowClipOutOfBounds=false must set ClipBounds on native editor.");
+
+        editor.AllowClipOutOfBounds = true;
+        Assert.IsNull(editor.ClipBounds, "AllowClipOutOfBounds=true must clear ClipBounds on native editor.");
+
+        editor.UseCheckerboardBackground = true;
+        Assert.IsTrue(editor.UseCheckerboardBackground);
+
+        var c1 = ClipElementUI.CreateClip(0, 100, 0, labelText: "C1");
+        c1.TargetX = 0; c1.TargetY = 0; c1.TargetWidth = 960; c1.TargetHeight = 540;
+        var c2 = ClipElementUI.CreateClip(0, 100, 1, labelText: "C2");
+        editor.SetInteractiveElements([new ClipElementUIInteractableAdapter(c1), new ClipElementUIInteractableAdapter(c2)]);
+
+        var applied1 = editor.ApplyPreparedPreviews(
+            [
+                new PreparedPreview(c1.Id, () => new BoxView { BackgroundColor = Colors.Red }, null, null, false),
+                new PreparedPreview(c2.Id, () => new BoxView { BackgroundColor = Colors.Blue }, null, null, false)
+            ], frame: 1);
+        Assert.IsTrue(applied1);
+        Assert.HasCount(2, editor.Items.Values.Where(i => i.IsVisible && i.HasContent));
+
+        // Second batch only contains c1 -> c2 must be hidden
+        var applied2 = editor.ApplyPreparedPreviews(
+            [
+                new PreparedPreview(c1.Id, () => new BoxView { BackgroundColor = Colors.Green }, null, null, false)
+            ], frame: 2);
+        Assert.IsTrue(applied2);
+        Assert.HasCount(1, editor.Items.Values.Where(i => i.IsVisible && i.HasContent));
+
+        // Factory returns the concrete type selected by the switch
+        Assert.IsInstanceOfType<LightweightInteractableEditor>(LightweightInteractableEditorFactory.Create(useNativeView: false));
+        Assert.IsInstanceOfType<NativeLightweightInteractableEditor>(LightweightInteractableEditorFactory.Create(useNativeView: true));
+    });
+
     #endregion
 
     #region ClipCropConfiguratorView & ClipPlaceConfiguratorView Gestures

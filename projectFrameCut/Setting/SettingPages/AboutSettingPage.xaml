@@ -26,7 +26,7 @@
                                 <FormattedString>
                                     <Span Text="{l:Localized Key=AboutPage_Copyrignt}" />
                                     <local:HyperlinkSpan Url="https://github.com/hexadecimal0x12e" Text="hexadecimal0x12e" />
-                                    <Span Text=" 2025-2026. " />
+                                    <Span Text=" 2025-2027. " />
                                     <local:HyperlinkSpan Url="https://github.com/hexadecimal0x12e/projectFrameCut" Text="{l:Localized Key=AboutPage_HomePage}" />
                                 </FormattedString>
                             </Label.FormattedText>

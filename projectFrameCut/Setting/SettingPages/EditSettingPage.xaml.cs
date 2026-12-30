@@ -29,11 +29,6 @@ public partial class EditSettingPage : ContentPage
         { SettingLocalizedResources.Edit_ProxyOption_Never, "never" },
 
     };
-    public readonly Dictionary<string, string> PreviewOutputModeStringMapping = new Dictionary<string, string>
-    {
-        { SettingLocalizedResources.Edit_NativePreviewOutputMode_Disabled, nameof(NativePreviewOutputMode.Disabled) },
-        { SettingLocalizedResources.Edit_NativePreviewOutputMode_Required, nameof(NativePreviewOutputMode.Required) },
-    };
     public readonly Dictionary<string, string> OrderOptionStringMapping = new Dictionary<string, string>
     {
         { Localized.AssetPage_OrderBy_AddDate, "date" },
@@ -47,9 +42,7 @@ public partial class EditSettingPage : ContentPage
         [Localized.Transform_BeforeEffects] = nameof(TransformRenderOrder.BeforeEffects)
     };
 
-    static string[] resolutions = ["1280x720", "1920x1080", "2560x1440", "3840x2160"];
     readonly Dictionary<string, long> DynamicPreviewResolutionOptions = DynamicPreviewSettings.TargetResolutionOptions;
-    static bool LoadTextPreview = false;
 
     public EditSettingPage()
     {
@@ -57,51 +50,142 @@ public partial class EditSettingPage : ContentPage
         BuildPPB();
     }
 
+    private readonly Dictionary<string, bool> _expanderStates = new(StringComparer.Ordinal)
+    {
+        ["tabs"] = false,
+        ["preview_playback"] = true,
+        ["preview_resolution"] = false,
+        ["preview_warmup"] = false,
+        ["misc"] = false,
+    };
+
+    private Expander BuildExpander(string key, string title, string? subtitle, PropertyPanelBuilder contentBuilder)
+    {
+        var expanded = _expanderStates.GetValueOrDefault(key, false);
+        var chevron = new Label
+        {
+            Text = expanded ? "▾" : "▸",
+            FontSize = 14,
+            VerticalOptions = LayoutOptions.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+        };
+        var headerText = new VerticalStackLayout
+        {
+            Spacing = 2,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        headerText.Children.Add(new Label
+        {
+            Text = title,
+            FontSize = 18,
+            FontAttributes = FontAttributes.Bold,
+            VerticalOptions = LayoutOptions.Center,
+        });
+        if (!string.IsNullOrWhiteSpace(subtitle))
+        {
+            headerText.Children.Add(new Label
+            {
+                Text = subtitle,
+                FontSize = 12,
+                TextColor = Colors.Gray,
+            });
+        }
+        var headerGrid = new Grid
+        {
+            ColumnDefinitions =
+            {
+                new ColumnDefinition(GridLength.Auto),
+                new ColumnDefinition(GridLength.Star),
+            },
+            Padding = new Thickness(4, 6),
+        };
+        headerGrid.Add(chevron, 0, 0);
+        headerGrid.Add(headerText, 1, 0);
+
+        var expander = new Expander
+        {
+            IsExpanded = expanded,
+            Header = headerGrid,
+            Content = new Border
+            {
+                Padding = new Thickness(16, 4, 4, 8),
+                StrokeThickness = 0,
+                BackgroundColor = Colors.Transparent,
+                Content = contentBuilder.ListenToChanges(SettingInvoker).Build(),
+            },
+        };
+        expander.ExpandedChanged += (_, e) =>
+        {
+            _expanderStates[key] = e.IsExpanded;
+            chevron.Text = e.IsExpanded ? "▾" : "▸";
+        };
+        return expander;
+    }
+
     async void BuildPPB()
     {
-        rootPPB = new();
-        rootPPB.AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.Edit_EditorPreference, SettingLocalizedResources.Edit_EditorPreference_Subtitle))
-            .AddCheckbox("Edit_EnableMultiWindow", SettingLocalizedResources.Edit_EnableMultiWindow, IsBoolSettingTrueOrDefault("Edit_EnableMultiWindow", true))
+        var playbackMode = DynamicPreviewSettings.PlaybackMode;
+        var playbackModeOptions = DynamicPreviewSettings.PlaybackModeOptions;
+        var diskCacheOptions = DynamicPreviewSettings.DiskCacheOptions;
+        var warmupEnabled = IsBoolSettingTrueOrDefault("Edit_PreviewWarmupEnabled", true);
+
+        var editorPPB = new PropertyPanelBuilder()
+            .AppendWhen(DeviceInfo.Idiom != DeviceIdiom.Desktop, c => c.AddCheckbox("Edit_EnableMultiWindow", SettingLocalizedResources.Edit_EnableMultiWindow, IsBoolSettingTrueOrDefault("Edit_EnableMultiWindow", true)))
             .AppendWhen(IsBoolSettingTrueOrDefault("Edit_EnableMultiWindow", true), c => c.AddCheckbox("Edit_RememberWindowLayout", SettingLocalizedResources.Edit_RememberWindowLayout, IsBoolSettingTrueOrDefault("Edit_RememberWindowLayout", true)))
             .AddCheckbox("Edit_EnableQuickCommandShortcuts", SettingLocalizedResources.Edit_EnableQuickCommandShortcuts, IsBoolSettingTrue("Edit_EnableQuickCommandShortcuts"))
             .AddEntry("Edit_DefaultInfLengthClipLength", SettingLocalizedResources.Edit_DefaultInfLengthClipLength, GetSettingAs("Edit_DefaultInfLengthClipLength", 300, 300).ToString(), "300")
             .AddPicker("Edit_DefaultTransformRenderOrder", SettingLocalizedResources.Edit_DefaultTransformRenderOrder,
-                TransformOrderStringMapping.Keys.ToArray(), TransformOrderStringMapping.First(p => p.Value == TransformServices.DefaultRenderOrder.ToString()).Key)
-            .AddSeparator()
-            .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.Edit_ClipInfoTabOrder, SettingLocalizedResources.Edit_ClipInfoTabOrder_Subtitle))
+                TransformOrderStringMapping.Keys.ToArray(), TransformOrderStringMapping.First(p => p.Value == TransformServices.DefaultRenderOrder.ToString()).Key);
+
+        var tabsPPB = new PropertyPanelBuilder()
             .AddCustomChild(BuildClipInfoTabOrder())
-            .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.Edit_AddView, SettingLocalizedResources.Edit_ClipInfoTabOrder_Subtitle))
-            .AddCustomChild(BuildProjectAddClipTabOrder())
-            .AddText(new TitleAndDescriptionLineLabel(Localized.EffectGroup_Library, Localized.EffectGroup_LibraryDescription))
-            .AddSeparator()
-            .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.Edit_PreviewOption, SettingLocalizedResources.Edit_PreviewOption_Subtitle))
-            .AddPicker("Edit_PreviewOutputMode", SettingLocalizedResources.Edit_NativePreviewOutputMode, PreviewOutputModeStringMapping.Keys.ToArray(), PreviewOutputModeStringMapping.FirstOrDefault(k => k.Value == GetSetting("Edit_PreviewOutputMode", nameof(NativePreviewOutputMode.Required)), new KeyValuePair<string, string>(SettingLocalizedResources.Edit_NativePreviewOutputMode_Required, nameof(NativePreviewOutputMode.Required))).Key, null)
-            .AddPicker(DynamicPreviewSettings.DiskCacheSettingKey, SettingLocalizedResources.Edit_CacheDecodedPreviewFrames, DynamicPreviewSettings.DiskCacheOptions.Keys.ToArray(), DynamicPreviewSettings.DiskCacheOptions.First(p => p.Value == DynamicPreviewSettings.DiskCacheMode).Key)
-            .AppendWhen(!DynamicPreviewSettings.MemoryOnly, c => c.AddEntry(DynamicPreviewSettings.BufferSecondsSettingKey, SettingLocalizedResources.Edit_DynamicPreviewBufferSeconds, DynamicPreviewSettings.BufferSeconds.ToString(CultureInfo.InvariantCulture), "5"))
-            .AddCheckbox(DynamicPreviewSettings.RealtimeModeSettingKey, SettingLocalizedResources.Edit_PreviewRealtimeMode, DynamicPreviewSettings.RealtimeMode)
-            .AddEntry("Edit_DynamicPreviewClipPoolMiB", SettingLocalizedResources.Edit_DynamicPreviewClipPoolMiB, GetSetting("Edit_DynamicPreviewClipPoolMiB", "64"), "64")
-            .AddCheckbox("Edit_IgnorePreviewWindowSize", SettingLocalizedResources.Edit_IgnorePreviewWindowSize, IsBoolSettingTrue("Edit_IgnorePreviewWindowSize"))
-            .AppendWhen(IsBoolSettingTrue("Edit_IgnorePreviewWindowSize"), c => c.AddPicker(DynamicPreviewSettings.TargetPixelsSettingKey, SettingLocalizedResources.Edit_DynamicPreviewTargetResolution, DynamicPreviewResolutionOptions.Keys.ToArray(), DynamicPreviewResolutionOptions.FirstOrDefault(p => p.Value == DynamicPreview.TargetResolutionPixels).Key ?? DynamicPreviewResolutionOptions.Keys.First()))
+            .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.Edit_AddViewTabOrder, SettingLocalizedResources.Edit_ClipInfoTabOrder_Subtitle))
+            .AddCustomChild(BuildProjectAddClipTabOrder());
+
+        var previewPlaybackPPB = new PropertyPanelBuilder()
+            .AddPicker(DynamicPreviewSettings.PlaybackModeSettingKey, SettingLocalizedResources.Edit_PreviewPlaybackMode, playbackModeOptions.Keys.ToArray(), playbackModeOptions.FirstOrDefault(p => p.Value == playbackMode.ToString()).Key ?? playbackModeOptions.Keys.First())
+            .AppendWhen(playbackMode == DynamicPreviewPlaybackMode.RealtimeFirst, c => c.AddEntry(DynamicPreviewSettings.RealtimeFallbackSecondsSettingKey, SettingLocalizedResources.Edit_RealtimeFallbackSeconds, DynamicPreviewSettings.RealtimeFallbackSeconds.ToString(CultureInfo.InvariantCulture), "5"))
+            .AppendWhen(playbackMode != DynamicPreviewPlaybackMode.RealtimeOnly, c => c
+                .AddPicker(DynamicPreviewSettings.DiskCacheSettingKey, SettingLocalizedResources.Edit_CacheDecodedPreviewFrames, diskCacheOptions.Keys.ToArray(), diskCacheOptions.FirstOrDefault(p => p.Value == DynamicPreviewSettings.DiskCacheMode).Key ?? diskCacheOptions.Keys.First())
+                .AddEntry(DynamicPreviewSettings.BufferSecondsSettingKey, SettingLocalizedResources.Edit_DynamicPreviewBufferSeconds, DynamicPreviewSettings.BufferSeconds.ToString(CultureInfo.InvariantCulture), "5")
+                .AddEntry("Edit_DynamicPreviewClipPoolMiB", SettingLocalizedResources.Edit_DynamicPreviewClipPoolMiB, GetSetting("Edit_DynamicPreviewClipPoolMiB", "64"), "64"));
+
+        var previewResolutionAndHostPPB = new PropertyPanelBuilder()
+            .AddPicker(DynamicPreviewSettings.TargetPixelsSettingKey, SettingLocalizedResources.Edit_DynamicPreviewTargetResolution, DynamicPreviewResolutionOptions.Keys.ToArray(), DynamicPreviewResolutionOptions.FirstOrDefault(p => p.Value == DynamicPreview.TargetResolutionPixels).Key ?? DynamicPreviewResolutionOptions.Keys.First())
             .AddEntry("Edit_DynamicPreviewTimeout", SettingLocalizedResources.Edit_DynamicPreviewTimeout, GetSetting("Edit_DynamicPreviewTimeout", "5000"), "5000")
-            .AddCheckbox("Edit_PreviewWarmupEnabled", SettingLocalizedResources.Edit_PreviewWarmupEnabled, IsBoolSettingTrueOrDefault("Edit_PreviewWarmupEnabled", true))
-            .AppendWhen(IsBoolSettingTrueOrDefault("Edit_PreviewWarmupEnabled", true), c => c.AddEntry("Edit_PreviewWarmupSeconds", SettingLocalizedResources.Edit_PreviewWarmupSeconds, GetSetting("Edit_PreviewWarmupSeconds", "5"), "5"))
-            .AddSeparator()
-            .AddText(new SingleLineLabel(SettingLocalizedResources.Edit_MiscOption, 25, FontAttributes.Bold))
+            .AddCheckbox("Edit_UseNativeLightweightView", SettingLocalizedResources.Edit_UseNativeLightweightView, IsBoolSettingTrueOrDefault("Edit_UseNativeLightweightView", true));
+
+        var previewWarmupPPB = new PropertyPanelBuilder()
+            .AddCheckbox("Edit_PreviewWarmupEnabled", SettingLocalizedResources.Edit_PreviewWarmupEnabled, warmupEnabled)
+            .AppendWhen(warmupEnabled, c => c.AddEntry("Edit_PreviewWarmupSeconds", SettingLocalizedResources.Edit_PreviewWarmupSeconds, GetSetting("Edit_PreviewWarmupSeconds", "5"), "5"));
+
+        var miscPPB = new PropertyPanelBuilder()
             .AddCheckbox("Edit_AccelerateControlUpdates", SettingLocalizedResources.Edit_AccelerateControlUpdates, IsBoolSettingTrue("Edit_AccelerateControlUpdates"))
-            .AddCheckbox("Edit_UseLightweightDynamicPreviewHost", SettingLocalizedResources.Edit_UseLightweightDynamicPreviewHost, IsBoolSettingTrueOrDefault("Edit_UseLightweightDynamicPreviewHost", true))
             .AddCheckbox("Edit_Denoise", SettingLocalizedResources.Edit_Denoise, IsBoolSettingTrue("Edit_Denoise"))
             .AddCheckbox("Edit_LockScrollViewAfterSelection", SettingLocalizedResources.Edit_LockScrollViewAfterSelection, IsBoolSettingTrueOrDefault("Edit_LockScrollViewAfterSelection", true))
             .AddCheckbox("Edit_AllowColorAdjustAppearInEffectEditor", SettingLocalizedResources.Edit_AllowColorAdjustAppearInEffectEditor, IsBoolSettingTrue("Edit_AllowColorAdjustAppearInEffectEditor"))
             .AddPicker("Edit_ProxyOption", SettingLocalizedResources.Edit_ProxyOption, ProxyStringMapping.Keys.ToArray(), ProxyStringMapping.FirstOrDefault(k => k.Value == GetSetting("Edit_ProxyOption", "ask"), new KeyValuePair<string, string>(SettingLocalizedResources.Edit_ProxyOption_Ask, "ask")).Key)
-            .AddButton(SettingLocalizedResources.Edit_ResetQuickCommands, ResetQuickCommands)
-            .AddSeparator()
-            ;
+            .AddButton(SettingLocalizedResources.Edit_ResetQuickCommands, ResetQuickCommands);
 
+        rootPPB = new();
+        rootPPB
+            .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.Edit_EditorPreference, SettingLocalizedResources.Edit_EditorPreference_Subtitle))
+            .AddFromAnother(editorPPB)
+            .AddSeparator()
+            .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.Edit_ClipInfoTabOrder, SettingLocalizedResources.Edit_ClipInfoTabOrder_Subtitle))
+            .AddFromAnother(tabsPPB)
+            .AddSeparator()
+            .AddText(new TitleAndDescriptionLineLabel(SettingLocalizedResources.Edit_PreviewOption, SettingLocalizedResources.Edit_PreviewOption_Subtitle))
+            .AddCustomChild(BuildExpander("preview_playback", SettingLocalizedResources.Edit_PreviewGroup_PlaybackAndCache, null, previewPlaybackPPB))
+            .AddCustomChild(BuildExpander("preview_resolution", SettingLocalizedResources.Edit_PreviewGroup_ResolutionAndHost, null, previewResolutionAndHostPPB))
+            .AddCustomChild(BuildExpander("preview_warmup", SettingLocalizedResources.Edit_PreviewWarmupEnabled, null, previewWarmupPPB))
+            .AddSeparator()
+            .AddText(new SingleLineLabel(SettingLocalizedResources.Edit_MiscOption, 25))
+            .AddFromAnother(miscPPB);
 
         Dispatcher.Dispatch(() =>
         {
             Content = rootPPB.ListenToChanges(SettingInvoker).BuildWithScrollView();
-
         });
     }
 
@@ -337,24 +421,21 @@ public partial class EditSettingPage : ContentPage
                         return;
                     }
 
-                case "Edit_PreviewOutputMode":
+                case DynamicPreviewSettings.PlaybackModeSettingKey:
+                    if (args.Value is string modeSelection
+                        && DynamicPreviewSettings.PlaybackModeOptions.TryGetValue(modeSelection, out var modeName)
+                        && Enum.TryParse<DynamicPreviewPlaybackMode>(modeName, out var selectedMode))
                     {
-                        var mode = PreviewOutputModeStringMapping.FirstOrDefault(k => k.Key == args.Value as string,
-                            new KeyValuePair<string, string>(nameof(NativePreviewOutputMode.Required), nameof(NativePreviewOutputMode.Required))).Value;
-                        WriteSetting(args.Id, mode);
-                        LivePreviewer.DefaultOutputMode = DynamicPreview.DefaultOutputMode = mode == nameof(NativePreviewOutputMode.Disabled)
-                            ? NativePreviewOutputMode.Disabled
-                            : NativePreviewOutputMode.Required;
-                        LogDiagnostic($"Preview output mode changed to {mode}.");
-                        return;
-                    }
-                case "Edit_IgnorePreviewWindowSize":
-                    if (args.Value is bool ignoreWindowSize)
-                    {
-                        WriteSetting(args.Id, ignoreWindowSize.ToString());
-                        DynamicPreview.IgnorePreviewWindowSize = ignoreWindowSize;
-                        LogDiagnostic($"Ignore preview window size changed to {ignoreWindowSize}.");
+                        DynamicPreviewSettings.SetPlaybackMode(selectedMode);
                         BuildPPB();
+                    }
+                    return;
+                case DynamicPreviewSettings.RealtimeFallbackSecondsSettingKey:
+                    if (int.TryParse(args.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var fallbackSeconds)
+                        && fallbackSeconds > 0)
+                    {
+                        WriteSetting(args.Id, fallbackSeconds.ToString(CultureInfo.InvariantCulture));
+                        LogDiagnostic($"Realtime preview fallback delay changed to {fallbackSeconds} seconds.");
                     }
                     return;
                 case DynamicPreviewSettings.TargetPixelsSettingKey:

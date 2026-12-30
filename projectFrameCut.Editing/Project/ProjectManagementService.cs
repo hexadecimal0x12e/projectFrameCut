@@ -171,7 +171,7 @@ public sealed class ProjectManagementService(string projectsRoot,
         using var openLock = ProjectOpenLock.Acquire(path);
         var storage = new ProjectPersistenceService(path);
         var project = storage.ReadProject();
-        var (draft, assets) = ProjectSnapshotStore.ReadForRender(path, project, ProjectPersistenceService.Options);
+        var (draft, assets) = ProjectHistoryStore.ReadForRender(path, project, ProjectPersistenceService.Options);
         return new()
         {
             ProjectRoot = path,
@@ -358,6 +358,12 @@ public sealed class ProjectManagementService(string projectsRoot,
     private static EmptyResponse Export(string source, string path, CancellationToken ct)
     {
         using var _ = ProjectOpenLock.Acquire(source);
+        var historyRoot = Path.Combine(source, ProjectHistoryService.HistoryDirectoryName);
+        if (ProjectHistoryIndexDatabase.Exists(historyRoot))
+        {
+            try { new ProjectHistoryIndexDatabase(historyRoot).CheckpointWal(); }
+            catch (Exception ex) { Logger.Log(ex, "Checkpoint history sqlite WAL before export"); }
+        }
         var temporary = path + $".{Guid.NewGuid():N}.tmp";
         try
         {
@@ -498,6 +504,9 @@ public sealed class ProjectManagementService(string projectsRoot,
             if (Rebase(document) || path == metadata) changes.Add((path, original, document));
         }
         var written = new List<(string Path, string Original)>();
+        var writtenManifests = new List<(string ManifestPath, byte[] OriginalBytes)>();
+        var slotsRoot = Path.Combine(directory, "saveSlots");
+        var rebasedSlots = false;
         try
         {
             foreach (var change in changes)
@@ -505,11 +514,36 @@ public sealed class ProjectManagementService(string projectsRoot,
                 ProjectPersistenceService.WriteAsync(change.Path, change.Value).GetAwaiter().GetResult();
                 written.Add((change.Path, change.Original));
             }
+            writtenManifests = ProjectSnapshotStore.RebaseSlots(slotsRoot, ProjectPersistenceService.Options, Rebase, out rebasedSlots);
         }
         catch
         {
+            foreach (var manifest in writtenManifests) File.WriteAllBytes(manifest.ManifestPath, manifest.OriginalBytes);
             foreach (var change in written) File.WriteAllText(change.Path, change.Original);
             throw;
+        }
+        if (rebasedSlots)
+            ProjectSnapshotStore.CollectGarbage(slotsRoot, ProjectPersistenceService.Options);
+
+        // Update SHA-256 and byte length in history/index.sqlite for any rebased history JSON files.
+        var historyRoot = Path.Combine(directory, ProjectHistoryService.HistoryDirectoryName);
+        if (ProjectHistoryIndexDatabase.Exists(historyRoot))
+        {
+            var db = new ProjectHistoryIndexDatabase(historyRoot);
+            foreach (var change in written)
+            {
+                if (!change.Path.StartsWith(historyRoot + Path.DirectorySeparatorChar, ProjectOpenLock.PathComparison)) continue;
+                var fileName = Path.GetFileNameWithoutExtension(change.Path);
+                Guid id = Guid.Empty;
+                if (fileName.StartsWith("snapshot_", StringComparison.OrdinalIgnoreCase))
+                    Guid.TryParse(fileName["snapshot_".Length..], out id);
+                else if (fileName.StartsWith("patch_", StringComparison.OrdinalIgnoreCase))
+                    Guid.TryParse(fileName["patch_".Length..], out id);
+                if (id == Guid.Empty) continue;
+                var bytes = File.ReadAllBytes(change.Path);
+                db.UpdateNodeFileHash(id, bytes.LongLength, ProjectHistoryPatchCodec.ComputeSha256(bytes));
+            }
+            db.CheckpointWal();
         }
 
         bool Rebase(JsonNode document)
@@ -547,5 +581,17 @@ public sealed class ProjectManagementService(string projectsRoot,
                 var file = Path.Combine(path, name);
                 if (File.Exists(file) && !IsLink(file)) yield return file;
             }
+        var history = Path.Combine(directory, ProjectHistoryService.HistoryDirectoryName);
+        if (Directory.Exists(history) && !IsLink(history))
+        {
+            foreach (var file in Directory.EnumerateFiles(history, "*.json", SearchOption.AllDirectories))
+            {
+                if (IsLink(file) || ProjectHistoryIndexDatabase.IsUnderFilesDirectory(history, file)) continue;
+                var name = Path.GetFileName(file);
+                if (name.StartsWith("snapshot_", StringComparison.OrdinalIgnoreCase)
+                    || name.StartsWith("patch_", StringComparison.OrdinalIgnoreCase))
+                    yield return file;
+            }
+        }
     }
 }

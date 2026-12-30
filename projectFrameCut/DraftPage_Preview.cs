@@ -195,7 +195,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     private void PreparePreviewFrameLayout(uint frame, bool reusePrepared = false)
     {
         ConfigurePreviewOutputs();
-        if (ActivePreviewEditor is LightweightInteractableEditor editor)
+        if (ActivePreviewEditor is ILightweightInteractableEditor editor)
             editor.PrepareFrameLayout(frame, DynamicPreviewProvider.Clips, reusePrepared);
         else
             ClipEditor.PrepareFrameLayout(frame, reusePrepared);
@@ -204,7 +204,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     private bool ApplyPreparedPreviewFrame(IInteractableEditor editor, IReadOnlyList<PreparedPreview> previews, uint frame)
     {
         if (ClipEditor.SelectedRenderOutputId is not null) return false;
-        var applied = editor is LightweightInteractableEditor lightweight
+        var applied = editor is ILightweightInteractableEditor lightweight
             ? lightweight.ApplyPreparedPreviews(previews, frame)
             : ClipEditor.ApplyPreparedPreviews(previews, frame);
         LivePreviewPlayer.IsVisible = false;
@@ -1170,42 +1170,18 @@ public partial class DraftPage : ContentPage, IDraftPage
         {
             CancelDynamicPreview();
             DynamicPreviewProvider.CancelClipWarmups();
-            if (UsesLocalRenderBackend && (ClipEditor?.RealtimePreviewMode ?? DynamicPreviewSettings.RealtimeMode))
+            var playbackMode = ClipEditor?.PreviewPlaybackMode ?? DynamicPreviewSettings.PlaybackMode;
+            var targetFrameRate = Math.Max(1d, ProjectInfo.TargetFrameRate);
+            var fallbackSeconds = DynamicPreviewSettings.RealtimeFallbackSeconds;
+            if (UsesLocalRenderBackend && playbackMode != DynamicPreviewPlaybackMode.BufferedOnly)
             {
                 SetStateBusy();
                 realtime = await previewer.StartRealtimePreviewAsync((uint)startPoint, width, height, projectWidth, projectHeight,
-                    Math.Max(1d, ProjectInfo.TargetFrameRate), ct).ConfigureAwait(false);
+                    targetFrameRate, ct).ConfigureAwait(false);
             }
             else if (UsesLocalRenderBackend)
             {
-                bool buffering = true;
-                var developerMode = SettingsManager.IsBoolSettingTrue("DeveloperMode");
-                void progressChanged(double progress, TimeSpan _)
-                {
-                    var frameRate = previewer.DynamicPreviewBufferingFrameRate;
-                    Dispatcher.Dispatch(() =>
-                    {
-                        if (ct.IsCancellationRequested || !Volatile.Read(ref buffering)) return;
-                        StatusLabel.TextColor = Colors.White;
-                        StatusLabel.Text = $"{Localized.DraftPage_LivePreview_Preparing} {progress:P0}";
-                        if (developerMode)
-                            AlternativeStatusLabel.Text = frameRate is double fps ? $"{fps:F1} FPS" : "-- FPS";
-                    });
-                }
-
-                SetStateBusy($"{Localized.DraftPage_LivePreview_Preparing} {0:P0}");
-                previewer.OnProgressChanged += progressChanged;
-                try
-                {
-                    cache = await previewer.StartDynamicPreviewAsync((uint)startPoint, width, height, projectWidth, projectHeight,
-                        Math.Max(1d, ProjectInfo.TargetFrameRate), ct).ConfigureAwait(false);
-                }
-                finally
-                {
-                    Volatile.Write(ref buffering, false);
-                    previewer.OnProgressChanged -= progressChanged;
-                    SetStatusText(ct.IsCancellationRequested ? Localized.DraftPage_Tasks_Status_Canceled : Localized._Processing);
-                }
+                cache = await StartBufferedPreviewAsync((uint)startPoint, width, height, projectWidth, projectHeight, targetFrameRate, ct).ConfigureAwait(false);
             }
             ct.ThrowIfCancellationRequested();
             await Dispatcher.DispatchAsync(() =>
@@ -1231,7 +1207,19 @@ public partial class DraftPage : ContentPage, IDraftPage
             ct.ThrowIfCancellationRequested();
             _lastDynamicPreviewUIUpdate = DateTime.MinValue;
             if (realtime is not null)
-                await RenderRealtimePreviewFramesAsync(startPoint, realtime, width, height, projectWidth, projectHeight, ct).ConfigureAwait(false);
+            {
+                var fallbackFrame = await RenderRealtimePreviewFramesAsync(startPoint, realtime, width, height, projectWidth, projectHeight,
+                    playbackMode == DynamicPreviewPlaybackMode.RealtimeFirst, targetFrameRate, fallbackSeconds, ct).ConfigureAwait(false);
+                if (fallbackFrame is uint switchFrame && !ct.IsCancellationRequested)
+                {
+                    LogDiagnostic($"Realtime preview stayed below {targetFrameRate * 0.5:F1} FPS for {fallbackSeconds}s; switching to buffered mode at frame {switchFrame}.");
+                    await previewer.StopDynamicPreviewAsync().ConfigureAwait(false);
+                    realtime = null;
+                    cache = await StartBufferedPreviewAsync(switchFrame, width, height, projectWidth, projectHeight, targetFrameRate, ct).ConfigureAwait(false);
+                    _lastDynamicPreviewUIUpdate = DateTime.MinValue;
+                    await RenderDynamicPreviewFramesAsync((int)switchFrame, cache, width, height, ct, c => cache = c).ConfigureAwait(false);
+                }
+            }
             else
                 await RenderDynamicPreviewFramesAsync(startPoint, cache, width, height, ct, c => cache = c).ConfigureAwait(false);
         }
@@ -1247,6 +1235,39 @@ public partial class DraftPage : ContentPage, IDraftPage
                 if (uiAffinity is not null)
                     await Dispatcher.DispatchAsync(() => RestoreDynamicPreviewUIAffinity(uiAffinity));
             }
+        }
+    }
+
+    private async Task<DynamicPreviewCache> StartBufferedPreviewAsync(uint startFrame, int width, int height,
+        int projectWidth, int projectHeight, double targetFrameRate, CancellationToken ct)
+    {
+        bool buffering = true;
+        var developerMode = SettingsManager.IsBoolSettingTrue("DeveloperMode");
+        void progressChanged(double progress, TimeSpan _)
+        {
+            var frameRate = previewer.DynamicPreviewBufferingFrameRate;
+            Dispatcher.Dispatch(() =>
+            {
+                if (ct.IsCancellationRequested || !Volatile.Read(ref buffering)) return;
+                StatusLabel.TextColor = Colors.White;
+                StatusLabel.Text = $"{Localized.DraftPage_LivePreview_Preparing} {progress:P0}";
+                if (developerMode)
+                    AlternativeStatusLabel.Text = frameRate is double fps ? $"{fps:F1} FPS" : "-- FPS";
+            });
+        }
+
+        SetStateBusy($"{Localized.DraftPage_LivePreview_Preparing} {0:P0}");
+        previewer.OnProgressChanged += progressChanged;
+        try
+        {
+            return await previewer.StartDynamicPreviewAsync(startFrame, width, height, projectWidth, projectHeight,
+                targetFrameRate, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            Volatile.Write(ref buffering, false);
+            previewer.OnProgressChanged -= progressChanged;
+            SetStatusText(ct.IsCancellationRequested ? Localized.DraftPage_Tasks_Status_Canceled : Localized._Processing);
         }
     }
 
@@ -1457,8 +1478,8 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     }
 
-    private async Task RenderRealtimePreviewFramesAsync(int startPoint, RealtimePreviewSession session, int canvasWidth, int canvasHeight,
-        int projectWidth, int projectHeight, CancellationToken ct)
+    private async Task<uint?> RenderRealtimePreviewFramesAsync(int startPoint, RealtimePreviewSession session, int canvasWidth, int canvasHeight,
+        int projectWidth, int projectHeight, bool allowFallbackToBuffered, double targetFrameRate, int fallbackSeconds, CancellationToken ct)
     {
 #if DIAGHUB_ENABLE_TRACE_SYSTEM
         using var playbackMark = new UserMarkRange("Preview.RealtimePlayback", $"startFrame={startPoint}");
@@ -1467,6 +1488,9 @@ public partial class DraftPage : ContentPage, IDraftPage
         var maxFrame = (int)Math.Max(previewer.TotalDuration, ProjectDuration);
         var totalDisplay = TimeSpan.FromSeconds(ProjectDuration * SecondsPerFrame).ToString("mm\\:ss");
         Queue<long> appliedFrameTimes = new();
+        long? lowFpsSinceTicks = null;
+        uint? fallbackFrame = null;
+        double minAcceptableFps = Math.Max(0.1d, targetFrameRate * 0.5d);
 
         SetStateBusy(Localized._Processing);
 
@@ -1491,6 +1515,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
             var frameForThisUpdate = targetFrame;
             var previewsForThisFrame = preparedPreviews;
+            bool shouldFallback = false;
             await Dispatcher.DispatchAsync([MethodImpl(MethodImplOptions.AggressiveOptimization | MethodImplOptions.AggressiveInlining)] async () =>
             {
 #if DIAGHUB_ENABLE_TRACE_SYSTEM
@@ -1535,6 +1560,22 @@ public partial class DraftPage : ContentPage, IDraftPage
                         var elapsed = Stopwatch.GetElapsedTime(appliedFrameTimes.Peek(), appliedAt).TotalSeconds;
                         fps = (appliedFrameTimes.Count - 1) / Math.Max(0.001, elapsed);
                     }
+                    if (allowFallbackToBuffered && fps > 0)
+                    {
+                        if (fps < minAcceptableFps)
+                        {
+                            lowFpsSinceTicks ??= appliedAt;
+                            if (Stopwatch.GetElapsedTime(lowFpsSinceTicks.Value, appliedAt).TotalSeconds >= fallbackSeconds)
+                            {
+                                shouldFallback = true;
+                                fallbackFrame = frameForThisUpdate;
+                            }
+                        }
+                        else
+                        {
+                            lowFpsSinceTicks = null;
+                        }
+                    }
                     var rate = fps <= 0
                         ? "-- FPS"
                         : fps < 1.5
@@ -1551,6 +1592,8 @@ public partial class DraftPage : ContentPage, IDraftPage
                 }
             });
             await session.AcknowledgeFrameAsync(ct).ConfigureAwait(false);
+            if (shouldFallback && fallbackFrame.HasValue)
+                return fallbackFrame;
         }
 
         if (!ct.IsCancellationRequested)
@@ -1565,10 +1608,11 @@ public partial class DraftPage : ContentPage, IDraftPage
                     UpdatePlayheadPosition();
                 });
             }
-            if (ct.IsCancellationRequested) return;
+            if (ct.IsCancellationRequested) return null;
             await PauseLivePreview();
             SetStateOK(Localized.DraftPage_EverythingFine);
         }
+        return null;
     }
 
     private static View CreatePropertiesPlaceholder(string text)

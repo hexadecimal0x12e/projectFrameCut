@@ -27,7 +27,7 @@ internal static class RemoteRenderPackage
     };
     private static readonly HashSet<string> SkippedDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
-        "thumbs", "proxy", ".proxy", "incrementalRendering", "cache", "saveSlots", ".projectFrameCut-uploads",
+        "thumbs", "proxy", ".proxy", "incrementalRendering", "cache", "saveSlots", "history", ".projectFrameCut-uploads",
     };
 
     internal static async Task<string> BuildAsync(string projectRoot, IReadOnlyDictionary<string, AssetItem> resolvedAssets,

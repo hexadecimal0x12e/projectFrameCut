@@ -670,7 +670,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         UseServerAssets = true,
         ClipLengths = Clips.Values.Where(c => !c.isInfiniteLength && !c.IsGhost && !c.IsShadow)
             .Select(c => new EditingClipLength { Id = c.Id, Length = c.lengthInFrame, Maximum = c.maxFrameCount }).ToList(),
-        NoSave = noSave, AutoSave = autoSave, PreviewOnly = previewOnly, MaximumSaveSlot = MaximumSaveSlot, BatchId = batchId,
+        NoSave = noSave, AutoSave = autoSave, PreviewOnly = previewOnly, BatchId = batchId,
         RenderDuration = GetEditingRenderDuration(draft),
         Change = change is null ? null : CaptureEditingChange(change),
         OnBehalfOfSessionId = ActingEditingSessionId
@@ -1179,16 +1179,6 @@ public partial class DraftPage : ContentPage, IDraftPage
     {
         if (ProjectEditing is not { } editing) return new();
         return await editing.GetHistoryGraphAsync().ConfigureAwait(false);
-    }
-
-    internal async Task DeleteEditingSnapshotsAsync(IEnumerable<Guid> ids)
-    {
-        var editing = ProjectEditing ?? throw new InvalidOperationException("Editing RPC is unavailable.");
-        using (BeginLocalEditingMutation())
-        {
-            InitializeEditingVersion(await editing.DeleteSnapshotsAsync(ids));
-        }
-        MarkHistoryPanelDirty();
     }
 
     /// <summary>

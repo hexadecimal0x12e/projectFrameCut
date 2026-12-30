@@ -8,11 +8,14 @@ namespace projectFrameCut.Editing;
 
 internal sealed partial class ProjectStateService(string? expectedRoot, AssetLibraryService? assetLibrary = null,
     ProjectOpenLock? hostLock = null, bool restrictedFiles = false,
-    EditingSessionRegistry? sessions = null, TimeSpan? disconnectLockGracePeriod = null)
+    EditingSessionRegistry? sessions = null, TimeSpan? disconnectLockGracePeriod = null,
+    ProjectResourceService? resources = null, TimeProvider? timeProvider = null)
 {
     private ProjectOpenLock? _projectLock;
     private readonly bool _restrictedFiles = restrictedFiles;
     private readonly AssetLibraryService? _assetLibrary = assetLibrary;
+    private readonly ProjectResourceService? _resources = resources;
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     internal SemaphoreSlim Gate { get; } = new(1, 1);
     internal EditingSessionRegistry Sessions { get; } = sessions ?? new();
     internal ClipLockManager ClipLocks { get; } = new();
@@ -20,13 +23,20 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
 
     internal IReadOnlyList<AssetItem> Assets => _assets;
     internal string? ProjectRoot => _storage?.Root;
+    internal ProjectHistoryService? History => _history;
+    internal bool IsHistoryMigrationRunning { get { lock (_migrationGate) return _migrationStatus.IsRunning; } }
 
     private ProjectPersistenceService? _storage;
     private ProjectHistoryService? _history;
+    private int _historyCacheCapacity = ProjectHistoryService.DefaultMemorySnapshotCacheCapacity;
     private ProjectJSONStructure _project = null!;
     private DraftStructureJSON _draft = null!;
     private List<AssetItem> _assets = [];
     private List<AssetPathEntry> _globalAssets = [];
+    private List<ResourceHistoryEntry> _lastResources = [];
+    private long _lastResourceRevision;
+    private Guid _lastCommittedNodeId;
+    private HistoryMaterializedState? _lastCommittedState;
     private (ProjectJSONStructure Project, DraftStructureJSON Draft, List<AssetItem> Assets)? _preview;
     private uint? _renderDuration;
     private uint? _previewDuration;
@@ -39,15 +49,26 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
     private bool _resumedSession;
     private bool _readOnly;
     private bool _dirty;
-    private int _maximum = 8;
+    private bool _lastApplySuppressedSnapshot;
+    private bool _needsHistoryMigration;
+    private int _legacySlotCount;
+    private readonly Lock _migrationGate = new();
+    private HistoryMigrationStatus _migrationStatus = new();
+    private CancellationTokenSource? _migrationCts;
+    private Task? _migrationTask;
     private CancellationTokenSource? _scheduledSave;
     private CancellationTokenSource? _scheduledAutoSave;
     private EditingChange? _pendingChange;
+    private string _pendingRpcDomain = HistoryDomains.Timeline;
+    private string _pendingRpcOperation = "ApplyDraftState";
+    private string _pendingRpcParams = "";
     private RenderProjectStateResponse? _renderState;
     private BatchCheckpoint? _batch;
 
     private sealed record BatchCheckpoint(Guid Id, ProjectJSONStructure Project, DraftStructureJSON Draft,
-        List<AssetItem> Assets, CurrentSnapshotRecord? Pointer, bool Dirty, uint? RenderDuration);
+        List<AssetItem> Assets, List<ResourceHistoryEntry> Resources, long ResourceRevision,
+        CurrentSnapshotRecord? Pointer, bool Dirty, uint? RenderDuration, Guid LastCommittedNodeId,
+        HistoryMaterializedState? LastCommittedState);
 
     internal async Task<OpenEditingProjectResponse> OpenAsync(OpenEditingProjectRequest request)
     {
@@ -70,39 +91,100 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
 
     private async Task<OpenEditingProjectResponse> OpenCoreAsync(string root, OpenEditingProjectRequest request, ProjectOpenLock? acquired)
     {
+        if (request.HistoryMemoryCacheCapacity is { } requestedCap)
+        {
+            if (requestedCap < 0 || requestedCap > ProjectHistoryService.MaxMemorySnapshotCacheCapacity)
+                throw new ArgumentOutOfRangeException(nameof(request.HistoryMemoryCacheCapacity),
+                    $"History memory cache capacity must be between 0 and {ProjectHistoryService.MaxMemorySnapshotCacheCapacity}.");
+            _historyCacheCapacity = requestedCap;
+        }
+
         var storage = new ProjectPersistenceService(root);
+        var (needsMigration, legacySlotCount) = ProjectHistoryMigration.DetectLegacy(root);
+        if (needsMigration && !request.ReadOnly && !request.DeferHistoryMigration)
+        {
+            await ProjectHistoryMigration.MigrateAsync(root, _resources).ConfigureAwait(false);
+            needsMigration = false;
+            legacySlotCount = 0;
+        }
+
         var project = storage.ReadProject();
         if (project.ProjectUniqueId == Guid.Empty && !request.ReadOnly)
             project.ProjectUniqueId = _storage?.Root == root && _project.ProjectUniqueId != Guid.Empty ? _project.ProjectUniqueId : Guid.NewGuid();
-        var history = new ProjectHistoryService(storage);
-        history.Load();
-        var pointers = storage.ReadPointers(out var invalidPointers);
+
+        var history = new ProjectHistoryService(storage, _timeProvider, _historyCacheCapacity);
+        history.OpenOrCreate(readOnly: request.ReadOnly || needsMigration, preferredCurrentId: project.LastSnapshotID);
+
+        var hasIndex = history.HasDatabase;
+        var sqlPointers = hasIndex ? history.ReadPointers() : [];
+        var legacyInvalid = false;
+        var legacyPointers = hasIndex ? [] : storage.ReadPointers(out legacyInvalid);
+        var invalidPointers = !hasIndex && legacyInvalid;
+        var latestPointerDirty = hasIndex ? sqlPointers.FirstOrDefault()?.IsDirty == true : legacyPointers.FirstOrDefault()?.IsDirty == true;
+
         var saved = storage.TryReadTimeline(root);
-        var needsRecovery = invalidPointers || !project.NormallyExited || pointers.FirstOrDefault()?.IsDirty == true || saved is null;
+        var needsRecovery = invalidPointers || !project.NormallyExited || latestPointerDirty || saved is null;
         var latest = default((DraftStructureJSON Draft, List<AssetItem> Assets)?);
-        string? recoveredPath = null;
+        Guid recoveredId = Guid.Empty;
+        string? recoveredSlotName = null;
         bool needsChoice = false;
 
         if (needsRecovery || request.ConfirmRecovery)
         {
-            foreach (var pointer in pointers)
+            if (hasIndex)
             {
-                var path = Path.Combine(storage.SlotsRoot, pointer.SlotName);
-                latest = storage.TryReadTimeline(path, pointer.SnapshotID);
-                if (latest is null) continue;
-                recoveredPath = path;
-                break;
-            }
-            needsChoice = needsRecovery && latest is null;
-            if (latest is null)
-            {
-                foreach (var id in history.NewestFirst)
+                foreach (var pointer in sqlPointers)
                 {
-                    var path = history.Find(id)!;
-                    latest = storage.TryReadTimeline(path, id);
+                    if (!history.Exists(pointer.NodeId)) continue;
+                    try
+                    {
+                        var st = history.MaterializeState(pointer.NodeId);
+                        latest = (st.Timeline, st.Assets);
+                        recoveredId = pointer.NodeId;
+                        break;
+                    }
+                    catch (Exception ex) { Logger.Log(ex, $"Recover history node {pointer.NodeId}"); }
+                }
+                needsChoice = needsRecovery && latest is null;
+                if (latest is null)
+                {
+                    foreach (var id in history.NewestFirst)
+                    {
+                        try
+                        {
+                            var st = history.MaterializeState(id);
+                            latest = (st.Timeline, st.Assets);
+                            recoveredId = id;
+                            break;
+                        }
+                        catch (Exception ex) { Logger.Log(ex, $"Recover fallback history node {id}"); }
+                    }
+                }
+            }
+            else
+            {
+                foreach (var pointer in legacyPointers)
+                {
+                    var path = Path.Combine(storage.SlotsRoot, pointer.SlotName);
+                    latest = storage.TryReadTimeline(path, pointer.SnapshotID);
                     if (latest is null) continue;
-                    recoveredPath = path;
+                    recoveredId = pointer.SnapshotID;
+                    recoveredSlotName = pointer.SlotName;
                     break;
+                }
+                needsChoice = needsRecovery && latest is null;
+                if (latest is null && Directory.Exists(storage.SlotsRoot))
+                {
+                    foreach (var slotDir in Directory.EnumerateDirectories(storage.SlotsRoot, "slot_*"))
+                    {
+                        var meta = ProjectSnapshotStore.TryReadMetadata(slotDir, Options);
+                        if (meta is null || meta.SnapshotID == Guid.Empty) continue;
+                        latest = storage.TryReadTimeline(slotDir, meta.SnapshotID);
+                        if (latest is null) continue;
+                        recoveredId = meta.SnapshotID;
+                        recoveredSlotName = Path.GetFileName(slotDir);
+                        break;
+                    }
                 }
             }
         }
@@ -113,14 +195,24 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
             if (request.UseSavedTimeline)
             {
                 selected = saved;
-                recoveredPath = null;
+                recoveredId = Guid.Empty;
+                recoveredSlotName = null;
+            }
+            else if (hasIndex)
+            {
+                var st = history.MaterializeState(request.RecoverySnapshotId);
+                selected = (st.Timeline, st.Assets);
+                recoveredId = request.RecoverySnapshotId;
             }
             else
             {
-                recoveredPath = history.Find(request.RecoverySnapshotId);
-                selected = recoveredPath is null ? null : storage.ReadTimeline(recoveredPath, request.RecoverySnapshotId);
+                var slotPath = storage.SlotPath(request.RecoverySnapshotId);
+                selected = storage.ReadTimeline(slotPath, request.RecoverySnapshotId);
+                recoveredId = request.RecoverySnapshotId;
+                recoveredSlotName = Path.GetFileName(slotPath);
             }
         }
+
         var (draft, assets) = selected ?? throw new InvalidDataException("No readable project timeline was found.");
         bool migratedEmptySources = EmptySourceMigration.MigrateDraft(draft, project) > 0;
         var retainedLock = acquired ?? (_projectLock?.Protects(root) == true ? _projectLock : null);
@@ -134,21 +226,64 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         _assets = assets;
         _readOnly = request.ReadOnly;
         _dirty = needsRecovery || request.ConfirmRecovery || migratedEmptySources;
+        _needsHistoryMigration = needsMigration && !request.ReadOnly;
+        _legacySlotCount = legacySlotCount;
+        lock (_migrationGate)
+        {
+            _migrationStatus = _needsHistoryMigration
+                ? new HistoryMigrationStatus { Phase = "idle", TotalSlots = legacySlotCount }
+                : new HistoryMigrationStatus { Phase = "completed", IsCompleted = true, Progress = 1.0 };
+        }
         _sessionId = request.ResumeSessionId != Guid.Empty ? request.ResumeSessionId : Guid.NewGuid();
         _revision = request.ResumeSessionId != Guid.Empty && request.ResumeRevision > 0 ? request.ResumeRevision : 1;
         _contentRevision = _revision;
         _lastContentRevision = _revision;
         _lockRevision = 1;
         _resumedSession = request.ResumeSessionId != Guid.Empty;
-        var currentPath = recoveredPath ?? history.Find(draft.SnapshotID);
-        _current = currentPath is null ? null : ProjectSnapshotStore.CreateRecord(draft, Path.GetFileName(currentPath), _dirty);
+        var slotName = recoveredSlotName ?? (draft.SnapshotID != Guid.Empty ? $"slot_{draft.SnapshotID}" : "");
+        _current = draft.SnapshotID == Guid.Empty ? null : ProjectSnapshotStore.CreateRecord(draft, slotName, _dirty);
         _project.LastSnapshotID = draft.SnapshotID;
-        if (recoveredPath is not null) draft.ProjectSettings?.ApplyTo(_project);
+        if (recoveredId != Guid.Empty) draft.ProjectSettings?.ApplyTo(_project);
+
+        if (_resources is not null && !needsMigration)
+        {
+            _resources.BindProject(root, history, _readOnly, FlushPendingSaveIfNeededAsync, CommitResourceHistoryAsync);
+            if (!_readOnly)
+            {
+                try
+                {
+                    var captured = await _resources.CaptureProjectSnapshotAsync().ConfigureAwait(false);
+                    _lastResources = captured.Resources;
+                    _lastResourceRevision = captured.Revision;
+                }
+                catch (Exception ex) { Logger.Log(ex, "Capture project resource library snapshot on open"); }
+            }
+        }
+
+        if (hasIndex && draft.SnapshotID != Guid.Empty && history.Exists(draft.SnapshotID))
+        {
+            _lastCommittedNodeId = draft.SnapshotID;
+            _lastCommittedState = BuildCurrentMaterializedState();
+            history.CacheState(draft.SnapshotID, _lastCommittedState);
+        }
+        else if (hasIndex && history.ReadPointers(1).FirstOrDefault() is { } headPtr && history.Exists(headPtr.NodeId))
+        {
+            _lastCommittedNodeId = headPtr.NodeId;
+            _lastCommittedState = BuildCurrentMaterializedState();
+        }
+        else
+        {
+            _lastCommittedNodeId = Guid.Empty;
+            _lastCommittedState = null;
+        }
+
         if (!_readOnly && (!needsChoice || request.ConfirmRecovery))
         {
             storage.MigrateLegacyProjectFile();
-            if (_dirty && recoveredPath is not null)
-                _current = await storage.WritePointerAsync(draft, Path.GetFileName(recoveredPath), true).ConfigureAwait(false);
+            if (_dirty && recoveredId != Guid.Empty && hasIndex)
+                history.RecordPointer(draft.SnapshotID, true);
+            else if (_dirty && recoveredSlotName is not null && !hasIndex)
+                _current = await storage.WritePointerAsync(draft, recoveredSlotName, true).ConfigureAwait(false);
         }
 
         EditingProjectState? Candidate((DraftStructureJSON Draft, List<AssetItem> Assets)? value) => value is { } candidate
@@ -156,13 +291,152 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         return new()
         {
             State = GetState(), SavedTimeline = needsChoice ? Candidate(saved) : null, LatestSnapshot = needsChoice ? Candidate(latest) : null,
-            NeedsRecoveryChoice = needsChoice && !request.ConfirmRecovery, Recovered = _dirty
+            NeedsRecoveryChoice = needsChoice && !request.ConfirmRecovery, Recovered = _dirty,
+            NeedsHistoryMigration = _needsHistoryMigration, LegacySlotCount = _legacySlotCount
         };
+    }
+
+    internal HistoryMigrationStatus GetHistoryMigrationStatus()
+    {
+        lock (_migrationGate)
+        {
+            return new()
+            {
+                Phase = _migrationStatus.Phase,
+                TotalSlots = _migrationStatus.TotalSlots,
+                CompletedSlots = _migrationStatus.CompletedSlots,
+                VerifiedSlots = _migrationStatus.VerifiedSlots,
+                SkippedCorruptCount = _migrationStatus.SkippedCorruptCount,
+                CurrentSnapshotId = _migrationStatus.CurrentSnapshotId,
+                Progress = _migrationStatus.Progress,
+                Message = _migrationStatus.Message,
+                TempBackupPath = _migrationStatus.TempBackupPath,
+                ErrorMessage = _migrationStatus.ErrorMessage,
+                IsRunning = _migrationStatus.IsRunning,
+                IsCompleted = _migrationStatus.IsCompleted
+            };
+        }
+    }
+
+    internal Task<HistoryMigrationStatus> StartHistoryMigrationAsync(EditingSessionRegistry.SessionRecord? caller = null)
+    {
+        RequireWritable();
+        RequireMaster(caller ?? Sessions.DefaultOwner, "migrate project history");
+        lock (_migrationGate)
+        {
+            if (_migrationStatus.IsRunning || !_needsHistoryMigration)
+                return Task.FromResult(GetHistoryMigrationStatus());
+            _migrationCts = new CancellationTokenSource();
+            var ct = _migrationCts.Token;
+            var root = _storage!.Root;
+            _migrationStatus = new HistoryMigrationStatus
+            {
+                Phase = "scanning", IsRunning = true, TotalSlots = _legacySlotCount, Message = "Starting history migration..."
+            };
+            _migrationTask = Task.Run(async () =>
+            {
+                try
+                {
+                    var progress = new Progress<HistoryMigrationStatus>(update =>
+                    {
+                        lock (_migrationGate) _migrationStatus = update;
+                    });
+                    var finalStatus = await ProjectHistoryMigration.MigrateAsync(root, _resources, progress, ct).ConfigureAwait(false);
+                    await Gate.WaitAsync().ConfigureAwait(false);
+                    try
+                    {
+                        if (_storage is not null && string.Equals(_storage.Root, root, ProjectOpenLock.PathComparison))
+                        {
+                            var history = new ProjectHistoryService(_storage, _timeProvider, _historyCacheCapacity);
+                            history.OpenOrCreate(readOnly: _readOnly, preferredCurrentId: _project.LastSnapshotID);
+                            _history = history;
+                            _needsHistoryMigration = false;
+                            _legacySlotCount = 0;
+                            if (_resources is not null)
+                            {
+                                _resources.BindProject(root, history, _readOnly, FlushPendingSaveIfNeededAsync, CommitResourceHistoryAsync);
+                                var captured = await _resources.CaptureProjectSnapshotAsync().ConfigureAwait(false);
+                                _lastResources = captured.Resources;
+                                _lastResourceRevision = captured.Revision;
+                            }
+                            if (_draft.SnapshotID != Guid.Empty && history.Exists(_draft.SnapshotID))
+                            {
+                                _lastCommittedNodeId = _draft.SnapshotID;
+                                _lastCommittedState = BuildCurrentMaterializedState();
+                                history.CacheState(_draft.SnapshotID, _lastCommittedState);
+                            }
+                            else if (history.ReadPointers(1).FirstOrDefault() is { } headPtr && history.Exists(headPtr.NodeId))
+                            {
+                                _lastCommittedNodeId = headPtr.NodeId;
+                                _lastCommittedState = BuildCurrentMaterializedState();
+                            }
+                        }
+                    }
+                    finally { Gate.Release(); }
+                    lock (_migrationGate) _migrationStatus = finalStatus;
+                }
+                catch (OperationCanceledException)
+                {
+                    lock (_migrationGate)
+                    {
+                        _migrationStatus = new HistoryMigrationStatus
+                        {
+                            Phase = "canceled", IsRunning = false, IsCompleted = false,
+                            TotalSlots = _legacySlotCount, Message = "History migration canceled."
+                        };
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log(ex, "Project history migration failed");
+                    lock (_migrationGate)
+                    {
+                        _migrationStatus = new HistoryMigrationStatus
+                        {
+                            Phase = "failed", IsRunning = false, IsCompleted = false,
+                            TotalSlots = _legacySlotCount, ErrorMessage = ex.Message, Message = $"History migration failed: {ex.Message}"
+                        };
+                    }
+                }
+            });
+            return Task.FromResult(GetHistoryMigrationStatus());
+        }
+    }
+
+    internal HistoryMigrationStatus CancelHistoryMigration(EditingSessionRegistry.SessionRecord? caller = null)
+    {
+        RequireMaster(caller ?? Sessions.DefaultOwner, "cancel project history migration");
+        lock (_migrationGate)
+        {
+            _migrationCts?.Cancel();
+            return GetHistoryMigrationStatus();
+        }
+    }
+
+    internal void ConfigureHistoryCache(ConfigureHistoryCacheRequest request, EditingSessionRegistry.SessionRecord? caller = null)
+    {
+        RequireMaster(caller ?? Sessions.DefaultOwner, "configure history cache");
+        if (request.Capacity < 0 || request.Capacity > ProjectHistoryService.MaxMemorySnapshotCacheCapacity)
+            throw new ArgumentOutOfRangeException(nameof(request.Capacity),
+                $"History memory cache capacity must be between 0 and {ProjectHistoryService.MaxMemorySnapshotCacheCapacity}.");
+        _historyCacheCapacity = request.Capacity;
+        _history?.SetMemoryCacheCapacity(request.Capacity);
     }
 
     internal void Close()
     {
         CancelScheduledSave();
+        lock (_migrationGate)
+        {
+            _migrationCts?.Cancel();
+            _migrationCts?.Dispose();
+            _migrationCts = null;
+            _migrationTask = null;
+            _migrationStatus = new();
+        }
+        _resources?.BindProject(null, null, true, null, null);
+        _history?.ClearMemoryCache();
+        _history?.ReleaseDatabase();
         Sessions.CancelAllTimers();
         ClipLocks.Clear();
         _projectAssetUploads.Clear();
@@ -172,6 +446,12 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         _completedProjectEditBatch = null;
         _storage = null;
         _assets = [];
+        _lastResources = [];
+        _lastResourceRevision = 0;
+        _lastCommittedNodeId = Guid.Empty;
+        _lastCommittedState = null;
+        _needsHistoryMigration = false;
+        _legacySlotCount = 0;
         _preview = null;
         _renderDuration = null;
         _globalAssets = [];
@@ -184,7 +464,6 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         _lastContentRevision = 0;
         _lockRevision = 0;
         _resumedSession = false;
-        _maximum = 8;
         _projectLock?.Dispose();
         _projectLock = null;
     }
@@ -295,7 +574,8 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         _pendingChange = change;
         try
         {
-            await SaveCoreAsync(noSlot: false, committingClipIds: committingClipIds, snapshotChangeOverride: change).ConfigureAwait(false);
+            await SaveCoreAsync(noSlot: false, committingClipIds: committingClipIds, snapshotChangeOverride: change,
+                rpcDomain: HistoryDomains.LockCommit, rpcOperation: "ReleaseClipLocks").ConfigureAwait(false);
         }
         finally
         {
@@ -535,7 +815,6 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
     {
         (_project, _draft, _assets) = DecodeDraft(request, validateLengths);
         _globalAssets = request.GlobalAssets;
-        _maximum = request.MaximumSaveSlot;
         _renderDuration = request.RenderDuration;
         _preview = null;
         Advance();
@@ -583,9 +862,9 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         }
         (_project, _draft, _assets) = (project, draft, assets);
         _globalAssets = request.GlobalAssets;
-        _maximum = request.MaximumSaveSlot;
         _renderDuration = request.RenderDuration;
         _preview = null;
+        _lastApplySuppressedSnapshot = lockValidation?.SuppressSnapshot == true;
         Advance();
         if (!request.NoSave)
         {
@@ -594,11 +873,61 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
             _dirty = true;
             if (lockValidation?.SuppressSnapshot != true)
             {
-                if (!request.AutoSave) _pendingChange = request.Change;
+                if (!request.AutoSave)
+                {
+                    _pendingChange = request.Change;
+                    _pendingRpcDomain = HistoryDomains.Timeline;
+                    _pendingRpcOperation = "ApplyDraftState";
+                }
                 ScheduleSave(request.AutoSave);
             }
         }
         return Version(true);
+    }
+
+    internal async Task FlushPendingSaveIfNeededAsync()
+    {
+        if (_storage is null || _readOnly || _needsHistoryMigration || _batch is not null) return;
+        if (_scheduledSave is null && _pendingChange is null) return;
+        CancelScheduledSave();
+        await SaveCoreAsync(noSlot: false, rpcDomain: _pendingRpcDomain, rpcOperation: _pendingRpcOperation,
+            rpcParametersSummary: _pendingRpcParams).ConfigureAwait(false);
+        _pendingChange = null;
+        _pendingRpcParams = "";
+    }
+
+    private async Task CommitResourceHistoryAsync(ProjectResourceHistoryCommit commit)
+    {
+        if (_storage is null || _readOnly || _needsHistoryMigration || _history?.HasDatabase != true) return;
+        _lastResources = commit.Resources.Select(r => r.Clone()).ToList();
+        _lastResourceRevision = commit.Revision;
+        _pendingChange = new()
+        {
+            ChangeReason = commit.ChangeReason,
+            Detail = commit.Detail,
+            Operator = (int)ClipChangeOperatorKind.User
+        };
+        await SaveCoreAsync(noSlot: false,
+            rpcDomain: HistoryDomains.Resource,
+            rpcOperation: commit.RpcOperation,
+            rpcParametersSummary: commit.ParametersSummary,
+            additionalResourceVersionRefs: commit.ReferencedVersionIds).ConfigureAwait(false);
+        _pendingChange = null;
+        _dirty = true;
+        Advance();
+    }
+
+    private HistoryMaterializedState BuildCurrentMaterializedState(DraftStructureJSON? draftOverride = null)
+    {
+        var d = draftOverride ?? _draft;
+        return new HistoryMaterializedState
+        {
+            Project = HistoryProjectMetadata.Capture(_project, d),
+            Timeline = Decode<DraftStructureJSON>(Encode(d)),
+            Assets = Decode<List<AssetItem>>(Encode(_assets)),
+            Resources = _lastResources.Select(r => r.Clone()).ToList(),
+            ResourceRevision = _lastResourceRevision
+        };
     }
 
     internal void CancelPendingSave()
@@ -697,7 +1026,6 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
             var validation = ClipLocks.ValidateAndClassify(effectiveCaller, diff, draft);
             (_project, _draft, _assets) = (project, draft, assets);
             _globalAssets = state.GlobalAssets;
-            _maximum = state.MaximumSaveSlot;
             _renderDuration = state.RenderDuration;
             _preview = null;
             Advance();
@@ -723,83 +1051,92 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
     }
 
     private async Task SaveCoreAsync(bool noSlot, Guid requestedId = default, IReadOnlySet<Guid>? committingClipIds = null,
-        EditingChange? snapshotChangeOverride = null)
+        EditingChange? snapshotChangeOverride = null, string rpcDomain = HistoryDomains.Timeline,
+        string rpcOperation = "SaveProject", string rpcParametersSummary = "",
+        bool forceFullSnapshot = false, string snapshotReasonOverride = "",
+        IReadOnlyCollection<Guid>? additionalResourceVersionRefs = null)
     {
         var storage = _storage!;
         var history = _history!;
         var project = _project;
         var draft = ClipLocks.ProjectSnapshotDraft(_draft, committingClipIds);
-        var previous = draft.SnapshotID;
-        var previousPath = history.Find(previous);
-        var create = !noSlot || _pendingChange is not null || previousPath is null;
-        if (create && previousPath is not null && storage.TryReadTimeline(previousPath, previous) is { } saved)
-        {
-            static JsonNode? Content(DraftStructureJSON d) => System.Text.Json.JsonSerializer.SerializeToNode(new
-            {
-                d.ProjectSettings, d.Clips, d.SoundTracks, MutedTracks = (d.MutedTracks ?? []).Order(), d.Duration, d.AudioDuration
-            }, Options);
-            create = !JsonNode.DeepEquals(Content(draft), Content(saved.Draft))
-                || !JsonNode.DeepEquals(System.Text.Json.JsonSerializer.SerializeToNode(_assets.OrderBy(a => a.AssetId), Options),
-                    System.Text.Json.JsonSerializer.SerializeToNode(saved.Assets.OrderBy(a => a.AssetId), Options));
-        }
-
-        if (create)
-        {
-            draft.PreviousSnapshot = previous;
-            draft.SnapshotID = requestedId == Guid.Empty ? Guid.NewGuid() : requestedId;
-            draft.SavedAt = DateTime.Now;
-            var changeToRecord = snapshotChangeOverride ?? _pendingChange;
-            if (changeToRecord is { } change)
-            {
-                draft.ChangeReason = change.ChangeReason;
-                draft.DetailedChangeReason = change.Detail;
-                draft.Operator = (ClipChangeOperatorKind)change.Operator;
-                draft.OperatorDetailName = change.OperatorName;
-                draft.ChangedByUser = change.UserId;
-                draft.ChangedByUserDisplayName = change.UserName;
-            }
-            var slot = storage.SlotPath(draft.SnapshotID);
-            await storage.WriteTimelineAsync(slot, draft, _assets).ConfigureAwait(false);
-            _current = await storage.WritePointerAsync(draft, Path.GetFileName(slot), true).ConfigureAwait(false);
-            history.Add(slot, draft);
-            ProjectHistoryService.Link(project, draft);
-            // Preserve any uncommitted in-memory edits on still-locked clips.
-            _draft.SnapshotID = draft.SnapshotID;
-            _draft.PreviousSnapshot = draft.PreviousSnapshot;
-            _draft.SavedAt = draft.SavedAt;
-            if (changeToRecord is { } recorded)
-            {
-                _draft.ChangeReason = recorded.ChangeReason;
-                _draft.DetailedChangeReason = recorded.Detail;
-                _draft.Operator = (ClipChangeOperatorKind)recorded.Operator;
-                _draft.OperatorDetailName = recorded.OperatorName;
-                _draft.ChangedByUser = recorded.UserId;
-                _draft.ChangedByUserDisplayName = recorded.UserName;
-            }
-        }
-
-        project.LastSnapshotID = draft.SnapshotID;
-        project.NormallyExited = noSlot && !ClipLocks.HasAnyDirtyLock;
-        project.LastChanged = DateTime.Now;
-        if (project.ProjectUniqueId == Guid.Empty) project.ProjectUniqueId = Guid.NewGuid();
         project.PluginUsed = draft.Clips.Select(c => c.FromPlugin)
             .Concat(draft.Clips.SelectMany(c => c.Effects?.Select(e => e.FromPlugin) ?? []))
             .Concat(draft.Clips.SelectMany(c => c.EffectProviders?.Select(e => e.FromPlugin) ?? []))
             .Where(id => !string.IsNullOrEmpty(id) && !id.StartsWith("projectFrameCut.Render.", StringComparison.Ordinal))
             .Distinct().ToList();
+
+        var parentId = _lastCommittedNodeId != Guid.Empty && history.Exists(_lastCommittedNodeId)
+            ? _lastCommittedNodeId
+            : (draft.SnapshotID != Guid.Empty && history.Exists(draft.SnapshotID) ? draft.SnapshotID : Guid.Empty);
+        var create = !noSlot || _pendingChange is not null || parentId == Guid.Empty;
+        var afterState = BuildCurrentMaterializedState(draft);
+
+        if (create && !_needsHistoryMigration)
+        {
+            var changeToRecord = snapshotChangeOverride ?? _pendingChange;
+            var meta = new HistoryCommitMetadata(
+                ChangeReason: changeToRecord?.ChangeReason ?? draft.ChangeReason ?? "",
+                DetailedChangeReason: changeToRecord?.Detail ?? draft.DetailedChangeReason ?? "",
+                Operator: changeToRecord is not null ? (ClipChangeOperatorKind)changeToRecord.Operator : draft.Operator,
+                OperatorDetailName: changeToRecord?.OperatorName ?? draft.OperatorDetailName ?? "",
+                ChangedByUser: changeToRecord?.UserId ?? draft.ChangedByUser,
+                ChangedByUserDisplayName: changeToRecord?.UserName ?? draft.ChangedByUserDisplayName ?? "",
+                RpcDomain: rpcDomain,
+                RpcOperation: rpcOperation,
+                RpcParametersSummary: rpcParametersSummary,
+                ForceFullSnapshot: forceFullSnapshot,
+                SnapshotReasonOverride: snapshotReasonOverride);
+
+            var committed = await history.CommitChangeAsync(
+                parentId, afterState, meta, isDirty: true, requestedId: requestedId,
+                beforeStateOverride: _lastCommittedState,
+                additionalResourceVersionRefs: additionalResourceVersionRefs,
+                skipIfNoDiff: !forceFullSnapshot).ConfigureAwait(false);
+
+            if (committed is not null)
+            {
+                _lastCommittedNodeId = committed.Id;
+                _lastCommittedState = afterState.DeepClone();
+                draft.SnapshotID = committed.Id;
+                draft.PreviousSnapshot = committed.ParentId;
+                draft.SavedAt = committed.SavedAtLocal;
+                _draft.SnapshotID = committed.Id;
+                _draft.PreviousSnapshot = committed.ParentId;
+                _draft.SavedAt = committed.SavedAtLocal;
+                if (changeToRecord is { } recorded)
+                {
+                    _draft.ChangeReason = recorded.ChangeReason;
+                    _draft.DetailedChangeReason = recorded.Detail;
+                    _draft.Operator = (ClipChangeOperatorKind)recorded.Operator;
+                    _draft.OperatorDetailName = recorded.OperatorName;
+                    _draft.ChangedByUser = recorded.UserId;
+                    _draft.ChangedByUserDisplayName = recorded.UserName;
+                }
+                _current = ProjectSnapshotStore.CreateRecord(draft, $"node_{committed.Id}", true);
+            }
+        }
+
+        project.LastSnapshotID = _draft.SnapshotID;
+        project.NormallyExited = noSlot && !ClipLocks.HasAnyDirtyLock;
+        project.LastChanged = DateTime.Now;
+        if (project.ProjectUniqueId == Guid.Empty) project.ProjectUniqueId = Guid.NewGuid();
         if (noSlot) await storage.WriteTimelineAsync(storage.Root, draft, _assets).ConfigureAwait(false);
         await storage.WriteProjectAsync(project).ConfigureAwait(false);
-        if (noSlot && _current is not null)
-            _current = await storage.WritePointerAsync(draft, _current.SlotName, ClipLocks.HasAnyDirtyLock).ConfigureAwait(false);
+        if (noSlot && _draft.SnapshotID != Guid.Empty && history.HasDatabase)
+        {
+            var ptr = history.RecordPointer(_draft.SnapshotID, ClipLocks.HasAnyDirtyLock);
+            _current = ProjectSnapshotStore.CreateRecord(draft, $"node_{ptr.NodeId}", ptr.IsDirty);
+        }
         _dirty = !noSlot || ClipLocks.HasAnyDirtyLock;
         Advance(contentChanged: false);
-        if (create && requestedId == Guid.Empty) await PruneAsync().ConfigureAwait(false);
     }
 
     internal HistoryGraphResponse GetHistory()
     {
         RequireProject();
-        return _history!.GetGraph(_project, _draft.SnapshotID);
+        if (_history!.HasDatabase) return _history.GetGraph(_draft.SnapshotID);
+        return ProjectHistoryStore.ReadLegacyGraph(_storage!.Root, _project);
     }
 
     internal async Task<EditingRevision> NavigateAsync(EditingOperation operation, Guid snapshotId,
@@ -811,25 +1148,42 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         if (ClipLocks.HasAnyLock) throw ClipLocks.CreateAnyLockConflictException("navigate project history");
         if (_batch is not null) throw new InvalidOperationException("An editing batch is being committed.");
         var history = _history!;
+        if (!history.HasDatabase) throw new InvalidOperationException("Project history migration must finish before navigating history.");
         var current = _draft.SnapshotID;
-        if (operation == EditingOperation.Undo) snapshotId = history.Previous(_project, current);
-        if (operation == EditingOperation.Redo) snapshotId = history.Next(_project, current);
+        if (operation == EditingOperation.Undo) snapshotId = history.Previous(current);
+        if (operation == EditingOperation.Redo) snapshotId = history.Next(current);
         if (snapshotId == Guid.Empty && operation == EditingOperation.RestoreSnapshot)
             throw new ArgumentException("SnapshotId is required.");
         if (snapshotId == Guid.Empty || snapshotId == current) return Version();
-        var path = history.Find(snapshotId) ?? throw new KeyNotFoundException("Project history snapshot not found.");
-        var (draft, assets) = _storage!.ReadTimeline(path, snapshotId);
+        if (!history.Exists(snapshotId)) throw new KeyNotFoundException("Project history snapshot not found.");
+
+        var state = history.MaterializeState(snapshotId, current, BuildCurrentMaterializedState());
+        if (_resources is not null && !_readOnly && history.Database is not null)
+        {
+            ProjectHistoryResourceFiles.SwitchResourceStateTo(_storage!.Root, history.HistoryRoot, history.Database, state.Resources);
+            await _resources.ApplyRestoredProjectStateAsync(state.Resources, state.ResourceRevision).ConfigureAwait(false);
+        }
+
         if (!_readOnly)
-            _current = await _storage.WritePointerAsync(draft, Path.GetFileName(path), true).ConfigureAwait(false);
+        {
+            var ptr = history.RecordPointer(snapshotId, true);
+            _current = ProjectSnapshotStore.CreateRecord(state.Timeline, $"node_{ptr.NodeId}", true);
+        }
         else
-            _current = ProjectSnapshotStore.CreateRecord(draft, Path.GetFileName(path), false);
+        {
+            _current = ProjectSnapshotStore.CreateRecord(state.Timeline, $"node_{snapshotId}", false);
+        }
         CancelScheduledSave();
         _pendingChange = null;
-        draft.ProjectSettings?.ApplyTo(_project);
+        state.Project.ApplyTo(_project);
         _project.LastSnapshotID = snapshotId;
         _project.NormallyExited = false;
-        _draft = draft;
-        _assets = assets;
+        _draft = state.Timeline;
+        _assets = state.Assets;
+        _lastResources = state.Resources.Select(r => r.Clone()).ToList();
+        _lastResourceRevision = state.ResourceRevision;
+        _lastCommittedNodeId = snapshotId;
+        _lastCommittedState = state.DeepClone();
         _preview = null;
         _renderDuration = null;
         _dirty = !_readOnly;
@@ -837,89 +1191,40 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         return Version(true);
     }
 
-    private HashSet<Guid> ProtectedSnapshots() =>
-        _storage!.ReadPointers(out _).Select(r => r.SnapshotID).Append(_draft.SnapshotID).ToHashSet();
-
-    internal async Task<EditingRevision> DeleteSnapshotsAsync(EditingSnapshotRequest request,
-        EditingSessionRegistry.SessionRecord? caller = null)
-    {
-        RequireWritable();
-        RequireMaster(caller ?? Sessions.DefaultOwner, "delete snapshots");
-        if (_batch is not null) throw new InvalidOperationException("An editing batch is being committed.");
-        var ids = request.SnapshotIds.Count == 0 ? new[] { request.SnapshotId } : request.SnapshotIds.Distinct().ToArray();
-        var mapping = _project.SnapshotIDMapping;
-        if (ids.Contains(_draft.SnapshotID)) throw new ArgumentException("The current snapshot cannot be deleted.");
-        var history = _history!;
-        var storage = _storage!;
-        foreach (var id in ids)
-        {
-            if (!mapping.TryGetValue(id, out var entry)) continue;
-            foreach (var next in entry.Next.ToArray())
-            {
-                if (!mapping.TryGetValue(next, out var child)) continue;
-                if (history.Find(next) is { } path)
-                {
-                    var draft = Read<DraftStructureJSON>(Path.Combine(path, "timeline.json"));
-                    draft.PreviousSnapshot = entry.Previous;
-                    await WriteAsync(Path.Combine(path, "timeline.json"), draft).ConfigureAwait(false);
-                    history.Add(path, draft);
-                    if (next == _draft.SnapshotID)
-                    {
-                        _draft.PreviousSnapshot = entry.Previous;
-                        if (_current is not null)
-                            _current = await storage.WritePointerAsync(_draft, _current.SlotName, _dirty).ConfigureAwait(false);
-                    }
-                }
-                mapping[next] = child with { Previous = entry.Previous };
-                if (mapping.TryGetValue(entry.Previous, out var parent) && !parent.Next.Contains(next))
-                    parent.Next.Add(next);
-            }
-            history.Delete(_project, id);
-        }
-        await storage.WriteMappingAsync(_project).ConfigureAwait(false);
-        return Version(true);
-    }
-
-    private async Task PruneAsync()
-    {
-        _history!.Prune(_project, ProtectedSnapshots(), _maximum);
-        await _storage!.WriteMappingAsync(_project).ConfigureAwait(false);
-    }
-
     internal async Task<EditingProjectState> BeginBatchAsync(Guid id)
     {
         RequireWritable();
-        if (id == Guid.Empty || _batch is not null || _project.SnapshotIDMapping.ContainsKey(id) || Directory.Exists(_storage!.SlotPath(id)))
+        if (id == Guid.Empty || _batch is not null || _history!.Exists(id))
             throw new ArgumentException("Use a new batch ID.");
         await SaveAsync(new() { PendingOnly = true }).ConfigureAwait(false);
         return GetState();
     }
 
-    internal async Task PrepareBatchAsync(EditingSnapshotRequest request)
+    internal Task PrepareBatchAsync(EditingSnapshotRequest request)
     {
         RequireWritable();
-        if (_history!.Find(request.SnapshotId) is not { } path) return;
-        var (draft, _) = _storage!.ReadTimeline(path, request.SnapshotId);
-        if (draft.ProjectSettings is not null || string.IsNullOrEmpty(request.ProjectSettingsJson) || request.ProjectSettingsJson == "null") return;
-        draft.ProjectSettings = Decode<ProjectSettingsSnapshot>(request.ProjectSettingsJson);
-        await WriteAsync(Path.Combine(path, "timeline.json"), draft).ConfigureAwait(false);
+        // Hybrid history snapshots already embed full ProjectSettingsSnapshot on every snapshot node.
+        return Task.CompletedTask;
     }
 
     internal async Task<EditingRevision> CommitBatchAsync(ApplyDraftStateRequest request)
     {
         RequireWritable();
         if (_batch?.Id == request.BatchId) return Version();
-        if (request.BatchId == Guid.Empty || _batch is not null || _project.SnapshotIDMapping.ContainsKey(request.BatchId))
+        if (request.BatchId == Guid.Empty || _batch is not null || _history!.Exists(request.BatchId))
             throw new ArgumentException("Invalid editing batch.");
         var oldProject = Decode<ProjectJSONStructure>(Encode(_project));
-        oldProject.SnapshotIDMapping = Decode<Dictionary<Guid, ProjectJSONStructure.SnapshotIDMappingStructure>>(Encode(_project.SnapshotIDMapping));
-        _batch = new(request.BatchId, oldProject, _draft, _assets, _current, _dirty, _renderDuration);
+        _batch = new(request.BatchId, oldProject, _draft, _assets,
+            _lastResources.Select(r => r.Clone()).ToList(), _lastResourceRevision,
+            _current, _dirty, _renderDuration, _lastCommittedNodeId, _lastCommittedState?.DeepClone());
         try
         {
             SetDraft(request, validateLengths: true);
             _pendingChange = request.Change;
             CancelScheduledSave();
-            await SaveCoreAsync(false, request.BatchId).ConfigureAwait(false);
+            await SaveCoreAsync(false, request.BatchId,
+                rpcDomain: HistoryDomains.Batch, rpcOperation: "CommitBatch",
+                snapshotReasonOverride: HistorySnapshotReasons.Batch).ConfigureAwait(false);
             _pendingChange = null;
             return Version(true);
         }
@@ -935,17 +1240,20 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         RequireWritable();
         if (_batch is not { } batch || batch.Id != id) return Version();
         var storage = _storage!;
-        if (batch.Pointer is { } pointer)
-            await storage.WritePointerAsync(batch.Draft, pointer.SlotName, pointer.IsDirty).ConfigureAwait(false);
+        _history!.DeleteSingleUncommittedNode(id);
+        if (batch.Pointer is { } pointer && _history.HasDatabase)
+            _history.RecordPointer(batch.Draft.SnapshotID, pointer.IsDirty);
         await storage.WriteProjectAsync(batch.Project).ConfigureAwait(false);
-        _history!.Delete(_project, id);
-        ProjectPersistenceService.DeleteSlot(storage.SlotPath(id));
         _project = batch.Project;
         _draft = batch.Draft;
         _assets = batch.Assets;
+        _lastResources = batch.Resources;
+        _lastResourceRevision = batch.ResourceRevision;
         _current = batch.Pointer;
         _dirty = batch.Dirty;
         _renderDuration = batch.RenderDuration;
+        _lastCommittedNodeId = batch.LastCommittedNodeId;
+        _lastCommittedState = batch.LastCommittedState;
         _preview = null;
         _batch = null;
         _pendingChange = null;
@@ -953,12 +1261,11 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         return Version(true);
     }
 
-    internal async Task<EditingRevision> FinalizeBatchAsync(Guid id)
+    internal Task<EditingRevision> FinalizeBatchAsync(Guid id)
     {
         RequireWritable();
-        if (_batch?.Id != id) return Version();
+        if (_batch?.Id != id) return Task.FromResult(Version());
         _batch = null;
-        await PruneAsync().ConfigureAwait(false);
-        return Version();
+        return Task.FromResult(Version());
     }
 }

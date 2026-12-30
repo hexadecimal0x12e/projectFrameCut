@@ -7,7 +7,7 @@ namespace projectFrameCut.Editing;
 public enum EditingOperation
 {
     GetCapabilities = 1001, OpenProject, CloseProject, GetProjectState, ApplyDraftState, SaveProject,
-    GetProjectHistory, GetHistoryGraph, Undo, Redo, RestoreSnapshot, DeleteSnapshot, GetRenderProjectState,
+    GetProjectHistory, GetHistoryGraph, Undo, Redo, RestoreSnapshot, GetRenderProjectState = 1013,
     BeginBatch, PrepareBatch, CommitBatch, RollbackBatch, FinalizeBatch, GetRevision, CancelPendingSave,
     GetAssetLibraries, ImportGlobalAsset, DeleteGlobalAsset, ListTemplates, GetTemplate,
     ListTextStyles, SaveTextStyle, DeleteTextStyle, ImportTextStyle,
@@ -18,7 +18,8 @@ public enum EditingOperation
     StatFilePayload, ReadFilePayload, ReleaseFilePayload, CreateAdditionalPipe, ProjectResources,
     CopyClipEffectStage,
     GetSessionInfo, CreateEditingSession, ListEditingSessions, RevokeEditingSession,
-    AcquireClipLocks, ReleaseClipLocks, GetClipLocks, CheckClipLocks
+    AcquireClipLocks, ReleaseClipLocks, GetClipLocks, CheckClipLocks,
+    StartHistoryMigration, GetHistoryMigrationStatus, CancelHistoryMigration, ConfigureHistoryCache
 }
 
 [ProtoContract]
@@ -283,6 +284,8 @@ public sealed class OpenEditingProjectRequest
     [ProtoMember(5)] public bool ConfirmRecovery { get; set; }
     [ProtoMember(6)] public Guid ResumeSessionId { get; set; }
     [ProtoMember(7)] public long ResumeRevision { get; set; }
+    [ProtoMember(8)] public bool DeferHistoryMigration { get; set; }
+    [ProtoMember(9)] public int? HistoryMemoryCacheCapacity { get; set; }
 }
 
 [ProtoContract]
@@ -293,6 +296,31 @@ public sealed class OpenEditingProjectResponse
     [ProtoMember(3)] public EditingProjectState? LatestSnapshot { get; set; }
     [ProtoMember(4)] public bool NeedsRecoveryChoice { get; set; }
     [ProtoMember(5)] public bool Recovered { get; set; }
+    [ProtoMember(6)] public bool NeedsHistoryMigration { get; set; }
+    [ProtoMember(7)] public int LegacySlotCount { get; set; }
+}
+
+[ProtoContract]
+public sealed class ConfigureHistoryCacheRequest
+{
+    [ProtoMember(1)] public int Capacity { get; set; } = 10;
+}
+
+[ProtoContract]
+public sealed class HistoryMigrationStatus
+{
+    [ProtoMember(1)] public string Phase { get; set; } = "idle";
+    [ProtoMember(2)] public int TotalSlots { get; set; }
+    [ProtoMember(3)] public int CompletedSlots { get; set; }
+    [ProtoMember(4)] public int VerifiedSlots { get; set; }
+    [ProtoMember(5)] public int SkippedCorruptCount { get; set; }
+    [ProtoMember(6)] public Guid CurrentSnapshotId { get; set; }
+    [ProtoMember(7)] public double Progress { get; set; }
+    [ProtoMember(8)] public string Message { get; set; } = string.Empty;
+    [ProtoMember(9)] public string TempBackupPath { get; set; } = string.Empty;
+    [ProtoMember(10)] public string ErrorMessage { get; set; } = string.Empty;
+    [ProtoMember(11)] public bool IsRunning { get; set; }
+    [ProtoMember(12)] public bool IsCompleted { get; set; }
 }
 
 [ProtoContract]
@@ -339,7 +367,6 @@ public sealed class ApplyDraftStateRequest
     [ProtoMember(3)] public string AssetsJson { get; set; } = "";
     [ProtoMember(4)] public EditingChange? Change { get; set; }
     [ProtoMember(5)] public bool NoSave { get; set; }
-    [ProtoMember(6)] public int MaximumSaveSlot { get; set; } = 8;
     [ProtoMember(7)] public bool AutoSave { get; set; }
     [ProtoMember(8)] public Guid BatchId { get; set; }
     [ProtoMember(9)] public bool PreviewOnly { get; set; }

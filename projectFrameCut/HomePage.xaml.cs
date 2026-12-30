@@ -1036,6 +1036,39 @@ public partial class HomePage : ContentPage
         }
         catch { }
         */
+        var migrationProgressBar = new ProgressBar
+        {
+            IsVisible = false,
+            WidthRequest = 320,
+            Progress = 0
+        };
+        var migrationStatusLabel = new Label
+        {
+            IsVisible = false,
+            HorizontalTextAlignment = Microsoft.Maui.TextAlignment.Center,
+            FontSize = 12,
+            Opacity = 0.85
+        };
+        void OnHistoryMigrationProgress(HistoryMigrationStatus status)
+        {
+            Dispatcher.Dispatch(() =>
+            {
+                if (cancelled || status.Phase == "idle") return;
+                migrationProgressBar.IsVisible = true;
+                migrationStatusLabel.IsVisible = true;
+                migrationProgressBar.Progress = Math.Clamp(status.Progress, 0, 1);
+                migrationStatusLabel.Text = status.Phase switch
+                {
+                    "scanning" => Localized.HistoryMigration_Scanning,
+                    "migrating" => Localized.HistoryMigration_Migrating(status.CompletedSlots, status.TotalSlots),
+                    "verifying" => Localized.HistoryMigration_Verifying(status.VerifiedSlots, status.TotalSlots),
+                    "archiving" => Localized.HistoryMigration_Archiving,
+                    "canceled" => Localized.HistoryMigration_Canceled,
+                    "failed" => Localized.HistoryMigration_Failed(status.ErrorMessage),
+                    _ => status.Message
+                };
+            });
+        }
         await Dispatcher.DispatchAsync(() =>
         {
             AppShell.instance?.HideNavView();
@@ -1056,6 +1089,8 @@ public partial class HomePage : ContentPage
                         HorizontalTextAlignment = Microsoft.Maui.TextAlignment.Center,
                         Margin = new Microsoft.Maui.Thickness(0.0, 8.0, 0.0, 8.0)
                     },
+                    migrationProgressBar,
+                    migrationStatusLabel,
                     cancelButton,
                     /*
                     new Label
@@ -1073,6 +1108,7 @@ public partial class HomePage : ContentPage
         await Task.Delay(50);
         ProjectJSONStructure project;
         OpenEditingProjectResponse editingOpened;
+        EditingRpcBootstrap.HistoryMigrationProgress += OnHistoryMigrationProgress;
         try
         {
             Stopwatch? initWaitTimer = null;
@@ -1120,6 +1156,10 @@ public partial class HomePage : ContentPage
             await Dispatcher.DispatchAsync(async () => await DisplayAlertAsync(Localized._Error, message, Localized._OK));
 #endif
             return;
+        }
+        finally
+        {
+            EditingRpcBootstrap.HistoryMigrationProgress -= OnHistoryMigrationProgress;
         }
 
 #if WINDOWS
@@ -1282,7 +1322,6 @@ public partial class HomePage : ContentPage
                                 ProjectName = project?.ProjectName ?? "?",
                                 IsReadonly = isReadonly,
                                 Denoise = SettingsManager.IsBoolSettingTrue("Edit_Denoise"),
-                                MaximumSaveSlot = int.MaxValue,
                                 AlwaysShowToolbarBtns = SettingsManager.IsBoolSettingTrue("Edit_AlwaysShowToolbarButtons"),
                                 ShowBackendConsole = SettingsManager.IsBoolSettingTrue("render_ShowBackendConsole"),
                                 LiveVideoPreviewBufferLength = int.TryParse(SettingsManager.GetSetting("Edit_LiveVideoPreviewBufferLength", "240"), out var bufferLen) ? bufferLen : 240,
@@ -2202,7 +2241,7 @@ public partial class HomePage : ContentPage
                 MauiProgram.DataPath, projectFrameCut.Render.RPCProtocol.EditingEffectRuntime.Instance));
             client = new(new DirectRenderTransport(service), "local-project-settings");
             var settings = new DraftSettingPage(vmItem._projectPath, client);
-            await Navigation.PushAsync(new ProjectMaintenancePage(service, client) { Content = settings.Content });
+            await Navigation.PushAsync(new ProjectMaintenancePage(service, client) { Content = settings.Content, Title = vmItem.Name });
             service = null;
             client = null;
         }
@@ -3051,7 +3090,6 @@ public partial class HomePage : ContentPage
         nameof(DraftPage.DraftLaunchEnvironment.SnapGridPixels) => Localized.HomePage_AdvancedLaunch_SnapGridPixels,
         nameof(DraftPage.DraftLaunchEnvironment.SnapThresholdPixels) => Localized.HomePage_AdvancedLaunch_SnapThresholdPixels,
         nameof(DraftPage.DraftLaunchEnvironment.SnapEnabled) => Localized.InteractableEditor_EnableSnapping,
-        nameof(DraftPage.DraftLaunchEnvironment.MaximumSaveSlot) => Localized.HomePage_AdvancedLaunch_MaximumSaveSlot,
         nameof(DraftPage.DraftLaunchEnvironment.SyncCooldown) => Localized.HomePage_AdvancedLaunch_SyncCooldown,
         nameof(DraftPage.DraftLaunchEnvironment.LiveVideoPreviewBufferLength) => Localized.HomePage_AdvancedLaunch_LiveVideoPreviewBufferLength,
         nameof(DraftPage.DraftLaunchEnvironment.LivePreviewResolutionFactor) => Localized.HomePage_AdvancedLaunch_LivePreviewResolutionFactor,
@@ -3085,7 +3123,6 @@ public partial class HomePage : ContentPage
         nameof(DraftPage.DraftLaunchEnvironment.SnapGridPixels) => Localized.HomePage_AdvancedLaunch_SnapGridPixels_Desc,
         nameof(DraftPage.DraftLaunchEnvironment.SnapThresholdPixels) => Localized.HomePage_AdvancedLaunch_SnapThresholdPixels_Desc,
         nameof(DraftPage.DraftLaunchEnvironment.SnapEnabled) => Localized.HomePage_AdvancedLaunch_SnapEnabled_Desc,
-        nameof(DraftPage.DraftLaunchEnvironment.MaximumSaveSlot) => Localized.HomePage_AdvancedLaunch_MaximumSaveSlot_Desc,
         nameof(DraftPage.DraftLaunchEnvironment.SyncCooldown) => Localized.HomePage_AdvancedLaunch_SyncCooldown_Desc,
         nameof(DraftPage.DraftLaunchEnvironment.LiveVideoPreviewBufferLength) => Localized.HomePage_AdvancedLaunch_LiveVideoPreviewBufferLength_Desc,
         nameof(DraftPage.DraftLaunchEnvironment.LivePreviewResolutionFactor) => Localized.HomePage_AdvancedLaunch_LivePreviewResolutionFactor_Desc,

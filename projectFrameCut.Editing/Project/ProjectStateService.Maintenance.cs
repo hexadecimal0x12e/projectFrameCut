@@ -21,11 +21,11 @@ internal sealed partial class ProjectStateService
             case ProjectMaintenanceOperation.ReadWorkspace:
                 return new() { State = GetState(), Revision = _revision };
             case ProjectMaintenanceOperation.ReadHistory:
-                return new() { History = _history!.GetGraph(_project, _draft.SnapshotID), Revision = _revision };
+                return new() { History = GetHistory(), Revision = _revision };
             case ProjectMaintenanceOperation.ListAssetFiles:
                 return ProjectMaintenanceService.ListAssetFiles(_draft, _assets, root, _assetLibrary);
             case ProjectMaintenanceOperation.ReadStatistics:
-                return ProjectMaintenanceService.ReadStatistics(_storage, _project, ct);
+                return ProjectMaintenanceService.ReadStatistics(_storage, _project, ct, _history);
             case ProjectMaintenanceOperation.ReadCover:
                 return ProjectMaintenanceService.ReadCover(root, _project, _restrictedFiles);
             case ProjectMaintenanceOperation.ListExternalSources:

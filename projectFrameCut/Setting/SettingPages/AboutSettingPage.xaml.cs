@@ -27,7 +27,7 @@ public partial class AboutSettingPage : ContentPage
         AppLogoIcon_Narrow.Source = ImageHelper.LoadFromAsset("projectframecut");
         AppRuntimeVersionLabel.Text = $"Runtime: {RuntimeInformation.FrameworkDescription}";
         AppMauiVersionLabel.Text = $"MAUI: Microsoft.Maui.Controls {typeof(View).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version ?? "11.0.?"}";
-        AppVersionLabel.Text = $"Version {Assembly.GetExecutingAssembly()?.GetName()?.Version?.ToString() ?? "Unknown"}";
+        AppVersionLabel.Text = $"Version {Assembly.GetExecutingAssembly()?.GetName()?.Version?.ToString() ?? "Unknown"} ({MauiProgram.ReleaseCodeName})";
         AppVersionLabel_Narrow.Text = AppVersionLabel.Text;
         try
         {
@@ -77,11 +77,10 @@ public partial class AboutSettingPage : ContentPage
                 RPC Protocol: v{RenderProtocol.CurrentVersion} ({RenderProtocol.PipeProtocolVersion}, {RenderProtocol.MinimumSupportedVersion})
                 IPluginBase API: v{IPluginBase.CurrentPluginAPIVersion}
                 IApplicationPluginBase API: v{IApplicationPluginBase.CurrentAppLevelPluginAPIVersion}
-                Channel: {channel} 
                 Store: {(MauiProgram.IsStoreMode ? "Yes" : "No")}
                 {platformSpecific}
                 """;
-            AppBuildInfoLabel.Text = $"{MauiProgram.AssemblyName}: {MauiProgram.ProgramConfig}@{MauiProgram.ProgramCommit}";
+            AppBuildInfoLabel.Text = $"{MauiProgram.AssemblyName} Channel: {channel}{Environment.NewLine}{MauiProgram.ProgramConfig}@{MauiProgram.ProgramCommit}";
             AppDetailVersionLabel_Narrow.Text = 
                 $"""
                 {MauiProgram.AssemblyName}: {MauiProgram.ProgramConfig}@{MauiProgram.ProgramCommit}

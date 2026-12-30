@@ -1,13 +1,26 @@
 using projectFrameCut.Editing;
+using projectFrameCut.Setting.SettingManager;
 
 namespace projectFrameCut.Services;
 
 internal static class EditingRpcBootstrap
 {
+    public const string HistoryCacheSizeSettingKey = "editing_HistoryMemoryCacheSize";
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static volatile EditingServerProcessManager? _manager;
 
+    public static event Action<HistoryMigrationStatus>? HistoryMigrationProgress;
+
     public static EditingClient Client => _manager?.Client ?? throw new InvalidOperationException("No editing project is open.");
+    public static bool HasActiveClient => _manager is not null;
+
+    public static int ReadConfiguredHistoryCacheCapacity()
+    {
+        var raw = SettingsManager.GetSetting(HistoryCacheSizeSettingKey, ProjectHistoryStore.DefaultMemorySnapshotCacheCapacity.ToString());
+        return int.TryParse(raw, out var value)
+            ? Math.Clamp(value, 0, ProjectHistoryStore.MaxMemorySnapshotCacheCapacity)
+            : ProjectHistoryStore.DefaultMemorySnapshotCacheCapacity;
+    }
 
     public static EditingServerProcessManager? ForProject(string? root)
     {
@@ -32,7 +45,49 @@ internal static class EditingRpcBootstrap
             try
             {
                 await manager.StartAsync(ct).ConfigureAwait(false);
-                var opened = await manager.Client.OpenProjectAsync(new() { ProjectRoot = manager.ProjectRoot, ReadOnly = readOnly }, ct).ConfigureAwait(false);
+                var deferMigration = !readOnly && HistoryMigrationProgress is not null;
+                var cacheCapacity = ReadConfiguredHistoryCacheCapacity();
+                var opened = await manager.Client.OpenProjectAsync(new()
+                {
+                    ProjectRoot = manager.ProjectRoot,
+                    ReadOnly = readOnly,
+                    DeferHistoryMigration = deferMigration,
+                    HistoryMemoryCacheCapacity = cacheCapacity
+                }, ct).ConfigureAwait(false);
+
+                if (opened.NeedsHistoryMigration && deferMigration)
+                {
+                    var status = await manager.Client.StartHistoryMigrationAsync(ct).ConfigureAwait(false);
+                    HistoryMigrationProgress?.Invoke(status);
+                    try
+                    {
+                        while (status.IsRunning)
+                        {
+                            await Task.Delay(100, ct).ConfigureAwait(false);
+                            status = await manager.Client.GetHistoryMigrationStatusAsync(ct).ConfigureAwait(false);
+                            HistoryMigrationProgress?.Invoke(status);
+                        }
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        try { await manager.Client.CancelHistoryMigrationAsync(CancellationToken.None).ConfigureAwait(false); }
+                        catch { }
+                        throw;
+                    }
+                    if (string.Equals(status.Phase, "failed", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException(string.IsNullOrWhiteSpace(status.ErrorMessage) ? "Project history migration failed." : status.ErrorMessage);
+                    if (string.Equals(status.Phase, "canceled", StringComparison.OrdinalIgnoreCase))
+                        throw new OperationCanceledException("Project history migration was canceled.");
+
+                    opened = await manager.Client.OpenProjectAsync(new()
+                    {
+                        ProjectRoot = manager.ProjectRoot,
+                        ReadOnly = readOnly,
+                        DeferHistoryMigration = false,
+                        HistoryMemoryCacheCapacity = cacheCapacity
+                    }, ct).ConfigureAwait(false);
+                }
+
                 ct.ThrowIfCancellationRequested();
                 _manager = manager;
                 return opened;

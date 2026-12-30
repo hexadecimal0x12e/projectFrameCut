@@ -35,7 +35,7 @@ internal sealed class ProjectEditWorkspace(ProjectJSONStructure project, DraftSt
     internal ProjectEditWorkspace Copy() => new(Decode<ProjectJSONStructure>(Encode(Project)), Decode<DraftStructureJSON>(Encode(Draft)),
         Decode<List<AssetItem>>(Encode(Assets)), Tracks, new(PendingFiles));
 
-    internal ApplyDraftStateRequest Capture(EditingChange? change, int maximum, IProjectEditingRuntime? runtime)
+    internal ApplyDraftStateRequest Capture(EditingChange? change, IProjectEditingRuntime? runtime)
     {
         Draft.ProjectSettings = ProjectSettingsSnapshot.Capture(Project);
         foreach (var clip in Draft.Clips) TimelineEditing.NormalizeFrameSemantics(clip, Project.TargetFrameRate);
@@ -50,7 +50,7 @@ internal sealed class ProjectEditWorkspace(ProjectJSONStructure project, DraftSt
             ProjectJson = Encode(Project), TimelineJson = Encode(Draft), AssetsJson = Encode(Assets),
             RenderDuration = ends.Where(c => c.Clip.ClipType is not (ClipMode.MarkingClip or ClipMode.AudioClip))
                 .Select(c => c.End).DefaultIfEmpty().Max(),
-            Change = change, MaximumSaveSlot = maximum
+            Change = change
         };
 
         uint End(ClipDraftDTO clip) => AddFrames(clip.StartFrame, TimelineEditing.EffectiveDuration(clip, Project.TargetFrameRate, runtime));

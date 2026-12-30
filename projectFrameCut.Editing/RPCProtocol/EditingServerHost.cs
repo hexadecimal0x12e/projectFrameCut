@@ -30,7 +30,7 @@ public sealed class EditingServerHost : IAsyncDisposable
         var templates = new TemplateLibraryService(userDataRoot);
         var textStyles = new TextStyleLibraryService(userDataRoot);
         var resources = new ProjectResourceService(userDataRoot, root);
-        _state = new(root is null ? null : ProjectOpenLock.Canonicalize(root), assets, hostLock, restrictedFiles, _sessions, disconnectLockGracePeriod);
+        _state = new(root is null ? null : ProjectOpenLock.Canonicalize(root), assets, hostLock, restrictedFiles, _sessions, disconnectLockGracePeriod, resources);
         _gui = new(_state, assets, templates, textStyles, resources, readOnlyEndpoint: false, effects, filePayloads);
         _render = new(_state, assets, templates, textStyles, resources, readOnlyEndpoint: true, effectRuntime: null, filePayloads: filePayloads);
         _gui.ManageAdditionalPipe = ManageAdditionalPipeAsync;

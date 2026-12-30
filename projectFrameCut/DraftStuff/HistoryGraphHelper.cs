@@ -19,6 +19,10 @@ public sealed class HistoryGraphNode
     public bool IsCurrentSnapshot { get; set; }
     public bool IsHead { get; set; }
     public bool IsBranchNode { get; set; }
+    public string NodeKind { get; init; } = "snapshot";
+    public string RpcOperation { get; init; } = string.Empty;
+    public string SnapshotReason { get; init; } = string.Empty;
+    public int ResourceCount { get; init; }
 
     [JsonIgnore]
     public Guid NextSnapshotID => NextSnapshotIDs?.FirstOrDefault() ?? Guid.Empty;
@@ -188,7 +192,8 @@ internal static class HistoryGraphDataBuilder
         {
             SnapshotID = n.SnapshotId, PreviousSnapshotID = n.PreviousSnapshotId, NextSnapshotIDs = n.NextSnapshotIds,
             SavedAt = n.SavedAtUtc == default ? default : n.SavedAtUtc.ToLocalTime(), ChangeReason = n.ChangeReason, ChangedByUserDisplayName = n.ChangedBy,
-            ChangedByUser = n.ChangedByUserId, IsCurrentSnapshot = n.IsCurrentSnapshot, IsHead = n.NextSnapshotIds.Count == 0
+            ChangedByUser = n.ChangedByUserId, IsCurrentSnapshot = n.IsCurrentSnapshot, IsHead = n.NextSnapshotIds.Count == 0,
+            NodeKind = n.NodeKind, RpcOperation = n.RpcOperation, SnapshotReason = n.SnapshotReason, ResourceCount = n.ResourceCount
         }).ToList(), response.Edges.Select(e => new HistoryGraphEdge
         {
             FromSnapshotID = e.From, ToSnapshotID = e.To, IsCurrentPath = e.IsCurrentPath

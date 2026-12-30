@@ -33,7 +33,7 @@ public class Program : GtkMauiApplication
         }
 
         Console.WriteLine($"{Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? "projectFrameCut"} {Assembly.GetExecutingAssembly().GetName().Version}");
-        Console.WriteLine($"Copyright (c) hexadecimal0x12e 2025-2026.");
+        Console.WriteLine($"Copyright (c) hexadecimal0x12e 2025-2027.");
 
         if (args.Contains("--waitDebugger"))
         {

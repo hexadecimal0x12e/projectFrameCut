@@ -84,7 +84,7 @@ namespace projectFrameCut.WinUI
             System.Threading.Thread.CurrentThread.Name = "App Main thread";
             var noCrashHandler = args.Contains("--noCrashHandler", StringComparer.OrdinalIgnoreCase);
             Debug.WriteLine($"projectFrameCut {Assembly.GetExecutingAssembly().GetName().Version}");
-            Debug.WriteLine($"Copyright (c) hexadecimal0x12e 2025-2026.");
+            Debug.WriteLine($"Copyright (c) hexadecimal0x12e 2025-2027.");
             try
             {
                 if (args.Contains("--quiet"))
@@ -102,7 +102,7 @@ namespace projectFrameCut.WinUI
                 string processName = Process.GetCurrentProcess().ProcessName.ToLowerInvariant().Trim();
 
                 Console.WriteLine($"{MauiProgram.AssemblyName} {Assembly.GetExecutingAssembly().GetName().Version} {MauiProgram.ProgramConfig}@{MauiProgram.ProgramCommit}");
-                Console.WriteLine($"Copyright (c) hexadecimal0x12e 2025-2026.");
+                Console.WriteLine($"Copyright (c) hexadecimal0x12e 2025-2027.");
 
                 try
                 {

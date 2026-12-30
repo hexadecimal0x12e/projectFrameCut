@@ -350,7 +350,7 @@ namespace projectFrameCut.StandaloneRender
                         var ProgramCommit = new string((assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.1.2+unknown commit").Split('+').Last().ToArray());
                         var AssemblyName = assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? "projectFrameCut StandaloneRender";
                         Console.WriteLine($"{AssemblyName} v{assembly.GetName().Version} {ProgramConfig}@{ProgramCommit}");
-                        Console.WriteLine("Copyright (c) hexadecimal0x12e 2025-2026. https://github.com/hexadecimal0x12e/projectFrameCut/");
+                        Console.WriteLine("Copyright (c) hexadecimal0x12e 2025-2027. https://github.com/hexadecimal0x12e/projectFrameCut/");
                         Console.WriteLine();
                     }
 
@@ -1189,7 +1189,7 @@ namespace projectFrameCut.StandaloneRender
             if (switches.TryGetValue("projectCacheDirectory", out var projectCacheDirectory)) ProjectCachePaths.Bind(workingPath, projectCacheDirectory, project.ProjectName);
             else ProjectCachePaths.Initialize(workingPath, project.ProjectName);
 
-            var (timeline, projectAssets) = ProjectSnapshotStore.ReadForRender(workingPath, project, savingOpts,
+            var (timeline, projectAssets) = projectFrameCut.Editing.ProjectHistoryStore.ReadForRender(workingPath, project, savingOpts,
                 switches.GetValueOrDefault("timelineSource", "timeline"));
             if (project.TargetFrameRate > 0 && fps > project.TargetFrameRate)
                 Log("输出帧率大于目标帧率，部分帧可能被重复渲染，可能会导致不可预料的问题", "warn");

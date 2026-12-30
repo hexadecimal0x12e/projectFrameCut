@@ -143,6 +143,7 @@ namespace projectFrameCut.DraftStuff
                     });
                 }
                 AppendLocalEffectRecovery(ppb, clip, handler);
+                AppendClearAllEffectsButton(ppb, clip, handler);
                 return ppb;
             }
 
@@ -449,6 +450,8 @@ namespace projectFrameCut.DraftStuff
                             await page.ShowPopupAsync(new MermaidCodeBlockRenderer().Render(graph), new PopupOptions { CanBeDismissedByTappingOutsideOfPopup = true });
                         })));
 
+            AppendClearAllEffectsButton(ppb, clip, handler);
+
             Log($"Built effect panel for {clip.Id}, stage {stage}, providers {snapshot.Providers.Count}, elapsed {sw.ElapsedMilliseconds} ms.", "debug");
             return ppb;
         }
@@ -579,6 +582,54 @@ namespace projectFrameCut.DraftStuff
                     }
                     handler?.Invoke(ppb, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
                 }));
+            }
+        }
+
+        private void AppendClearAllEffectsButton(PropertyPanelBuilder ppb, ClipElementUI clip,
+            EventHandler<PropertyPanelPropertyChangedEventArgs> handler)
+        {
+            ppb.AddSeparator();
+            ppb.AddButton("清除所有效果", async (_, _) => await RunPanelActionAsync(async () =>
+            {
+                var confirmed = await page.DisplayAlertAsync(
+                    Localized._Warn,
+                    $"确定要重置片段「{clip.DisplayName}」的所有 Effect、EffectProvider 及相关 MetaData 配置数据吗？此操作仅用于诊断与恢复。",
+                    Localized._Confirm,
+                    Localized._Cancel);
+                if (!confirmed) return;
+
+                ResetAllEffectsAndMetadata(clip);
+                handler?.Invoke(ppb, new PropertyPanelPropertyChangedEventArgs("__EFFECT_BINDING_CHANGED__", clip, null));
+                handler?.Invoke(ppb, new PropertyPanelPropertyChangedEventArgs("__REFRESH_PANEL__", null, null));
+            }), button =>
+            {
+                button.BackgroundColor = Colors.IndianRed;
+                button.TextColor = Colors.White;
+            });
+        }
+
+        private void ResetAllEffectsAndMetadata(ClipElementUI clip)
+        {
+            clip.Effects = new Dictionary<string, IEffect>();
+            clip.EffectProviders = new Dictionary<Guid, IEffectProvider>();
+            if (clip.ExtraData is not null)
+            {
+                clip.ExtraData.Remove(EffectGroupHelper.MetadataKey);
+                clip.ExtraData.Remove(DynamicEffectCalculation.ModeKey);
+                clip.ExtraData.Remove("__EffectStageTab__");
+                clip.ClearInitializationFailureIndicator();
+            }
+            EffectGroupBindingGuard.Capture(clip);
+            try
+            {
+                RebuildAllEffects(clip);
+                Log($"Cleared all effects, effect providers, and effect metadata for clip {clip.Id}.");
+            }
+            catch (Exception ex)
+            {
+                ClipInitializationFailure.Mark(clip.ExtraData, "Effect initialization", ex);
+                clip.ApplyInitializationFailureIndicator();
+                Log(ex, $"Rebuild effects after clearing all effects for clip {clip.Id}", this);
             }
         }
 

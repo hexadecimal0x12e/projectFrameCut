@@ -85,13 +85,13 @@ namespace projectFrameCut
                 {
                     CmdlineArgs = Environment.GetCommandLineArgs().Skip(1).ToArray();
                 }
-                catch { } //safe to ignore it
+                catch
+                {
+                    CmdlineArgs = [];
+                } 
             }
             AllowUnauthorizedRpcStaticIdPipe = CmdlineArgs.Any(c => c.Equals("--allowUnauthorizedRPCStaticIDPipe", StringComparison.OrdinalIgnoreCase));
-            if (AllowUnauthorizedRpcStaticIdPipe)
-            {
-                Log("Unauthorized static-ID RPC pipe is enabled for this run (--allowUnauthorizedRPCStaticIDPipe).");
-            }
+
 #if WINDOWS || LINUX
             if (CmdlineArgs.Contains("--allowCtrlCExit"))
             {
@@ -133,7 +133,7 @@ namespace projectFrameCut
 
 #if MAUISDK
             Log($"""
-                projectFrameCut - v{Assembly.GetExecutingAssembly().GetName().Version} 
+                projectFrameCut - v{AssemblyName} 
                                   {ProgramConfig}@{ProgramCommit},
                                   on {DeviceInfo.Platform} in cpu arch {RuntimeInformation.ProcessArchitecture},
                                   os version {Environment.OSVersion}/{DeviceInfo.Version},
@@ -142,7 +142,7 @@ namespace projectFrameCut
                 """);
 #else
             Log($"""
-                projectFrameCut - v{Assembly.GetExecutingAssembly().GetName().Version} 
+                projectFrameCut - v{AssemblyName} 
                                   {ProgramConfig}@{ProgramCommit},
                                   in cpu arch {RuntimeInformation.ProcessArchitecture},
                                   os version {Environment.OSVersion},
@@ -150,7 +150,7 @@ namespace projectFrameCut
                                   cmdline: {Environment.CommandLine}
                 """);
 #endif
-            Log("Copyright (c) hexadecimal0x12e 2025-2026, and thanks to other open-source code's authors.");
+            Log("Copyright (c) hexadecimal0x12e 2025-2027, and thanks to other open-source code's authors.");
 
             string loggingDir = "";
             try
@@ -456,7 +456,6 @@ namespace projectFrameCut
             try
             {
                 var builder = MauiApp.CreateBuilder();
-#pragma warning disable CA1416  //let VS shut up here
                 builder
 #if MAUISDK
                        .UseMauiApp<App>()
@@ -482,15 +481,24 @@ namespace projectFrameCut
                     handlers.AddHandler<projectFrameCut.Controls.ToggleButton, projectFrameCut.Platforms.Windows.ToggleButtonHandler>();
                     handlers.AddHandler<projectFrameCut.Controls.HdrPreviewView, projectFrameCut.Platforms.Windows.HdrPreviewViewHandler>();
                     handlers.AddHandler<projectFrameCut.Controls.PreviewClipLayout, projectFrameCut.Platforms.Windows.PreviewClipLayoutHandler>();
+                    handlers.AddHandler<projectFrameCut.Controls.LightweightInteractableView, projectFrameCut.Platforms.Windows.LightweightInteractableViewHandler>();
+                    handlers.AddHandler<projectFrameCut.InteractableEditor.NativeLightweightInteractableEditor, projectFrameCut.Platforms.Windows.LightweightInteractableViewHandler>();
 #elif ANDROID
                     handlers.AddHandler<projectFrameCut.Controls.ToggleButton, projectFrameCut.Platforms.Android.ToggleButtonHandler>();
                     handlers.AddHandler<projectFrameCut.InteractableEditor.InteractableEditor, projectFrameCut.Platforms.Android.InteractableEditorHandler>();
+                    handlers.AddHandler<projectFrameCut.InteractableEditor.LightweightInteractableEditor, projectFrameCut.Platforms.Android.InteractableEditorHandler>();
+                    handlers.AddHandler<projectFrameCut.Controls.LightweightInteractableView, projectFrameCut.Platforms.Android.LightweightInteractableViewHandler>();
+                    handlers.AddHandler<projectFrameCut.InteractableEditor.NativeLightweightInteractableEditor, projectFrameCut.Platforms.Android.LightweightInteractableViewHandler>();
                     handlers.AddHandler<NativeGLSurfaceView, NativeGLSurfaceViewHandler>();
                     handlers.AddHandler<NativeVulkanSurfaceView, NativeVulkanSurfaceViewHandler>();
 #elif IOS
                     handlers.AddHandler<projectFrameCut.Controls.ToggleButton, projectFrameCut.Platforms.iOS.ToggleButtonHandler>();
+                    handlers.AddHandler<projectFrameCut.Controls.LightweightInteractableView, projectFrameCut.Platforms.iOS.LightweightInteractableViewHandler>();
+                    handlers.AddHandler<projectFrameCut.InteractableEditor.NativeLightweightInteractableEditor, projectFrameCut.Platforms.iOS.LightweightInteractableViewHandler>();
 #elif LINUX
                     handlers.AddHandler<projectFrameCut.Controls.ToggleButton, projectFrameCut.Platforms.Linux.ToggleButtonHandler>();
+                    handlers.AddHandler<projectFrameCut.Controls.LightweightInteractableView, projectFrameCut.Platforms.Linux.LightweightInteractableViewHandler>();
+                    handlers.AddHandler<projectFrameCut.InteractableEditor.NativeLightweightInteractableEditor, projectFrameCut.Platforms.Linux.LightweightInteractableViewHandler>();
                     handlers.AddHandler<Border, projectFrameCut.Platforms.Linux.LinuxBorderHandler>();
 #endif
                 });
@@ -503,8 +511,6 @@ namespace projectFrameCut
                 });
 #endif
 
-#pragma warning restore CA1416
-                var lastPath = SettingsManager.GetSetting("General_LastOpenedProject", "");
                 try
                 {
                     Log($"StoreMode: {IsStoreMode}, StoreModeOverride: {SettingsManager.GetSetting("StoreModeOverride", "disable")}");
@@ -1070,6 +1076,13 @@ namespace projectFrameCut
                         WARNING: Do not modify or delete any files in this folder manually, or your assets may be corrupted!
                         """);
                 }
+                if (!File.Exists(Path.Combine(DataPath, "ResourceDatabase", "@WARNING.txt")))
+                {
+                    File.WriteAllText(Path.Combine(DataPath, "ResourceDatabase", "@WARNING.txt"),
+                        """
+                        WARNING: Do not modify or delete any files in this folder manually, or your resources may be corrupted!
+                        """);
+                }
                 var defaultTimeout = new CancellationTokenSource();
                 defaultTimeout.CancelAfter(TimeSpan.FromSeconds(15));
                 TaskHelper.SyncWaitForVoid(() => LocalAssetLibrary.RefreshAsync(), defaultTimeout.Token);
@@ -1081,55 +1094,55 @@ namespace projectFrameCut
             }
 
 
-            try
-            {
-                var templateDir = Path.Combine(DataPath, "My Templates");
-                if (Directory.Exists(templateDir))
-                {
-                    // 加载轻量元数据 .json（不含 Project/Draft，仅供列表展示）
-                    foreach (var item in Directory.GetFiles(templateDir, "*.json", SearchOption.AllDirectories))
-                    {
-                        try
-                        {
-                            var templateJson = File.ReadAllText(item);
+            //try
+            //{
+            //    var templateDir = Path.Combine(DataPath, "My Templates");
+            //    if (Directory.Exists(templateDir))
+            //    {
+            //        // 加载轻量元数据 .json（不含 Project/Draft，仅供列表展示）
+            //        foreach (var item in Directory.GetFiles(templateDir, "*.json", SearchOption.AllDirectories))
+            //        {
+            //            try
+            //            {
+            //                var templateJson = File.ReadAllText(item);
 
-                            // 检测是否为新的轻量元数据格式（含 $schema 标记）
-                            if (templateJson.Contains("\"$schema\"") && templateJson.Contains("\"template-meta-v2\""))
-                            {
-                                var listingTemplate = TemplatePackageIO.LoadListingTemplate(templateJson);
-                                if (listingTemplate.TemplateID != Guid.Empty)
-                                    TemplateStore.Templates[listingTemplate.TemplateID] = listingTemplate;
-                            }
-                            else
-                            {
-                                // 兼容旧格式：通过 JSON 中的 ScriptContent 字段检测旧版脚本模板
-                                if (templateJson.Contains("\"ScriptContent\""))
-                                {
-                                    var scriptCandidate = JsonSerializer.Deserialize<ScriptBasedTemplateStructure>(templateJson);
-                                    if (scriptCandidate?.TemplateID != Guid.Empty)
-                                    {
-                                        TemplateStore.Templates[scriptCandidate.TemplateID] = scriptCandidate;
-                                        continue;
-                                    }
-                                }
+            //                // 检测是否为新的轻量元数据格式（含 $schema 标记）
+            //                if (templateJson.Contains("\"$schema\"") && templateJson.Contains("\"template-meta-v2\""))
+            //                {
+            //                    var listingTemplate = TemplatePackageIO.LoadListingTemplate(templateJson);
+            //                    if (listingTemplate.TemplateID != Guid.Empty)
+            //                        TemplateStore.Templates[listingTemplate.TemplateID] = listingTemplate;
+            //                }
+            //                else
+            //                {
+            //                    // 兼容旧格式：通过 JSON 中的 ScriptContent 字段检测旧版脚本模板
+            //                    if (templateJson.Contains("\"ScriptContent\""))
+            //                    {
+            //                        var scriptCandidate = JsonSerializer.Deserialize<ScriptBasedTemplateStructure>(templateJson);
+            //                        if (scriptCandidate?.TemplateID != Guid.Empty)
+            //                        {
+            //                            TemplateStore.Templates[scriptCandidate.TemplateID] = scriptCandidate;
+            //                            continue;
+            //                        }
+            //                    }
 
-                                var template = JSONBasedTemplateHelper.DeserializeTemplate(templateJson);
-                                TemplateStore.Templates[template.TemplateID] = template;
-                            }
-                        }
-                        catch (Exception exInner)
-                        {
-                            Log(exInner, $"load template meta: {item}", CreateMauiApp);
-                        }
-                    }
+            //                    var template = JSONBasedTemplateHelper.DeserializeTemplate(templateJson);
+            //                    TemplateStore.Templates[template.TemplateID] = template;
+            //                }
+            //            }
+            //            catch (Exception exInner)
+            //            {
+            //                Log(exInner, $"load template meta: {item}", CreateMauiApp);
+            //            }
+            //        }
 
-                    // 不再在启动时解压 .pjfcTemplate，改为使用时按需解压
-                }
-            }
-            catch (Exception ex)
-            {
-                Log(ex, "load templates", CreateMauiApp);
-            }
+            //        // 不再在启动时解压 .pjfcTemplate，改为使用时按需解压
+            //    }
+            //}
+            //catch (Exception ex)
+            //{
+            //    Log(ex, "load templates", CreateMauiApp);
+            //}
 
             try
             {
@@ -1183,16 +1196,14 @@ namespace projectFrameCut
         public static bool IsAppReady { get; private set; } = false;
         public static bool NoOverrideCulture { get; set; } = false;
 
-        private static object locker = new();
+        private static Lock locker = new();
 
         [DebuggerNonUserCode()]
         private static void MyLoggerExtensions_OnLog(string msg, string level)
         {
-            lock (locker) LogWriter.WriteLine($"[{DateTime.Now:T} @ {level}] {msg}");
+            using (locker.EnterScope()) LogWriter.WriteLine($"[{DateTime.Now:T} @ {level}] {msg}");
         }
-#if ANDROID
-        [Obsolete("we have Fishnet to handle crashes on android, so don't use it")] //we have Fishnet to handle crashes on android, so don't use it
-#endif
+
         public static void Crash(Exception ex)
         {
 #if WINDOWS
