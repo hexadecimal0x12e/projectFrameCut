@@ -211,11 +211,18 @@ public sealed class ProjectMaintenanceService : IRpcDispatcher, IAsyncDisposable
             {
                 DraftStructureJSON restored;
                 List<AssetItem> restoredAssets;
-                if (hasHistoryIndex)
+                if (request.Id == ProjectHistoryService.OriginSnapshotId)
+                {
+                    var origin = HistoryMaterializedState.CreateOrigin(HistoryProjectMetadata.Capture(project));
+                    restored = origin.Timeline;
+                    restoredAssets = origin.Assets;
+                    origin.Project.ApplyTo(project);
+                }
+                else if (hasHistoryIndex)
                 {
                     var history = new ProjectHistoryService(_storage);
                     history.OpenOrCreate(readOnly: false, preferredCurrentId: project.LastSnapshotID);
-                    var st = history.MaterializeState(request.Id, useCache: false);
+                    var st = history.MaterializeState(request.Id, useCache: false, projectOverride: project);
                     restored = st.Timeline;
                     restoredAssets = st.Assets;
                     st.Project.ApplyTo(project);

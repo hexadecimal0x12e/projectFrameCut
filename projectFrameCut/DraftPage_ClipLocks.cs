@@ -367,6 +367,25 @@ public partial class DraftPage
             ClipEditor.SetAssets(Assets);
             _workspace.GetModule<AssetModule>().Reset(Assets.Values);
 
+            string? prevAnnotations = ProjectInfo.Properties.GetValueOrDefault(ProjectAnnotations.PropertyKey);
+            string? nextAnnotations = serverProject.Properties.GetValueOrDefault(ProjectAnnotations.PropertyKey);
+            bool annotationsChanged = !string.Equals(prevAnnotations, nextAnnotations, StringComparison.Ordinal);
+            bool frameRateChanged = serverProject.TargetFrameRate != ProjectInfo.TargetFrameRate;
+            ProjectInfo.LastChanged = serverProject.LastChanged;
+            ProjectInfo.NormallyExited = serverProject.NormallyExited;
+            ProjectInfo.PluginUsed = serverProject.PluginUsed;
+            ProjectSettingsSnapshot.Capture(serverProject).ApplyTo(ProjectInfo);
+            ProjectInfo.Properties = new(serverProject.Properties);
+            ProjectInfo.UserDefinedProperties = new(serverProject.UserDefinedProperties);
+            if (frameRateChanged) SecondsPerFrame = 1d / Math.Max(1, serverProject.TargetFrameRate);
+            previewer.ProjectJson = state.ProjectJson;
+
+            if (annotationsChanged)
+            {
+                foreach (var annotation in ReadAnnotations())
+                    if (!Tracks.ContainsKey(annotation.TrackId)) AddATrack(annotation.TrackId);
+            }
+
             if (visualChanged)
             {
                 RestoreMutedTracks(serverDraft);
@@ -380,6 +399,8 @@ public partial class DraftPage
             }
             else
             {
+                if (annotationsChanged || frameRateChanged)
+                    UpdateTimelineWidth();
                 ApplyAllClipLockVisuals();
             }
 

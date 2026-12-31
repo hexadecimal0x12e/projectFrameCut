@@ -347,20 +347,27 @@ public partial class HomePage : ContentPage
             bool continueRequested = args.Any(c => c.Equals("--continue", StringComparison.OrdinalIgnoreCase));
             bool openRenderPage = args.Any(c => c.Equals("--render", StringComparison.OrdinalIgnoreCase));
             var renderOptions = openRenderPage ? GuiRenderOptions.Parse(args) : null;
+            var localRpcArg = args.FirstOrDefault(c => c.StartsWith("--localRpc=", StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrWhiteSpace(localRpcArg))
+            {
+                string localRpcValue = localRpcArg[(localRpcArg.IndexOf('=') + 1)..];
+                await LaunchLocalRpcFromCliAsync(localRpcValue, args);
+                return;
+            }
             var remoteArg = args.FirstOrDefault(c => c.StartsWith("--remote=", StringComparison.OrdinalIgnoreCase));
             if (!string.IsNullOrWhiteSpace(remoteArg))
             {
                 string remoteValue = remoteArg[(remoteArg.IndexOf('=') + 1)..];
-                if (!Uri.TryCreate(remoteValue, UriKind.Absolute, out var remoteUri))
+                if (!Uri.TryCreate(remoteValue, UriKind.Absolute, out var remoteUri)
+                    || (!remoteUri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                        && !remoteUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
                 {
-                    await Dispatcher.DispatchAsync(async () =>
-                    {
-                        await DisplayAlertAsync(Localized._Info, "--remote must contain an absolute HTTP or HTTPS RPC server URL.", Localized._OK);
-                    });
+                    await LaunchLocalRpcFromCliAsync(remoteValue, args);
                     return;
                 }
 
                 string token = GetCommandLineOption(args, "--remoteToken")
+                    ?? GetCommandLineOption(args, "--rpcToken")
                     ?? GetRemoteUriValue(remoteUri, "token")
                     ?? SettingsManager.GetSetting("RemoteRpcToken", string.Empty);
                 remoteUri = RemoveRemoteCredentials(remoteUri);
@@ -553,6 +560,47 @@ public partial class HomePage : ContentPage
                 Content = origCont;
             });
         }
+    }
+
+    private async Task LaunchLocalRpcFromCliAsync(string endpointOrToken, string[] args)
+    {
+        string? explicitToken = GetCommandLineOption(args, "--rpcToken")
+            ?? GetCommandLineOption(args, "--remoteToken");
+
+        if (!LocalRpcServerConnection.TryParse(endpointOrToken, explicitToken, out var connection, out var requiresToken, out var error))
+        {
+            if (requiresToken)
+            {
+                string? prompted = null;
+                await Dispatcher.DispatchAsync(async () =>
+                {
+                    prompted = await DisplayPromptAsync(Localized._Info, "Input the RPC token below:", Localized._OK, Localized._Cancel);
+                });
+                if (string.IsNullOrWhiteSpace(prompted)) return;
+                if (!LocalRpcServerConnection.TryParse(endpointOrToken, prompted, out connection, out _, out error))
+                {
+                    await Dispatcher.DispatchAsync(async () =>
+                    {
+                        await DisplayAlertAsync(Localized._Info, error ?? "Invalid local RPC endpoint or token.", Localized._OK);
+                    });
+                    return;
+                }
+            }
+            else
+            {
+                await Dispatcher.DispatchAsync(async () =>
+                {
+                    await DisplayAlertAsync(Localized._Info,
+                        error ?? "--remote / --localRpc must contain an HTTP/HTTPS URL, a 64-character RPC token, or a named-pipe / Unix-socket path template containing <server>.",
+                        Localized._OK);
+                });
+                return;
+            }
+        }
+
+        var localConnection = connection!;
+        await Dispatcher.DispatchAsync(() => OpenRemoteProjectAsync(localConnection.Name, localConnection.Name,
+            ct => RemoteProjectSession.OpenLocalRpcAsync(localConnection, cancellationToken: ct), launchEnvironment: new DraftPage.DraftLaunchEnvironment { PushToNavStackRoot = true }));
     }
 
     private static bool TryParseProjectIdentifier(string value, out string server, out string projectId)
@@ -891,6 +939,7 @@ public partial class HomePage : ContentPage
             using var startup = new CancellationTokenSource(TimeSpan.FromSeconds(65));
             var connection = await RemoteSources.ConnectAsync(source, startup.Token);
             session = await RemoteProjectSession.OpenManagedAsync(connection, pvm.ProjectId, startup.Token);
+            if (!await ResolveRemoteRecoveryChoiceAsync(session, CancellationToken.None)) return;
             var state = session.State;
             var project = JsonSerializer.Deserialize<ProjectJSONStructure>(state.ProjectJson, DraftPage.DraftJSONOption)
                 ?? throw new InvalidDataException("The remote project metadata is invalid.");
@@ -2343,6 +2392,32 @@ public partial class HomePage : ContentPage
         string? lastOpenedServer = null, string? loadingText = null, DraftPage.DraftLaunchEnvironment? launchEnvironment = null)
         => OpenRemoteProjectAsync(title, serverName, (_, ct) => connect(ct), managed, lastOpenedServer, loadingText, launchEnvironment);
 
+    /// <summary>
+    /// Prompts the user to pick a recovery snapshot when a remote/daemon project cannot
+    /// determine its latest snapshot, then reloads the project from the chosen snapshot.
+    /// </summary>
+    private async Task<bool> ResolveRemoteRecoveryChoiceAsync(RemoteProjectSession session, CancellationToken ct)
+    {
+        if (!session.NeedsRecoveryChoice) return true;
+        if (!session.SessionRole.IsMasterOrOwner()) return true;
+        static string Reason(DraftStructureJSON tml) => string.IsNullOrWhiteSpace(tml.ChangeReason)
+            ? string.Empty : Localized.HomePage_GoDraft_Recovery_Reason(tml.ChangeReason);
+        static DateTime SavedAt(DraftStructureJSON tml) => tml.SavedAt.Kind == DateTimeKind.Utc ? tml.SavedAt.ToLocalTime() : tml.SavedAt;
+        var saved = session.RecoverySavedTimeline is { } savedState
+            ? JsonSerializer.Deserialize<DraftStructureJSON>(savedState.TimelineJson, DraftPage.DraftJSONOption) : null;
+        var latest = session.RecoveryLatestSnapshot is { } snapshotState
+            ? JsonSerializer.Deserialize<DraftStructureJSON>(snapshotState.TimelineJson, DraftPage.DraftJSONOption) : null;
+        var rootOption = saved is null ? null : Localized.HomePage_GoDraft_Recovery_LastSaved(SavedAt(saved), Reason(saved));
+        var latestOption = latest is null ? null : Localized.HomePage_GoDraft_Recovery_LatestSnapshot(SavedAt(latest), Reason(latest));
+        string? choice = null;
+        await Dispatcher.DispatchAsync(async () =>
+            choice = await DisplayActionSheetAsync(Localized.HomePage_GoDraft_Recovery_Select, Localized._Cancel, null,
+                new[] { rootOption, latestOption }.OfType<string>().ToArray()));
+        if (choice is null || (choice != rootOption && choice != latestOption)) return false;
+        await session.ConfirmRecoveryAsync(choice == rootOption, latest?.SnapshotID ?? Guid.Empty, ct);
+        return true;
+    }
+
     private async Task<ProjectOpenMode?> PromptOwnerOccupiedChoiceAsync(string title, bool isLocalDaemon, ProjectOwnerOccupiedDetails conflict)
     {
         var joinMaster = Localized.HomePage_ProjectOwnerOccupied_JoinMaster;
@@ -2430,6 +2505,7 @@ public partial class HomePage : ContentPage
                     openMode = chosen.Value;
                 }
             }
+            if (!await ResolveRemoteRecoveryChoiceAsync(session, ct)) return;
             LogDiagnostic($"Remote editing state received for '{title}'.");
 #if WINDOWS
             if (session.IsLocalDaemon && WinUI.App.IsPackaged() && !string.IsNullOrWhiteSpace(session.ProjectRoot))
@@ -2525,6 +2601,7 @@ public partial class HomePage : ContentPage
         }
         catch (Exception ex) when (ex is OperationCanceledException || ex is TaskCanceledException || ex is RemoteServerUnreachableException || globalLaunchCTS.IsCancellationRequested || ct.IsCancellationRequested)
         {
+            Log(ex, $"launch {title}");
             var message = $"{(serverName is null ? Localized.HomePage_GoDraft_DraftBroken_EarlyFail : Localized.HomePage_GoDraft_DraftBroken_RemoteTimeout)}{Environment.NewLine}{ex.GetType().Name}: {ex.Message}";
 #if DEBUG
             if (await MainThread.InvokeOnMainThreadAsync(async () => await DisplayAlertAsync(Localized._Error, serverName is null ? Localized.HomePage_GoDraft_DraftBroken_EarlyFail : Localized.HomePage_GoDraft_DraftBroken_RemoteEarlyFail, "Throw", Localized._OK))) throw;
@@ -3111,6 +3188,7 @@ public partial class HomePage : ContentPage
         nameof(DraftPage.DraftLaunchEnvironment.DraftContextMenuWidth) => Localized.HomePage_AdvancedLaunch_DraftContextMenuWidth,
         nameof(DraftPage.DraftLaunchEnvironment.DraftContextMenuMaxHeight) => Localized.HomePage_AdvancedLaunch_DraftContextMenuMaxHeight,
         nameof(DraftPage.DraftLaunchEnvironment.AllowUnauthorizedRpcStaticIdPipe) => Localized.HomePage_AdvancedLaunch_AllowUnauthorizedRpcStaticIdPipe,
+        nameof(DraftPage.DraftLaunchEnvironment.PushToNavStackRoot) => Localized.HomePage_AdvancedLaunch_PushToNavStackRoot,
         _ => throw new NotSupportedException($"No localized advanced launch title for {name}.")
     };
 
@@ -3144,6 +3222,7 @@ public partial class HomePage : ContentPage
         nameof(DraftPage.DraftLaunchEnvironment.DraftContextMenuWidth) => Localized.HomePage_AdvancedLaunch_DraftContextMenuWidth_Desc,
         nameof(DraftPage.DraftLaunchEnvironment.DraftContextMenuMaxHeight) => Localized.HomePage_AdvancedLaunch_DraftContextMenuMaxHeight_Desc,
         nameof(DraftPage.DraftLaunchEnvironment.AllowUnauthorizedRpcStaticIdPipe) => Localized.HomePage_AdvancedLaunch_AllowUnauthorizedRpcStaticIdPipe_Desc,
+        nameof(DraftPage.DraftLaunchEnvironment.PushToNavStackRoot) => Localized.HomePage_AdvancedLaunch_PushToNavStackRoot_Desc,
         _ => throw new NotSupportedException($"No localized advanced launch description for {name}.")
     };
 

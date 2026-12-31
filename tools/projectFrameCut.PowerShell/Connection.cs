@@ -210,16 +210,78 @@ public sealed class Connection : IDisposable
 
     internal void ReapplySessionTracks(ProjectDocument document) => ApplySessionTracks(document);
 
-    internal EditingRevision Apply(ProjectDocument document, string reason, CancellationToken cancellationToken, bool noSave = true, bool autoSave = false)
+    internal EditingRevision RefreshAfterWrite(EditingRevision? expected, CancellationToken cancellationToken)
     {
-        var revision = Editing.ApplyDraftStateAsync(document.CreateDraft(reason, ClientId, noSave, autoSave), cancellationToken)
-            .AsTask().GetAwaiter().GetResult();
+        if (Batch is not null)
+        {
+            if (expected is not null) UpdateVersion(expected);
+            return expected ?? new EditingRevision
+            {
+                SessionId = EditingSessionId,
+                Revision = EditingRevision,
+                SnapshotId = SnapshotId,
+                IsDirty = Cached.IsDirty,
+            };
+        }
+
+        EditingProjectState state;
+        int delayMs = 15;
+        while (true)
+        {
+            state = Editing.GetProjectStateAsync(cancellationToken).AsTask().GetAwaiter().GetResult();
+            var version = state.Version;
+            bool synced = expected is null
+                || version is null
+                || (expected.SessionId != Guid.Empty && version.SessionId != expected.SessionId)
+                || (version.Revision >= expected.Revision
+                    && (expected.SnapshotId == Guid.Empty || version.SnapshotId != Guid.Empty));
+            if (synced) break;
+            cancellationToken.ThrowIfCancellationRequested();
+            Task.Delay(delayMs, cancellationToken).GetAwaiter().GetResult();
+            delayMs = Math.Min(delayMs * 2, 100);
+        }
+
+        Cached.UpdateFrom(state);
+        ApplySessionTracks(Cached);
+        if (state.Version is { } latest)
+        {
+            UpdateVersion(latest);
+            return latest;
+        }
+
+        DocumentVersion++;
+        return expected ?? new EditingRevision
+        {
+            SessionId = EditingSessionId,
+            Revision = EditingRevision,
+            SnapshotId = SnapshotId,
+            IsDirty = Cached.IsDirty,
+        };
+    }
+
+    internal EditingRevision Apply(ProjectDocument document, string reason, CancellationToken cancellationToken, bool noSave = false, bool autoSave = false)
+    {
+        EditingRevision revision;
+        if (noSave)
+        {
+            revision = Editing.ApplyDraftStateAsync(document.CreateDraft(reason, ClientId, noSave: true, autoSave), cancellationToken)
+                .AsTask().GetAwaiter().GetResult();
+        }
+        else
+        {
+            var request = new SaveEditingProjectRequest
+            {
+                State = document.CreateDraft(reason, ClientId, noSave: false, autoSave),
+                NoSlot = false,
+                PendingOnly = false,
+            };
+            revision = Editing.SaveProjectAsync(request, cancellationToken).AsTask().GetAwaiter().GetResult();
+        }
         document.Revision = revision.Revision;
         document.SnapshotId = revision.SnapshotId;
         document.IsDirty = revision.IsDirty;
         if (Batch is not null) Batch.OperationCount++;
-        UpdateVersion(revision);
-        return revision;
+        return RefreshAfterWrite(revision, cancellationToken);
     }
 
     internal EditingRevision Save(ProjectDocument document, string reason, CancellationToken cancellationToken)
@@ -233,8 +295,7 @@ public sealed class Connection : IDisposable
         document.Revision = revision.Revision;
         document.SnapshotId = revision.SnapshotId;
         document.IsDirty = revision.IsDirty;
-        UpdateVersion(revision);
-        return revision;
+        return RefreshAfterWrite(revision, cancellationToken);
     }
 
     internal ProjectHistory GetHistory(CancellationToken cancellationToken)
@@ -264,9 +325,49 @@ public sealed class Connection : IDisposable
     internal ClipLockMutationResponse ReleaseClipLocks(ReleaseClipLocksRequest request, CancellationToken cancellationToken)
     {
         var result = Editing.ReleaseClipLocksAsync(request, cancellationToken).AsTask().GetAwaiter().GetResult();
-        if (request.Rollback || result.SnapshotCommitted) Refresh(cancellationToken);
+        if (request.Rollback || result.SnapshotCommitted) RefreshAfterWrite(result.Version, cancellationToken);
         else if (result.Version is { } version) UpdateVersion(version);
         return result;
+    }
+
+    internal SlaveProfileStateResponse AcquireShadowEdit(AcquireShadowEditRequest request, CancellationToken cancellationToken)
+    {
+        var result = Editing.AcquireShadowEditAsync(request, cancellationToken).AsTask().GetAwaiter().GetResult();
+        if (result.Version is { } version && request.OnBehalfOfSessionId == Guid.Empty)
+            UpdateVersion(version);
+        return result;
+    }
+
+    internal EditingProjectState SyncSlaveProfile(SyncSlaveProfileRequest request, CancellationToken cancellationToken)
+    {
+        var state = Editing.SyncSlaveProfileAsync(request, cancellationToken).AsTask().GetAwaiter().GetResult();
+        if (request.OnBehalfOfSessionId == Guid.Empty)
+        {
+            if (state.Version is { } version)
+                UpdateVersion(version);
+            Cached.UpdateFrom(state);
+            ApplySessionTracks(Cached);
+        }
+        return state;
+    }
+
+    internal CreateEditingSessionResponse CreateSessionPipe(Guid sessionId, IReadOnlyList<string> additionalSids, CancellationToken cancellationToken)
+    {
+        var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        _ = Editing.CreateAdditionalPipeAsync(new CreateEditingPipeRequest
+        {
+            Token = token,
+            TargetSessionId = sessionId,
+            AdditionalSids = additionalSids.ToList(),
+        }, cancellationToken).AsTask().GetAwaiter().GetResult();
+        var sessions = Editing.ListEditingSessionsAsync(cancellationToken).AsTask().GetAwaiter().GetResult().Sessions;
+        var info = sessions.FirstOrDefault(s => s.SessionId == sessionId) ?? new EditingSessionInfo { SessionId = sessionId, PipeToken = token };
+        return new CreateEditingSessionResponse
+        {
+            Session = info,
+            Token = token,
+            PipeName = RenderProtocol.AdditionalPipePrefix + token + RenderProtocol.EditingPipeSuffix,
+        };
     }
 
     internal EditingRevision Navigate(EditingOperation operation, Guid snapshotId, CancellationToken cancellationToken)
@@ -278,10 +379,7 @@ public sealed class Connection : IDisposable
             EditingOperation.RestoreSnapshot => Editing.RestoreSnapshotAsync(snapshotId, cancellationToken),
             _ => throw new ArgumentOutOfRangeException(nameof(operation)),
         }).AsTask().GetAwaiter().GetResult();
-        var state = Editing.GetProjectStateAsync(cancellationToken).AsTask().GetAwaiter().GetResult();
-        Cached.UpdateFrom(state);
-        UpdateVersion(revision);
-        return revision;
+        return RefreshAfterWrite(revision, cancellationToken);
     }
 
     internal void BeginBatch(CancellationToken cancellationToken)
@@ -311,10 +409,17 @@ public sealed class Connection : IDisposable
         try
         {
             if (asClipGroup && batch.OperationCount > 0) ProjectSession.GroupNewBatchClips(batch);
-            Save(batch.Document, reason, cancellationToken);
-            Cached = batch.Document;
+            var request = new SaveEditingProjectRequest
+            {
+                State = batch.Document.CreateDraft(reason, ClientId, noSave: false),
+                PendingOnly = false,
+            };
+            var revision = Editing.SaveProjectAsync(request, cancellationToken).AsTask().GetAwaiter().GetResult();
             foreach (var track in batch.Document.ExtraTracks) SessionTracks.Add(track);
-            return (batch.Id, batch.OperationCount, SnapshotId);
+            Batch = null;
+            _renderDocumentVersion = -1;
+            var synced = RefreshAfterWrite(revision, cancellationToken);
+            return (batch.Id, batch.OperationCount, synced.SnapshotId);
         }
         finally
         {

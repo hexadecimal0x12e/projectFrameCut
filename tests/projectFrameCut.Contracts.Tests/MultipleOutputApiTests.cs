@@ -1,9 +1,10 @@
-using projectFrameCut.IntegratedAPIServer.Headless;
+using projectFrameCut.Editing;
 using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Plugins;
 using projectFrameCut.Render.RenderAPIBase.Project;
+using projectFrameCut.Render.RPCProtocol;
 using System.Reflection;
 using System.Text.Json;
 using static projectFrameCut.Render.Contracts.Tests.DynamicEffectGraphTests;
@@ -50,8 +51,9 @@ public sealed class MultipleOutputApiTests
             };
             File.WriteAllText(Path.Combine(root, "project.json"), JsonSerializer.Serialize(new ProjectJSONStructure()));
             File.WriteAllText(Path.Combine(root, "timeline.json"), JsonSerializer.Serialize(new DraftStructureJSON { Clips = [clip] }));
-            var workspace = TimelineProjectWorkspace.Load(root);
-            var service = typeof(TimelineProjectWorkspace).Assembly.GetType("projectFrameCut.IntegratedAPIServer.Headless.ProjectModeEditingService", true)!;
+            var runtime = new EditingEffectRuntime();
+            var workspace = TimelineProjectWorkspace.Load(root, runtime);
+            var service = typeof(TimelineProjectWorkspace).Assembly.GetType("projectFrameCut.Editing.ProjectModeEditingService", true)!;
             var edit = service.GetMethod("Edit", BindingFlags.Public | BindingFlags.Static)!;
             object Edit(object arguments) => edit.Invoke(null, [workspace, JsonSerializer.SerializeToElement(arguments)])!;
             var error = Assert.ThrowsExactly<TargetInvocationException>(() => Edit(new
@@ -70,7 +72,7 @@ public sealed class MultipleOutputApiTests
             Edit(new { kind = "bindEffectProviderField", clipId = clip.Id, providerId = target.Id, fieldId = "Amount", source = source.Id.ToString(), sourceOutputId = "Value" });
             Edit(new { kind = "setEffectProviderOutput", clipId = clip.Id, providerId = source.Id, outputId = "Image" });
             workspace.Save();
-            var restored = EffectBindingHelper.MigrateToEffectProviders(TimelineProjectWorkspace.Load(root).Draft.Clips.Single().EffectProviders, null, out var diagnostics);
+            var restored = EffectBindingHelper.MigrateToEffectProviders(TimelineProjectWorkspace.Load(root, runtime).Draft.Clips.Single().EffectProviders, null, out var diagnostics);
             Assert.AreEqual(0, diagnostics.Count);
             Assert.IsTrue(restored[source.Id].HasNamedOutputs());
             Assert.AreEqual("Image", restored[source.Id].GetFinalOutputFieldId());

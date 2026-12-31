@@ -110,11 +110,27 @@ internal sealed class ProjectEditWorkspace(ProjectJSONStructure project, DraftSt
                 return TimelineEditing.Split(this, Clip(Id()), args.GetProperty("FrameIndex").GetUInt32(), runtime, root, globalAssets);
             case ProjectEditKind.PatchClip:
             {
-                var clip = TimelineEditing.Patch(Clip(Id()), args, Tracks);
-                Draft.Clips = Draft.Clips.Select(c => c.Id == clip.Id ? clip : c).ToArray();
-                TimelineEditing.SyncAudio(this, clip, runtime, root, globalAssets);
+                var clip = UpdateClip(Id(), clip => TimelineEditing.Patch(clip, args, Tracks), runtime, root, globalAssets);
                 return clip.Id;
             }
+            case ProjectEditKind.MoveClip:
+                return UpdateClip(Id(), clip => TimelineEditing.Move(clip, args, Tracks), runtime, root, globalAssets).Id;
+            case ProjectEditKind.ResizeClip:
+                return UpdateClip(Id(), clip => TimelineEditing.Resize(clip, args, Tracks), runtime, root, globalAssets).Id;
+            case ProjectEditKind.SetupClipTiming:
+                return UpdateClip(Id(), clip => TimelineEditing.SetupTiming(clip, args, Tracks), runtime, root, globalAssets).Id;
+            case ProjectEditKind.SetClipPosition:
+                return UpdateClip(Id(), clip => TimelineEditing.SetPosition(clip, args), runtime, root, globalAssets).Id;
+            case ProjectEditKind.SetClipSize:
+                return UpdateClip(Id(), clip => TimelineEditing.SetSize(clip, args), runtime, root, globalAssets).Id;
+            case ProjectEditKind.SetClipRotation:
+                return UpdateClip(Id(), clip => TimelineEditing.SetRotation(clip, args), runtime, root, globalAssets).Id;
+            case ProjectEditKind.SetClipOpacity:
+                return UpdateClip(Id(), clip => TimelineEditing.SetOpacity(clip, args), runtime, root, globalAssets).Id;
+            case ProjectEditKind.RenameClip:
+                return UpdateClip(Id(), clip => TimelineEditing.Rename(clip, args), runtime, root, globalAssets).Id;
+            case ProjectEditKind.SetClipFilePath:
+                return UpdateClip(Id(), clip => TimelineEditing.SetFilePath(clip, args), runtime, root, globalAssets).Id;
             case ProjectEditKind.RemoveClip:
                 TimelineEditing.Remove(this, Id());
                 return null;
@@ -165,8 +181,126 @@ internal sealed class ProjectEditWorkspace(ProjectJSONStructure project, DraftSt
             }
             case ProjectEditKind.SetEffectGraph:
                 return effects.SetGraph(Clip(Id()), args);
+            case ProjectEditKind.AddClipEffectProvider:
+                return ApplyClipEffect(Id(), new() { Kind = EffectEditKind.AddProvider, TypeName = RequireString(args, "TypeName") }, args, effects);
+            case ProjectEditKind.RemoveClipEffectProvider:
+                return ApplyClipEffect(Id(), new() { Kind = EffectEditKind.RemoveProvider, ProviderId = RequireGuid(args, "ProviderId") }, args, effects);
+            case ProjectEditKind.SetClipEffectProviderEnabled:
+                return ApplyClipEffect(Id(), new()
+                {
+                    Kind = EffectEditKind.SetEnabled, ProviderId = RequireGuid(args, "ProviderId"), Enabled = RequireBool(args, "Enabled")
+                }, args, effects);
+            case ProjectEditKind.SetClipEffectProviderName:
+                return ApplyClipEffect(Id(), new()
+                {
+                    Kind = EffectEditKind.SetName, ProviderId = RequireGuid(args, "ProviderId"), Name = RequireString(args, "Name")
+                }, args, effects);
+            case ProjectEditKind.SetClipEffectInputAnchor:
+                return ApplyClipEffect(Id(), new()
+                {
+                    Kind = EffectEditKind.SetInputAnchor, ProviderId = RequireGuid(args, "ProviderId"), SourceId = OptionalString(args, "SourceId")
+                }, args, effects);
+            case ProjectEditKind.SetClipEffectOutputAnchor:
+                return ApplyClipEffect(Id(), new()
+                {
+                    Kind = EffectEditKind.SetOutputAnchor, ProviderId = RequireGuid(args, "ProviderId"),
+                    OutputId = OptionalString(args, "OutputId"), OutputProviderId = OptionalGuid(args, "OutputProviderId")
+                }, args, effects);
+            case ProjectEditKind.SetClipEffectFieldValue:
+                return ApplyClipEffect(Id(), new()
+                {
+                    Kind = EffectEditKind.SetFieldValue, ProviderId = RequireGuid(args, "ProviderId"),
+                    FieldId = RequireString(args, "FieldId"), ValueJson = ReadValueJson(args)
+                }, args, effects);
+            case ProjectEditKind.SetClipEffectContinuousRange:
+                return ApplyClipEffect(Id(), new()
+                {
+                    Kind = EffectEditKind.SetContinuousRange, ProviderId = RequireGuid(args, "ProviderId"),
+                    Scoped = OptionalBool(args, "Scoped"), Start = OptionalInt(args, "Start"), End = OptionalInt(args, "End")
+                }, args, effects);
             default:
                 throw new ArgumentOutOfRangeException(nameof(kind));
         }
+    }
+
+    private ClipDraftDTO UpdateClip(Guid id, Func<ClipDraftDTO, ClipDraftDTO> update, IProjectEditingRuntime? runtime,
+        string root, IReadOnlyDictionary<string, AssetItem> globalAssets)
+    {
+        var clip = update(Clip(id));
+        Draft.Clips = Draft.Clips.Select(c => c.Id == clip.Id ? clip : c).ToArray();
+        TimelineEditing.SyncAudio(this, clip, runtime, root, globalAssets);
+        return clip;
+    }
+
+    private Guid ApplyClipEffect(Guid id, EffectEditAction action, JsonElement args, EffectEditingService effects)
+    {
+        var clip = Clip(id);
+        effects.ApplyClipAction(clip, action, ReadEffectStage(args), OptionalBool(args, "DynamicEffects") ?? false,
+            OptionalBool(args, "SupportsNativeEffects") ?? false);
+        return clip.Id;
+    }
+
+    private static EffectStage? ReadEffectStage(JsonElement args)
+    {
+        if (!args.TryGetProperty("Stage", out var value)) return null;
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int number) && Enum.IsDefined((EffectStage)number))
+            return (EffectStage)number;
+        if (value.ValueKind == JsonValueKind.String && Enum.TryParse<EffectStage>(value.GetString(), true, out var stage) && Enum.IsDefined(stage))
+            return stage;
+        throw new ArgumentException("Invalid effect stage.");
+    }
+
+    private static string RequireString(JsonElement args, string name)
+        => args.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? throw new ArgumentException($"{name} is required.")
+            : throw new ArgumentException($"{name} is required.");
+
+    private static Guid RequireGuid(JsonElement args, string name)
+        => args.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.TryGetGuid(out var id)
+            ? id : throw new ArgumentException($"{name} is required.");
+
+    private static bool RequireBool(JsonElement args, string name)
+        => args.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? value.GetBoolean() : throw new ArgumentException($"{name} is required.");
+
+    private static bool? OptionalBool(JsonElement args, string name)
+    {
+        if (!args.TryGetProperty(name, out var value)) return null;
+        return value.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? value.GetBoolean() : throw new ArgumentException($"Invalid {name}.");
+    }
+
+    private static string? OptionalString(JsonElement args, string name)
+    {
+        if (!args.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null) return null;
+        return value.ValueKind == JsonValueKind.String ? value.GetString() : throw new ArgumentException($"Invalid {name}.");
+    }
+
+    private static Guid? OptionalGuid(JsonElement args, string name)
+    {
+        if (!args.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null) return null;
+        if (value.ValueKind == JsonValueKind.String && value.TryGetGuid(out var id)) return id;
+        throw new ArgumentException($"Invalid {name}.");
+    }
+
+    private static int? OptionalInt(JsonElement args, string name)
+    {
+        if (!args.TryGetProperty(name, out var value)) return null;
+        return value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int number)
+            ? number : throw new ArgumentException($"Invalid {name}.");
+    }
+
+    private static string? ReadValueJson(JsonElement args)
+    {
+        if (args.TryGetProperty("ValueJson", out var valueJson))
+            return valueJson.ValueKind switch
+            {
+                JsonValueKind.Null => null,
+                JsonValueKind.String => valueJson.GetString(),
+                _ => valueJson.GetRawText()
+            };
+        if (args.TryGetProperty("Value", out var value))
+            return value.ValueKind == JsonValueKind.Null ? null : value.GetRawText();
+        return null;
     }
 }

@@ -11,5 +11,6 @@ internal interface IProjectServerConnection
     string Token { get; }
     IEnumerable<Uri> Addresses { get; }
     bool IsLocalDaemon { get; }
+    bool UsesLocalFilesystem => IsLocalDaemon;
     IRenderTransport Connect(string route, string clientId, string? token = null);
 }

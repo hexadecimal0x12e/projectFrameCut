@@ -1,3 +1,4 @@
+using System.Text.Json;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.RenderAPIBase.VectorContent;
 
@@ -9,6 +10,7 @@ public interface IVectorEditingRuntime
 {
     string SerializeComponents(IReadOnlyList<IVectorComponent> components);
     VectorBounds MeasureBounds(ClipDraftDTO clip, IReadOnlyList<IVectorComponent> components, int canvasWidth, int canvasHeight);
+    IVectorComponent CreateVectorComponent(string pluginId, JsonElement element);
 }
 
 public static class VectorClipEditing

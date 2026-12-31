@@ -375,8 +375,8 @@ internal sealed partial class ProjectSession
         snapshot["Width"] = ProjectDocument.GetInt(Document.Project, "RelativeWidth");
         snapshot["Height"] = ProjectDocument.GetInt(Document.Project, "RelativeHeight");
         snapshot["CoverPath"] = ProjectDocument.GetString(Document.Project, "ThumbPath");
-        snapshot["Properties"] = ProjectDocument.GetObject(Document.Project, "Properties")?.DeepClone();
-        snapshot["UserDefinedProperties"] = ProjectDocument.GetObject(Document.Project, "UserDefinedProperties")?.DeepClone();
+        snapshot.Remove("Properties");
+        snapshot.Remove("UserDefinedProperties");
         Document.Timeline["ProjectSettings"] = snapshot;
     }
 

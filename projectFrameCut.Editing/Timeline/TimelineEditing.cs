@@ -37,6 +37,142 @@ public static class TimelineEditing
         return changed;
     }
 
+    public static ClipDraftDTO Move(ClipDraftDTO clip, JsonElement args, IReadOnlySet<int> tracks)
+    {
+        var changed = Clone(clip);
+        bool any = false;
+        if (args.TryGetProperty("TrackId", out var track)) { changed.LayerIndex = ReadUInt32(track, "TrackId"); any = true; }
+        if (args.TryGetProperty("SubLayerIndex", out var subLayer)) { changed.SubLayerIndex = ReadUInt32(subLayer, "SubLayerIndex"); any = true; }
+        if (args.TryGetProperty("StartFrame", out var start)) { changed.StartFrame = ReadUInt32(start, "StartFrame"); any = true; }
+        if (!any) throw new ArgumentException("A clip move requires StartFrame, TrackId, or SubLayerIndex.");
+        ValidateTiming(changed, tracks);
+        return changed;
+    }
+
+    public static ClipDraftDTO Resize(ClipDraftDTO clip, JsonElement args, IReadOnlySet<int> tracks)
+    {
+        var changed = Clone(clip);
+        bool any = false;
+        if (args.TryGetProperty("DurationFrames", out var duration)) { changed.Duration = ReadUInt32(duration, "DurationFrames"); any = true; }
+        if (args.TryGetProperty("StartFrame", out var start)) { changed.StartFrame = ReadUInt32(start, "StartFrame"); any = true; }
+        if (args.TryGetProperty("SourceStartFrame", out var sourceStart)) { changed.RelativeStartFrame = ReadUInt32(sourceStart, "SourceStartFrame"); any = true; }
+        if (!any) throw new ArgumentException("A clip resize requires DurationFrames, StartFrame, or SourceStartFrame.");
+        ValidateTiming(changed, tracks);
+        return changed;
+    }
+
+    public static ClipDraftDTO SetupTiming(ClipDraftDTO clip, JsonElement args, IReadOnlySet<int> tracks)
+    {
+        var changed = Clone(clip);
+        bool any = false;
+        if (args.TryGetProperty("TrackId", out var track)) { changed.LayerIndex = ReadUInt32(track, "TrackId"); any = true; }
+        if (args.TryGetProperty("SubLayerIndex", out var subLayer)) { changed.SubLayerIndex = ReadUInt32(subLayer, "SubLayerIndex"); any = true; }
+        if (args.TryGetProperty("StartFrame", out var start)) { changed.StartFrame = ReadUInt32(start, "StartFrame"); any = true; }
+        if (args.TryGetProperty("DurationFrames", out var duration)) { changed.Duration = ReadUInt32(duration, "DurationFrames"); any = true; }
+        else if (args.TryGetProperty("Duration", out duration)) { changed.Duration = ReadUInt32(duration, "Duration"); any = true; }
+        if (args.TryGetProperty("SourceStartFrame", out var sourceStart)) { changed.RelativeStartFrame = ReadUInt32(sourceStart, "SourceStartFrame"); any = true; }
+        else if (args.TryGetProperty("RelativeStartFrame", out sourceStart)) { changed.RelativeStartFrame = ReadUInt32(sourceStart, "RelativeStartFrame"); any = true; }
+        if (!any) throw new ArgumentException("SetupClipTiming requires at least one of StartFrame, SourceStartFrame/RelativeStartFrame, DurationFrames/Duration, TrackId, or SubLayerIndex.");
+        ValidateTiming(changed, tracks);
+        return changed;
+    }
+
+    public static ClipDraftDTO SetPosition(ClipDraftDTO clip, JsonElement args)
+    {
+        var changed = Clone(clip);
+        bool any = false;
+        if (args.TryGetProperty("XPixels", out var x)) { changed.TargetX = ReadInt32(x, "XPixels"); any = true; }
+        if (args.TryGetProperty("YPixels", out var y)) { changed.TargetY = ReadInt32(y, "YPixels"); any = true; }
+        if (!any) throw new ArgumentException("A clip position update requires XPixels or YPixels.");
+        return changed;
+    }
+
+    public static ClipDraftDTO SetSize(ClipDraftDTO clip, JsonElement args)
+    {
+        var changed = Clone(clip);
+        bool any = false;
+        if (args.TryGetProperty("WidthPixels", out var width))
+        {
+            changed.TargetWidth = ReadInt32(width, "WidthPixels");
+            if (changed.TargetWidth <= 0) throw new ArgumentException("Invalid WidthPixels.");
+            any = true;
+        }
+        if (args.TryGetProperty("HeightPixels", out var height))
+        {
+            changed.TargetHeight = ReadInt32(height, "HeightPixels");
+            if (changed.TargetHeight <= 0) throw new ArgumentException("Invalid HeightPixels.");
+            any = true;
+        }
+        if (!any) throw new ArgumentException("A clip size update requires WidthPixels or HeightPixels.");
+        return changed;
+    }
+
+    public static ClipDraftDTO SetRotation(ClipDraftDTO clip, JsonElement args)
+    {
+        if (!args.TryGetProperty("RotationDegrees", out var raw) && !args.TryGetProperty("Rotation", out raw))
+            throw new ArgumentException("A clip rotation update requires RotationDegrees or Rotation.");
+        var angle = ReadSingle(raw, "RotationDegrees");
+        if (!float.IsFinite(angle)) throw new ArgumentException("Invalid rotation angle.");
+        var changed = Clone(clip);
+        changed.Rotation = NormalizeAngle(angle);
+        return changed;
+    }
+
+    public static ClipDraftDTO SetOpacity(ClipDraftDTO clip, JsonElement args)
+    {
+        if (!args.TryGetProperty("Opacity", out var raw)) throw new ArgumentException("A clip opacity update requires Opacity.");
+        var opacity = ReadSingle(raw, "Opacity");
+        if (!float.IsFinite(opacity) || opacity < 0f || opacity > 1f) throw new ArgumentException("Invalid opacity.");
+        var changed = Clone(clip);
+        changed.Opacity = opacity;
+        return changed;
+    }
+
+    public static ClipDraftDTO Rename(ClipDraftDTO clip, JsonElement args)
+    {
+        if (!args.TryGetProperty("Name", out var raw) || raw.ValueKind != JsonValueKind.String)
+            throw new ArgumentException("A clip rename requires Name.");
+        var changed = Clone(clip);
+        changed.Name = raw.GetString() ?? string.Empty;
+        return changed;
+    }
+
+    public static ClipDraftDTO SetFilePath(ClipDraftDTO clip, JsonElement args)
+    {
+        if (!args.TryGetProperty("FilePath", out var raw) || raw.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+            throw new ArgumentException("A clip source update requires FilePath.");
+        var changed = Clone(clip);
+        changed.FilePath = raw.GetString();
+        return changed;
+    }
+
+    private static ClipDraftDTO Clone(ClipDraftDTO clip) => Decode<ClipDraftDTO>(Encode(clip));
+
+    private static void ValidateTiming(ClipDraftDTO clip, IReadOnlySet<int> tracks)
+    {
+        if (clip.Duration == 0 || clip.LayerIndex > int.MaxValue || !tracks.Contains((int)clip.LayerIndex)
+            || (ulong)clip.StartFrame + clip.Duration > uint.MaxValue)
+            throw new ArgumentException("Invalid clip track or timing.");
+    }
+
+    private static int ReadInt32(JsonElement value, string name)
+        => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int number)
+            ? number : throw new ArgumentException($"Invalid {name}.");
+
+    private static uint ReadUInt32(JsonElement value, string name)
+        => value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long number) && number >= 0 && number <= uint.MaxValue
+            ? (uint)number : throw new ArgumentException($"Invalid {name}.");
+
+    private static float ReadSingle(JsonElement value, string name)
+        => value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out double number) && double.IsFinite(number)
+            && Math.Abs(number) <= float.MaxValue ? (float)number : throw new ArgumentException($"Invalid {name}.");
+
+    private static float NormalizeAngle(float angle)
+    {
+        angle %= 360f;
+        return angle < 0 ? angle + 360f : angle;
+    }
+
     public static uint? AvailableSourceLength(ClipDraftDTO clip, uint fps) => !clip.IsInfiniteLength && clip.SourceDuration is > 0 and <= uint.MaxValue
         ? ClipTiming.AvailableSourceLength((uint)clip.SourceDuration.Value, clip.ClipType == ClipMode.VideoClip ? clip.FrameTime : 0,
             fps, clip.RelativeStartFrame) : null;

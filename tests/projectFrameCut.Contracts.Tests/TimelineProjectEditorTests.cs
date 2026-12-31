@@ -1,7 +1,8 @@
 using System.Text.Json;
-using projectFrameCut.IntegratedAPIServer.Headless;
+using projectFrameCut.Editing;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Project;
+using projectFrameCut.Render.RPCProtocol;
 
 namespace projectFrameCut.Render.Contracts.Tests;
 
@@ -84,7 +85,7 @@ public sealed class TimelineProjectEditorTests
                 Path.Combine(Root, "timeline.json"),
                 JsonSerializer.Serialize(new DraftStructureJSON { Clips = [], SoundTracks = [] }, TimelineProjectWorkspace.JsonOptions));
             File.WriteAllText(Path.Combine(Root, "assets.json"), "[]");
-            Editor = new TimelineProjectEditor(TimelineProjectWorkspace.Load(Root));
+            Editor = new TimelineProjectEditor(TimelineProjectWorkspace.Load(Root, new EditingEffectRuntime()));
         }
 
         public void Dispose()

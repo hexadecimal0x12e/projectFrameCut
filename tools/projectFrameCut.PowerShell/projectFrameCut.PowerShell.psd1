@@ -134,7 +134,10 @@
         'Remove-ProjectAnnotation',
         'Get-ProjectSession',
         'New-ProjectSession',
+        'New-ProjectSessionPipe',
         'Remove-ProjectSession',
+        'Set-ProjectShadowEdit',
+        'Sync-ProjectSlaveProfile',
         'Get-ProjectClipLock',
         'Lock-ProjectClip',
         'Unlock-ProjectClip'

@@ -97,6 +97,15 @@ internal sealed class EditingChannel : IAsyncDisposable
     internal ValueTask<ClipLockListResponse> GetClipLocksAsync(CancellationToken cancellationToken = default)
         => SendAsync<EmptyRequest, ClipLockListResponse>(EditingOperation.GetClipLocks, new(), cancellationToken);
 
+    internal ValueTask<SlaveProfileStateResponse> AcquireShadowEditAsync(AcquireShadowEditRequest request, CancellationToken cancellationToken = default)
+        => SendAsync<AcquireShadowEditRequest, SlaveProfileStateResponse>(EditingOperation.AcquireShadowEdit, request, cancellationToken);
+
+    internal ValueTask<EditingProjectState> SyncSlaveProfileAsync(SyncSlaveProfileRequest request, CancellationToken cancellationToken = default)
+        => SendAsync<SyncSlaveProfileRequest, EditingProjectState>(EditingOperation.SyncSlaveProfile, request, cancellationToken);
+
+    internal ValueTask<EmptyResponse> CreateAdditionalPipeAsync(CreateEditingPipeRequest request, CancellationToken cancellationToken = default)
+        => SendAsync<CreateEditingPipeRequest, EmptyResponse>(EditingOperation.CreateAdditionalPipe, request, cancellationToken);
+
     private async ValueTask<TResponse> SendAsync<TRequest, TResponse>(EditingOperation operation, TRequest payload,
         CancellationToken cancellationToken)
     {

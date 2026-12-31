@@ -19,6 +19,13 @@ public sealed partial class EditingEffectRuntime : IProjectEditingRuntime
 {
     public string SerializeComponents(IReadOnlyList<IVectorComponent> components) => VectorComponentSerializer.Serialize(components);
 
+    public IVectorComponent CreateVectorComponent(string pluginId, JsonElement element)
+    {
+        if (!PluginManager.LoadedPlugins.TryGetValue(pluginId, out var loadedPlugin))
+            throw new KeyNotFoundException($"Plugin '{pluginId}' is not loaded.");
+        return loadedPlugin.VectComponentCreator(element);
+    }
+
     public IReadOnlyList<IVectorComponent> ReadComponents(string json)
     {
         if (!Ensured()) throw new InvalidOperationException("The vector component runtime is unavailable.");

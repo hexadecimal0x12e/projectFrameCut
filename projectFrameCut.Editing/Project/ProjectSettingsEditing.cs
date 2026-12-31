@@ -25,6 +25,8 @@ public static class ProjectSettingsEditing
         Action<uint>? validateFrameRate = null, IDictionary<string, string>? pendingFiles = null)
     {
         var settings = ProjectSettingsSnapshot.Capture(project);
+        var properties = new Dictionary<string, string>(project.Properties);
+        var userDefinedProperties = new Dictionary<string, string>(project.UserDefinedProperties);
         if (patch.TryGetProperty("FrameRate", out var value))
         {
             settings.FrameRate = value.GetUInt32();
@@ -46,26 +48,26 @@ public static class ProjectSettingsEditing
         if (copyCover && !File.Exists(coverSource)) throw new FileNotFoundException("Project cover not found.", coverSource);
 
         foreach (string key in new[] { "EnableHDR", "WriteCoverAsFirstFrame" })
-            if (patch.TryGetProperty(key, out value)) settings.Properties[key] = value.GetBoolean().ToString();
+            if (patch.TryGetProperty(key, out value)) properties[key] = value.GetBoolean().ToString();
         foreach (string key in new[] { "HdrMaximumBrightness", "SdrClipBrightness" })
         {
             if (!patch.TryGetProperty(key, out value)) continue;
             uint brightness = value.GetUInt32();
             if (brightness > int.MaxValue || key == "HdrMaximumBrightness" && brightness == 0)
                 throw new ArgumentException($"Invalid {key}.");
-            settings.Properties[key] = brightness.ToString(CultureInfo.InvariantCulture);
+            properties[key] = brightness.ToString(CultureInfo.InvariantCulture);
         }
         if (patch.TryGetProperty("WriteCoverAsFirstFrame", out value) && value.GetBoolean() && !File.Exists(coverSource))
             throw new ArgumentException("Writing a cover as the first frame requires a cover file.");
-        if (clearCover) settings.Properties["WriteCoverAsFirstFrame"] = bool.FalseString;
+        if (clearCover) properties["WriteCoverAsFirstFrame"] = bool.FalseString;
         if (patch.TryGetProperty(ProjectAnnotations.PropertyKey, out value))
         {
-            if (value.ValueKind == JsonValueKind.Null) settings.Properties.Remove(ProjectAnnotations.PropertyKey);
+            if (value.ValueKind == JsonValueKind.Null) properties.Remove(ProjectAnnotations.PropertyKey);
             else if (value.ValueKind == JsonValueKind.String)
             {
                 var json = value.GetString();
-                if (string.IsNullOrWhiteSpace(json)) settings.Properties.Remove(ProjectAnnotations.PropertyKey);
-                else settings.Properties[ProjectAnnotations.PropertyKey] = ProjectAnnotations.Serialize(ProjectAnnotations.ReadJson(json));
+                if (string.IsNullOrWhiteSpace(json)) properties.Remove(ProjectAnnotations.PropertyKey);
+                else properties[ProjectAnnotations.PropertyKey] = ProjectAnnotations.Serialize(ProjectAnnotations.ReadJson(json));
             }
             else throw new ArgumentException("Annotations must be a JSON string.");
         }
@@ -73,8 +75,8 @@ public static class ProjectSettingsEditing
             foreach (var item in value.EnumerateObject())
             {
                 ArgumentException.ThrowIfNullOrWhiteSpace(item.Name);
-                if (item.Value.ValueKind == JsonValueKind.Null) settings.UserDefinedProperties.Remove(item.Name);
-                else settings.UserDefinedProperties[item.Name] = item.Value.ToString();
+                if (item.Value.ValueKind == JsonValueKind.Null) userDefinedProperties.Remove(item.Name);
+                else userDefinedProperties[item.Name] = item.Value.ToString();
             }
         if (copyCover)
         {
@@ -89,5 +91,7 @@ public static class ProjectSettingsEditing
             settings.CoverPath = destination;
         }
         settings.ApplyTo(project);
+        project.Properties = properties;
+        project.UserDefinedProperties = userDefinedProperties;
     }
 }

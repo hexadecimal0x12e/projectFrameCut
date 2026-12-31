@@ -70,6 +70,9 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
     internal string? ProjectId { get; private set; }
     public EditingSessionInfo? SessionInfo { get; private set; }
     public EditingSessionRole SessionRole => SessionInfo?.Role ?? _managedRole;
+    public bool NeedsRecoveryChoice { get; private set; }
+    public EditingProjectState? RecoverySavedTimeline { get; private set; }
+    public EditingProjectState? RecoveryLatestSnapshot { get; private set; }
 
     internal List<ProjectExternalSourceApproval> GetExternalSourceApprovals()
     {
@@ -207,6 +210,9 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
             session._route = route;
             session._sessionToken = info.Token;
             session._managedRole = info.Role;
+            session.NeedsRecoveryChoice = info.NeedsRecoveryChoice;
+            session.RecoverySavedTimeline = info.SavedTimeline;
+            session.RecoveryLatestSnapshot = info.LatestSnapshot;
             session.Connection = server;
             session.ProjectId = projectId;
             session.IsLocalDaemon = server.IsLocalDaemon;
@@ -307,6 +313,102 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
         }
     }
 
+    public static Task<RemoteProjectSession> OpenLocalRpcAsync(
+        string tokenOrEndpointTemplate,
+        string? token = null,
+        string? clientId = null,
+        CancellationToken cancellationToken = default)
+        => OpenLocalRpcAsync(LocalRpcServerConnection.Parse(tokenOrEndpointTemplate, token), clientId, cancellationToken);
+
+    internal static async Task<RemoteProjectSession> OpenLocalRpcAsync(
+        LocalRpcServerConnection server,
+        string? clientId = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        string effectiveClientId = string.IsNullOrWhiteSpace(clientId) ? $"local-rpc-editor-{Guid.NewGuid():N}" : clientId;
+        var editing = new EditingClient(server.Connect("editing", effectiveClientId, server.Token), effectiveClientId);
+        try
+        {
+            EditingProjectState state;
+            try
+            {
+                state = await editing.GetProjectStateAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (RenderRpcException ex) when (ex.Error.Code is RenderErrorCode.SessionNotFound or RenderErrorCode.ProjectNotFound)
+            {
+                string? message = null;
+                try { message = SettingsManager.SettingLocalizedResources.Remote_RpcServer_NoDefaultProject; } catch { }
+                throw new InvalidOperationException(
+                    message ?? "The local RPC server has no project loaded. Open a project on the server first, then try again.",
+                    ex);
+            }
+
+            EditingSessionInfo? sessionInfo = null;
+            try
+            {
+                sessionInfo = await editing.GetSessionInfoAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (RenderRpcException ex) when (ex.Error.Code == RenderErrorCode.Unsupported) { }
+
+            IRenderClient? render = null;
+            try
+            {
+                render = new RenderClient(server.Connect("render", effectiveClientId, server.Token), effectiveClientId);
+                using var probeTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                probeTimeout.CancelAfter(TimeSpan.FromSeconds(5));
+                var capabilities = await render.GetCapabilitiesAsync(probeTimeout.Token).ConfigureAwait(false);
+                if (!capabilities.Operations.Contains(nameof(RenderOperation.OpenProject)))
+                {
+                    await render.DisposeAsync().ConfigureAwait(false);
+                    render = null;
+                }
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && RenderRpcBootstrap.SupportsCliRenderProcess)
+            {
+                Logger.Log(ex, "Local RPC render endpoint is unavailable or does not expose project rendering; using local split renderer");
+                if (render is not null)
+                {
+                    try { await render.DisposeAsync().ConfigureAwait(false); } catch { }
+                    render = null;
+                }
+            }
+
+            RemoteProjectSession session;
+            if (render is not null)
+            {
+                var artifactRoot = state.ProjectRoot;
+                session = new RemoteProjectSession(editing, render, state,
+                    (artifact, _, _) => Task.FromResult(RenderRpcBootstrap.ResolveArtifactPath(artifactRoot, artifact)))
+                {
+                    CacheServerId = server.CacheServerId,
+                    IsLocalDaemon = false,
+                    SessionInfo = sessionInfo,
+                    Connection = server,
+                    ServerName = server.Name,
+                };
+            }
+            else
+            {
+                if (!RenderRpcBootstrap.SupportsCliRenderProcess)
+                    throw new InvalidOperationException("The local RPC render endpoint does not support project rendering on this platform.");
+                string splitProjectId = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(state.ProjectRoot)));
+                session = await StartSplitSessionAsync(server, "", server.Token, effectiveClientId, editing, state, splitProjectId,
+                    cancellationToken, shareEditingClient: true).ConfigureAwait(false);
+                session.SessionInfo = sessionInfo;
+            }
+
+            session.GlobalAssetEndpoint = new(server, "editing", server.Token, sharedClient: editing);
+            session.ProjectAssetEndpoint = new(server, "editing", server.Token, project: true, sharedClient: editing);
+            return session;
+        }
+        catch
+        {
+            await editing.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
     private static async Task<RemoteProjectSession> OpenCoreAsync(IProjectServerConnection server, string route, string token,
         string clientId, CancellationToken cancellationToken, string? splitProjectId = null, string? localPath = null)
     {
@@ -340,7 +442,7 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
             }
             var artifactRoot = state.ProjectRoot;
             return new RemoteProjectSession(editing, new RenderClient(server.Connect(route + "render", clientId, token), clientId), state,
-                server.IsLocalDaemon
+                server.UsesLocalFilesystem
                     ? (artifact, _, _) => Task.FromResult(RenderRpcBootstrap.ResolveArtifactPath(artifactRoot, artifact))
                     : (artifact, localProjectRoot, ct) => DownloadArtifactAsync((RemoteServerConnection)server, route + "render", clientId, token, artifact, localProjectRoot, ct))
             {
@@ -357,24 +459,29 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
     }
 
     private static async Task<RemoteProjectSession> StartSplitSessionAsync(IProjectServerConnection server, string route, string token,
-        string clientId, EditingClient editing, EditingProjectState state, string projectId, CancellationToken ct)
+        string clientId, EditingClient editing, EditingProjectState state, string projectId, CancellationToken ct,
+        bool shareEditingClient = false)
     {
         var project = Deserialize<ProjectJSONStructure>(state.ProjectJson);
         if (project.ProjectUniqueId != Guid.Empty) projectId = project.ProjectUniqueId.ToString("D");
         if (!Guid.TryParseExact(projectId, "D", out _) && (projectId.Length != 64 || !projectId.All(Uri.IsHexDigit)))
             throw new InvalidDataException("Invalid remote project identifier.");
-        var root = server.IsLocalDaemon
+        var root = server.UsesLocalFilesystem
             ? ProjectOpenLock.Canonicalize(state.ProjectRoot)
             : Path.Combine(MauiProgram.DataPath, "RenderCache", "Remoteing", server.CacheServerId.ToString("D"), projectId);
         Directory.CreateDirectory(root);
-        if (server.IsLocalDaemon)
+        if (server.UsesLocalFilesystem)
             ProjectCachePaths.Initialize(root, project.ProjectName);
         else
             ProjectCachePaths.Bind(root, root, pin: true);
         string readerId = clientId + "-render";
-        var relay = new RemoteRenderStateRelay(server.IsLocalDaemon ? null : (RemoteServerConnection)server, route + "media", token,
-            new EditingClient(server.Connect(route + "editing", readerId, token), readerId), state, root, projectId,
-            preferLocalMedia: server.IsLocalDaemon, allowAdditionalEditingPipes: server.IsLocalDaemon);
+        var relayEditing = shareEditingClient
+            ? editing
+            : new EditingClient(server.Connect(route + "editing", readerId, token), readerId);
+        var relay = new RemoteRenderStateRelay(server.UsesLocalFilesystem ? null : (RemoteServerConnection)server, route + "media", token,
+            relayEditing, state, root, projectId,
+            preferLocalMedia: server.UsesLocalFilesystem, allowAdditionalEditingPipes: server.IsLocalDaemon,
+            ownsEditing: !shareEditingClient);
         try
         {
             var renderer = await StartLocalRendererAsync(relay, root, project.ProjectName, server.IsLocalDaemon, ct).ConfigureAwait(false);
@@ -441,6 +548,27 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
         return State;
     }
 
+    /// <summary>Reopens the project on the server using the snapshot the user chose for recovery.</summary>
+    public async Task<EditingProjectState> ConfirmRecoveryAsync(bool useSavedTimeline, Guid recoverySnapshotId,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfClosed();
+        if (_lease is null) throw new NotSupportedException("This project session cannot confirm recovery choices.");
+        var opened = await _lease.SendAsync<OpenEditingProjectResponse>(ProjectManagementOperation.ConfirmProjectRecovery, new()
+        {
+            UseSavedTimeline = useSavedTimeline,
+            RecoverySnapshotId = recoverySnapshotId
+        }, cancellationToken).ConfigureAwait(false);
+        State = opened.State;
+        NeedsRecoveryChoice = opened.NeedsRecoveryChoice;
+        if (!NeedsRecoveryChoice)
+        {
+            RecoverySavedTimeline = null;
+            RecoveryLatestSnapshot = null;
+        }
+        return State;
+    }
+
     public async Task<string> MaterializeArtifactAsync(
         RenderArtifact artifact,
         string localProjectRoot,
@@ -465,7 +593,7 @@ internal sealed class RemoteProjectSession : IAsyncDisposable
     internal async Task<string> MaterializeProjectAsync(string mirrorRoot, Action<long, long>? progress, CancellationToken ct)
     {
         ThrowIfClosed();
-        if (IsLocalDaemon) return ProjectRoot;
+        if (IsLocalDaemon || IsLocalAssets) return ProjectRoot;
         var http = _http ?? throw new NotSupportedException("This remote session cannot download project media.");
         if (_route.Length == 0) throw new NotSupportedException("This server does not support packaging remote projects.");
         var project = Project;

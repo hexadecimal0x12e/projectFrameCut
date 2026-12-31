@@ -9,11 +9,12 @@ internal sealed class EditingSessionRegistry
     internal sealed class SessionRecord
     {
         public required Guid SessionId { get; init; }
+        public Guid UserId { get; init; } = Guid.NewGuid();
         public required EditingSessionRole Role { get; init; }
         public required Guid ParentSessionId { get; init; }
         public string DisplayName { get; set; } = string.Empty;
         public string ClientId { get; set; } = string.Empty;
-        public string PipeToken { get; init; } = string.Empty;
+        public string PipeToken { get; set; } = string.Empty;
         public string TransportKind { get; set; } = string.Empty;
         public byte[]? TokenHash { get; init; }
         public DateTime CreatedAtUtc { get; init; } = DateTime.UtcNow;
@@ -26,7 +27,7 @@ internal sealed class EditingSessionRegistry
         public CancellationTokenSource? DisconnectGraceCts { get; set; }
         public CancellationTokenSource Lifetime { get; } = new();
 
-        public EditingSessionInfo ToInfo(IReadOnlyCollection<Guid>? heldClipIds = null, bool hasDirtyLocks = false) => new()
+        public EditingSessionInfo ToInfo(IReadOnlyCollection<Guid>? heldClipIds = null, bool hasDirtyLocks = false, bool shadowEditEnabled = false) => new()
         {
             SessionId = SessionId,
             Role = Role,
@@ -43,6 +44,8 @@ internal sealed class EditingSessionRegistry
             ActiveConnectionCount = ActiveConnections,
             LastActivityUtc = LastActivityUtc,
             HasDirtyLocks = hasDirtyLocks,
+            UserId = UserId,
+            ShadowEditEnabled = shadowEditEnabled,
         };
     }
 
@@ -67,7 +70,7 @@ internal sealed class EditingSessionRegistry
         _sessions[DefaultOwner.SessionId] = DefaultOwner;
     }
 
-    public SessionRecord CreateSession(SessionRecord parent, EditingSessionRole role, string? displayName, string? token = null, bool bindPipeToken = false, string? transportKind = null)
+    public SessionRecord CreateSession(SessionRecord parent, EditingSessionRole role, string? displayName, string? token = null, bool bindPipeToken = false, string? transportKind = null, Guid userId = default)
     {
         if (!parent.Role.IsMasterOrOwner())
             throw new UnauthorizedAccessException("Only an Owner or Master session can derive new sessions.");
@@ -80,6 +83,7 @@ internal sealed class EditingSessionRegistry
         var hash = HashToken(token);
         var name = string.IsNullOrWhiteSpace(displayName) ? $"{role.ToString().ToLowerInvariant()}-{Guid.NewGuid():N}"[..16] : displayName.Trim();
         var effectiveTransport = !string.IsNullOrWhiteSpace(transportKind) ? transportKind.Trim() : (bindPipeToken ? "NamedPipe" : "Direct");
+        var effectiveUserId = userId != Guid.Empty ? userId : Guid.NewGuid();
 
         lock (_gate)
         {
@@ -92,6 +96,7 @@ internal sealed class EditingSessionRegistry
             var record = new SessionRecord
             {
                 SessionId = Guid.NewGuid(),
+                UserId = effectiveUserId,
                 Role = role,
                 ParentSessionId = parent.SessionId,
                 DisplayName = name,
@@ -104,6 +109,25 @@ internal sealed class EditingSessionRegistry
             _sessions[record.SessionId] = record;
             if (bindPipeToken) _pipeTokens[token] = record.SessionId;
             return record;
+        }
+    }
+
+    public SessionRecord BindPipeToken(SessionRecord requester, Guid targetSessionId, string token)
+    {
+        if (!requester.Role.IsMasterOrOwner())
+            throw new UnauthorizedAccessException("Only an Owner or Master session can create additional pipes.");
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(targetSessionId, out var target) || target.Revoked)
+                throw new KeyNotFoundException($"Editing session {targetSessionId} was not found or has been revoked.");
+            if (requester.Role != EditingSessionRole.Owner && target.Role == EditingSessionRole.Owner)
+                throw new UnauthorizedAccessException("Only the Owner session can bind an additional pipe to the Owner.");
+            _pipeTokens[token] = target.SessionId;
+            if (string.IsNullOrEmpty(target.PipeToken))
+                target.PipeToken = token;
+            if (string.IsNullOrEmpty(target.TransportKind) || string.Equals(target.TransportKind, "Direct", StringComparison.Ordinal))
+                target.TransportKind = "NamedPipe";
+            return target;
         }
     }
 
@@ -302,13 +326,17 @@ internal sealed class EditingSessionRegistry
         return record;
     }
 
-    public List<EditingSessionInfo> List(Func<Guid, List<Guid>> heldClipsForSession, Func<Guid, bool>? hasDirtyLocksForSession = null)
+    public List<EditingSessionInfo> List(Func<Guid, List<Guid>> heldClipsForSession, Func<Guid, bool>? hasDirtyLocksForSession = null,
+        Func<Guid, bool>? isShadowEditEnabledForSession = null)
     {
         lock (_gate)
             return _sessions.Values
                 .OrderBy(s => s.Role == EditingSessionRole.Owner ? 0 : s.Role == EditingSessionRole.Master ? 1 : 2)
                 .ThenBy(s => s.CreatedAtUtc)
-                .Select(s => s.ToInfo(heldClipsForSession(s.SessionId), hasDirtyLocksForSession?.Invoke(s.SessionId) ?? false))
+                .Select(s => s.ToInfo(
+                    heldClipsForSession(s.SessionId),
+                    hasDirtyLocksForSession?.Invoke(s.SessionId) ?? false,
+                    isShadowEditEnabledForSession?.Invoke(s.SessionId) ?? false))
                 .ToList();
     }
 

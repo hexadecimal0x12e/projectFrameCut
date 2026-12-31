@@ -1,44 +1,36 @@
-using projectFrameCut.Editing;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Project;
-using projectFrameCut.Render.RPCProtocol;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
-namespace projectFrameCut.IntegratedAPIServer.Headless;
+namespace projectFrameCut.Editing;
 
 public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
 {
-    private readonly RenderBackendService _renderService;
+    private readonly IHeadlessRenderBackend _renderService;
+    private readonly IEffectEditingRuntime _runtime;
     private readonly bool _ownsRenderService;
     private readonly ConcurrentDictionary<Guid, HeadlessSession> _sessions = new();
     private readonly SemaphoreSlim _defaultSessionGate = new(1, 1);
     private readonly string? _globalAssetsDatabasePath;
     private Guid _defaultSessionId;
 
-    public HeadlessProjectService(string? globalAssetsDatabasePath = null)
-        : this(new RenderBackendService(), globalAssetsDatabasePath, ownsRenderService: true)
-    {
-    }
-
     /// <summary>
-    /// Creates a headless project service over an externally owned render backend.
-    /// The supplied <paramref name="renderService"/> is shared with its owner (for
+    /// Creates a headless project service over a render backend. By default the
+    /// supplied <paramref name="renderService"/> is shared with its owner (for
     /// example a named-pipe render server), so sessions opened through either
-    /// channel are visible to both; it is NOT disposed together with this service.
+    /// channel are visible to both; it is NOT disposed together with this service
+    /// unless <paramref name="ownsRenderService"/> is true.
     /// </summary>
-    public HeadlessProjectService(RenderBackendService renderService, string? globalAssetsDatabasePath = null)
-        : this(renderService ?? throw new ArgumentNullException(nameof(renderService)), globalAssetsDatabasePath, ownsRenderService: false)
+    public HeadlessProjectService(IHeadlessRenderBackend renderService, IEffectEditingRuntime runtime,
+        string? globalAssetsDatabasePath = null, bool ownsRenderService = false)
     {
-    }
-
-    private HeadlessProjectService(RenderBackendService renderService, string? globalAssetsDatabasePath, bool ownsRenderService)
-    {
-        _renderService = renderService;
+        _renderService = renderService ?? throw new ArgumentNullException(nameof(renderService));
+        _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
         _ownsRenderService = ownsRenderService;
         _globalAssetsDatabasePath = string.IsNullOrWhiteSpace(globalAssetsDatabasePath)
             ? null
@@ -47,7 +39,7 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
 
     /// <summary>Whether a startup project has already been loaded into this service.</summary>
     public bool IsInitialized => _defaultSessionId != Guid.Empty;
-    internal ProjectOpenLock? StartupLock => _sessions.TryGetValue(_defaultSessionId, out var session) ? session.OpenLock : null;
+    public ProjectOpenLock? StartupLock => _sessions.TryGetValue(_defaultSessionId, out var session) ? session.OpenLock : null;
 
     /// <summary>Whether the shared render backend resolves state from an editing backend.</summary>
     public bool HasEditingState => _renderService.HasEditing;
@@ -272,7 +264,7 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            session = new HeadlessSession(sessionId, TimelineProjectWorkspace.Load(root), openLock)
+            session = new HeadlessSession(sessionId, TimelineProjectWorkspace.Load(root, _runtime), openLock)
             { AllowedExternalSources = request.AllowedExternalSources.Select(x => RenderRpcSerializer.Clone(x)).ToList() };
         }
         catch { openLock?.Dispose(); throw; }
@@ -350,7 +342,7 @@ public sealed class HeadlessProjectService : IRenderService, IAsyncDisposable
         try
         {
             ValidatePrecondition(session, precondition);
-            session.ReplaceWorkspace(TimelineProjectWorkspace.Load(session.Workspace.ProjectRoot));
+            session.ReplaceWorkspace(TimelineProjectWorkspace.Load(session.Workspace.ProjectRoot, _runtime));
             await CommitMutationAsync(session, cancellationToken).ConfigureAwait(false);
             return CreateSnapshot(session);
         }

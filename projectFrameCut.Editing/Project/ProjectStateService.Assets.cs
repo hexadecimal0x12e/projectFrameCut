@@ -208,5 +208,7 @@ internal sealed partial class ProjectStateService
         // project edits. Advancing the project revision here makes the GUI monitor
         // mistake an asset refresh for an external project modification.
         _renderState = null;
+        foreach (var ws in _slaveWorkspaces.Values)
+            ws.RenderState = null;
     }
 }

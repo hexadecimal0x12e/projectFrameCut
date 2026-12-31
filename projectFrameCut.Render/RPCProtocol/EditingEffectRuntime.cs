@@ -3,6 +3,7 @@ using projectFrameCut.Render.Compose;
 using projectFrameCut.Render.Effect;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
+using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Shared;
 
 namespace projectFrameCut.Render.RPCProtocol;
@@ -71,8 +72,20 @@ public sealed partial class EditingEffectRuntime : IEffectEditingRuntime, IEffec
     public bool HasTypeErrors(EffectFieldTypeResolution types, bool dynamicEffects)
         => types.Diagnostics.Any(d => d.Code != "BindingCycle" || !dynamicEffects);
 
+    public void NormalizeDraftProviders(DraftStructureJSON draft)
+        => EffectBindingHelper.NormalizeDraftProviders(draft);
+
+    public void NormalizeClipProviders(ClipDraftDTO clip)
+        => EffectBindingHelper.NormalizeClipProviders(clip);
+
     public void AutoConnectProviderToOutput(IDictionary<Guid, IEffectProvider> providers, IEffectProvider provider, EffectTarget target)
         => EffectBindingHelper.AutoConnectProviderToOutput(providers, provider, target);
+
+    public void AutoConnectProviderToInput(IDictionary<Guid, IEffectProvider> providers, IEffectProvider provider)
+        => EffectBindingHelper.AutoConnectProviderToInput(providers, provider);
+
+    public void MaterializeFields(IEnumerable<IEffectProvider> providers)
+        => EffectBindingHelper.MaterializeFields(providers);
 
     public bool RemoveProvider(IDictionary<Guid, IEffectProvider> providers, Guid providerId)
         => EffectBindingHelper.RemoveProvider(providers, providerId);

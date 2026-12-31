@@ -71,7 +71,11 @@
             <VerticalStackLayout Spacing="6">
                 <Label x:Name="DetailsSavedAtLabel" FontSize="13" TextColor="#ccc"/>
                 <Label x:Name="DetailsAuthorLabel" FontSize="13" TextColor="#ccc"/>
-                <Label x:Name="DetailsChangeReasonLabel" FontSize="13" FontAttributes="Bold" TextColor="White"/>
+                <Label x:Name="DetailsChangeReasonLabel" FontSize="13" FontAttributes="Bold" TextColor="White">
+                    <Label.GestureRecognizers>
+                        <TapGestureRecognizer NumberOfTapsRequired="2" Tapped="OnChangeReasonDoubleTapped"/>
+                    </Label.GestureRecognizers>
+                </Label>
                 <!-- Provider extension content slot -->
                 <VerticalStackLayout x:Name="DetailsExtensionContainer" Spacing="4"/>
                 <Button x:Name="DetailsRestoreButton"
@@ -80,5 +84,94 @@
                         Clicked="OnRestoreClicked"/>
             </VerticalStackLayout>
         </Border>
+
+        <!-- Detailed Update Info Overlay (shown on double-clicking change reason) -->
+        <Grid Grid.Row="0" Grid.RowSpan="3"
+              x:Name="DetailedInfoOverlay"
+              IsVisible="False"
+              BackgroundColor="#AA000000"
+              ZIndex="50">
+            <Grid.GestureRecognizers>
+                <TapGestureRecognizer Tapped="OnDetailedInfoCloseClicked"/>
+            </Grid.GestureRecognizers>
+            <Border BackgroundColor="#252526"
+                    Stroke="#555"
+                    StrokeThickness="1"
+                    StrokeShape="RoundRectangle 10"
+                    Padding="14"
+                    Margin="20"
+                    MaximumWidthRequest="760"
+                    MaximumHeightRequest="560"
+                    HorizontalOptions="Center"
+                    VerticalOptions="Center">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer/>
+                </Border.GestureRecognizers>
+                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+                    <!-- Header -->
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                        <Label x:Name="DetailedInfoTitleLabel"
+                               Grid.Column="0"
+                               FontSize="16"
+                               FontAttributes="Bold"
+                               TextColor="White"
+                               VerticalOptions="Center"/>
+                        <Border x:Name="DetailedInfoKindBadge"
+                                Grid.Column="1"
+                                Padding="8,3"
+                                StrokeThickness="0"
+                                StrokeShape="RoundRectangle 6"
+                                VerticalOptions="Center">
+                            <Label x:Name="DetailedInfoKindLabel"
+                                   FontSize="11"
+                                   FontAttributes="Bold"
+                                   TextColor="White"/>
+                        </Border>
+                        <Button Grid.Column="2"
+                                Text="✕"
+                                WidthRequest="32"
+                                HeightRequest="32"
+                                Padding="0"
+                                BackgroundColor="#3d3d3d"
+                                TextColor="White"
+                                Clicked="OnDetailedInfoCloseClicked"/>
+                    </Grid>
+
+                    <!-- Body -->
+                    <Grid Grid.Row="1">
+                        <ScrollView x:Name="DetailedInfoScrollView">
+                            <VerticalStackLayout x:Name="DetailedInfoContentStack" Spacing="10"/>
+                        </ScrollView>
+                        <ActivityIndicator x:Name="DetailedInfoLoadingIndicator"
+                                           IsVisible="False"
+                                           Color="#4A9EFF"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center"/>
+                    </Grid>
+
+                    <!-- Footer -->
+                    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <VerticalStackLayout Grid.Column="0" Spacing="4" VerticalOptions="Center">
+                            <Button x:Name="DetailedInfoOpenFileButton"
+                                    BackgroundColor="#3A7BD5"
+                                    TextColor="White"
+                                    HorizontalOptions="Start"
+                                    Clicked="OnOpenHistoryFileClicked"/>
+                            <Label x:Name="DetailedInfoOpenFileHintLabel"
+                                   FontSize="11"
+                                   TextColor="#aaa"
+                                   LineBreakMode="WordWrap"
+                                   IsVisible="False"/>
+                        </VerticalStackLayout>
+                        <Button x:Name="DetailedInfoCloseButton"
+                                Grid.Column="1"
+                                BackgroundColor="#3d3d3d"
+                                TextColor="White"
+                                VerticalOptions="Center"
+                                Clicked="OnDetailedInfoCloseClicked"/>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
     </Grid>
 </ContentView>

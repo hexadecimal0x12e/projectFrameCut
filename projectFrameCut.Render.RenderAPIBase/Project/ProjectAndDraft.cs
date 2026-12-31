@@ -269,13 +269,17 @@ namespace projectFrameCut.Render.RenderAPIBase.Project
         public int Width { get; set; }
         public int Height { get; set; }
         public string? CoverPath { get; set; }
+        [JsonIgnore]
         public Dictionary<string, string> Properties { get; set; } = new();
+        [JsonIgnore]
         public Dictionary<string, string> UserDefinedProperties { get; set; } = new();
 
         public static ProjectSettingsSnapshot Capture(ProjectJSONStructure project) => new()
         {
-            FrameRate = project.TargetFrameRate, Width = project.RelativeWidth, Height = project.RelativeHeight,
-            CoverPath = project.ThumbPath, Properties = new(project.Properties), UserDefinedProperties = new(project.UserDefinedProperties),
+            FrameRate = project.TargetFrameRate,
+            Width = project.RelativeWidth,
+            Height = project.RelativeHeight,
+            CoverPath = project.ThumbPath,
         };
 
         public void ApplyTo(ProjectJSONStructure project)
@@ -284,8 +288,6 @@ namespace projectFrameCut.Render.RenderAPIBase.Project
             project.RelativeWidth = Width;
             project.RelativeHeight = Height;
             project.ThumbPath = CoverPath;
-            project.Properties = new(Properties);
-            project.UserDefinedProperties = new(UserDefinedProperties);
         }
     }
 

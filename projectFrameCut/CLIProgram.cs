@@ -10,7 +10,6 @@ using projectFrameCut.DraftStuff;
 using projectFrameCut.Drawing.Base;
 using projectFrameCut.Drawing.Vector.ImportExport;
 using projectFrameCut.IntegratedAPIServer;
-using projectFrameCut.IntegratedAPIServer.Headless;
 using projectFrameCut.Render.Compose;
 using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.Render.Contracts;
@@ -896,6 +895,7 @@ Configure auto-run behavior through the OS's Setting.
             if (editing is null)
             {
                 await using var headlessService = new HeadlessProjectService(service,
+                    EditingEffectRuntime.Instance,
                     Path.Combine(dataRoot, "My Assets", ".database", "database.json"));
                 if (!string.IsNullOrWhiteSpace(httpProjectRoot))
                     await headlessService.InitializeAsync(httpProjectRoot, cancellationToken).ConfigureAwait(false);
@@ -951,6 +951,7 @@ Configure auto-run behavior through the OS's Setting.
         {
             var headlessService = sharedHeadlessService ?? new HeadlessProjectService(
                 renderService,
+                projectFrameCut.Render.RPCProtocol.EditingEffectRuntime.Instance,
                 Path.Combine(dataRoot, "My Assets", ".database", "database.json"));
             EditingProxyDispatcher? editingDispatcher = editingEndpoint is null
                 ? null
@@ -2711,6 +2712,8 @@ Examples:
 
   pjfc gui --remote=<address>[?token=<RPC_TOKEN>] [--remoteToken=<RPC_TOKEN>] [options]
 
+  pjfc gui --localRpc=<RPC_TOKEN|pipe_or_socket_template> [--rpcToken=<RPC_TOKEN>] [options]
+
   pjfc gui --rpcAuthorize --rpcAppName=<name> --rpcAuthor=<author> --rpcPublicKey=<key> [options]
 
   pjfc:[<target>][?<option>[&<option>...]] 
@@ -2739,7 +2742,14 @@ Target:
                                    Without --output, rendering is started manually in the UI.
 
   --remote                         Enter remote access mode. The GUI will connect to the specified 
-                                   RPC server and open the project remotely. 
+                                   HTTP/HTTPS RPC server, local RPC token, or named-pipe/Unix-socket
+                                   path template containing <server>.
+                                   The <target> is ignored in this mode.
+
+  --localRpc                       Connect directly to a local RPC server using either a 64-character
+                                   RPC token (such as one created by DraftPage) or a full named-pipe
+                                   or Unix-socket path template where <server> is replaced with the
+                                   service name (such as editing and render).
                                    The <target> is ignored in this mode.
 
   --rpcAuthorize                   Enter RPC authorization mode. The GUI will request a persistent client authorization 
@@ -2807,6 +2817,13 @@ Remote access:
                                   Connect to the specified one-project RPC Server.
                                   You can either provide the token in the remote url,
                                   or provide it separately.
+
+  --localRpc=<RPC_TOKEN>
+  --localRpc=\\.\pipe\my-pjfc-<server> --rpcToken=<RPC_TOKEN>
+  --localRpc=/tmp/pjfc-<server>.sock --rpcToken=<RPC_TOKEN>
+                                  Connect to a local RPC server by RPC token or by a full
+                                  named-pipe / Unix-socket path template containing <server>
+                                  (replaced with editing / render). Also accepted by --remote=.
 
                                   In this case, --continue and target will be ignored.
 

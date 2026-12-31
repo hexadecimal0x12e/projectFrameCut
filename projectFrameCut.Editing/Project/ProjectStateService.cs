@@ -64,6 +64,28 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
     private string _pendingRpcParams = "";
     private RenderProjectStateResponse? _renderState;
     private BatchCheckpoint? _batch;
+    private readonly Dictionary<Guid, SlaveProjectWorkspace> _slaveWorkspaces = [];
+
+    internal bool IsShadowEditEnabled(Guid sessionId)
+        => _slaveWorkspaces.TryGetValue(sessionId, out var ws) && ws.ShadowEditEnabled;
+
+    internal ProjectJSONStructure GetEffectiveProject(EditingSessionRegistry.SessionRecord? caller)
+        => caller is { Role: EditingSessionRole.Slave } ? GetOrCreateSlaveWorkspace(caller).Project : _project;
+
+    internal long GetEffectiveRevision(EditingSessionRegistry.SessionRecord? caller)
+        => caller is { Role: EditingSessionRole.Slave } ? GetOrCreateSlaveWorkspace(caller).Revision : _revision;
+
+    private SlaveProjectWorkspace GetOrCreateSlaveWorkspace(EditingSessionRegistry.SessionRecord caller)
+    {
+        if (_slaveWorkspaces.TryGetValue(caller.SessionId, out var existing))
+        {
+            existing.DisplayName = caller.DisplayName;
+            return existing;
+        }
+        var created = new SlaveProjectWorkspace(caller, _project, _draft, _assets, _globalAssets, _renderDuration, _revision, _timeProvider);
+        _slaveWorkspaces[caller.SessionId] = created;
+        return created;
+    }
 
     private sealed record BatchCheckpoint(Guid Id, ProjectJSONStructure Project, DraftStructureJSON Draft,
         List<AssetItem> Assets, List<ResourceHistoryEntry> Resources, long ResourceRevision,
@@ -138,7 +160,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
                     if (!history.Exists(pointer.NodeId)) continue;
                     try
                     {
-                        var st = history.MaterializeState(pointer.NodeId);
+                        var st = history.MaterializeState(pointer.NodeId, projectOverride: project);
                         latest = (st.Timeline, st.Assets);
                         recoveredId = pointer.NodeId;
                         break;
@@ -200,7 +222,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
             }
             else if (hasIndex)
             {
-                var st = history.MaterializeState(request.RecoverySnapshotId);
+                var st = history.MaterializeState(request.RecoverySnapshotId, projectOverride: project);
                 selected = (st.Timeline, st.Assets);
                 recoveredId = request.RecoverySnapshotId;
             }
@@ -439,6 +461,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         _history?.ReleaseDatabase();
         Sessions.CancelAllTimers();
         ClipLocks.Clear();
+        _slaveWorkspaces.Clear();
         _projectAssetUploads.Clear();
         _pendingChange = null;
         _batch = null;
@@ -490,13 +513,57 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         RequireWritable();
         var locks = ClipLocks.Acquire(caller, request.ClipIds, _draft, request.Reason);
         _lockRevision++;
+        if (caller.Role == EditingSessionRole.Slave)
+        {
+            var ws = GetOrCreateSlaveWorkspace(caller);
+            var acquiredIds = request.ClipIds.Where(id => id != Guid.Empty).ToHashSet();
+            ws.SyncClipsFromMain(_draft, acquiredIds);
+            return new() { Locks = locks, Version = Version(caller) };
+        }
         return new() { Locks = locks, Version = Version() };
     }
 
     internal void CheckClipLocks(EditingSessionRegistry.SessionRecord caller, CheckClipLocksRequest request)
     {
         RequireWritable();
+        if (caller.Role == EditingSessionRole.Slave)
+        {
+            var ws = GetOrCreateSlaveWorkspace(caller);
+            ClipLocks.EnsureCanMutate(caller, request.ClipIds, ws.Draft, request.Creating, allowShadowEdit: ws.ShadowEditEnabled);
+            return;
+        }
         ClipLocks.EnsureCanMutate(caller, request.ClipIds, _draft, request.Creating);
+    }
+
+    internal SlaveProfileStateResponse AcquireShadowEdit(EditingSessionRegistry.SessionRecord caller, AcquireShadowEditRequest request)
+    {
+        RequireProject();
+        if (caller.Role != EditingSessionRole.Slave)
+            throw new InvalidOperationException("AcquireShadowEdit is only supported for Slave sessions.");
+        var ws = GetOrCreateSlaveWorkspace(caller);
+        ws.ShadowEditEnabled = request.Enable;
+        return new()
+        {
+            SessionId = caller.SessionId,
+            UserId = caller.UserId,
+            ShadowEditEnabled = ws.ShadowEditEnabled,
+            Version = Version(caller),
+        };
+    }
+
+    internal EditingProjectState SyncSlaveProfile(EditingSessionRegistry.SessionRecord caller, SyncSlaveProfileRequest request)
+    {
+        RequireProject();
+        if (caller.Role != EditingSessionRole.Slave)
+            throw new InvalidOperationException("SyncSlaveProfile is only supported for Slave sessions.");
+        var ws = GetOrCreateSlaveWorkspace(caller);
+        var preserved = request.PreserveLockedClips
+            ? ClipLocks.HeldBy(caller.SessionId).ToHashSet()
+            : new HashSet<Guid>();
+        ws.RefreshFromMain(_project, _draft, _assets, _globalAssets, _renderDuration, preserved, _revision);
+        if (ClipLocks.RecomputeSessionLockDirtyState(caller.SessionId, ws.Draft, _draft))
+            _lockRevision++;
+        return GetState(caller, changed: true);
     }
 
     internal async Task<ClipLockMutationResponse> ReleaseClipLocksAsync(EditingSessionRegistry.SessionRecord caller, ReleaseClipLocksRequest request)
@@ -504,26 +571,88 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         RequireWritable();
         var (released, toRollback) = ClipLocks.Release(caller, request.ClipIds.Count == 0 ? null : request.ClipIds, request.Force, request.Rollback);
         if (released.Count > 0) _lockRevision++;
+
+        var slaveReleasedGroups = released
+            .Where(l => l.OwnerRole == EditingSessionRole.Slave)
+            .GroupBy(l => l.OwnerSessionId)
+            .ToList();
+        var mainReleased = released.Where(l => l.OwnerRole != EditingSessionRole.Slave).ToList();
+        var mainRollback = toRollback.Where(l => l.OwnerRole != EditingSessionRole.Slave).ToList();
+
         if (request.Rollback)
         {
-            if (toRollback.Count > 0)
+            bool changed = false;
+            if (mainRollback.Count > 0)
             {
-                ClipLocks.ApplyBaselines(_draft, toRollback);
+                ClipLocks.ApplyBaselines(_draft, mainRollback);
                 _preview = null;
                 _dirty = ClipLocks.HasAnyDirtyLock || _scheduledSave is not null || _pendingChange is not null;
                 Advance();
+                changed = true;
             }
-            return new() { Locks = ClipLocks.List(), Version = Version(toRollback.Count > 0), SnapshotCommitted = false };
+            foreach (var group in slaveReleasedGroups)
+            {
+                if (_slaveWorkspaces.TryGetValue(group.Key, out var ws))
+                {
+                    var remainingLocked = ClipLocks.HeldBy(group.Key).ToHashSet();
+                    ws.RefreshFromMain(_project, _draft, _assets, _globalAssets, _renderDuration, remainingLocked, _revision);
+                    changed = true;
+                }
+            }
+            return new() { Locks = ClipLocks.List(), Version = Version(caller, changed), SnapshotCommitted = false };
         }
 
-        var dirtyReleased = released.Where(l => l.Dirty).ToList();
-        if (dirtyReleased.Count == 0)
-            return new() { Locks = ClipLocks.List(), Version = Version(), SnapshotCommitted = false };
+        bool snapshotCommitted = false;
 
-        var committingIds = dirtyReleased.Select(l => l.ClipId).ToHashSet();
-        var combinedChange = request.Change ?? BuildLockCommitChange(dirtyReleased, caller);
-        await CommitUnlockedClipsAsync(committingIds, combinedChange).ConfigureAwait(false);
-        return new() { Locks = ClipLocks.List(), Version = Version(true), SnapshotCommitted = true };
+        // 1. Commit any Main-owned (Master/Owner) dirty locks using existing behavior.
+        var mainDirty = mainReleased.Where(l => l.Dirty).ToList();
+        if (mainDirty.Count > 0)
+        {
+            var committingIds = mainDirty.Select(l => l.ClipId).ToHashSet();
+            var combinedChange = request.Change ?? BuildLockCommitChange(mainDirty, caller);
+            await CommitUnlockedClipsAsync(committingIds, combinedChange).ConfigureAwait(false);
+            snapshotCommitted = true;
+        }
+
+        // 2. Merge each affected Slave's released locked clips into Main, then refresh Slave from Main.
+        foreach (var group in slaveReleasedGroups)
+        {
+            var slaveSessionId = group.Key;
+            var entries = group.ToList();
+            if (!_slaveWorkspaces.TryGetValue(slaveSessionId, out var ws))
+                continue;
+
+            var slaveSession = Sessions.TryGet(slaveSessionId) ?? caller;
+            var releasedIds = entries.Select(l => l.ClipId).ToHashSet();
+            bool hasDiff = ClipLockManager.HasClipSubsetDiff(_draft, ws.Draft, releasedIds);
+
+            if (hasDiff)
+            {
+                if (request.ReplayHistory)
+                {
+                    if (await ReplaySlaveHistoryToMainAsync(slaveSession, ws, releasedIds, request.Change).ConfigureAwait(false))
+                        snapshotCommitted = true;
+                }
+                else
+                {
+                    _draft = ClipLockManager.MergeClipSubset(_draft, ws.Draft, releasedIds);
+                    MergeNewAssetsFromSlave(ws.Assets);
+                    _preview = null;
+                    Advance();
+                    var combinedChange = EnsureSlaveChangeAttribution(
+                        request.Change ?? BuildLockCommitChange(entries, slaveSession),
+                        slaveSession);
+                    await CommitUnlockedClipsAsync(releasedIds, combinedChange).ConfigureAwait(false);
+                    snapshotCommitted = true;
+                }
+            }
+
+            // Refresh Slave's profile state from Main (discards shadow edits on unlocked clips, preserves remaining locked clips).
+            var remainingLocked = ClipLocks.HeldBy(slaveSessionId).ToHashSet();
+            ws.RefreshFromMain(_project, _draft, _assets, _globalAssets, _renderDuration, remainingLocked, _revision);
+        }
+
+        return new() { Locks = ClipLocks.List(), Version = Version(caller, snapshotCommitted), SnapshotCommitted = snapshotCommitted };
     }
 
     internal async Task<ClipLockMutationResponse> CommitAndReleaseSessionLocksAsync(Guid sessionId, EditingChange? change)
@@ -531,24 +660,46 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         RequireProject();
         if (_readOnly)
         {
+            _slaveWorkspaces.Remove(sessionId);
             if (ClipLocks.ReleaseAllForSession(sessionId, rollback: false).Count > 0) _lockRevision++;
             return new() { Locks = ClipLocks.List(), Version = Version(), SnapshotCommitted = false };
         }
         var released = ClipLocks.ReleaseAllForSession(sessionId, rollback: false);
         if (released.Count > 0) _lockRevision++;
+
+        if (_slaveWorkspaces.Remove(sessionId, out var ws))
+        {
+            var releasedIds = released.Select(l => l.ClipId).ToHashSet();
+            if (releasedIds.Count > 0 && ClipLockManager.HasClipSubsetDiff(_draft, ws.Draft, releasedIds))
+            {
+                var slaveSession = Sessions.TryGet(sessionId) ?? Sessions.DefaultOwner;
+                _draft = ClipLockManager.MergeClipSubset(_draft, ws.Draft, releasedIds);
+                MergeNewAssetsFromSlave(ws.Assets);
+                _preview = null;
+                Advance();
+                var combinedChange = EnsureSlaveChangeAttribution(
+                    change ?? BuildLockCommitChange(released, slaveSession),
+                    slaveSession);
+                await CommitUnlockedClipsAsync(releasedIds, combinedChange).ConfigureAwait(false);
+                return new() { Locks = ClipLocks.List(), Version = Version(true), SnapshotCommitted = true };
+            }
+            return new() { Locks = ClipLocks.List(), Version = Version(), SnapshotCommitted = false };
+        }
+
         var dirtyReleased = released.Where(l => l.Dirty).ToList();
         if (dirtyReleased.Count == 0)
             return new() { Locks = ClipLocks.List(), Version = Version(), SnapshotCommitted = false };
 
         var committingIds = dirtyReleased.Select(l => l.ClipId).ToHashSet();
-        var combinedChange = change ?? BuildLockCommitChange(dirtyReleased, Sessions.TryGet(sessionId) ?? Sessions.DefaultOwner);
-        await CommitUnlockedClipsAsync(committingIds, combinedChange).ConfigureAwait(false);
+        var mainChange = change ?? BuildLockCommitChange(dirtyReleased, Sessions.TryGet(sessionId) ?? Sessions.DefaultOwner);
+        await CommitUnlockedClipsAsync(committingIds, mainChange).ConfigureAwait(false);
         return new() { Locks = ClipLocks.List(), Version = Version(true), SnapshotCommitted = true };
     }
 
     internal bool RollbackAndReleaseSessionLocks(Guid sessionId)
     {
         bool hadLocks = ClipLocks.HeldBy(sessionId).Count > 0;
+        bool hadSlaveWorkspace = _slaveWorkspaces.Remove(sessionId);
         if (_storage is null)
         {
             ClipLocks.ReleaseAllForSession(sessionId, rollback: false);
@@ -557,6 +708,8 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         }
         var toRollback = ClipLocks.ReleaseAllForSession(sessionId, rollback: true);
         if (hadLocks) _lockRevision++;
+        if (hadSlaveWorkspace)
+            return toRollback.Count > 0 || hadLocks;
         if (toRollback.Count == 0) return false;
         ClipLocks.ApplyBaselines(_draft, toRollback);
         _preview = null;
@@ -565,7 +718,84 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         return true;
     }
 
-    private async Task CommitUnlockedClipsAsync(IReadOnlySet<Guid> committingClipIds, EditingChange change)
+    private void MergeNewAssetsFromSlave(List<AssetItem> slaveAssets)
+    {
+        if (slaveAssets.Count == 0) return;
+        var existingIds = _assets.Where(a => !string.IsNullOrWhiteSpace(a.AssetId))
+            .Select(a => a.AssetId!)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var asset in slaveAssets)
+        {
+            if (!string.IsNullOrWhiteSpace(asset.AssetId) && existingIds.Add(asset.AssetId!))
+                _assets.Add(Decode<AssetItem>(Encode(asset)));
+        }
+    }
+
+    private async Task<bool> ReplaySlaveHistoryToMainAsync(
+        EditingSessionRegistry.SessionRecord slaveSession,
+        SlaveProjectWorkspace workspace,
+        IReadOnlySet<Guid> committingClipIds,
+        EditingChange? overrideChange)
+    {
+        var path = workspace.History.GetPathFromRootToCurrent();
+        bool committedAny = false;
+        for (int i = 1; i < path.Count; i++)
+        {
+            var node = path[i];
+            if (!ClipLockManager.HasClipSubsetDiff(_draft, node.Draft, committingClipIds))
+                continue;
+
+            _draft = ClipLockManager.MergeClipSubset(_draft, node.Draft, committingClipIds);
+            MergeNewAssetsFromSlave(node.Assets);
+            _preview = null;
+            Advance();
+
+            var stepChange = new EditingChange
+            {
+                ChangeReason = !string.IsNullOrWhiteSpace(node.ChangeReason) ? node.ChangeReason : (overrideChange?.ChangeReason ?? "Commit locked clip"),
+                Detail = node.DetailedChangeReason,
+                Operator = (int)node.Operator,
+                OperatorName = !string.IsNullOrWhiteSpace(node.OperatorName) ? node.OperatorName : slaveSession.DisplayName,
+                UserId = node.UserId != Guid.Empty ? node.UserId : slaveSession.UserId,
+                UserName = !string.IsNullOrWhiteSpace(node.UserName) ? node.UserName : slaveSession.DisplayName,
+            };
+
+            await CommitUnlockedClipsAsync(
+                committingClipIds,
+                stepChange,
+                rpcDomain: string.IsNullOrWhiteSpace(node.RpcDomain) ? HistoryDomains.LockCommit : node.RpcDomain,
+                rpcOperation: string.IsNullOrWhiteSpace(node.RpcOperation) ? "ReleaseClipLocks" : node.RpcOperation).ConfigureAwait(false);
+            committedAny = true;
+        }
+
+        if (ClipLockManager.HasClipSubsetDiff(_draft, workspace.Draft, committingClipIds))
+        {
+            _draft = ClipLockManager.MergeClipSubset(_draft, workspace.Draft, committingClipIds);
+            MergeNewAssetsFromSlave(workspace.Assets);
+            _preview = null;
+            Advance();
+            var finalChange = EnsureSlaveChangeAttribution(
+                overrideChange ?? new() { ChangeReason = "Commit locked clips" },
+                slaveSession);
+            await CommitUnlockedClipsAsync(committingClipIds, finalChange).ConfigureAwait(false);
+            committedAny = true;
+        }
+
+        return committedAny;
+    }
+
+    private static EditingChange EnsureSlaveChangeAttribution(EditingChange change, EditingSessionRegistry.SessionRecord slaveSession) => new()
+    {
+        ChangeReason = change.ChangeReason,
+        Detail = change.Detail,
+        Operator = change.Operator != 0 ? change.Operator : (int)ClipChangeOperatorKind.ExternalRPC,
+        OperatorName = !string.IsNullOrWhiteSpace(change.OperatorName) ? change.OperatorName : slaveSession.DisplayName,
+        UserId = change.UserId != Guid.Empty ? change.UserId : slaveSession.UserId,
+        UserName = !string.IsNullOrWhiteSpace(change.UserName) ? change.UserName : slaveSession.DisplayName,
+    };
+
+    private async Task CommitUnlockedClipsAsync(IReadOnlySet<Guid> committingClipIds, EditingChange change,
+        string rpcDomain = HistoryDomains.LockCommit, string rpcOperation = "ReleaseClipLocks")
     {
         var hadScheduledSave = _scheduledSave is not null;
         var hadScheduledAutoSave = _scheduledAutoSave is not null;
@@ -575,7 +805,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         try
         {
             await SaveCoreAsync(noSlot: false, committingClipIds: committingClipIds, snapshotChangeOverride: change,
-                rpcDomain: HistoryDomains.LockCommit, rpcOperation: "ReleaseClipLocks").ConfigureAwait(false);
+                rpcDomain: rpcDomain, rpcOperation: rpcOperation).ConfigureAwait(false);
         }
         finally
         {
@@ -600,7 +830,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
             Detail = detail,
             Operator = lastChange?.Operator ?? (int)ClipChangeOperatorKind.ExternalRPC,
             OperatorName = !string.IsNullOrWhiteSpace(lastChange?.OperatorName) ? lastChange.OperatorName : caller.DisplayName,
-            UserId = lastChange?.UserId ?? caller.SessionId,
+            UserId = lastChange is { UserId: var uid } && uid != Guid.Empty ? uid : caller.UserId,
             UserName = !string.IsNullOrWhiteSpace(lastChange?.UserName) ? lastChange.UserName : caller.DisplayName,
         };
     }
@@ -611,20 +841,55 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         ContentRevision = _contentRevision, Resumed = _resumedSession, LockRevision = _lockRevision
     };
 
-    internal EditingRevision GetRevision()
+    private EditingRevision Version(EditingSessionRegistry.SessionRecord? caller, bool changed = false)
+    {
+        if (caller is { Role: EditingSessionRole.Slave })
+        {
+            var ws = GetOrCreateSlaveWorkspace(caller);
+            return new()
+            {
+                SessionId = _sessionId,
+                Revision = ws.Revision,
+                SnapshotId = ws.Draft.SnapshotID,
+                IsDirty = ClipLocks.HasDirtyHeldBy(caller.SessionId) || ws.HasShadowEdits,
+                Changed = changed,
+                ContentRevision = ws.ContentRevision,
+                Resumed = false,
+                LockRevision = _lockRevision,
+            };
+        }
+        return Version(changed);
+    }
+
+    internal EditingRevision GetRevision(EditingSessionRegistry.SessionRecord? caller = null)
     {
         RequireProject();
         RefreshGlobalAssetRevision();
-        return Version();
+        return Version(caller);
     }
 
-    internal EditingProjectState GetState(bool changed = false)
+    internal EditingProjectState GetState(bool changed = false) => GetState(null, changed);
+
+    internal EditingProjectState GetState(EditingSessionRegistry.SessionRecord? caller, bool changed = false)
     {
         RequireProject();
+        if (caller is { Role: EditingSessionRole.Slave })
+        {
+            var ws = GetOrCreateSlaveWorkspace(caller);
+            return new()
+            {
+                ProjectJson = Encode(ws.Project),
+                TimelineJson = Encode(ws.Draft),
+                AssetsJson = Encode(ws.Assets),
+                Version = Version(caller, changed),
+                ProjectRoot = _storage!.Root,
+            };
+        }
         return new() { ProjectJson = Encode(_project), TimelineJson = Encode(_draft), AssetsJson = Encode(_assets), Version = Version(changed), ProjectRoot = _storage!.Root };
     }
 
-    internal RenderProjectStateResponse GetRenderState(RenderProjectStateRequest request, CancellationToken ct)
+    internal RenderProjectStateResponse GetRenderState(RenderProjectStateRequest request, CancellationToken ct,
+        EditingSessionRegistry.SessionRecord? caller = null)
     {
         RequireProject();
         RefreshGlobalAssetRevision();
@@ -632,6 +897,30 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
             ProjectOpenLock.Canonicalize(request.ProjectRoot), ProjectOpenLock.PathComparison))
             || request.SessionId != Guid.Empty && request.SessionId != _sessionId)
             throw new KeyNotFoundException("The editing session has changed.");
+
+        if (caller is { Role: EditingSessionRole.Slave })
+        {
+            var ws = GetOrCreateSlaveWorkspace(caller);
+            if (ws.Revision < request.MinimumRevision)
+                throw new InvalidOperationException("The requested editing revision is unavailable.");
+            bool slaveUnchanged = request.KnownRevision == ws.Revision;
+            if (slaveUnchanged && !request.IncludeMedia)
+                return new() { SessionId = _sessionId, Revision = ws.Revision };
+
+            var (sProject, sDraft, sAssets) = ws.Preview ?? (ws.Project, ws.Draft, ws.Assets);
+            var sDuration = (ws.Preview is null ? ws.RenderDuration : ws.PreviewDuration) ?? sDraft.Duration;
+            var slaveState = ws.RenderState ??= BuildRenderState(sProject, sDraft, sAssets, ws.Revision, sDuration, ws.GlobalAssets);
+            if (!request.IncludeMedia) return slaveState;
+            var sMedia = BuildRenderMedia(sDraft, slaveState.Assets, ct);
+            return new()
+            {
+                SessionId = _sessionId, Revision = ws.Revision,
+                ProjectJson = slaveUnchanged ? "" : slaveState.ProjectJson, TimelineJson = slaveUnchanged ? "" : slaveState.TimelineJson,
+                Media = sMedia,
+                CachedMedia = request.PreferLocalMedia ? BuildLocalCachedMedia(sMedia) : null,
+            };
+        }
+
         if (_revision < request.MinimumRevision)
             throw new InvalidOperationException("The requested editing revision is unavailable.");
         bool unchanged = request.KnownRevision == _revision;
@@ -639,7 +928,8 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
             return new() { SessionId = _sessionId, Revision = _revision };
 
         var (project, draft, assets) = _preview ?? (_project, _draft, _assets);
-        var state = _renderState ??= BuildRenderState(project, draft, assets);
+        var duration = (_preview is null ? _renderDuration : _previewDuration) ?? draft.Duration;
+        var state = _renderState ??= BuildRenderState(project, draft, assets, _revision, duration, _globalAssets);
         if (!request.IncludeMedia) return state;
         var media = BuildRenderMedia(draft, state.Assets, ct);
         return new()
@@ -665,17 +955,17 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         return cached;
     }
 
-    private RenderProjectStateResponse BuildRenderState(ProjectJSONStructure project, DraftStructureJSON draft, List<AssetItem> assets)
+    private RenderProjectStateResponse BuildRenderState(ProjectJSONStructure project, DraftStructureJSON draft, List<AssetItem> assets,
+        long revision, uint duration, List<AssetPathEntry> extraGlobalAssets)
     {
         var clips = draft.Clips.Where(c => c.ClipType != ClipMode.MarkingClip
             || string.Equals(c.TypeName, "RenderOutputClip", StringComparison.Ordinal)).ToArray();
-        var duration = (_preview is null ? _renderDuration : _previewDuration) ?? draft.Duration;
         var projectPaths = assets.Where(a => !string.IsNullOrWhiteSpace(a.AssetId))
             .ToDictionary(a => a.AssetId!,
                 a => !string.IsNullOrWhiteSpace(a.Path) ? a.Path!
                     : !string.IsNullOrWhiteSpace(a.FilePayloadId) ? FilePayloadReference.CreatePath(a.FilePayloadId!) : string.Empty,
                 StringComparer.Ordinal);
-        var globalAssets = _globalAssets;
+        var globalAssets = extraGlobalAssets;
         if (_assetLibrary is not null)
             globalAssets = _assetLibrary.ReadGlobalAssets()
                 .Where(a => !string.IsNullOrWhiteSpace(a.AssetId) && !string.IsNullOrWhiteSpace(a.Path))
@@ -685,7 +975,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
                 .ToList();
         return new()
         {
-            SessionId = _sessionId, Revision = _revision, ProjectJson = Encode(project),
+            SessionId = _sessionId, Revision = revision, ProjectJson = Encode(project),
             TimelineJson = Encode(new DraftStructureJSON
             {
                 Clips = clips, SoundTracks = draft.SoundTracks, Duration = duration, AudioDuration = draft.AudioDuration,
@@ -709,8 +999,11 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         _renderState = null;
     }
 
-    private (ProjectJSONStructure Project, DraftStructureJSON Draft, List<AssetItem> Assets) DecodeDraft(ApplyDraftStateRequest request, bool validateLengths)
+    private (ProjectJSONStructure Project, DraftStructureJSON Draft, List<AssetItem> Assets) DecodeDraft(ApplyDraftStateRequest request, bool validateLengths,
+        ProjectJSONStructure? baseProject = null, DraftStructureJSON? baseDraft = null)
     {
+        var refProject = baseProject ?? _project;
+        var refDraft = baseDraft ?? _draft;
         var draft = Decode<DraftStructureJSON>(request.TimelineJson);
         if (draft.Clips is null || draft.SoundTracks is null) throw new InvalidDataException("Invalid timeline collections.");
         if (draft.Clips.Any(c => c is null) || draft.Clips.Select(c => c.Id).Distinct().Count() != draft.Clips.Length
@@ -728,18 +1021,18 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
                 if (clip.Maximum > 0 && clip.Length > clip.Maximum)
                     throw new ArgumentException($"Clip {clip.Id} has an invalid length of {clip.Length} frames, larger than its source ({clip.Maximum}).");
         }
-        var project = string.IsNullOrEmpty(request.ProjectJson) ? _project : Decode<ProjectJSONStructure>(request.ProjectJson);
+        var project = string.IsNullOrEmpty(request.ProjectJson) ? refProject : Decode<ProjectJSONStructure>(request.ProjectJson);
         var assets = Decode<List<AssetItem>>(request.AssetsJson);
         _ = assets.Where(a => a.AssetId is not null).ToDictionary(a => a.AssetId!);
-        project.SnapshotIDMapping = _project.SnapshotIDMapping;
-        project.LastSnapshotID = _draft.SnapshotID;
-        project.NormallyExited = _project.NormallyExited;
-        if (_project.ProjectUniqueId != Guid.Empty && project.ProjectUniqueId == Guid.Empty)
-            project.ProjectUniqueId = _project.ProjectUniqueId;
-        if (_project.ProjectUniqueId != Guid.Empty && project.ProjectUniqueId != _project.ProjectUniqueId)
+        project.SnapshotIDMapping = refProject.SnapshotIDMapping;
+        project.LastSnapshotID = refDraft.SnapshotID;
+        project.NormallyExited = refProject.NormallyExited;
+        if (refProject.ProjectUniqueId != Guid.Empty && project.ProjectUniqueId == Guid.Empty)
+            project.ProjectUniqueId = refProject.ProjectUniqueId;
+        if (refProject.ProjectUniqueId != Guid.Empty && project.ProjectUniqueId != refProject.ProjectUniqueId)
             throw new ArgumentException("The project ID cannot change.");
-        _current?.CopyTo(draft);
-        draft.SnapshotID = _draft.SnapshotID;
+        if (baseDraft is null) _current?.CopyTo(draft);
+        draft.SnapshotID = refDraft.SnapshotID;
         return (project, draft, assets);
     }
 
@@ -820,10 +1113,59 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         Advance();
     }
 
-    internal EditingRevision Apply(ApplyDraftStateRequest request, EditingSessionRegistry.SessionRecord? caller = null)
+    private static bool IsHistoryNeutralChange(
+        ProjectJSONStructure beforeProject, DraftStructureJSON beforeDraft, List<AssetItem> beforeAssets,
+        ProjectJSONStructure afterProject, DraftStructureJSON afterDraft, List<AssetItem> afterAssets)
+    {
+        var beforeState = new HistoryMaterializedState
+        {
+            Project = HistoryProjectMetadata.Capture(beforeProject, beforeDraft),
+            Timeline = beforeDraft,
+            Assets = beforeAssets,
+            Resources = []
+        };
+        var afterState = new HistoryMaterializedState
+        {
+            Project = HistoryProjectMetadata.Capture(afterProject, afterDraft),
+            Timeline = afterDraft,
+            Assets = afterAssets,
+            Resources = []
+        };
+        return !ProjectHistoryPatchCodec.HasStateChanges(beforeState, afterState);
+    }
+
+    private static bool ProjectPropertiesChanged(ProjectJSONStructure before, ProjectJSONStructure after)
+        => !DictionaryEquals(before.Properties, after.Properties)
+            || !DictionaryEquals(before.UserDefinedProperties, after.UserDefinedProperties);
+
+    private static bool DictionaryEquals(Dictionary<string, string>? left, Dictionary<string, string>? right)
+    {
+        var l = left ?? [];
+        var r = right ?? [];
+        if (l.Count != r.Count) return false;
+        foreach (var (k, v) in l)
+            if (!r.TryGetValue(k, out var rv) || !string.Equals(v, rv, StringComparison.Ordinal))
+                return false;
+        return true;
+    }
+
+    private async Task WriteProjectMetadataDirectlyAsync(bool updateContentRevision)
+    {
+        var storage = _storage!;
+        _project.LastSnapshotID = _draft.SnapshotID;
+        _project.LastChanged = DateTime.Now;
+        if (_project.ProjectUniqueId == Guid.Empty) _project.ProjectUniqueId = Guid.NewGuid();
+        await storage.WriteProjectAsync(_project).ConfigureAwait(false);
+        Advance(contentChanged: updateContentRevision);
+    }
+
+    internal async Task<EditingRevision> ApplyAsync(ApplyDraftStateRequest request, EditingSessionRegistry.SessionRecord? caller = null,
+        string rpcDomain = HistoryDomains.Timeline, string rpcOperation = "ApplyDraftState")
     {
         RequireProject();
         var effectiveCaller = caller ?? Sessions.DefaultOwner;
+        if (effectiveCaller.Role == EditingSessionRole.Slave)
+            return ApplySlave(request, effectiveCaller, rpcDomain, rpcOperation);
         if (_batch is not null)
         {
             if (request.BatchId != _batch.Id) throw new InvalidOperationException("An editing batch is being committed.");
@@ -859,6 +1201,17 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         {
             var diff = ClipLocks.ComputeDiff(_project, _draft, _assets, project, draft, assets);
             lockValidation = ClipLocks.ValidateAndClassify(effectiveCaller, diff, draft);
+            if (IsHistoryNeutralChange(_project, _draft, _assets, project, draft, assets)
+                && ProjectPropertiesChanged(_project, project))
+            {
+                _project.Properties = new(project.Properties);
+                _project.UserDefinedProperties = new(project.UserDefinedProperties);
+                _globalAssets = request.GlobalAssets;
+                _preview = null;
+                _lastApplySuppressedSnapshot = false;
+                await WriteProjectMetadataDirectlyAsync(updateContentRevision: true).ConfigureAwait(false);
+                return Version(true);
+            }
         }
         (_project, _draft, _assets) = (project, draft, assets);
         _globalAssets = request.GlobalAssets;
@@ -883,6 +1236,67 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
             }
         }
         return Version(true);
+    }
+
+    private EditingRevision ApplySlave(ApplyDraftStateRequest request, EditingSessionRegistry.SessionRecord caller,
+        string rpcDomain, string rpcOperation)
+    {
+        var ws = GetOrCreateSlaveWorkspace(caller);
+        if (request.PreviewOnly)
+        {
+            ws.Preview = DecodeDraft(request, validateLengths: false, baseProject: ws.Project, baseDraft: ws.Draft);
+            ws.PreviewDuration = request.RenderDuration;
+            ws.GlobalAssets = request.GlobalAssets;
+            ws.Advance(contentChanged: false);
+            return Version(caller, true);
+        }
+        if (!request.NoSave) RequireWritable();
+        ProjectJSONStructure project;
+        DraftStructureJSON draft;
+        List<AssetItem> assets;
+        if (!request.NoSave && request.ScopedClipIds.Count > 0)
+        {
+            var incoming = DecodeDraft(request, validateLengths: false, baseProject: ws.Project, baseDraft: ws.Draft);
+            var scope = request.ScopedClipIds.Where(id => id != Guid.Empty).ToHashSet();
+            ValidateScopedClipLengths(incoming.Draft, request, scope);
+            project = ws.Project;
+            assets = ws.Assets;
+            draft = MergeScopedClips(ws.Draft, incoming.Draft, scope);
+        }
+        else
+        {
+            (project, draft, assets) = DecodeDraft(request, validateLengths: !request.NoSave, baseProject: ws.Project, baseDraft: ws.Draft);
+        }
+
+        ClipLockManager.EditValidation? lockValidation = null;
+        ClipLockManager.DraftDiff? diff = null;
+        if (!request.NoSave)
+        {
+            diff = ClipLocks.ComputeDiff(ws.Project, ws.Draft, ws.Assets, project, draft, assets);
+            lockValidation = ClipLocks.ValidateAndClassify(caller, diff, draft, allowShadowEdit: ws.ShadowEditEnabled);
+        }
+
+        ws.CommitLocalChange(
+            project, draft, assets,
+            request.GlobalAssets.Count > 0 ? request.GlobalAssets : ws.GlobalAssets,
+            request.RenderDuration,
+            request.Change,
+            rpcDomain,
+            rpcOperation,
+            touchedShadowClips: lockValidation is { ShadowTouchedIds.Count: > 0 });
+
+        if (!request.NoSave)
+        {
+            if (lockValidation is not null && ClipLocks.ApplyPostEditTracking(caller, lockValidation, ws.Draft, request.Change))
+                _lockRevision++;
+            // Propagate pure asset additions to Main so uploaded/imported project assets are immediately visible globally.
+            if (diff is { ResourceChanged: true, HasClipChanges: false })
+            {
+                MergeNewAssetsFromSlave(ws.Assets);
+                Advance();
+            }
+        }
+        return Version(caller, true);
     }
 
     internal async Task FlushPendingSaveIfNeededAsync()
@@ -972,7 +1386,8 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
                         ScheduleSave(noSlot: true);
                         return;
                     }
-                    await SaveCoreAsync(noSlot).ConfigureAwait(false);
+                    await SaveCoreAsync(noSlot, rpcDomain: _pendingRpcDomain, rpcOperation: _pendingRpcOperation,
+                        rpcParametersSummary: _pendingRpcParams).ConfigureAwait(false);
                     if (noSlot) Cancel(ref _scheduledAutoSave);
                     else Cancel(ref _scheduledSave);
                     _pendingChange = null;
@@ -998,6 +1413,12 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
     {
         RequireWritable();
         var effectiveCaller = caller ?? Sessions.DefaultOwner;
+        if (effectiveCaller.Role == EditingSessionRole.Slave)
+        {
+            if (request.State is { } slaveState)
+                return ApplySlave(slaveState, effectiveCaller, HistoryDomains.Timeline, "SaveProject");
+            return Version(effectiveCaller);
+        }
         if (_batch is not null) throw new InvalidOperationException("An editing batch is being committed.");
         if (request.PendingOnly && _scheduledSave is null && _pendingChange is null && _draft.SnapshotID != Guid.Empty)
         {
@@ -1024,6 +1445,17 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
             }
             var diff = ClipLocks.ComputeDiff(_project, _draft, _assets, project, draft, assets);
             var validation = ClipLocks.ValidateAndClassify(effectiveCaller, diff, draft);
+            if (!request.NoSlot && _scheduledSave is null && _pendingChange is null
+                && IsHistoryNeutralChange(_project, _draft, _assets, project, draft, assets)
+                && ProjectPropertiesChanged(_project, project))
+            {
+                _project.Properties = new(project.Properties);
+                _project.UserDefinedProperties = new(project.UserDefinedProperties);
+                _globalAssets = state.GlobalAssets;
+                _preview = null;
+                await WriteProjectMetadataDirectlyAsync(updateContentRevision: true).ConfigureAwait(false);
+                return Version(true);
+            }
             (_project, _draft, _assets) = (project, draft, assets);
             _globalAssets = state.GlobalAssets;
             _renderDuration = state.RenderDuration;
@@ -1123,7 +1555,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         if (project.ProjectUniqueId == Guid.Empty) project.ProjectUniqueId = Guid.NewGuid();
         if (noSlot) await storage.WriteTimelineAsync(storage.Root, draft, _assets).ConfigureAwait(false);
         await storage.WriteProjectAsync(project).ConfigureAwait(false);
-        if (noSlot && _draft.SnapshotID != Guid.Empty && history.HasDatabase)
+        if (noSlot && history.HasDatabase)
         {
             var ptr = history.RecordPointer(_draft.SnapshotID, ClipLocks.HasAnyDirtyLock);
             _current = ProjectSnapshotStore.CreateRecord(draft, $"node_{ptr.NodeId}", ptr.IsDirty);
@@ -1132,9 +1564,11 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         Advance(contentChanged: false);
     }
 
-    internal HistoryGraphResponse GetHistory()
+    internal HistoryGraphResponse GetHistory(EditingSessionRegistry.SessionRecord? caller = null)
     {
         RequireProject();
+        if (caller is { Role: EditingSessionRole.Slave })
+            return GetOrCreateSlaveWorkspace(caller).History.GetGraph();
         if (_history!.HasDatabase) return _history.GetGraph(_draft.SnapshotID);
         return ProjectHistoryStore.ReadLegacyGraph(_storage!.Root, _project);
     }
@@ -1144,20 +1578,35 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
     {
         RequireProject();
         var effectiveCaller = caller ?? Sessions.DefaultOwner;
+        if (effectiveCaller.Role == EditingSessionRole.Slave)
+        {
+            var ws = GetOrCreateSlaveWorkspace(effectiveCaller);
+            if (!ws.Navigate(operation, snapshotId))
+                return Version(effectiveCaller);
+            if (ClipLocks.RecomputeSessionLockDirtyState(effectiveCaller.SessionId, ws.Draft, _draft))
+                _lockRevision++;
+            return Version(effectiveCaller, true);
+        }
         RequireMaster(effectiveCaller, "navigate project history");
         if (ClipLocks.HasAnyLock) throw ClipLocks.CreateAnyLockConflictException("navigate project history");
         if (_batch is not null) throw new InvalidOperationException("An editing batch is being committed.");
         var history = _history!;
         if (!history.HasDatabase) throw new InvalidOperationException("Project history migration must finish before navigating history.");
         var current = _draft.SnapshotID;
-        if (operation == EditingOperation.Undo) snapshotId = history.Previous(current);
-        if (operation == EditingOperation.Redo) snapshotId = history.Next(current);
-        if (snapshotId == Guid.Empty && operation == EditingOperation.RestoreSnapshot)
-            throw new ArgumentException("SnapshotId is required.");
-        if (snapshotId == Guid.Empty || snapshotId == current) return Version();
-        if (!history.Exists(snapshotId)) throw new KeyNotFoundException("Project history snapshot not found.");
+        Guid? resolvedTarget = operation switch
+        {
+            EditingOperation.Undo => history.Previous(current),
+            EditingOperation.Redo => history.Next(current) is var next && next != Guid.Empty ? next : null,
+            EditingOperation.RestoreSnapshot => snapshotId,
+            _ => null
+        };
+        if (resolvedTarget is not { } targetId) return Version();
+        bool hasUncommittedOriginContent = targetId == ProjectHistoryService.OriginSnapshotId
+            && ((_draft.Clips?.Length ?? 0) > 0 || (_draft.SoundTracks?.Length ?? 0) > 0 || _assets.Count > 0 || _lastResources.Count > 0);
+        if (targetId == current && !hasUncommittedOriginContent) return Version();
+        if (!history.Exists(targetId)) throw new KeyNotFoundException("Project history snapshot not found.");
 
-        var state = history.MaterializeState(snapshotId, current, BuildCurrentMaterializedState());
+        var state = history.MaterializeState(targetId, current, BuildCurrentMaterializedState(), projectOverride: _project);
         if (_resources is not null && !_readOnly && history.Database is not null)
         {
             ProjectHistoryResourceFiles.SwitchResourceStateTo(_storage!.Root, history.HistoryRoot, history.Database, state.Resources);
@@ -1166,23 +1615,23 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
 
         if (!_readOnly)
         {
-            var ptr = history.RecordPointer(snapshotId, true);
+            var ptr = history.RecordPointer(targetId, true);
             _current = ProjectSnapshotStore.CreateRecord(state.Timeline, $"node_{ptr.NodeId}", true);
         }
         else
         {
-            _current = ProjectSnapshotStore.CreateRecord(state.Timeline, $"node_{snapshotId}", false);
+            _current = ProjectSnapshotStore.CreateRecord(state.Timeline, $"node_{targetId}", false);
         }
         CancelScheduledSave();
         _pendingChange = null;
         state.Project.ApplyTo(_project);
-        _project.LastSnapshotID = snapshotId;
+        _project.LastSnapshotID = targetId;
         _project.NormallyExited = false;
         _draft = state.Timeline;
         _assets = state.Assets;
         _lastResources = state.Resources.Select(r => r.Clone()).ToList();
         _lastResourceRevision = state.ResourceRevision;
-        _lastCommittedNodeId = snapshotId;
+        _lastCommittedNodeId = targetId;
         _lastCommittedState = state.DeepClone();
         _preview = null;
         _renderDuration = null;
@@ -1213,6 +1662,17 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         if (_batch?.Id == request.BatchId) return Version();
         if (request.BatchId == Guid.Empty || _batch is not null || _history!.Exists(request.BatchId))
             throw new ArgumentException("Invalid editing batch.");
+        var (nextProject, nextDraft, nextAssets) = DecodeDraft(request, validateLengths: true);
+        if (IsHistoryNeutralChange(_project, _draft, _assets, nextProject, nextDraft, nextAssets)
+            && ProjectPropertiesChanged(_project, nextProject))
+        {
+            _project.Properties = new(nextProject.Properties);
+            _project.UserDefinedProperties = new(nextProject.UserDefinedProperties);
+            _globalAssets = request.GlobalAssets;
+            _preview = null;
+            await WriteProjectMetadataDirectlyAsync(updateContentRevision: true).ConfigureAwait(false);
+            return Version(true);
+        }
         var oldProject = Decode<ProjectJSONStructure>(Encode(_project));
         _batch = new(request.BatchId, oldProject, _draft, _assets,
             _lastResources.Select(r => r.Clone()).ToList(), _lastResourceRevision,

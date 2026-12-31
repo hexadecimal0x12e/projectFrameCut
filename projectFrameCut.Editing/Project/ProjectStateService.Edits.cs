@@ -142,6 +142,45 @@ internal sealed partial class ProjectStateService
         if (request.Kind is ProjectEditKind.SetSettings or ProjectEditKind.SetTrackMuted or ProjectEditKind.RemoveTrack)
             RequireMaster(effectiveCaller, $"execute {request.Kind}");
         if (_projectEditBatch is not null || _batch is not null) throw new InvalidOperationException("A project batch is active.");
+
+        if (effectiveCaller.Role == EditingSessionRole.Slave)
+        {
+            var ws = GetOrCreateSlaveWorkspace(effectiveCaller);
+            if (request.SessionId != Guid.Empty && request.SessionId != _sessionId
+                || request.ExpectedRevision > 0
+                    && (request.ExpectedRevision > ws.Revision || request.ExpectedRevision < ws.LastContentRevision))
+                throw new RenderRpcException(new() { Code = RenderErrorCode.VersionConflict, Message = "The project revision has changed." });
+
+            var slaveEdit = CreateEditWorkspace(request.Basis, request.Tracks, sourceProject: ws.Project, sourceDraft: ws.Draft, sourceAssets: ws.Assets);
+            foreach (var clip in slaveEdit.Draft.Clips) TimelineEditing.NormalizeFrameSemantics(clip, slaveEdit.Project.TargetFrameRate);
+            if (NeedsWrappedSoundtracks(request.Kind)) slaveEdit.WrapSoundtracks();
+            var slaveValue = slaveEdit.Execute(request.Kind, parameters.RootElement, _storage!.Root, runtime, globalAssets, effects);
+            slaveEdit.NormalizeSoundtracks();
+            var slaveUpdated = slaveEdit.Capture(request.Change ?? request.Basis?.Change, runtime);
+            slaveUpdated.GlobalAssets = request.Basis?.GlobalAssets ?? ws.GlobalAssets;
+            var (slaveNextProject, slaveNextDraft, slaveNextAssets) = DecodeDraft(slaveUpdated, validateLengths: true, baseProject: ws.Project, baseDraft: ws.Draft);
+            var slaveDiff = ClipLocks.ComputeDiff(ws.Project, ws.Draft, ws.Assets, slaveNextProject, slaveNextDraft, slaveNextAssets);
+            _ = ClipLocks.ValidateAndClassify(effectiveCaller, slaveDiff, slaveNextDraft, allowShadowEdit: ws.ShadowEditEnabled);
+            var slaveCopied = await CopyProjectEditFilesAsync(slaveEdit, ct).ConfigureAwait(false);
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                var slaveDomain = request.Kind switch
+                {
+                    ProjectEditKind.SetSettings => HistoryDomains.Project,
+                    ProjectEditKind.ImportProjectAsset or ProjectEditKind.RemoveProjectAsset or ProjectEditKind.RelinkAsset => HistoryDomains.Asset,
+                    _ => HistoryDomains.Timeline
+                };
+                await ApplyAsync(slaveUpdated, effectiveCaller, slaveDomain, $"ExecuteProjectEdit.{request.Kind}").ConfigureAwait(false);
+            }
+            catch
+            {
+                DeleteProjectEditFiles(slaveCopied);
+                throw;
+            }
+            return new() { State = GetState(effectiveCaller, true), Tracks = slaveEdit.Tracks.Order().ToList(), ResultJson = Encode(slaveValue) };
+        }
+
         if (request.SessionId != Guid.Empty && request.SessionId != _sessionId
             || request.ExpectedRevision > 0
                 && (request.ExpectedRevision > _revision || request.ExpectedRevision < _lastContentRevision)
@@ -151,9 +190,7 @@ internal sealed partial class ProjectStateService
         await FlushPendingSaveIfNeededAsync().ConfigureAwait(false);
         var edit = CreateEditWorkspace(request.Basis, request.Tracks);
         foreach (var clip in edit.Draft.Clips) TimelineEditing.NormalizeFrameSemantics(clip, edit.Project.TargetFrameRate);
-        if (request.Kind is ProjectEditKind.SplitClip or ProjectEditKind.PatchClip or ProjectEditKind.RemoveClip
-            or ProjectEditKind.JoinClips or ProjectEditKind.UngroupClips or ProjectEditKind.SetEffectGraph)
-            edit.WrapSoundtracks();
+        if (NeedsWrappedSoundtracks(request.Kind)) edit.WrapSoundtracks();
         var value = edit.Execute(request.Kind, parameters.RootElement, _storage!.Root, runtime, globalAssets, effects);
         edit.NormalizeSoundtracks();
         var updated = edit.Capture(request.Change ?? request.Basis?.Change, runtime);
@@ -161,11 +198,21 @@ internal sealed partial class ProjectStateService
         var (nextProject, nextDraft, nextAssets) = DecodeDraft(updated, validateLengths: true);
         var diff = ClipLocks.ComputeDiff(_project, _draft, _assets, nextProject, nextDraft, nextAssets);
         _ = ClipLocks.ValidateAndClassify(effectiveCaller, diff, nextDraft);
+        if (IsHistoryNeutralChange(_project, _draft, _assets, nextProject, nextDraft, nextAssets)
+            && ProjectPropertiesChanged(_project, nextProject))
+        {
+            _project.Properties = new(nextProject.Properties);
+            _project.UserDefinedProperties = new(nextProject.UserDefinedProperties);
+            _globalAssets = updated.GlobalAssets;
+            _preview = null;
+            await WriteProjectMetadataDirectlyAsync(updateContentRevision: true).ConfigureAwait(false);
+            return new() { State = GetState(true), Tracks = edit.Tracks.Order().ToList(), ResultJson = Encode(value) };
+        }
         var copied = await CopyProjectEditFilesAsync(edit, ct).ConfigureAwait(false);
         try
         {
             ct.ThrowIfCancellationRequested();
-            Apply(updated, effectiveCaller);
+            await ApplyAsync(updated, effectiveCaller).ConfigureAwait(false);
             if (!_lastApplySuppressedSnapshot)
             {
                 CancelScheduledSave();
@@ -189,15 +236,19 @@ internal sealed partial class ProjectStateService
     }
 
     private ProjectEditWorkspace CreateEditWorkspace(ApplyDraftStateRequest? basis, IEnumerable<int> tracks,
-        Dictionary<string, string>? pendingFiles = null)
+        Dictionary<string, string>? pendingFiles = null,
+        ProjectJSONStructure? sourceProject = null, DraftStructureJSON? sourceDraft = null, List<AssetItem>? sourceAssets = null)
     {
+        var refProject = sourceProject ?? _project;
+        var refDraft = sourceDraft ?? _draft;
+        var refAssets = sourceAssets ?? _assets;
         if (basis is not null)
         {
-            var (project, draft, assets) = DecodeDraft(basis, validateLengths: false);
+            var (project, draft, assets) = DecodeDraft(basis, validateLengths: false, baseProject: refProject, baseDraft: refDraft);
             return new(project, draft, assets, tracks, pendingFiles);
         }
-        return new(Decode<ProjectJSONStructure>(Encode(_project)), Decode<DraftStructureJSON>(Encode(_draft)),
-            Decode<List<AssetItem>>(Encode(_assets)), tracks, pendingFiles);
+        return new(Decode<ProjectJSONStructure>(Encode(refProject)), Decode<DraftStructureJSON>(Encode(refDraft)),
+            Decode<List<AssetItem>>(Encode(refAssets)), tracks, pendingFiles);
     }
 
     internal async Task<EffectPanelResponse> HandleEffectPanelAsync(EffectPanelRequest request, EffectEditingService effects, bool edit,
@@ -206,17 +257,27 @@ internal sealed partial class ProjectStateService
         if (request.ClipId == Guid.Empty) return effects.Handle(request);
         RequireProject();
         var effectiveCaller = caller ?? Sessions.DefaultOwner;
+        var slaveWs = effectiveCaller.Role == EditingSessionRole.Slave ? GetOrCreateSlaveWorkspace(effectiveCaller) : null;
         if (edit)
         {
             RequireWritable();
             if (_projectEditBatch is not null || _batch is not null) throw new InvalidOperationException("A project batch is active.");
-            ClipLocks.EnsureCanMutate(effectiveCaller, [request.ClipId], _draft, creating: false);
-            await FlushPendingSaveIfNeededAsync().ConfigureAwait(false);
+            if (slaveWs is not null)
+                ClipLocks.EnsureCanMutate(effectiveCaller, [request.ClipId], slaveWs.Draft, creating: false, allowShadowEdit: slaveWs.ShadowEditEnabled);
+            else
+            {
+                ClipLocks.EnsureCanMutate(effectiveCaller, [request.ClipId], _draft, creating: false);
+                await FlushPendingSaveIfNeededAsync().ConfigureAwait(false);
+            }
         }
         ResolveAssetState(request.Basis);
+        var srcProject = slaveWs?.Project ?? _project;
+        var srcDraft = slaveWs?.Draft ?? _draft;
+        var srcAssets = slaveWs?.Assets ?? _assets;
         var workspace = request.Basis is not null
-            ? CreateEditWorkspace(request.Basis, [])
-            : edit ? CreateEditWorkspace(null, []) : new ProjectEditWorkspace(_project, _draft, _assets, []);
+            ? CreateEditWorkspace(request.Basis, [], sourceProject: srcProject, sourceDraft: srcDraft, sourceAssets: srcAssets)
+            : edit ? CreateEditWorkspace(null, [], sourceProject: srcProject, sourceDraft: srcDraft, sourceAssets: srcAssets)
+                : new ProjectEditWorkspace(srcProject, srcDraft, srcAssets, []);
         var clip = workspace.Draft.Clips.FirstOrDefault(c => c.Id == request.ClipId);
         var audio = workspace.Draft.SoundTracks.FirstOrDefault(t => Guid.TryParse(t.Id, out var id) && id == request.ClipId);
         if (clip is null && audio is null)
@@ -234,20 +295,42 @@ internal sealed partial class ProjectStateService
         var updated = new ApplyDraftStateRequest
         {
             ProjectJson = Encode(workspace.Project), TimelineJson = Encode(workspace.Draft), AssetsJson = Encode(workspace.Assets),
-            GlobalAssets = request.Basis?.GlobalAssets ?? _globalAssets,
-            RenderDuration = request.Basis?.RenderDuration ?? _renderDuration,
+            GlobalAssets = request.Basis?.GlobalAssets ?? (slaveWs?.GlobalAssets ?? _globalAssets),
+            RenderDuration = request.Basis?.RenderDuration ?? (slaveWs?.RenderDuration ?? _renderDuration),
             Change = request.Basis?.Change
         };
-        response.Version = Apply(updated, effectiveCaller);
-        if (!_lastApplySuppressedSnapshot)
+        var action = ReadEffectAction(request.ActionJson);
+        var operation = action is null ? "ApplyClipEffectEdit" : $"ApplyClipEffectEdit.{action.Kind}";
+        response.Version = await ApplyAsync(updated, effectiveCaller, HistoryDomains.Timeline, operation).ConfigureAwait(false);
+        if (slaveWs is null && !_lastApplySuppressedSnapshot)
         {
+            var detail = action is null || action.ProviderId == Guid.Empty
+                ? request.ClipId.ToString("D")
+                : action.FieldId is { } field
+                    ? $"{request.ClipId:D}:{action.ProviderId:D}:{field}"
+                    : $"{request.ClipId:D}:{action.ProviderId:D}";
             CancelScheduledSave();
-            _pendingChange = updated.Change ?? new() { ChangeReason = "ApplyClipEffectEdit", Detail = request.ClipId.ToString("D") };
-            await SaveCoreAsync(noSlot: false, rpcDomain: HistoryDomains.Timeline, rpcOperation: "ApplyClipEffectEdit").ConfigureAwait(false);
+            _pendingChange = updated.Change ?? new() { ChangeReason = operation, Detail = detail };
+            await SaveCoreAsync(noSlot: false, rpcDomain: HistoryDomains.Timeline, rpcOperation: operation).ConfigureAwait(false);
             _pendingChange = null;
             response.Version = Version(true);
         }
         return response;
+    }
+
+    private static bool NeedsWrappedSoundtracks(ProjectEditKind kind) => kind switch
+    {
+        ProjectEditKind.SetSettings or ProjectEditKind.RemoveTrack or ProjectEditKind.SetTrackMuted
+            or ProjectEditKind.RelinkAsset or ProjectEditKind.SetVectorDefinition
+            or ProjectEditKind.ImportProjectAsset or ProjectEditKind.RemoveProjectAsset => false,
+        _ => true
+    };
+
+    private static EffectEditAction? ReadEffectAction(string? actionJson)
+    {
+        if (string.IsNullOrWhiteSpace(actionJson)) return null;
+        try { return JsonSerializer.Deserialize<EffectEditAction>(actionJson, EffectPanelSnapshot.JsonOptions); }
+        catch (JsonException) { return null; }
     }
 
     internal async Task<EffectStageCopyResponse> HandleEffectStageCopyAsync(EffectStageCopyRequest request, EffectEditingService effects,
@@ -256,13 +339,22 @@ internal sealed partial class ProjectStateService
         RequireProject();
         RequireWritable();
         var effectiveCaller = caller ?? Sessions.DefaultOwner;
+        var slaveWs = effectiveCaller.Role == EditingSessionRole.Slave ? GetOrCreateSlaveWorkspace(effectiveCaller) : null;
         if (_projectEditBatch is not null || _batch is not null) throw new InvalidOperationException("A project batch is active.");
-        ClipLocks.EnsureCanMutate(effectiveCaller, [request.TargetClipId], _draft, creating: false);
-        await FlushPendingSaveIfNeededAsync().ConfigureAwait(false);
+        if (slaveWs is not null)
+            ClipLocks.EnsureCanMutate(effectiveCaller, [request.TargetClipId], slaveWs.Draft, creating: false, allowShadowEdit: slaveWs.ShadowEditEnabled);
+        else
+        {
+            ClipLocks.EnsureCanMutate(effectiveCaller, [request.TargetClipId], _draft, creating: false);
+            await FlushPendingSaveIfNeededAsync().ConfigureAwait(false);
+        }
         ResolveAssetState(request.Basis);
+        var srcProject = slaveWs?.Project ?? _project;
+        var srcDraft = slaveWs?.Draft ?? _draft;
+        var srcAssets = slaveWs?.Assets ?? _assets;
         var workspace = request.Basis is not null
-            ? CreateEditWorkspace(request.Basis, [])
-            : CreateEditWorkspace(null, []);
+            ? CreateEditWorkspace(request.Basis, [], sourceProject: srcProject, sourceDraft: srcDraft, sourceAssets: srcAssets)
+            : CreateEditWorkspace(null, [], sourceProject: srcProject, sourceDraft: srcDraft, sourceAssets: srcAssets);
         var source = workspace.Draft.Clips.FirstOrDefault(c => c.Id == request.SourceClipId)
             ?? throw new KeyNotFoundException("Source clip not found.");
         var target = workspace.Draft.Clips.FirstOrDefault(c => c.Id == request.TargetClipId)
@@ -281,12 +373,12 @@ internal sealed partial class ProjectStateService
         var updated = new ApplyDraftStateRequest
         {
             ProjectJson = Encode(workspace.Project), TimelineJson = Encode(workspace.Draft), AssetsJson = Encode(workspace.Assets),
-            GlobalAssets = request.Basis?.GlobalAssets ?? _globalAssets,
-            RenderDuration = request.Basis?.RenderDuration ?? _renderDuration,
+            GlobalAssets = request.Basis?.GlobalAssets ?? (slaveWs?.GlobalAssets ?? _globalAssets),
+            RenderDuration = request.Basis?.RenderDuration ?? (slaveWs?.RenderDuration ?? _renderDuration),
             Change = request.Basis?.Change
         };
-        var version = Apply(updated, effectiveCaller);
-        if (!_lastApplySuppressedSnapshot)
+        var version = await ApplyAsync(updated, effectiveCaller, HistoryDomains.Timeline, "CopyClipEffectStage").ConfigureAwait(false);
+        if (slaveWs is null && !_lastApplySuppressedSnapshot)
         {
             CancelScheduledSave();
             _pendingChange = updated.Change ?? new() { ChangeReason = "CopyClipEffectStage", Detail = $"{request.SourceClipId:D}->{request.TargetClipId:D}" };

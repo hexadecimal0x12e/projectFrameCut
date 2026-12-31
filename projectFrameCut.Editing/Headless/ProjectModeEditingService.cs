@@ -3,18 +3,23 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using projectFrameCut.Drawing.Text.Entry;
-using projectFrameCut.Render.Effect;
-using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.RenderAPIBase.VectorContent;
 using projectFrameCut.Shared;
-using BindingDiagnostic = projectFrameCut.Render.Effect.EffectBindingHelper.BindingDiagnostic;
 
-namespace projectFrameCut.IntegratedAPIServer.Headless;
+namespace projectFrameCut.Editing;
 
 internal static class ProjectModeEditingService
 {
+    private sealed record BindingDiagnostic(Guid? ProviderId, string Code, string Message)
+    {
+        public string? FieldId { get; init; }
+    }
+
+    private readonly record struct ProgressKeyframeData(double Index, ClipPositionTuple Position);
+    private readonly record struct CropKeyframeData(double Index, int StartX, int StartY, int Width, int Height, float Angle = 0f);
+
     internal const string InternalPluginId = "projectFrameCut.Render.Plugins.InternalPluginBase";
     private const string VectorComponentsKey = "VectorCanvas.Components";
     private const string TextEntriesKey = "TextEntries";
@@ -155,7 +160,7 @@ internal static class ProjectModeEditingService
         ClipDraftDTO clip = FindClip(workspace.Draft, arguments);
         EnsureClipType(clip, ClipMode.VectorCanvasClip);
         var components = ReadVectorComponents(clip);
-        JsonElement component = NormalizeComponent(RequiredProperty(arguments, "component"), requireExistingId: false);
+        JsonElement component = NormalizeComponent(workspace, RequiredProperty(arguments, "component"), requireExistingId: false);
         components.Add(component);
         WriteVectorComponents(clip, components);
         return new { clipId = clip.Id, component };
@@ -168,7 +173,7 @@ internal static class ProjectModeEditingService
         Guid componentId = RequiredGuid(arguments, "componentId");
         var components = ReadVectorComponents(clip);
         int index = FindComponentIndex(components, componentId);
-        JsonElement replacement = NormalizeComponent(RequiredProperty(arguments, "component"), requireExistingId: false, componentId);
+        JsonElement replacement = NormalizeComponent(workspace, RequiredProperty(arguments, "component"), requireExistingId: false, componentId);
         components[index] = replacement;
         WriteVectorComponents(clip, components);
         return new { clipId = clip.Id, component = replacement };
@@ -192,7 +197,7 @@ internal static class ProjectModeEditingService
         EnsureClipType(clip, ClipMode.VectorCanvasClip);
         JsonElement source = RequiredProperty(arguments, "components");
         if (source.ValueKind != JsonValueKind.Array) throw new ArgumentException("'components' must be an array.");
-        var components = source.EnumerateArray().Select(item => NormalizeComponent(item, requireExistingId: false)).ToList();
+        var components = source.EnumerateArray().Select(item => NormalizeComponent(workspace, item, requireExistingId: false)).ToList();
         EnsureUniqueComponentIds(components);
         WriteVectorComponents(clip, components);
         return new { clipId = clip.Id, components, count = components.Count };
@@ -221,7 +226,7 @@ internal static class ProjectModeEditingService
     private static object EditEffectStep(TimelineProjectWorkspace workspace, JsonElement arguments)
     {
         var clip = FindClip(workspace.Draft, arguments);
-        var providers = RestoreProviders(clip, out _);
+        var providers = RestoreProviders(workspace, clip, out _);
         var provider = FindProvider(providers, RequiredGuid(arguments, "providerId")) as IKeyFramedEffectProvider
             ?? throw new ArgumentException("Provider does not support keyframes.");
         string kind = RequiredString(arguments, "kind");
@@ -238,7 +243,7 @@ internal static class ProjectModeEditingService
             if (add) provider.AddStep(step);
             else provider.UpdateStep(index, step);
         }
-        CommitProviders(clip, providers);
+        CommitProviders(workspace, clip, providers);
         Logger.Log($"{kind} updated keyframes on provider {provider.Id}, clip {clip.Id}.", "info");
         return DescribeEffectSteps(clip.Id, provider);
     }
@@ -246,9 +251,9 @@ internal static class ProjectModeEditingService
     private static object AddEffectProvider(TimelineProjectWorkspace workspace, JsonElement arguments)
     {
         ClipDraftDTO clip = FindClip(workspace.Draft, arguments);
-        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(clip, out _);
+        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(workspace, clip, out _);
         string typeName = RequiredString(arguments, "typeName");
-        var provider = ResolveProviderFactory(typeName)();
+        var provider = ResolveProviderFactory(workspace, typeName)();
         provider.Id = OptionalGuid(arguments, "providerId") ?? Guid.NewGuid();
         provider.Name = OptionalString(arguments, "name") ?? provider.Name;
         provider.Enabled = OptionalBoolean(arguments, "enabled") ?? true;
@@ -258,33 +263,33 @@ internal static class ProjectModeEditingService
         if (!providers.TryAdd(provider.Id, provider)) throw new ArgumentException($"Effect provider '{provider.Id}' already exists.");
         string autoConnect = OptionalString(arguments, "autoConnect") ?? "output";
         if (string.Equals(autoConnect, "output", StringComparison.OrdinalIgnoreCase))
-            EffectBindingHelper.AutoConnectProviderToOutput(providers, provider, ClipTarget(clip));
+            workspace.Runtime.AutoConnectProviderToOutput(providers, provider, ClipTarget(clip));
         else if (string.Equals(autoConnect, "input", StringComparison.OrdinalIgnoreCase))
-            EffectBindingHelper.AutoConnectProviderToInput(providers, provider);
+            workspace.Runtime.AutoConnectProviderToInput(providers, provider);
         else if (!string.Equals(autoConnect, "none", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("'autoConnect' must be output, input, or none.");
-        CommitProviders(clip, providers, allowIncompletePicturePath: string.Equals(autoConnect, "none", StringComparison.OrdinalIgnoreCase));
+        CommitProviders(workspace, clip, providers, allowIncompletePicturePath: string.Equals(autoConnect, "none", StringComparison.OrdinalIgnoreCase));
         return DescribeProvider(provider.TypeName, provider, providers);
     }
 
     private static object UpdateEffectProvider(TimelineProjectWorkspace workspace, JsonElement arguments)
     {
         ClipDraftDTO clip = FindClip(workspace.Draft, arguments);
-        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(clip, out _);
+        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(workspace, clip, out _);
         IEffectProvider provider = FindProvider(providers, RequiredGuid(arguments, "providerId"));
         if (arguments.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String) provider.Name = name.GetString()!;
         if (arguments.TryGetProperty("enabled", out var enabled) && enabled.ValueKind is JsonValueKind.True or JsonValueKind.False) provider.Enabled = enabled.GetBoolean();
         ApplyProviderFields(provider, OptionalObject(arguments, "fields"));
         ApplyProviderMetadata(provider, OptionalObject(arguments, "metadata"));
         ApplyProviderImplementType(provider, arguments);
-        CommitProviders(clip, providers);
+        CommitProviders(workspace, clip, providers);
         return DescribeProvider(provider.TypeName, provider, providers);
     }
 
     private static object RemoveEffectProvider(TimelineProjectWorkspace workspace, JsonElement arguments)
     {
         ClipDraftDTO clip = FindClip(workspace.Draft, arguments);
-        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(clip, out _);
+        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(workspace, clip, out _);
         Guid providerId = RequiredGuid(arguments, "providerId");
         IEffectProvider removedProvider = FindProvider(providers, providerId);
         string upstream = removedProvider.GetMainInputSource();
@@ -308,16 +313,16 @@ internal static class ProjectModeEditingService
                 && providers.TryGetValue(upstreamId, out var source) && source.TryGetOutputField(outputId, out _) && types.GetOutputType(source, outputId).IsContent()
                 ? upstreamId
                 : null;
-            EffectBindingHelper.SetFinalOutput(providers, replacementOutput, removedProvider.Stage, replacementOutput.HasValue ? outputId : null);
+            workspace.Runtime.SetFinalOutput(providers, replacementOutput, removedProvider.Stage, replacementOutput.HasValue ? outputId : null);
         }
-        CommitProviders(clip, providers, allowIncompletePicturePath: true);
-        return new { removed = true, providerId, diagnostics = ValidateProviderPorts(providers) };
+        CommitProviders(workspace, clip, providers, allowIncompletePicturePath: true);
+        return new { removed = true, providerId, diagnostics = ValidateProviderPorts(workspace, providers) };
     }
 
     private static object ConnectEffectProviderInput(TimelineProjectWorkspace workspace, JsonElement arguments)
     {
         ClipDraftDTO clip = FindClip(workspace.Draft, arguments);
-        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(clip, out _);
+        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(workspace, clip, out _);
         IEffectProvider target = FindProvider(providers, RequiredGuid(arguments, "providerId"));
         string source = ReadProviderBindingSource(arguments);
         if (string.Equals(source, "clip-input", StringComparison.OrdinalIgnoreCase)) source = IEffectProvider.InputAnchorGUID.ToString();
@@ -341,26 +346,26 @@ internal static class ProjectModeEditingService
                 throw new ArgumentException($"Provider '{sourceId}' cannot feed the primary input of '{target.Id}'.");
         }
         target.SetMainInputSource(source);
-        CommitProviders(clip, providers, allowIncompletePicturePath: true);
+        CommitProviders(workspace, clip, providers, allowIncompletePicturePath: true);
         return DescribeProvider(target.TypeName, target, providers);
     }
 
     private static object SetEffectProviderOutput(TimelineProjectWorkspace workspace, JsonElement arguments)
     {
         ClipDraftDTO clip = FindClip(workspace.Draft, arguments);
-        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(clip, out _);
+        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(workspace, clip, out _);
         Guid? providerId = OptionalGuid(arguments, "providerId");
         string? outputId = OptionalString(arguments, "outputId");
         if (providerId is null && outputId is not null) throw new ArgumentException("outputId requires providerId.");
-        EffectBindingHelper.SetFinalOutput(providers, providerId, EffectStage.Render, outputId);
-        CommitProviders(clip, providers, allowIncompletePicturePath: true);
+        workspace.Runtime.SetFinalOutput(providers, providerId, EffectStage.Render, outputId);
+        CommitProviders(workspace, clip, providers, allowIncompletePicturePath: true);
         return new { clipId = clip.Id, providerId, outputId };
     }
 
     private static object BindEffectProviderField(TimelineProjectWorkspace workspace, JsonElement arguments)
     {
         ClipDraftDTO clip = FindClip(workspace.Draft, arguments);
-        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(clip, out _);
+        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(workspace, clip, out _);
         IEffectProvider target = FindProvider(providers, RequiredGuid(arguments, "providerId"));
         string fieldId = RequiredString(arguments, "fieldId");
         string source = ReadProviderBindingSource(arguments);
@@ -391,19 +396,19 @@ internal static class ProjectModeEditingService
         if (!types.IsBindingCompatible(target, fieldId, source))
             throw new ArgumentException($"Port type '{sourceType}' cannot be bound to '{targetField.FieldType}'.");
         target.SetFieldBinding(fieldId, source);
-        CommitProviders(clip, providers);
+        CommitProviders(workspace, clip, providers);
         return DescribeProvider(target.TypeName, target, providers);
     }
 
     private static object UnbindEffectProviderField(TimelineProjectWorkspace workspace, JsonElement arguments)
     {
         ClipDraftDTO clip = FindClip(workspace.Draft, arguments);
-        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(clip, out _);
+        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(workspace, clip, out _);
         IEffectProvider provider = FindProvider(providers, RequiredGuid(arguments, "providerId"));
         string fieldId = RequiredString(arguments, "fieldId");
         provider.ClearFieldBinding(fieldId);
-        EffectBindingHelper.MaterializeFields(providers.Values);
-        CommitProviders(clip, providers);
+        workspace.Runtime.MaterializeFields(providers.Values);
+        CommitProviders(workspace, clip, providers);
         return DescribeProvider(provider.TypeName, provider, providers);
     }
 
@@ -411,10 +416,10 @@ internal static class ProjectModeEditingService
     {
         ClipDraftDTO clip = FindClip(workspace.Draft, arguments);
         EffectProviderJSONStructure[] structures = Required<EffectProviderJSONStructure[]>(arguments, "providers");
-        Dictionary<Guid, IEffectProvider> providers = EffectBindingHelper.MigrateToEffectProviders(structures, null, out var restoreDiagnostics);
+        Dictionary<Guid, IEffectProvider> providers = workspace.Runtime.RestoreProviders(structures, out var restoreDiagnostics);
         if (providers.Count != structures.Length)
             throw new ArgumentException("One or more effect providers could not be restored: " + string.Join(" ", restoreDiagnostics.Select(item => item.Message)));
-        CommitProviders(clip, providers);
+        CommitProviders(workspace, clip, providers);
         return new { clipId = clip.Id, providers = DescribeProviders(providers) };
     }
 
@@ -438,7 +443,7 @@ internal static class ProjectModeEditingService
     private static object SetLinearEffectAnimation(TimelineProjectWorkspace workspace, JsonElement arguments)
     {
         ClipDraftDTO clip = FindClip(workspace.Draft, arguments);
-        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(clip, out _);
+        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(workspace, clip, out _);
         IEffectProvider target = FindProvider(providers, RequiredGuid(arguments, "targetProviderId"));
         string fieldId = RequiredString(arguments, "fieldId");
         if (!target.Fields.TryGetValue(fieldId, out var targetField)) throw new KeyNotFoundException($"Field '{fieldId}' was not found.");
@@ -461,7 +466,7 @@ internal static class ProjectModeEditingService
         }
         else
         {
-            animation = ResolveProviderFactory("LinearAnimationValueProvider")();
+            animation = ResolveProviderFactory(workspace, "LinearAnimationValueProvider")();
             animation.Id = animationId;
             providers.Add(animation.Id, animation);
         }
@@ -473,7 +478,7 @@ internal static class ProjectModeEditingService
         });
         if (!ArePortTypesCompatible(animation.GetSingleOutputField()!.FieldType, targetField.FieldType)) throw new ArgumentException("The animation output is incompatible with the target field.");
         target.SetFieldBinding(fieldId, animation.Id.ToString());
-        CommitProviders(clip, providers);
+        CommitProviders(workspace, clip, providers);
         return new { target = DescribeProvider(target.TypeName, target, providers), animation = DescribeProvider(animation.TypeName, animation, providers) };
     }
 
@@ -481,7 +486,7 @@ internal static class ProjectModeEditingService
     {
         JsonElement keyframes = RequiredProperty(arguments, "keyframes");
         ValidateNormalizedIndexes(keyframes);
-        List<ProgressData> normalized = keyframes.Deserialize<List<ProgressData>>(JsonOptions)
+        List<ProgressKeyframeData> normalized = keyframes.Deserialize<List<ProgressKeyframeData>>(JsonOptions)
             ?? throw new ArgumentException("Invalid position keyframes.");
         return UpsertConvenienceProvider(workspace, arguments, "ProgressPlacer", new Dictionary<string, object?>(), updateSteps: provider =>
         {
@@ -505,7 +510,7 @@ internal static class ProjectModeEditingService
     {
         JsonElement keyframes = RequiredProperty(arguments, "keyframes");
         ValidateNormalizedIndexes(keyframes);
-        List<CropData> normalized = keyframes.Deserialize<List<CropData>>(JsonOptions)
+        List<CropKeyframeData> normalized = keyframes.Deserialize<List<CropKeyframeData>>(JsonOptions)
             ?? throw new ArgumentException("Invalid crop keyframes.");
         return UpsertConvenienceProvider(workspace, arguments, "ProgressCrop", new Dictionary<string, object?>
         {
@@ -545,7 +550,7 @@ internal static class ProjectModeEditingService
         Action<IKeyFramedEffectProvider>? updateSteps = null)
     {
         ClipDraftDTO clip = FindClip(workspace.Draft, arguments);
-        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(clip, out _);
+        Dictionary<Guid, IEffectProvider> providers = RestoreProviders(workspace, clip, out _);
         Guid? requestedId = OptionalGuid(arguments, "providerId");
         IEffectProvider? provider;
         if (requestedId.HasValue)
@@ -562,7 +567,7 @@ internal static class ProjectModeEditingService
             provider = matches.SingleOrDefault();
         }
         bool isNew = provider is null;
-        provider ??= ResolveProviderFactory(typeName)();
+        provider ??= ResolveProviderFactory(workspace, typeName)();
         if (!string.Equals(provider.TypeName, typeName, StringComparison.Ordinal))
             throw new ArgumentException($"Provider '{provider.Id}' is not a {typeName} provider.");
         if (isNew)
@@ -573,8 +578,8 @@ internal static class ProjectModeEditingService
         ApplyProviderFields(provider, fields.Where(item => item.Value is not null).ToDictionary(item => item.Key, item => JsonSerializer.SerializeToElement(item.Value, JsonOptions)));
         if (updateSteps is not null) updateSteps(provider as IKeyFramedEffectProvider
             ?? throw new ArgumentException("Provider does not support keyframes."));
-        if (isNew && autoConnect) EffectBindingHelper.AutoConnectProviderToOutput(providers, provider, ClipTarget(clip));
-        CommitProviders(clip, providers);
+        if (isNew && autoConnect) workspace.Runtime.AutoConnectProviderToOutput(providers, provider, ClipTarget(clip));
+        CommitProviders(workspace, clip, providers);
         return DescribeProvider(provider.TypeName, provider, providers);
     }
 
@@ -662,7 +667,7 @@ internal static class ProjectModeEditingService
         clip.MetaData[VectorComponentsKey] = JsonSerializer.Serialize(components, JsonOptions);
     }
 
-    private static JsonElement NormalizeComponent(JsonElement source, bool requireExistingId, Guid? forcedId = null)
+    private static JsonElement NormalizeComponent(TimelineProjectWorkspace workspace, JsonElement source, bool requireExistingId, Guid? forcedId = null)
     {
         if (source.ValueKind != JsonValueKind.Object) throw new ArgumentException("A vector component must be an object.");
         JsonObject normalized = JsonNode.Parse(source.GetRawText()) as JsonObject
@@ -684,7 +689,7 @@ internal static class ProjectModeEditingService
         SetCanonicalProperty(normalized, values, "Name", values.TryGetValue("name", out JsonNode? name) ? name?.DeepClone() : System.Text.Json.Nodes.JsonValue.Create(typeName));
         SetCanonicalProperty(normalized, values, "Index", values.TryGetValue("index", out JsonNode? index) ? index?.DeepClone() : System.Text.Json.Nodes.JsonValue.Create(0));
         SetCanonicalProperty(normalized, values, "Parameters", values.TryGetValue("parameters", out JsonNode? parameters) ? parameters?.DeepClone() : new JsonObject());
-        return SerializeComponent(CreateComponent(JsonSerializer.SerializeToElement(normalized, ComponentJsonOptions)));
+        return SerializeComponent(CreateComponent(workspace, JsonSerializer.SerializeToElement(normalized, ComponentJsonOptions)));
     }
 
     private static void SetCanonicalProperty(JsonObject target, IReadOnlyDictionary<string, JsonNode?> values, string name, JsonNode? value)
@@ -694,14 +699,14 @@ internal static class ProjectModeEditingService
         target[name] = value;
     }
 
-    private static projectFrameCut.Render.RenderAPIBase.VectorContent.IVectorComponent CreateComponent(JsonElement element)
+    private static projectFrameCut.Render.RenderAPIBase.VectorContent.IVectorComponent CreateComponent(TimelineProjectWorkspace workspace, JsonElement element)
     {
         string fromPlugin = element.TryGetProperty("fromPlugin", out var lowerPlugin)
             ? lowerPlugin.GetString() ?? InternalPluginId
             : element.TryGetProperty("FromPlugin", out var plugin) ? plugin.GetString() ?? InternalPluginId : InternalPluginId;
-        if (!PluginManager.LoadedPlugins.TryGetValue(fromPlugin, out var loaded))
-            throw new KeyNotFoundException($"Plugin '{fromPlugin}' is not loaded.");
-        return loaded.VectComponentCreator(element);
+        if (workspace.Runtime is not IVectorEditingRuntime vectorRuntime)
+            throw new NotSupportedException("The vector editing runtime is unavailable.");
+        return vectorRuntime.CreateVectorComponent(fromPlugin, element);
     }
 
     private static JsonElement SerializeComponent(projectFrameCut.Render.RenderAPIBase.VectorContent.IVectorComponent component)
@@ -728,13 +733,20 @@ internal static class ProjectModeEditingService
         }
     }
 
-    private static Dictionary<Guid, IEffectProvider> RestoreProviders(ClipDraftDTO clip, out IReadOnlyList<BindingDiagnostic> diagnostics)
-        => EffectBindingHelper.MigrateToEffectProviders(clip.EffectProviders, null, out diagnostics);
-
-    private static void CommitProviders(ClipDraftDTO clip, Dictionary<Guid, IEffectProvider> providers, bool allowIncompletePicturePath = false)
+    private static Dictionary<Guid, IEffectProvider> RestoreProviders(TimelineProjectWorkspace workspace, ClipDraftDTO clip, out IReadOnlyList<BindingDiagnostic> diagnostics)
     {
-        EffectBindingHelper.MaterializeFields(providers.Values);
-        BindingDiagnostic[] diagnostics = ValidateProviderPorts(providers).ToArray();
+        Dictionary<Guid, IEffectProvider> providers = workspace.Runtime.RestoreProviders(clip.EffectProviders, out var sourceDiagnostics);
+        diagnostics = sourceDiagnostics.Select(ConvertDiagnostic).ToArray();
+        return providers;
+    }
+
+    private static BindingDiagnostic ConvertDiagnostic(EffectPanelDiagnostic diagnostic)
+        => new(diagnostic.ProviderId, diagnostic.Code, diagnostic.Message) { FieldId = diagnostic.FieldId };
+
+    private static void CommitProviders(TimelineProjectWorkspace workspace, ClipDraftDTO clip, Dictionary<Guid, IEffectProvider> providers, bool allowIncompletePicturePath = false)
+    {
+        workspace.Runtime.MaterializeFields(providers.Values);
+        BindingDiagnostic[] diagnostics = ValidateProviderPorts(workspace, providers).ToArray();
         if (!allowIncompletePicturePath && diagnostics.Length != 0)
             throw new InvalidOperationException("Invalid effect provider graph: " + string.Join(" ", diagnostics.Select(item => item.Message)));
         if (allowIncompletePicturePath && diagnostics.Any(item => item.Code is not ("MissingFinalOutput" or "BrokenActivePath")))
@@ -758,10 +770,11 @@ internal static class ProjectModeEditingService
             MetaData = provider.MetaData is { Count: > 0 } ? new(provider.MetaData) : null,
         };
 
-    private static IEnumerable<BindingDiagnostic> ValidateProviderPorts(IReadOnlyDictionary<Guid, IEffectProvider> providers)
+    private static IEnumerable<BindingDiagnostic> ValidateProviderPorts(TimelineProjectWorkspace workspace, IReadOnlyDictionary<Guid, IEffectProvider> providers)
     {
         var types = new EffectFieldTypeResolution(providers);
-        foreach (BindingDiagnostic diagnostic in EffectBindingHelper.ValidateBindings(providers, types)) yield return diagnostic;
+        foreach (EffectPanelDiagnostic diagnostic in workspace.Runtime.ValidateBindings(providers, types, dynamicEffects: false))
+            yield return ConvertDiagnostic(diagnostic);
         IEffectProvider[] pictureProviders = providers.Values
             .Where(provider => provider.GetOutputFields().Keys.Any(key => types.GetOutputType(provider, key).IsContent()))
             .ToArray();
@@ -995,14 +1008,14 @@ internal static class ProjectModeEditingService
         if (double.TryParse(field.MaxValue, NumberStyles.Float, CultureInfo.InvariantCulture, out double max) && number > max) throw new ArgumentOutOfRangeException(field.Id, $"Value must be at most {max}.");
     }
 
-    private static IEnumerable<(string TypeName, Func<IEffectProvider> Factory)> EnumerateProviderFactories()
-        => (EffectHelper.EffectsProviderEnum ?? throw new InvalidOperationException("The render runtime has not initialized effect providers."))
+    private static IEnumerable<(string TypeName, Func<IEffectProvider> Factory)> EnumerateProviderFactories(TimelineProjectWorkspace workspace)
+        => workspace.Runtime.Factories
             .OrderBy(item => item.Key, StringComparer.Ordinal)
             .Select(item => (item.Key, item.Value));
 
-    private static Func<IEffectProvider> ResolveProviderFactory(string typeName)
+    private static Func<IEffectProvider> ResolveProviderFactory(TimelineProjectWorkspace workspace, string typeName)
     {
-        var factories = EffectHelper.EffectsProviderEnum ?? throw new InvalidOperationException("The render runtime has not initialized effect providers.");
+        var factories = workspace.Runtime.Factories;
         return factories.TryGetValue(typeName, out var factory) ? factory : throw new KeyNotFoundException($"Effect provider type '{typeName}' was not found.");
     }
 

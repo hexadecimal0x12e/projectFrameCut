@@ -1,5 +1,4 @@
 using projectFrameCut.Editing;
-using projectFrameCut.IntegratedAPIServer.Headless;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RPCProtocol;
 using System.Net;
@@ -118,7 +117,9 @@ public sealed partial class IntegratedApiServer : IAsyncDisposable
                     else
                         _editingStateClient = options.EditingState;
                     _ownedRenderService = new RenderBackendService(stateRoot: options.DataRoot, editing: _editingStateClient);
-                    _headlessService = new HeadlessProjectService(_ownedRenderService, options.GlobalAssetsDatabasePath);
+                    _headlessService = new HeadlessProjectService(_ownedRenderService,
+                        options.EditingRuntime ?? projectFrameCut.Render.RPCProtocol.EditingEffectRuntime.Instance,
+                        options.GlobalAssetsDatabasePath);
                 }
             }
 

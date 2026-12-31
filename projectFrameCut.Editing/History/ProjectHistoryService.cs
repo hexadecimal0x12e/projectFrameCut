@@ -8,6 +8,7 @@ namespace projectFrameCut.Editing;
 internal sealed class ProjectHistoryService
 {
     internal const string HistoryDirectoryName = "history";
+    internal static readonly Guid OriginSnapshotId = Guid.Empty;
     public const int FullSnapshotPatchThreshold = 100;
     public static readonly TimeSpan FullSnapshotTimeThreshold = TimeSpan.FromHours(2);
     public const int DefaultMemorySnapshotCacheCapacity = 10;
@@ -109,17 +110,44 @@ internal sealed class ProjectHistoryService
         return _db!;
     }
 
-    internal bool Exists(Guid id) => _db?.GetNode(id) is not null;
+    internal static bool IsOrigin(Guid id) => id == OriginSnapshotId;
+    internal bool Exists(Guid id) => _db is not null && (id == OriginSnapshotId || _db.GetNode(id) is not null);
     internal HistoryIndexNode? GetNode(Guid id) => _db?.GetNode(id);
     internal IEnumerable<Guid> NewestFirst => _db?.GetAllNodes().Select(n => n.Id) ?? [];
-    internal Guid Previous(Guid id) => _db?.GetPrevious(id) ?? Guid.Empty;
+    internal Guid? Previous(Guid id) => _db?.GetPrevious(id);
     internal Guid Next(Guid id) => _db?.GetNext(id) ?? Guid.Empty;
     internal List<HistoryPointerRecord> ReadPointers(int limit = 16) => _db?.ReadPointers(limit) ?? [];
+
+    internal HistoryMaterializedState CreateOriginState(HistoryMaterializedState? currentState = null, ProjectJSONStructure? projectOverride = null)
+    {
+        HistoryProjectMetadata? projectMeta = null;
+        if (currentState?.Project is not null)
+        {
+            projectMeta = currentState.Project;
+        }
+        else if (projectOverride is not null)
+        {
+            projectMeta = HistoryProjectMetadata.Capture(projectOverride);
+        }
+        else
+        {
+            try
+            {
+                if (File.Exists(_storage.ProjectPath) || File.Exists(Path.Combine(_storage.Root, "project.json")))
+                    projectMeta = HistoryProjectMetadata.Capture(_storage.ReadProject());
+            }
+            catch (Exception ex)
+            {
+                Logger.Log(ex, $"Read project metadata for virtual origin snapshot under '{_storage.Root}'");
+            }
+        }
+        return HistoryMaterializedState.CreateOrigin(projectMeta);
+    }
 
     internal HistoryPointerRecord RecordPointer(Guid nodeId, bool isDirty)
         => RequireDb().RecordPointer(nodeId, isDirty);
 
-    internal string? DetermineSnapshotReason(Guid parentId, DateTime nowUtc, bool forceFullSnapshot, string reasonOverride, bool preferFullSnapshot)
+    internal string? DetermineSnapshotReason(Guid parentId, DateTime nowUtc, bool forceFullSnapshot, string reasonOverride)
     {
         var db = RequireDb();
         if (parentId == Guid.Empty)
@@ -136,8 +164,6 @@ internal sealed class ProjectHistoryService
             return HistorySnapshotReasons.PeriodicCount;
         if (lastSnapshotAtUtc == default || (nowUtc - lastSnapshotAtUtc) >= FullSnapshotTimeThreshold)
             return HistorySnapshotReasons.PeriodicTime;
-        if (preferFullSnapshot)
-            return HistorySnapshotReasons.PatchTooLarge;
         return null;
     }
 
@@ -165,20 +191,19 @@ internal sealed class ProjectHistoryService
             catch (Exception ex) { Logger.Log(ex, $"Materialize parent history node {parentId} before diff"); }
         }
 
-        List<HistoryPatchOp> forward = [];
-        List<HistoryPatchOp> reverse = [];
-        bool preferFull = false;
+        HistoryPatchBuildResult? patchResult = null;
         if (beforeState is not null)
         {
-            var diff = ProjectHistoryPatchCodec.ComputeDiff(beforeState, afterState);
-            if (!diff.HasChanges && skipIfNoDiff && !metadata.ForceFullSnapshot)
+            patchResult = ProjectHistoryPatchCodec.BuildPatch(beforeState, afterState);
+            if (!patchResult.HasChanges && skipIfNoDiff && !metadata.ForceFullSnapshot)
                 return null;
-            forward = diff.Forward;
-            reverse = diff.Reverse;
-            preferFull = diff.PreferFullSnapshot;
         }
 
-        var snapshotReason = DetermineSnapshotReason(parentId, savedAtUtc, metadata.ForceFullSnapshot, metadata.SnapshotReasonOverride, preferFull);
+        var requiresFullSnapshot = metadata.ForceFullSnapshot || patchResult is { CanPatch: false };
+        var reasonOverride = !string.IsNullOrEmpty(metadata.SnapshotReasonOverride)
+            ? metadata.SnapshotReasonOverride
+            : (patchResult is { CanPatch: false } ? HistorySnapshotReasons.NonPatchable : string.Empty);
+        var snapshotReason = DetermineSnapshotReason(parentId, savedAtUtc, requiresFullSnapshot, reasonOverride);
         var options = ProjectPersistenceService.Options;
         var stateCopy = afterState.DeepClone();
         stateCopy.Timeline.SnapshotID = id;
@@ -248,6 +273,8 @@ internal sealed class ProjectHistoryService
         {
             var parentNode = db.GetNode(parentId)!;
             var baseSnapshotId = parentNode.Kind == HistoryNodeKinds.Snapshot ? parentNode.Id : parentNode.BaseSnapshotId;
+            var forward = patchResult?.Forward ?? [];
+            var beforeValues = patchResult?.BeforeValues;
             var patchDoc = new HistoryPatchDocument
             {
                 Id = id,
@@ -265,7 +292,7 @@ internal sealed class ProjectHistoryService
                 RpcOperation = metadata.RpcOperation,
                 RpcParametersSummary = metadata.RpcParametersSummary,
                 Forward = forward,
-                Reverse = reverse,
+                BeforeValues = beforeValues,
                 ClipCount = stateCopy.Timeline.Clips?.Length ?? 0,
                 SoundtrackCount = stateCopy.Timeline.SoundTracks?.Length ?? 0,
                 AssetCount = stateCopy.Assets.Count,
@@ -276,7 +303,7 @@ internal sealed class ProjectHistoryService
             var relPath = ProjectHistoryPatchCodec.BuildRelativePath(savedAtLocal, HistoryNodeKinds.Patch, id);
             var absPath = ProjectHistoryPatchCodec.ResolveAbsolutePath(HistoryRoot, relPath);
             var (sha, size) = await ProjectHistoryPatchCodec.WriteJsonAtomicAsync(absPath, patchDoc, options).ConfigureAwait(false);
-            resourceRefs = ProjectHistoryPatchCodec.CollectResourceRefs(forward, reverse);
+            resourceRefs = ProjectHistoryPatchCodec.CollectResourceRefs(forward, beforeValues);
             if (additionalResourceVersionRefs is not null)
                 resourceRefs = resourceRefs.Concat(additionalResourceVersionRefs).Where(v => v != Guid.Empty).Distinct().ToList();
             node = new HistoryIndexNode
@@ -300,8 +327,11 @@ internal sealed class ProjectHistoryService
     }
 
     internal HistoryMaterializedState MaterializeState(Guid targetId, Guid currentId = default,
-        HistoryMaterializedState? currentState = null, bool useCache = true)
+        HistoryMaterializedState? currentState = null, bool useCache = true, ProjectJSONStructure? projectOverride = null)
     {
+        if (targetId == OriginSnapshotId)
+            return CreateOriginState(currentState, projectOverride);
+
         var db = _db ?? throw new InvalidOperationException("History index database is not open.");
         var targetNode = db.GetNode(targetId) ?? throw new KeyNotFoundException($"Project history node '{targetId}' was not found.");
 
@@ -309,37 +339,51 @@ internal sealed class ProjectHistoryService
         if (useCache && TryGetCachedState(targetId, out var cached) && cached is not null)
             return cached;
 
-        // L2: Bidirectional patch delta via LCA if close to current state
+        // L2: Bidirectional patch delta via LCA if close to current state and all reverse steps have rollback values
         if (currentId != Guid.Empty && currentState is not null && currentId != targetId
             && TryBuildDeltaPath(db, currentId, targetId, out var reverseSteps, out var forwardSteps)
             && reverseSteps.Count + forwardSteps.Count <= MaxBidirectionalPatchDistance)
         {
-            var working = currentState.DeepClone();
             var options = ProjectPersistenceService.Options;
+            var reverseDocs = new List<HistoryPatchDocument>(reverseSteps.Count);
+            bool allRollbackAvailable = true;
             foreach (var step in reverseSteps)
             {
                 var abs = ProjectHistoryPatchCodec.ResolveAbsolutePath(HistoryRoot, step.RelativePath);
                 var doc = ProjectHistoryPatchCodec.ReadJsonVerified<HistoryPatchDocument>(abs, step.Sha256, options);
-                ProjectHistoryPatchCodec.ApplyOps(working, doc.Reverse);
+                if (doc.BeforeValues is null)
+                {
+                    allRollbackAvailable = false;
+                    break;
+                }
+                reverseDocs.Add(doc);
             }
-            foreach (var step in forwardSteps)
+
+            if (allRollbackAvailable)
             {
-                var abs = ProjectHistoryPatchCodec.ResolveAbsolutePath(HistoryRoot, step.RelativePath);
-                var doc = ProjectHistoryPatchCodec.ReadJsonVerified<HistoryPatchDocument>(abs, step.Sha256, options);
-                ProjectHistoryPatchCodec.ApplyOps(working, doc.Forward);
+                var working = currentState.DeepClone();
+                foreach (var doc in reverseDocs)
+                    ProjectHistoryPatchCodec.ApplyOps(working, doc.BeforeValues!);
+                foreach (var step in forwardSteps)
+                {
+                    var abs = ProjectHistoryPatchCodec.ResolveAbsolutePath(HistoryRoot, step.RelativePath);
+                    var doc = ProjectHistoryPatchCodec.ReadJsonVerified<HistoryPatchDocument>(abs, step.Sha256, options);
+                    ProjectHistoryPatchCodec.ApplyOps(working, doc.Forward);
+                }
+                ApplyNodeMetadata(targetNode, working);
+                if (useCache) CacheState(targetId, working);
+                return working;
             }
-            ApplyNodeMetadata(targetNode, working);
-            if (useCache) CacheState(targetId, working);
-            return working;
         }
 
         // L3: Reconstruct from nearest ancestor full snapshot + forward patch replay
-        var state = MaterializeFromBaseSnapshot(db, targetNode);
+        var state = MaterializeFromBaseSnapshot(db, targetNode, currentState, projectOverride);
         if (useCache) CacheState(targetId, state);
         return state;
     }
 
-    private HistoryMaterializedState MaterializeFromBaseSnapshot(ProjectHistoryIndexDatabase db, HistoryIndexNode targetNode)
+    private HistoryMaterializedState MaterializeFromBaseSnapshot(ProjectHistoryIndexDatabase db, HistoryIndexNode targetNode,
+        HistoryMaterializedState? currentState = null, ProjectJSONStructure? projectOverride = null)
     {
         var options = ProjectPersistenceService.Options;
         if (targetNode.Kind == HistoryNodeKinds.Snapshot)
@@ -351,7 +395,7 @@ internal sealed class ProjectHistoryService
             return state;
         }
 
-        // Walk up parent chain to find the nearest snapshot ancestor (fallback to base_snapshot_id).
+        // Walk up parent chain to find the nearest snapshot ancestor (fallback to virtual Origin snapshot if missing).
         var patchChain = new Stack<HistoryIndexNode>();
         HistoryIndexNode? cursor = targetNode;
         HistoryIndexNode? baseSnap = null;
@@ -366,12 +410,18 @@ internal sealed class ProjectHistoryService
             patchChain.Push(cursor);
             cursor = cursor.ParentId != Guid.Empty ? db.GetNode(cursor.ParentId) : null;
         }
-        if (baseSnap is null)
-            throw new InvalidDataException($"Base full snapshot for patch '{targetNode.Id}' was not found.");
 
-        var baseAbs = ProjectHistoryPatchCodec.ResolveAbsolutePath(HistoryRoot, baseSnap.RelativePath);
-        var baseDoc = ProjectHistoryPatchCodec.ReadJsonVerified<HistorySnapshotDocument>(baseAbs, baseSnap.Sha256, options);
-        var working = HistoryMaterializedState.FromSnapshot(baseDoc);
+        HistoryMaterializedState working;
+        if (baseSnap is null)
+        {
+            working = CreateOriginState(currentState, projectOverride);
+        }
+        else
+        {
+            var baseAbs = ProjectHistoryPatchCodec.ResolveAbsolutePath(HistoryRoot, baseSnap.RelativePath);
+            var baseDoc = ProjectHistoryPatchCodec.ReadJsonVerified<HistorySnapshotDocument>(baseAbs, baseSnap.Sha256, options);
+            working = HistoryMaterializedState.FromSnapshot(baseDoc);
+        }
         while (patchChain.Count > 0)
         {
             var step = patchChain.Pop();
@@ -582,31 +632,60 @@ internal sealed class ProjectHistoryService
 
     internal HistoryGraphResponse GetGraph(Guid currentId)
     {
-        if (_db is null) return new();
-        var all = _db.GetAllNodes();
-        var byId = all.ToDictionary(n => n.Id);
-        var children = all.ToDictionary(n => n.Id, _ => new List<Guid>());
-        foreach (var node in all)
+        if (_db is null)
         {
-            if (node.ParentId != Guid.Empty && children.TryGetValue(node.ParentId, out var list))
-                list.Add(node.Id);
+            var originOnly = CreateOriginGraphNode(isCurrent: true, nextSnapshotIds: []);
+            return new()
+            {
+                History = new()
+                {
+                    State = new()
+                    {
+                        CurrentSnapshotId = OriginSnapshotId,
+                        CanUndo = false,
+                        CanRedo = false
+                    },
+                    Nodes = [originOnly]
+                },
+                Edges = []
+            };
         }
 
-        var currentPath = new HashSet<Guid>();
-        for (var cursor = currentId; cursor != Guid.Empty && currentPath.Add(cursor)
-            && byId.TryGetValue(cursor, out var entry); cursor = entry.ParentId) { }
+        var all = _db.GetAllNodes();
+        var byId = all.ToDictionary(n => n.Id);
+        var children = new Dictionary<Guid, List<Guid>> { [OriginSnapshotId] = [] };
+        foreach (var node in all) children[node.Id] = [];
+
+        foreach (var node in all)
+        {
+            var effectiveParent = node.ParentId != Guid.Empty && byId.ContainsKey(node.ParentId)
+                ? node.ParentId
+                : OriginSnapshotId;
+            children[effectiveParent].Add(node.Id);
+        }
+
+        var effectiveCurrentId = currentId != Guid.Empty && byId.ContainsKey(currentId)
+            ? currentId
+            : OriginSnapshotId;
+
+        var currentPath = new HashSet<Guid> { OriginSnapshotId };
+        for (var cursor = effectiveCurrentId; cursor != OriginSnapshotId && currentPath.Add(cursor)
+            && byId.TryGetValue(cursor, out var entry);
+            cursor = entry.ParentId != Guid.Empty && byId.ContainsKey(entry.ParentId) ? entry.ParentId : OriginSnapshotId) { }
 
         var nodes = all.Select(n => new ProjectHistoryNode
         {
             SnapshotId = n.Id,
-            PreviousSnapshotId = n.ParentId,
+            PreviousSnapshotId = n.ParentId != Guid.Empty && byId.ContainsKey(n.ParentId) ? n.ParentId : OriginSnapshotId,
             NextSnapshotIds = children[n.Id],
             SavedAtUtc = n.SavedAtUtc == default ? default : n.SavedAtUtc.ToUniversalTime(),
             ChangeReason = n.ChangeReason,
+            DetailedChangeReason = n.DetailedChangeReason,
             ChangedBy = string.IsNullOrWhiteSpace(n.ChangedByUserName) ? "Anonymous" : n.ChangedByUserName,
             ChangedByUserId = n.ChangedByUser,
-            IsCurrentSnapshot = n.Id == currentId,
+            IsCurrentSnapshot = n.Id == effectiveCurrentId,
             NodeKind = n.Kind,
+            RpcDomain = n.RpcDomain,
             RpcOperation = n.RpcOperation,
             SnapshotReason = n.SnapshotReason,
             ResourceCount = n.ResourceCount
@@ -614,15 +693,17 @@ internal sealed class ProjectHistoryService
             .ThenByDescending(x => x.SnapshotId.ToString())
             .ToList();
 
+        nodes.Add(CreateOriginGraphNode(isCurrent: effectiveCurrentId == OriginSnapshotId, nextSnapshotIds: children[OriginSnapshotId]));
+
         return new()
         {
             History = new()
             {
                 State = new()
                 {
-                    CurrentSnapshotId = currentId,
-                    CanUndo = Previous(currentId) != Guid.Empty,
-                    CanRedo = Next(currentId) != Guid.Empty
+                    CurrentSnapshotId = effectiveCurrentId,
+                    CanUndo = Previous(effectiveCurrentId).HasValue,
+                    CanRedo = Next(effectiveCurrentId) != Guid.Empty
                 },
                 Nodes = nodes
             },
@@ -634,6 +715,22 @@ internal sealed class ProjectHistoryService
             })).ToList()
         };
     }
+
+    internal static ProjectHistoryNode CreateOriginGraphNode(bool isCurrent, List<Guid> nextSnapshotIds) => new()
+    {
+        SnapshotId = OriginSnapshotId,
+        PreviousSnapshotId = OriginSnapshotId,
+        NextSnapshotIds = nextSnapshotIds,
+        SavedAtUtc = default,
+        ChangeReason = "Origin",
+        ChangedBy = "System",
+        ChangedByUserId = Guid.Empty,
+        IsCurrentSnapshot = isCurrent,
+        NodeKind = HistoryNodeKinds.Snapshot,
+        RpcOperation = string.Empty,
+        SnapshotReason = HistorySnapshotReasons.Origin,
+        ResourceCount = 0
+    };
 
     internal ProjectStatisticsInput BuildStatistics(ProjectJSONStructure project)
     {
@@ -665,6 +762,7 @@ internal sealed class ProjectHistoryService
 
 public static class ProjectHistoryStore
 {
+    public static readonly Guid OriginSnapshotId = ProjectHistoryService.OriginSnapshotId;
     public const int FullSnapshotPatchThreshold = ProjectHistoryService.FullSnapshotPatchThreshold;
     public static readonly TimeSpan FullSnapshotTimeThreshold = ProjectHistoryService.FullSnapshotTimeThreshold;
     public const int DefaultMemorySnapshotCacheCapacity = ProjectHistoryService.DefaultMemorySnapshotCacheCapacity;
@@ -675,6 +773,15 @@ public static class ProjectHistoryStore
     {
         if (string.Equals(source, "timeline", StringComparison.OrdinalIgnoreCase))
             return ProjectSnapshotStore.ReadForRender(projectPath, project, options, "timeline");
+
+        if (source.StartsWith("snapshot:", StringComparison.OrdinalIgnoreCase)
+            && Guid.TryParse(source["snapshot:".Length..], out var requestedId)
+            && requestedId == OriginSnapshotId)
+        {
+            var origin = HistoryMaterializedState.CreateOrigin(HistoryProjectMetadata.Capture(project));
+            Logger.Log($"[Render] Using virtual origin snapshot ({OriginSnapshotId}) for '{projectPath}'.");
+            return (origin.Timeline, origin.Assets);
+        }
 
         var historyRoot = Path.Combine(projectPath, ProjectHistoryService.HistoryDirectoryName);
         if (!ProjectHistoryIndexDatabase.Exists(historyRoot) && !ProjectHistoryIndexDatabase.HasHistoryJsonFiles(historyRoot))
@@ -690,11 +797,11 @@ public static class ProjectHistoryStore
 
             if (source.StartsWith("snapshot:", StringComparison.OrdinalIgnoreCase))
             {
-                if (!Guid.TryParse(source["snapshot:".Length..], out var nodeId) || nodeId == Guid.Empty)
+                if (!Guid.TryParse(source["snapshot:".Length..], out var nodeId))
                     throw new ArgumentException("timelineSource requires a valid snapshot ID after 'snapshot:'.");
-                if (history.GetNode(nodeId) is null)
+                if (!history.Exists(nodeId))
                     throw new DirectoryNotFoundException($"Project snapshot '{nodeId}' was not found.");
-                var state = history.MaterializeState(nodeId, useCache: false);
+                var state = history.MaterializeState(nodeId, useCache: false, projectOverride: project);
                 Logger.Log($"[Render] Using project history node {nodeId} from '{historyRoot}'.");
                 return (state.Timeline, state.Assets);
             }
@@ -718,9 +825,9 @@ public static class ProjectHistoryStore
                     && File.GetLastWriteTimeUtc(assetsPath) > pointer.UpdatedAtUtc.ToUniversalTime())
                 return ProjectSnapshotStore.ReadForRender(projectPath, project, options, "timeline");
 
-            if (history.GetNode(pointer.NodeId) is null)
+            if (!history.Exists(pointer.NodeId))
                 throw new DirectoryNotFoundException($"Project snapshot '{pointer.NodeId}' was not found.");
-            var latestState = history.MaterializeState(pointer.NodeId, useCache: false);
+            var latestState = history.MaterializeState(pointer.NodeId, useCache: false, projectOverride: project);
             Logger.Log($"[Render] Using current project history node {pointer.NodeId} from '{historyRoot}'.");
             return (latestState.Timeline, latestState.Assets);
         }
@@ -746,37 +853,53 @@ public static class ProjectHistoryStore
                     records[meta.SnapshotID] = meta;
             }
         }
-        var currentId = project.LastSnapshotID;
-        var currentPath = new HashSet<Guid>();
-        for (var c = currentId; c != Guid.Empty && currentPath.Add(c) && mapping.TryGetValue(c, out var e); c = e.Previous) { }
+        var effectiveCurrentId = project.LastSnapshotID != Guid.Empty && mapping.ContainsKey(project.LastSnapshotID)
+            ? project.LastSnapshotID
+            : OriginSnapshotId;
+        var originChildren = mapping
+            .Where(x => x.Value.Previous == Guid.Empty || !mapping.ContainsKey(x.Value.Previous))
+            .Select(x => x.Key)
+            .ToList();
+        var currentPath = new HashSet<Guid> { OriginSnapshotId };
+        for (var c = effectiveCurrentId; c != OriginSnapshotId && currentPath.Add(c) && mapping.TryGetValue(c, out var e);
+            c = e.Previous != Guid.Empty && mapping.ContainsKey(e.Previous) ? e.Previous : OriginSnapshotId) { }
         var nodes = mapping.Select(x =>
         {
             records.TryGetValue(x.Key, out var m);
+            var effectiveParent = x.Value.Previous != Guid.Empty && mapping.ContainsKey(x.Value.Previous)
+                ? x.Value.Previous
+                : OriginSnapshotId;
             return new ProjectHistoryNode
             {
                 SnapshotId = x.Key,
-                PreviousSnapshotId = x.Value.Previous,
+                PreviousSnapshotId = effectiveParent,
                 NextSnapshotIds = [.. x.Value.Next],
                 SavedAtUtc = m is null || m.SavedAt == default ? default : m.SavedAt.ToUniversalTime(),
                 ChangeReason = m?.ChangeReason ?? "",
+                DetailedChangeReason = m?.DetailedChangeReason ?? "",
                 ChangedBy = string.IsNullOrWhiteSpace(m?.ChangedByUserDisplayName) ? "Anonymous" : m.ChangedByUserDisplayName,
                 ChangedByUserId = m?.ChangedByUser ?? Guid.Empty,
-                IsCurrentSnapshot = x.Key == currentId,
+                IsCurrentSnapshot = x.Key == effectiveCurrentId,
                 NodeKind = HistoryNodeKinds.Snapshot,
                 SnapshotReason = HistorySnapshotReasons.Migration
             };
         }).OrderByDescending(x => x.SavedAtUtc == default ? DateTime.MaxValue : x.SavedAtUtc)
             .ThenByDescending(x => x.SnapshotId.ToString())
             .ToList();
+        nodes.Add(ProjectHistoryService.CreateOriginGraphNode(
+            isCurrent: effectiveCurrentId == OriginSnapshotId,
+            nextSnapshotIds: originChildren));
         return new()
         {
             History = new()
             {
                 State = new()
                 {
-                    CurrentSnapshotId = currentId,
-                    CanUndo = mapping.TryGetValue(currentId, out var cur) && cur.Previous != Guid.Empty,
-                    CanRedo = mapping.TryGetValue(currentId, out var cur2) && cur2.Next.Any(records.ContainsKey)
+                    CurrentSnapshotId = effectiveCurrentId,
+                    CanUndo = effectiveCurrentId != OriginSnapshotId,
+                    CanRedo = effectiveCurrentId == OriginSnapshotId
+                        ? originChildren.Any(records.ContainsKey)
+                        : mapping.TryGetValue(effectiveCurrentId, out var cur2) && cur2.Next.Any(records.ContainsKey)
                 },
                 Nodes = nodes
             },
@@ -786,6 +909,47 @@ public static class ProjectHistoryStore
             })).ToList()
         };
     }
+}
+
+public sealed class ProjectHistoryPatchOpSummary
+{
+    public string Op { get; init; } = string.Empty;
+    public string Target { get; init; } = string.Empty;
+    public string Summary { get; init; } = string.Empty;
+}
+
+public sealed class ProjectHistoryNodeDetail
+{
+    public Guid SnapshotId { get; init; }
+    public Guid ParentId { get; init; }
+    public Guid BaseSnapshotId { get; init; }
+    public string NodeKind { get; init; } = HistoryNodeKinds.Snapshot;
+    public DateTime SavedAtLocal { get; init; }
+    public DateTime SavedAtUtc { get; init; }
+    public string ChangeReason { get; init; } = string.Empty;
+    public string DetailedChangeReason { get; init; } = string.Empty;
+    public string ChangedBy { get; init; } = string.Empty;
+    public Guid ChangedByUserId { get; init; }
+    public ClipChangeOperatorKind Operator { get; init; }
+    public string OperatorDetailName { get; init; } = string.Empty;
+    public string RpcDomain { get; init; } = string.Empty;
+    public string RpcOperation { get; init; } = string.Empty;
+    public string RpcParametersSummary { get; init; } = string.Empty;
+    public string SnapshotReason { get; init; } = string.Empty;
+    public int ClipCount { get; init; }
+    public int SoundtrackCount { get; init; }
+    public int AssetCount { get; init; }
+    public int ResourceCount { get; init; }
+    public uint Duration { get; init; }
+    public uint AudioDuration { get; init; }
+    public long FileSizeBytes { get; init; }
+    public string RelativePath { get; init; } = string.Empty;
+    public string FilePath { get; init; } = string.Empty;
+    public bool FileExists { get; init; }
+    public bool HasBeforeValues { get; init; }
+    public int BeforeValuesCount { get; init; }
+    public List<ProjectHistoryPatchOpSummary> PatchOperations { get; init; } = [];
+    public string? ReadError { get; init; }
 }
 
 public static class ProjectHistoryReader
@@ -809,5 +973,336 @@ public static class ProjectHistoryReader
             }
         }
         return ProjectHistoryStore.ReadLegacyGraph(root, project);
+    }
+
+    public static ProjectHistoryNodeDetail? ReadNodeDetail(string root, Guid snapshotId)
+    {
+        if (snapshotId == ProjectHistoryService.OriginSnapshotId)
+        {
+            return new ProjectHistoryNodeDetail
+            {
+                SnapshotId = ProjectHistoryService.OriginSnapshotId,
+                ParentId = ProjectHistoryService.OriginSnapshotId,
+                BaseSnapshotId = ProjectHistoryService.OriginSnapshotId,
+                NodeKind = HistoryNodeKinds.Snapshot,
+                ChangeReason = "Origin",
+                ChangedBy = "System",
+                SnapshotReason = HistorySnapshotReasons.Origin,
+                FileExists = false
+            };
+        }
+
+        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+            return null;
+
+        var storage = new ProjectPersistenceService(root);
+        if (ProjectHistoryIndexDatabase.Exists(storage.HistoryRoot) || ProjectHistoryIndexDatabase.HasHistoryJsonFiles(storage.HistoryRoot))
+        {
+            var history = new ProjectHistoryService(storage);
+            history.OpenOrCreate(readOnly: true);
+            try
+            {
+                var node = history.GetNode(snapshotId);
+                if (node is not null)
+                    return BuildNodeDetailFromIndex(storage.HistoryRoot, node);
+            }
+            finally
+            {
+                history.ReleaseDatabase();
+            }
+        }
+
+        return ReadLegacyNodeDetail(root, snapshotId);
+    }
+
+    private static ProjectHistoryNodeDetail BuildNodeDetailFromIndex(string historyRoot, HistoryIndexNode node)
+    {
+        string filePath = string.Empty;
+        bool fileExists = false;
+        string? readError = null;
+        string rpcParamsSummary = string.Empty;
+        string detailedChangeReason = node.DetailedChangeReason ?? string.Empty;
+        string snapshotReason = node.SnapshotReason ?? string.Empty;
+        bool hasBeforeValues = false;
+        int beforeValuesCount = 0;
+        var patchOps = new List<ProjectHistoryPatchOpSummary>();
+
+        if (!string.IsNullOrWhiteSpace(node.RelativePath))
+        {
+            try
+            {
+                filePath = ProjectHistoryPatchCodec.ResolveAbsolutePath(historyRoot, node.RelativePath);
+                fileExists = File.Exists(filePath);
+            }
+            catch (Exception ex)
+            {
+                readError = ex.Message;
+            }
+        }
+
+        if (fileExists)
+        {
+            try
+            {
+                if (string.Equals(node.Kind, HistoryNodeKinds.Patch, StringComparison.OrdinalIgnoreCase))
+                {
+                    var doc = ProjectHistoryPatchCodec.ReadJsonVerified<HistoryPatchDocument>(filePath, null, ProjectPersistenceService.Options);
+                    rpcParamsSummary = doc.RpcParametersSummary ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(detailedChangeReason) && !string.IsNullOrWhiteSpace(doc.DetailedChangeReason))
+                        detailedChangeReason = doc.DetailedChangeReason;
+                    hasBeforeValues = doc.BeforeValues is { Count: > 0 };
+                    beforeValuesCount = doc.BeforeValues?.Count ?? 0;
+                    foreach (var op in doc.Forward ?? [])
+                        patchOps.Add(FormatPatchOp(op));
+                }
+                else
+                {
+                    var doc = ProjectHistoryPatchCodec.ReadJsonVerified<HistorySnapshotDocument>(filePath, null, ProjectPersistenceService.Options);
+                    if (string.IsNullOrWhiteSpace(detailedChangeReason) && !string.IsNullOrWhiteSpace(doc.DetailedChangeReason))
+                        detailedChangeReason = doc.DetailedChangeReason;
+                    if (string.IsNullOrWhiteSpace(snapshotReason) && !string.IsNullOrWhiteSpace(doc.SnapshotReason))
+                        snapshotReason = doc.SnapshotReason;
+                }
+            }
+            catch (Exception ex)
+            {
+                readError = ex.Message;
+            }
+        }
+
+        return new ProjectHistoryNodeDetail
+        {
+            SnapshotId = node.Id,
+            ParentId = node.ParentId,
+            BaseSnapshotId = node.BaseSnapshotId,
+            NodeKind = node.Kind,
+            SavedAtLocal = node.SavedAtLocal != default ? node.SavedAtLocal : (node.SavedAtUtc != default ? node.SavedAtUtc.ToLocalTime() : default),
+            SavedAtUtc = node.SavedAtUtc,
+            ChangeReason = node.ChangeReason ?? string.Empty,
+            DetailedChangeReason = detailedChangeReason,
+            ChangedBy = string.IsNullOrWhiteSpace(node.ChangedByUserName) ? "Anonymous" : node.ChangedByUserName,
+            ChangedByUserId = node.ChangedByUser,
+            Operator = node.Operator,
+            OperatorDetailName = node.OperatorDetailName ?? string.Empty,
+            RpcDomain = node.RpcDomain ?? string.Empty,
+            RpcOperation = node.RpcOperation ?? string.Empty,
+            RpcParametersSummary = rpcParamsSummary,
+            SnapshotReason = snapshotReason,
+            ClipCount = node.ClipCount,
+            SoundtrackCount = node.SoundtrackCount,
+            AssetCount = node.AssetCount,
+            ResourceCount = node.ResourceCount,
+            Duration = node.Duration,
+            AudioDuration = node.AudioDuration,
+            FileSizeBytes = node.FileSizeBytes > 0 ? node.FileSizeBytes : (fileExists ? new FileInfo(filePath).Length : 0),
+            RelativePath = node.RelativePath ?? string.Empty,
+            FilePath = filePath,
+            FileExists = fileExists,
+            HasBeforeValues = hasBeforeValues,
+            BeforeValuesCount = beforeValuesCount,
+            PatchOperations = patchOps,
+            ReadError = readError
+        };
+    }
+
+    private static ProjectHistoryNodeDetail? ReadLegacyNodeDetail(string root, Guid snapshotId)
+    {
+        var slotDir = Path.Combine(root, "saveSlots", $"slot_{snapshotId:D}");
+        if (!Directory.Exists(slotDir))
+            return null;
+
+        var meta = ProjectSnapshotStore.TryReadMetadata(slotDir, ProjectPersistenceService.Options);
+        var timelinePath = Path.Combine(slotDir, "timeline.json");
+        var metaPath = Path.Combine(slotDir, "meta.json");
+        var targetFile = File.Exists(timelinePath) ? timelinePath : (File.Exists(metaPath) ? metaPath : string.Empty);
+        bool exists = !string.IsNullOrEmpty(targetFile) && File.Exists(targetFile);
+
+        return new ProjectHistoryNodeDetail
+        {
+            SnapshotId = snapshotId,
+            ParentId = meta?.PreviousSnapshot ?? Guid.Empty,
+            BaseSnapshotId = snapshotId,
+            NodeKind = HistoryNodeKinds.Snapshot,
+            SavedAtLocal = meta?.SavedAt ?? default,
+            SavedAtUtc = meta is not null && meta.SavedAt != default ? meta.SavedAt.ToUniversalTime() : default,
+            ChangeReason = meta?.ChangeReason ?? string.Empty,
+            DetailedChangeReason = meta?.DetailedChangeReason ?? string.Empty,
+            ChangedBy = string.IsNullOrWhiteSpace(meta?.ChangedByUserDisplayName) ? "Anonymous" : meta.ChangedByUserDisplayName,
+            ChangedByUserId = meta?.ChangedByUser ?? Guid.Empty,
+            Operator = meta?.Operator ?? ClipChangeOperatorKind.User,
+            OperatorDetailName = meta?.OperatorDetailName ?? string.Empty,
+            SnapshotReason = HistorySnapshotReasons.Migration,
+            FileSizeBytes = exists ? new FileInfo(targetFile).Length : 0,
+            RelativePath = exists ? Path.GetRelativePath(root, targetFile).Replace('\\', '/') : string.Empty,
+            FilePath = targetFile,
+            FileExists = exists
+        };
+    }
+
+    private static ProjectHistoryPatchOpSummary FormatPatchOp(HistoryPatchOp op)
+    {
+        static string ShortId(Guid? id) => id is { } g && g != Guid.Empty ? g.ToString("D") : "-";
+        static string Trunc(string? s, int max = 120)
+        {
+            if (string.IsNullOrEmpty(s)) return string.Empty;
+            return s.Length <= max ? s : s[..max] + "...";
+        }
+        static string JoinParts(params string?[] parts)
+            => string.Join(", ", parts.Where(p => !string.IsNullOrWhiteSpace(p)));
+
+        string target;
+        string summary;
+        switch (op.Op)
+        {
+            case HistoryPatchOpKinds.SetProjectSettings:
+                target = "Project";
+                summary = op.Project is { } proj
+                    ? JoinParts(
+                        proj.ProjectName is not null ? $"Name=\"{proj.ProjectName}\"" : null,
+                        proj.Settings is { } s ? $"{s.Width}x{s.Height} @ {s.FrameRate:0.##}fps" : null,
+                        !string.IsNullOrWhiteSpace(proj.Settings?.CoverPath) ? $"Cover=\"{proj.Settings.CoverPath}\"" : null)
+                    : "Update project settings";
+                break;
+            case HistoryPatchOpKinds.ClipTiming:
+            case HistoryPatchOpKinds.MoveClip:
+            case HistoryPatchOpKinds.ResizeClip:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = JoinParts(
+                    op.TrackId is { } tr ? $"Track={tr}" : null,
+                    op.SubLayerIndex is { } sl ? $"SubLayer={sl}" : null,
+                    op.StartFrame is { } sf ? $"Start={sf}" : null,
+                    op.DurationFrames is { } df ? $"Duration={df}" : null,
+                    op.SourceStartFrame is { } ssf ? $"SourceStart={ssf}" : null);
+                break;
+            case HistoryPatchOpKinds.SetClipPosition:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = JoinParts(
+                    op.XPixels is { } x ? $"X={x}" : null,
+                    op.YPixels is { } y ? $"Y={y}" : null);
+                break;
+            case HistoryPatchOpKinds.SetClipSize:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = JoinParts(
+                    op.WidthPixels is { } w ? $"Width={w}" : null,
+                    op.HeightPixels is { } h ? $"Height={h}" : null);
+                break;
+            case HistoryPatchOpKinds.SetClipRotation:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = $"Rotation={op.Rotation:0.##}";
+                break;
+            case HistoryPatchOpKinds.SetClipOpacity:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = $"Opacity={op.Opacity:0.###}";
+                break;
+            case HistoryPatchOpKinds.RenameClip:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = $"Name=\"{op.Name}\"";
+                break;
+            case HistoryPatchOpKinds.SetClipFilePath:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = $"FilePath=\"{Trunc(op.FilePath)}\"";
+                break;
+            case HistoryPatchOpKinds.AddClipEffectProvider:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = JoinParts(
+                    op.Provider is { } addP ? $"Provider=\"{addP.Name}\" ({addP.TypeName})" : null,
+                    op.ProviderIndex is { } addIdx ? $"Index={addIdx}" : null);
+                break;
+            case HistoryPatchOpKinds.RemoveClipEffectProvider:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = JoinParts(
+                    $"Provider={ShortId(op.ProviderId)}",
+                    op.ProviderIndex is { } remIdx ? $"Index={remIdx}" : null);
+                break;
+            case HistoryPatchOpKinds.UpsertClipEffectProvider:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = op.Provider is { } upP
+                    ? $"Provider=\"{upP.Name}\" ({upP.TypeName}, Id={ShortId(upP.Id)})"
+                    : $"Provider={ShortId(op.ProviderId)}";
+                break;
+            case HistoryPatchOpKinds.SetClipEffectProviderEnabled:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = $"Provider={ShortId(op.ProviderId)}, Enabled={op.Enabled}";
+                break;
+            case HistoryPatchOpKinds.SetClipEffectProviderName:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = $"Provider={ShortId(op.ProviderId)}, Name=\"{op.Name}\"";
+                break;
+            case HistoryPatchOpKinds.SetClipEffectFieldValue:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = $"Provider={ShortId(op.ProviderId)}, Field=\"{op.FieldId}\" = {(op.Removed == true ? "<removed>" : Trunc(op.Value?.GetRawText()))}";
+                break;
+            case HistoryPatchOpKinds.SetClipEffectInputAnchor:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = $"Provider={ShortId(op.ProviderId)}, InputAnchor={op.SourceId}";
+                break;
+            case HistoryPatchOpKinds.SetClipEffectAnchor:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = $"Provider={ShortId(op.ProviderId)}, Anchor=\"{op.FieldId}\" = {(op.Removed == true ? "<removed>" : op.SourceId)}";
+                break;
+            case HistoryPatchOpKinds.RemoveClip:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = "Remove clip";
+                break;
+            case HistoryPatchOpKinds.UpsertSoundtrack:
+                target = $"Soundtrack {op.Soundtrack?.Id ?? op.SoundtrackId ?? "-"}";
+                summary = op.Soundtrack is { } st ? $"Name=\"{st.Name}\"" : "Upsert soundtrack";
+                break;
+            case HistoryPatchOpKinds.RemoveSoundtrack:
+                target = $"Soundtrack {op.SoundtrackId ?? "-"}";
+                summary = "Remove soundtrack";
+                break;
+            case HistoryPatchOpKinds.SetMutedTracks:
+                target = "Timeline";
+                summary = $"MutedTracks=[{string.Join(", ", op.MutedTracks ?? [])}]";
+                break;
+            case HistoryPatchOpKinds.SetDurations:
+                target = "Timeline";
+                summary = JoinParts(
+                    op.Duration is { } d ? $"Duration={d}" : null,
+                    op.AudioDuration is { } ad ? $"AudioDuration={ad}" : null);
+                break;
+            case HistoryPatchOpKinds.UpsertAsset:
+                target = $"Asset {op.Asset?.AssetId ?? op.AssetId ?? "-"}";
+                summary = op.Asset is { } asset ? JoinParts($"Name=\"{asset.Name}\"", !string.IsNullOrWhiteSpace(asset.Path) ? $"Path=\"{Trunc(asset.Path)}\"" : null) : "Upsert asset";
+                break;
+            case HistoryPatchOpKinds.RemoveAsset:
+                target = $"Asset {op.AssetId ?? "-"}";
+                summary = "Remove asset";
+                break;
+            case HistoryPatchOpKinds.UpsertResource:
+                target = $"Resource {ShortId(op.Resource?.Id ?? op.ResourceId)}";
+                summary = op.Resource is { } res ? $"Name=\"{res.Name}\" ({res.Kind})" : "Upsert resource";
+                break;
+            case HistoryPatchOpKinds.RemoveResource:
+                target = $"Resource {ShortId(op.ResourceId)}";
+                summary = "Remove resource";
+                break;
+            case HistoryPatchOpKinds.SetResourcePreview:
+                target = $"Resource {ShortId(op.ResourceId)}";
+                summary = JoinParts(
+                    op.HasPreview is { } hp ? $"HasPreview={hp}" : null,
+                    op.PreviewVersionId is { } pvid && pvid != Guid.Empty ? $"PreviewVersion={pvid:D}" : null);
+                break;
+            case HistoryPatchOpKinds.SetResourceRevision:
+                target = "Resources";
+                summary = $"Revision={op.ResourceRevision}";
+                break;
+            default:
+                target = op.ClipId is not null ? $"Clip {ShortId(op.ClipId)}"
+                    : op.ResourceId is not null ? $"Resource {ShortId(op.ResourceId)}"
+                    : !string.IsNullOrWhiteSpace(op.AssetId) ? $"Asset {op.AssetId}"
+                    : !string.IsNullOrWhiteSpace(op.SoundtrackId) ? $"Soundtrack {op.SoundtrackId}"
+                    : "Project";
+                summary = op.Op;
+                break;
+        }
+
+        return new ProjectHistoryPatchOpSummary
+        {
+            Op = op.Op,
+            Target = target,
+            Summary = summary
+        };
     }
 }

@@ -50,9 +50,9 @@ public sealed class EditingServerHost : IAsyncDisposable
         return new(new DirectRenderTransport(dispatcher, _gui), clientId ?? session.DisplayName);
     }
 
-    public EditingClient ConnectSlave(string displayName = "editing-slave")
+    public EditingClient ConnectSlave(string displayName = "editing-slave", Guid userId = default)
     {
-        var record = _sessions.CreateSession(_sessions.DefaultOwner, EditingSessionRole.Slave, displayName);
+        var record = _sessions.CreateSession(_sessions.DefaultOwner, EditingSessionRole.Slave, displayName, userId: userId);
         var dispatcher = new SessionBoundDispatcher(_gui, _sessions, record);
         return new(new DirectRenderTransport(dispatcher, _gui), record.DisplayName);
     }

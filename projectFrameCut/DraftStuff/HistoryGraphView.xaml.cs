@@ -1,5 +1,8 @@
 ﻿using LocalizedResources;
+using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Layouts;
+using projectFrameCut.Editing;
+using projectFrameCut.Services;
 using projectFrameCut.Shared;
 using Color = Microsoft.Maui.Graphics.Color;
 using Point = Microsoft.Maui.Graphics.Point;
@@ -18,11 +21,13 @@ public partial class HistoryGraphView : ContentView
         public List<Guid> NextSnapshotIDs { get; set; } = new();
         public DateTime SavedAt { get; init; }
         public string ChangeReason { get; init; } = string.Empty;
+        public string DetailedChangeReason { get; init; } = string.Empty;
         public string ChangedByUserDisplayName { get; init; } = string.Empty;
         public Guid ChangedByUser { get; init; }
         public bool IsCurrentSnapshot { get; set; }
         public bool IsHead { get; set; }
         public string NodeKind { get; init; } = "snapshot";
+        public string RpcDomain { get; init; } = string.Empty;
         public string RpcOperation { get; init; } = string.Empty;
         public string SnapshotReason { get; init; } = string.Empty;
         public int ResourceCount { get; init; }
@@ -107,8 +112,11 @@ public partial class HistoryGraphView : ContentView
     private readonly List<HistoryGraphNodeViewModel> _nodeViewModels = new();
     private HistoryGraphConnectionsDrawable _connectionsDrawable = null!;
     private HistoryGraphNodeViewModel? _selectedNode;
-    private Guid _selectedSnapshotId = Guid.Empty;
+    private HistoryGraphNode? _selectedHistoryNode;
+    private Guid? _selectedSnapshotId;
     private Guid _currentSnapshotId = Guid.Empty;
+    private string? _activeDetailFilePath;
+    private int _detailLoadVersion;
 
     // List view state
     private List<HistoryGraphNode> _currentNodes = new();
@@ -134,6 +142,9 @@ public partial class HistoryGraphView : ContentView
         InitializeComponent();
         _connectionsDrawable = new HistoryGraphConnectionsDrawable();
         ConnectionsLayer.Drawable = _connectionsDrawable;
+        ToolTipProperties.SetText(DetailsChangeReasonLabel, Localized.DraftSettingPage_Tab_History_DoubleClickForDetails);
+        DetailedInfoTitleLabel.Text = Localized.DraftSettingPage_Tab_History_Detail_Title;
+        DetailedInfoCloseButton.Text = Localized._Back;
     }
 
     public HistoryGraphView(IHistoryGraphProvider provider) : this()
@@ -173,6 +184,8 @@ public partial class HistoryGraphView : ContentView
             UpdateViewMode();
         }
     }
+
+    public Func<HistoryGraphNode, Task<ProjectHistoryNodeDetail?>>? NodeDetailLoader { get; set; }
 
     public void LoadHistoryWhenVisible(Func<Task<(List<HistoryGraphNode> Nodes, List<HistoryGraphEdge> Edges)>> loadHistory)
     {
@@ -216,8 +229,11 @@ public partial class HistoryGraphView : ContentView
         foreach (var node in nodes)
             node.IsCurrentSnapshot = node.SnapshotID == currentSnapshotId;
         _selectedNode = null;
-        _selectedSnapshotId = Guid.Empty;
+        _selectedHistoryNode = null;
+        _selectedSnapshotId = null;
+        _activeDetailFilePath = null;
         DetailsPanel.IsVisible = false;
+        DetailedInfoOverlay.IsVisible = false;
         EmptyHint.Text = "No history available";
 
         // Clear existing
@@ -293,11 +309,13 @@ public partial class HistoryGraphView : ContentView
                 NextSnapshotIDs = node.NextSnapshotIDs,
                 SavedAt = node.SavedAt,
                 ChangeReason = node.ChangeReason,
+                DetailedChangeReason = node.DetailedChangeReason,
                 ChangedByUserDisplayName = node.ChangedByUserDisplayName,
                 ChangedByUser = node.ChangedByUser,
                 IsCurrentSnapshot = node.SnapshotID == currentSnapshotId,
                 IsHead = node.IsHead,
                 NodeKind = node.NodeKind,
+                RpcDomain = node.RpcDomain,
                 RpcOperation = node.RpcOperation,
                 SnapshotReason = node.SnapshotReason,
                 ResourceCount = node.ResourceCount,
@@ -508,7 +526,7 @@ public partial class HistoryGraphView : ContentView
         const double rowSpacing = 124;
 
         var currentPath = new HashSet<Guid>();
-        for (var id = currentSnapshotId; id != Guid.Empty && currentPath.Add(id)
+        for (var id = currentSnapshotId; currentPath.Add(id)
              && parentByNode.TryGetValue(id, out var parentId); id = parentId) { }
 
         var children = nodes.ToDictionary(n => n.SnapshotID, _ => new List<HistoryGraphNodeViewModel>());
@@ -574,7 +592,7 @@ public partial class HistoryGraphView : ContentView
         Dictionary<Guid, HistoryGraphNodeViewModel> nodeDict)
     {
         var result = nodes
-            .Where(n => n.PreviousSnapshotID != Guid.Empty
+            .Where(n => n.SnapshotID != Guid.Empty
                         && n.PreviousSnapshotID != n.SnapshotID
                         && nodeDict.ContainsKey(n.PreviousSnapshotID))
             .ToDictionary(n => n.SnapshotID, n => n.PreviousSnapshotID);
@@ -740,67 +758,40 @@ public partial class HistoryGraphView : ContentView
 
         RefreshListRows();
 
-        _provider?.OnNodeSelected(
-            new HistoryGraphNode
-            {
-                SnapshotID = vm.SnapshotID,
-                PreviousSnapshotID = vm.PreviousSnapshotID,
-                NextSnapshotIDs = vm.NextSnapshotIDs,
-                SavedAt = vm.SavedAt,
-                ChangeReason = vm.ChangeReason,
-                ChangedByUserDisplayName = vm.ChangedByUserDisplayName,
-                ChangedByUser = vm.ChangedByUser,
-                IsCurrentSnapshot = vm.IsCurrentSnapshot,
-                IsHead = vm.IsHead,
-            });
+        var selectedNode = ToHistoryGraphNode(vm);
+        _provider?.OnNodeSelected(selectedNode);
 
-        ShowDetailsPanel(vm);
+        ShowDetailsPanel(selectedNode);
     }
 
-    private void ShowDetailsPanel(HistoryGraphNodeViewModel vm)
+    private static HistoryGraphNode ToHistoryGraphNode(HistoryGraphNodeViewModel vm) => new()
     {
-        DetailsPanel.IsVisible = true;
-        DetailsSavedAtLabel.Text = vm.SavedAt == DateTime.MinValue
-            ? "Unknown time"
-            : vm.SavedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
-        DetailsAuthorLabel.Text = $"By: {vm.ChangedByUserDisplayName}";
-        DetailsChangeReasonLabel.Text = FormatDetailsReason(vm.ChangeReason, vm.RpcOperation, vm.SnapshotReason);
-        DetailsRestoreButton.IsEnabled = !vm.IsCurrentSnapshot;
-        DetailsRestoreButton.Text = vm.IsCurrentSnapshot ? "(Current)" : Localized._Apply;
-
-        // Append provider extension content
-        ClearDetailsPanelExtension();
-        var extension = _provider?.GetDetailsPanelExtension(
-            new HistoryGraphNode
-            {
-                SnapshotID = vm.SnapshotID,
-                PreviousSnapshotID = vm.PreviousSnapshotID,
-                NextSnapshotIDs = vm.NextSnapshotIDs,
-                SavedAt = vm.SavedAt,
-                ChangeReason = vm.ChangeReason,
-                ChangedByUserDisplayName = vm.ChangedByUserDisplayName,
-                ChangedByUser = vm.ChangedByUser,
-                IsCurrentSnapshot = vm.IsCurrentSnapshot,
-                IsHead = vm.IsHead,
-                NodeKind = vm.NodeKind,
-                RpcOperation = vm.RpcOperation,
-                SnapshotReason = vm.SnapshotReason,
-                ResourceCount = vm.ResourceCount,
-            });
-        if (extension is not null)
-        {
-            DetailsExtensionContainer.Children.Add(extension);
-        }
-    }
+        SnapshotID = vm.SnapshotID,
+        PreviousSnapshotID = vm.PreviousSnapshotID,
+        NextSnapshotIDs = vm.NextSnapshotIDs,
+        SavedAt = vm.SavedAt,
+        ChangeReason = vm.ChangeReason,
+        DetailedChangeReason = vm.DetailedChangeReason,
+        ChangedByUserDisplayName = vm.ChangedByUserDisplayName,
+        ChangedByUser = vm.ChangedByUser,
+        IsCurrentSnapshot = vm.IsCurrentSnapshot,
+        IsHead = vm.IsHead,
+        NodeKind = vm.NodeKind,
+        RpcDomain = vm.RpcDomain,
+        RpcOperation = vm.RpcOperation,
+        SnapshotReason = vm.SnapshotReason,
+        ResourceCount = vm.ResourceCount,
+    };
 
     private void ShowDetailsPanel(HistoryGraphNode node)
     {
+        _selectedHistoryNode = node;
         DetailsPanel.IsVisible = true;
         DetailsSavedAtLabel.Text = node.SavedAt == DateTime.MinValue
             ? "Unknown time"
             : node.SavedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
         DetailsAuthorLabel.Text = $"By: {node.ChangedByUserDisplayName}";
-        DetailsChangeReasonLabel.Text = FormatDetailsReason(node.ChangeReason, node.RpcOperation, node.SnapshotReason);
+        DetailsChangeReasonLabel.Text = node.ChangeReason?.Trim() ?? string.Empty;
         DetailsRestoreButton.IsEnabled = !node.IsCurrentSnapshot;
         DetailsRestoreButton.Text = node.IsCurrentSnapshot ? "(Current)" : Localized._Apply;
 
@@ -812,32 +803,435 @@ public partial class HistoryGraphView : ContentView
         }
     }
 
-    private static string FormatDetailsReason(string reason, string rpcOp, string snapshotReason)
-    {
-        var parts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(reason)) parts.Add(reason);
-        if (!string.IsNullOrWhiteSpace(rpcOp)) parts.Add($"{Localized.DraftSettingPage_Tab_History_RpcOperation}: {rpcOp}");
-        var snapLabel = snapshotReason switch
-        {
-            "branch_divergence" => Localized.DraftSettingPage_Tab_History_Reason_Branch,
-            "periodic_count" => Localized.DraftSettingPage_Tab_History_Reason_Count,
-            "periodic_time" => Localized.DraftSettingPage_Tab_History_Reason_Time,
-            _ => ""
-        };
-        if (!string.IsNullOrWhiteSpace(snapLabel)) parts.Add(snapLabel);
-        return string.Join(" · ", parts);
-    }
-
     private void ClearDetailsPanelExtension()
     {
         DetailsExtensionContainer.Children.Clear();
     }
 
+    private async void OnChangeReasonDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (_selectedHistoryNode is not { } node) return;
+        await ShowDetailedInfoOverlayAsync(node);
+    }
+
+    private async Task ShowDetailedInfoOverlayAsync(HistoryGraphNode node)
+    {
+        int loadVersion = ++_detailLoadVersion;
+        _activeDetailFilePath = null;
+
+        DetailedInfoOverlay.IsVisible = true;
+        DetailedInfoContentStack.Children.Clear();
+        DetailedInfoLoadingIndicator.IsVisible = DetailedInfoLoadingIndicator.IsRunning = true;
+        DetailedInfoOpenFileButton.IsEnabled = false;
+        DetailedInfoOpenFileHintLabel.IsVisible = false;
+
+        bool isPatch = string.Equals(node.NodeKind, "patch", StringComparison.OrdinalIgnoreCase);
+        UpdateDetailedInfoHeader(isPatch);
+
+        ProjectHistoryNodeDetail? detail = null;
+        try
+        {
+            if (NodeDetailLoader is not null)
+                detail = await NodeDetailLoader(node);
+            else if (_provider is not null)
+                detail = await _provider.GetNodeDetailAsync(node);
+        }
+        catch (Exception ex)
+        {
+            Logger.Log(ex, "Load history node detail", this);
+            detail = BuildFallbackDetail(node, ex.Message);
+        }
+
+        if (loadVersion != _detailLoadVersion || !DetailedInfoOverlay.IsVisible)
+            return;
+
+        detail ??= BuildFallbackDetail(node, null);
+        DetailedInfoLoadingIndicator.IsVisible = DetailedInfoLoadingIndicator.IsRunning = false;
+        RenderDetailedInfo(detail);
+    }
+
+    private void UpdateDetailedInfoHeader(bool isPatch)
+    {
+        DetailedInfoTitleLabel.Text = Localized.DraftSettingPage_Tab_History_Detail_Title;
+        DetailedInfoKindLabel.Text = isPatch
+            ? Localized.DraftSettingPage_Tab_History_Kind_Patch
+            : Localized.DraftSettingPage_Tab_History_Kind_Snapshot;
+        DetailedInfoKindBadge.BackgroundColor = isPatch
+            ? Color.FromArgb("#2563EB")
+            : Color.FromArgb("#059669");
+        DetailedInfoOpenFileButton.Text = isPatch
+            ? Localized.DraftSettingPage_Tab_History_Detail_OpenPatchFile
+            : Localized.DraftSettingPage_Tab_History_Detail_OpenSnapshotFile;
+    }
+
+    private static ProjectHistoryNodeDetail BuildFallbackDetail(HistoryGraphNode node, string? error) => new()
+    {
+        SnapshotId = node.SnapshotID,
+        ParentId = node.PreviousSnapshotID,
+        NodeKind = node.NodeKind,
+        SavedAtLocal = node.SavedAt,
+        SavedAtUtc = node.SavedAt == default ? default : node.SavedAt.ToUniversalTime(),
+        ChangeReason = node.ChangeReason,
+        DetailedChangeReason = node.DetailedChangeReason,
+        ChangedBy = node.ChangedByUserDisplayName,
+        ChangedByUserId = node.ChangedByUser,
+        RpcDomain = node.RpcDomain,
+        RpcOperation = node.RpcOperation,
+        SnapshotReason = node.SnapshotReason,
+        ResourceCount = node.ResourceCount,
+        FileExists = false,
+        ReadError = error
+    };
+
+    private void RenderDetailedInfo(ProjectHistoryNodeDetail detail)
+    {
+        DetailedInfoContentStack.Children.Clear();
+        bool isPatch = string.Equals(detail.NodeKind, "patch", StringComparison.OrdinalIgnoreCase);
+        UpdateDetailedInfoHeader(isPatch);
+
+        // 1. Change message & detailed change description
+        var messageCard = CreateSectionCard();
+        var messageStack = new VerticalStackLayout { Spacing = 6 };
+        messageStack.Children.Add(new Label
+        {
+            Text = string.IsNullOrWhiteSpace(detail.ChangeReason)
+                ? Localized.DraftSettingPage_Tab_History_UnknownOperation
+                : detail.ChangeReason.Trim(),
+            FontSize = 15,
+            FontAttributes = FontAttributes.Bold,
+            TextColor = Colors.White,
+            LineBreakMode = LineBreakMode.WordWrap
+        });
+
+        if (!string.IsNullOrWhiteSpace(detail.DetailedChangeReason))
+        {
+            messageStack.Children.Add(new Label
+            {
+                Text = Localized.DraftSettingPage_Tab_History_Detail_DetailedMessage,
+                FontSize = 11,
+                TextColor = Color.FromArgb("#9CA3AF")
+            });
+            messageStack.Children.Add(new Label
+            {
+                Text = detail.DetailedChangeReason.Trim(),
+                FontSize = 13,
+                TextColor = Color.FromArgb("#E5E7EB"),
+                LineBreakMode = LineBreakMode.WordWrap
+            });
+        }
+        messageCard.Content = messageStack;
+        DetailedInfoContentStack.Children.Add(messageCard);
+
+        // 2. Patch operations OR Snapshot reason
+        if (isPatch)
+        {
+            var patchCard = CreateSectionCard();
+            var patchStack = new VerticalStackLayout { Spacing = 6 };
+            string headerText = detail.HasBeforeValues
+                ? $"{Localized.DraftSettingPage_Tab_History_Detail_PatchOps} ({detail.PatchOperations.Count}) · Undo ops: {detail.BeforeValuesCount}"
+                : $"{Localized.DraftSettingPage_Tab_History_Detail_PatchOps} ({detail.PatchOperations.Count})";
+            patchStack.Children.Add(new Label
+            {
+                Text = headerText,
+                FontSize = 13,
+                FontAttributes = FontAttributes.Bold,
+                TextColor = Color.FromArgb("#93C5FD")
+            });
+
+            if (!string.IsNullOrWhiteSpace(detail.RpcParametersSummary))
+            {
+                patchStack.Children.Add(new Label
+                {
+                    Text = detail.RpcParametersSummary,
+                    FontSize = 12,
+                    TextColor = Color.FromArgb("#D1D5DB"),
+                    LineBreakMode = LineBreakMode.WordWrap
+                });
+            }
+
+            if (detail.PatchOperations.Count == 0)
+            {
+                patchStack.Children.Add(new Label
+                {
+                    Text = string.IsNullOrWhiteSpace(detail.ReadError)
+                        ? Localized.DraftSettingPage_Tab_History_Detail_PatchOps_Empty
+                        : $"{Localized.DraftSettingPage_Tab_History_Detail_PatchOps_Empty}: {detail.ReadError}",
+                    FontSize = 12,
+                    TextColor = Color.FromArgb("#9CA3AF"),
+                    LineBreakMode = LineBreakMode.WordWrap
+                });
+            }
+            else
+            {
+                for (int i = 0; i < detail.PatchOperations.Count; i++)
+                {
+                    var op = detail.PatchOperations[i];
+                    var opBorder = new Border
+                    {
+                        BackgroundColor = Color.FromArgb("#1E1E1E"),
+                        Stroke = Color.FromArgb("#3F3F46"),
+                        StrokeThickness = 1,
+                        StrokeShape = new RoundRectangle { CornerRadius = 6 },
+                        Padding = new Thickness(8, 6)
+                    };
+
+                    var opStack = new VerticalStackLayout { Spacing = 2 };
+                    var opHeader = new HorizontalStackLayout { Spacing = 6 };
+                    opHeader.Children.Add(new Label
+                    {
+                        Text = $"#{i + 1}",
+                        FontSize = 11,
+                        TextColor = Color.FromArgb("#9CA3AF"),
+                        VerticalOptions = LayoutOptions.Center
+                    });
+                    opHeader.Children.Add(new Border
+                    {
+                        BackgroundColor = Color.FromArgb("#1E3A5F"),
+                        StrokeThickness = 0,
+                        StrokeShape = new RoundRectangle { CornerRadius = 4 },
+                        Padding = new Thickness(6, 2),
+                        Content = new Label
+                        {
+                            Text = op.Op,
+                            FontSize = 11,
+                            FontAttributes = FontAttributes.Bold,
+                            TextColor = Color.FromArgb("#93C5FD")
+                        }
+                    });
+                    if (!string.IsNullOrWhiteSpace(op.Target))
+                    {
+                        opHeader.Children.Add(new Label
+                        {
+                            Text = op.Target,
+                            FontSize = 11,
+                            TextColor = Color.FromArgb("#D1D5DB"),
+                            VerticalOptions = LayoutOptions.Center,
+                            LineBreakMode = LineBreakMode.TailTruncation
+                        });
+                    }
+                    opStack.Children.Add(opHeader);
+
+                    if (!string.IsNullOrWhiteSpace(op.Summary))
+                    {
+                        opStack.Children.Add(new Label
+                        {
+                            Text = op.Summary,
+                            FontSize = 12,
+                            TextColor = Colors.White,
+                            LineBreakMode = LineBreakMode.WordWrap
+                        });
+                    }
+
+                    opBorder.Content = opStack;
+                    patchStack.Children.Add(opBorder);
+                }
+            }
+
+            patchCard.Content = patchStack;
+            DetailedInfoContentStack.Children.Add(patchCard);
+        }
+        else
+        {
+            var reasonCard = CreateSectionCard();
+            var reasonStack = new VerticalStackLayout { Spacing = 6 };
+            reasonStack.Children.Add(new Label
+            {
+                Text = Localized.DraftSettingPage_Tab_History_Detail_SnapshotReason,
+                FontSize = 13,
+                FontAttributes = FontAttributes.Bold,
+                TextColor = Color.FromArgb("#6EE7B7")
+            });
+            reasonStack.Children.Add(new Label
+            {
+                Text = FormatSnapshotReason(detail.SnapshotReason),
+                FontSize = 13,
+                TextColor = Colors.White,
+                LineBreakMode = LineBreakMode.WordWrap
+            });
+            if (!string.IsNullOrWhiteSpace(detail.ReadError))
+            {
+                reasonStack.Children.Add(new Label
+                {
+                    Text = detail.ReadError,
+                    FontSize = 12,
+                    TextColor = Colors.OrangeRed,
+                    LineBreakMode = LineBreakMode.WordWrap
+                });
+            }
+            reasonCard.Content = reasonStack;
+            DetailedInfoContentStack.Children.Add(reasonCard);
+        }
+
+        // 3. Metadata details
+        var metaCard = CreateSectionCard();
+        var metaStack = new VerticalStackLayout { Spacing = 4 };
+        AddMetaRow(metaStack, "Snapshot ID", detail.SnapshotId == Guid.Empty ? "Origin (00000000-0000-0000-0000-000000000000)" : detail.SnapshotId.ToString("D"));
+        if (detail.ParentId != Guid.Empty)
+            AddMetaRow(metaStack, "Parent ID", detail.ParentId.ToString("D"));
+        if (isPatch && detail.BaseSnapshotId != Guid.Empty)
+            AddMetaRow(metaStack, "Base Snapshot", detail.BaseSnapshotId.ToString("D"));
+
+        string savedTime = detail.SavedAtLocal != default
+            ? detail.SavedAtLocal.ToString("yyyy-MM-dd HH:mm:ss.fff")
+            : (detail.SavedAtUtc != default ? detail.SavedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff") : "-");
+        AddMetaRow(metaStack, "Saved At", savedTime);
+
+        string authorText = detail.ChangedByUserId != Guid.Empty
+            ? $"{detail.ChangedBy} ({detail.ChangedByUserId:D})"
+            : detail.ChangedBy;
+        if (!string.IsNullOrWhiteSpace(authorText))
+            AddMetaRow(metaStack, "Changed By", authorText);
+
+        string operatorText = string.IsNullOrWhiteSpace(detail.OperatorDetailName)
+            ? detail.Operator.ToString()
+            : $"{detail.Operator} ({detail.OperatorDetailName})";
+        AddMetaRow(metaStack, "Operator", operatorText);
+
+        if (!string.IsNullOrWhiteSpace(detail.RpcDomain) || !string.IsNullOrWhiteSpace(detail.RpcOperation))
+        {
+            string rpcText = !string.IsNullOrWhiteSpace(detail.RpcDomain) && !string.IsNullOrWhiteSpace(detail.RpcOperation)
+                ? $"{detail.RpcDomain} / {detail.RpcOperation}"
+                : (!string.IsNullOrWhiteSpace(detail.RpcOperation) ? detail.RpcOperation : detail.RpcDomain);
+            AddMetaRow(metaStack, Localized.DraftSettingPage_Tab_History_RpcOperation, rpcText);
+        }
+
+        if (detail.ClipCount > 0 || detail.SoundtrackCount > 0 || detail.AssetCount > 0 || detail.ResourceCount > 0 || detail.Duration > 0 || detail.AudioDuration > 0)
+        {
+            AddMetaRow(metaStack, "Stats",
+                $"Clips: {detail.ClipCount} · Tracks: {detail.SoundtrackCount} · Assets: {detail.AssetCount} · Resources: {detail.ResourceCount} · Duration: {detail.Duration}f (Audio: {detail.AudioDuration}f)");
+        }
+
+        if (!string.IsNullOrWhiteSpace(detail.RelativePath))
+            AddMetaRow(metaStack, "Relative Path", detail.RelativePath);
+        if (!string.IsNullOrWhiteSpace(detail.FilePath))
+            AddMetaRow(metaStack, "File Path", detail.FilePath);
+        if (detail.FileSizeBytes > 0)
+            AddMetaRow(metaStack, "File Size", FormatByteSize(detail.FileSizeBytes));
+
+        metaCard.Content = metaStack;
+        DetailedInfoContentStack.Children.Add(metaCard);
+
+        // 4. Open file button state
+        if (detail.FileExists && !string.IsNullOrWhiteSpace(detail.FilePath))
+        {
+            _activeDetailFilePath = detail.FilePath;
+            DetailedInfoOpenFileButton.IsEnabled = true;
+            DetailedInfoOpenFileHintLabel.IsVisible = false;
+        }
+        else
+        {
+            _activeDetailFilePath = null;
+            DetailedInfoOpenFileButton.IsEnabled = false;
+            DetailedInfoOpenFileHintLabel.Text = Localized.DraftSettingPage_Tab_History_Detail_FileUnavailable;
+            DetailedInfoOpenFileHintLabel.IsVisible = true;
+        }
+    }
+
+    private static Border CreateSectionCard() => new()
+    {
+        BackgroundColor = Color.FromArgb("#2D2D30"),
+        Stroke = Color.FromArgb("#454545"),
+        StrokeThickness = 1,
+        StrokeShape = new RoundRectangle { CornerRadius = 8 },
+        Padding = new Thickness(10, 8)
+    };
+
+    private static void AddMetaRow(VerticalStackLayout container, string label, string value)
+    {
+        var row = new Grid
+        {
+            ColumnDefinitions =
+            {
+                new ColumnDefinition { Width = new GridLength(110) },
+                new ColumnDefinition { Width = GridLength.Star }
+            },
+            ColumnSpacing = 8
+        };
+        row.Add(new Label
+        {
+            Text = label,
+            FontSize = 12,
+            TextColor = Color.FromArgb("#9CA3AF"),
+            VerticalOptions = LayoutOptions.Start
+        }, 0);
+        row.Add(new Label
+        {
+            Text = value,
+            FontSize = 12,
+            TextColor = Color.FromArgb("#E5E7EB"),
+            LineBreakMode = LineBreakMode.WordWrap
+        }, 1);
+        container.Children.Add(row);
+    }
+
+    private static string FormatSnapshotReason(string? reason)
+    {
+        var normalized = reason?.Trim().ToLowerInvariant() ?? string.Empty;
+        string? localized = normalized switch
+        {
+            "origin" => Localized.DraftSettingPage_Tab_History_Reason_Origin,
+            "initial" => Localized.DraftSettingPage_Tab_History_Reason_Initial,
+            "periodic_count" => Localized.DraftSettingPage_Tab_History_Reason_Count,
+            "periodic_time" => Localized.DraftSettingPage_Tab_History_Reason_Time,
+            "branch_divergence" => Localized.DraftSettingPage_Tab_History_Reason_Branch,
+            "explicit" => Localized.DraftSettingPage_Tab_History_Reason_Explicit,
+            "batch" => Localized.DraftSettingPage_Tab_History_Reason_Batch,
+            "migration" => Localized.DraftSettingPage_Tab_History_Reason_Migration,
+            "rebase" => Localized.DraftSettingPage_Tab_History_Reason_Rebase,
+            "non_patchable" => Localized.DraftSettingPage_Tab_History_Reason_NonPatchable,
+            _ => null
+        };
+
+        if (localized is not null)
+            return $"{localized} ({normalized})";
+        return string.IsNullOrWhiteSpace(reason) ? Localized.DraftSettingPage_Tab_History_UnknownOperation : reason.Trim();
+    }
+
+    private static string FormatByteSize(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:0.##} KB ({bytes:N0} B)";
+        return $"{bytes / (1024.0 * 1024.0):0.##} MB ({bytes:N0} B)";
+    }
+
+    private async void OnOpenHistoryFileClicked(object? sender, EventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_activeDetailFilePath))
+            return;
+
+        DetailedInfoOpenFileButton.IsEnabled = false;
+        try
+        {
+            bool opened = await FileSystemService.OpenFileAsync(_activeDetailFilePath);
+            if (!opened)
+            {
+                DetailedInfoOpenFileHintLabel.Text = Localized.DraftSettingPage_Tab_History_Detail_FileUnavailable;
+                DetailedInfoOpenFileHintLabel.IsVisible = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Log(ex, $"Open history file {_activeDetailFilePath}", this);
+            DetailedInfoOpenFileHintLabel.Text = ex.Message;
+            DetailedInfoOpenFileHintLabel.IsVisible = true;
+        }
+        finally
+        {
+            DetailedInfoOpenFileButton.IsEnabled = !string.IsNullOrWhiteSpace(_activeDetailFilePath) && File.Exists(_activeDetailFilePath);
+        }
+    }
+
+    private void OnDetailedInfoCloseClicked(object? sender, EventArgs e)
+    {
+        _detailLoadVersion++;
+        DetailedInfoOverlay.IsVisible = false;
+    }
+
     private async void OnRestoreClicked(object? sender, EventArgs e)
     {
-        if (_selectedSnapshotId == Guid.Empty || _provider is null) return;
+        if (_selectedSnapshotId is not { } selectedId || _provider is null) return;
 
-        bool success = await _provider.ApplySnapshotAsync(_selectedSnapshotId);
+        bool success = await _provider.ApplySnapshotAsync(selectedId);
         if (success)
         {
             RefreshSelection();

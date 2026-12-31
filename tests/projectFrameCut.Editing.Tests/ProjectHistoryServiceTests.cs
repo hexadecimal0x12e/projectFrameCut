@@ -481,7 +481,8 @@ public sealed class ProjectHistoryServiceTests
 
         // Read-only readers must succeed without modifying the corrupt file on disk.
         var graph = ProjectHistoryReader.Read(projectRoot);
-        Assert.HasCount(2, graph.History.Nodes);
+        Assert.HasCount(3, graph.History.Nodes); // 2 real nodes + virtual Origin (Guid.Empty)
+        Assert.IsTrue(graph.History.Nodes.Any(n => n.SnapshotId == Guid.Empty && n.SnapshotReason == HistorySnapshotReasons.Origin));
         Assert.AreEqual(n1.Id, graph.History.State.CurrentSnapshotId);
 
         var read = ProjectHistoryStore.ReadForRender(projectRoot, project, ProjectPersistenceService.Options, $"snapshot:{n1.Id}");
@@ -489,6 +490,777 @@ public sealed class ProjectHistoryServiceTests
 
         Assert.AreEqual(corruptPayload, File.ReadAllText(dbPath));
         Assert.AreEqual(0, Directory.GetFiles(storage.HistoryRoot, "index.sqlite.corrupt.*").Length);
+    }
+
+    [TestMethod]
+    public async Task ProjectPropertiesAndUserDefinedPropertiesAreExcludedFromHistoryAndIgnoredOnRestore()
+    {
+        using var dir = new TempDir();
+        var storage = new ProjectPersistenceService(dir.Path);
+        var history = new ProjectHistoryService(storage);
+        history.OpenOrCreate();
+
+        var project = new ProjectJSONStructure
+        {
+            ProjectName = "PropsTest",
+            ProjectUniqueId = Guid.CreateVersion7(),
+            RelativeWidth = 1920,
+            RelativeHeight = 1080,
+            TargetFrameRate = 30,
+            Properties = new() { ["EnableHDR"] = "True", ["CustomInternal"] = "v1" },
+            UserDefinedProperties = new() { ["Author"] = "Alice" },
+        };
+
+        var captured = ProjectSettingsSnapshot.Capture(project);
+        Assert.IsEmpty(captured.Properties);
+        Assert.IsEmpty(captured.UserDefinedProperties);
+
+        // Legacy snapshot JSON containing Properties and UserDefinedProperties must ignore them on deserialize and ApplyTo.
+        const string legacySettingsJson = """
+            {
+              "FrameRate": 60,
+              "Width": 1280,
+              "Height": 720,
+              "CoverPath": "assets/covers/old.png",
+              "Properties": { "EnableHDR": "False", "LegacyOnly": "stale" },
+              "UserDefinedProperties": { "Author": "OldAuthor", "Removed": "yes" }
+            }
+            """;
+        var deserialized = JsonSerializer.Deserialize<ProjectSettingsSnapshot>(legacySettingsJson, ProjectPersistenceService.Options)!;
+        Assert.IsEmpty(deserialized.Properties);
+        Assert.IsEmpty(deserialized.UserDefinedProperties);
+
+        // Even an in-memory snapshot with populated dictionaries must not overwrite project Properties/UserDefinedProperties.
+        deserialized.Properties["EnableHDR"] = "False";
+        deserialized.UserDefinedProperties["Author"] = "OldAuthor";
+        deserialized.ApplyTo(project);
+        Assert.AreEqual(60u, project.TargetFrameRate);
+        Assert.AreEqual(1280, project.RelativeWidth);
+        Assert.AreEqual(720, project.RelativeHeight);
+        Assert.AreEqual("True", project.Properties["EnableHDR"]);
+        Assert.AreEqual("v1", project.Properties["CustomInternal"]);
+        Assert.AreEqual("Alice", project.UserDefinedProperties["Author"]);
+
+        // History diff ignores Properties and UserDefinedProperties changes.
+        var before = MakeState("clip-v1");
+        before.Project.Settings.Properties["EnableHDR"] = "False";
+        before.Project.Settings.UserDefinedProperties["Author"] = "A";
+        var after = MakeState("clip-v1");
+        after.Project.Settings.Properties["EnableHDR"] = "True";
+        after.Project.Settings.UserDefinedProperties["Author"] = "B";
+        var diff = ProjectHistoryPatchCodec.BuildPatch(before, after);
+        Assert.IsFalse(diff.HasChanges);
+
+        // Written snapshot JSON on disk must not include Properties or UserDefinedProperties under Settings.
+        var node = (await history.CommitChangeAsync(Guid.Empty, after, new(ChangeReason: "init"), true))!;
+        var snapJson = File.ReadAllText(ProjectHistoryPatchCodec.ResolveAbsolutePath(storage.HistoryRoot, node.RelativePath));
+        using var snapDoc = JsonDocument.Parse(snapJson);
+        var settingsElement = snapDoc.RootElement.GetProperty("Project").GetProperty("Settings");
+        Assert.IsFalse(settingsElement.TryGetProperty("Properties", out _));
+        Assert.IsFalse(settingsElement.TryGetProperty("UserDefinedProperties", out _));
+        history.ReleaseDatabase();
+    }
+
+    [TestMethod]
+    public async Task RpcEditsToProjectPropertiesWriteDirectlyToProjectFileWithoutCreatingSnapshot()
+    {
+        using var dir = new TempDir();
+        var projectRoot = CreateMinimalProject(dir.Path);
+        await using var host = new EditingServerHost(projectRoot, Path.Combine(dir.Path, "userdata"));
+        await using var client = host.ConnectGui("tester");
+
+        var opened = await client.OpenProjectAsync(new() { ProjectRoot = projectRoot });
+        var initialHistory = await client.GetProjectHistoryAsync();
+        Assert.HasCount(1, initialHistory.Nodes);
+        Assert.AreEqual(Guid.Empty, initialHistory.Nodes[0].SnapshotId);
+        Assert.AreEqual(Guid.Empty, initialHistory.State.CurrentSnapshotId);
+
+        // 1. ExecuteProjectEdit(SetSettings) with only Properties/UserDefinedProperties writes project.pjfc directly and creates no snapshot.
+        var setPropsResp = await client.ExecuteProjectEditAsync(new()
+        {
+            Kind = ProjectEditKind.SetSettings,
+            ParametersJson = """{"EnableHDR":true,"HdrMaximumBrightness":1200,"UserDefinedProperties":{"Author":"Bob","Tag":"v1"}}""",
+            SessionId = opened.State.Version.SessionId,
+            ExpectedRevision = opened.State.Version.Revision,
+        });
+        Assert.HasCount(1, (await client.GetProjectHistoryAsync()).Nodes);
+        var onDisk1 = ProjectPersistenceService.Read<ProjectJSONStructure>(Path.Combine(projectRoot, "project.pjfc"));
+        Assert.AreEqual("True", onDisk1.Properties["EnableHDR"]);
+        Assert.AreEqual("1200", onDisk1.Properties["HdrMaximumBrightness"]);
+        Assert.AreEqual("Bob", onDisk1.UserDefinedProperties["Author"]);
+        Assert.AreEqual("v1", onDisk1.UserDefinedProperties["Tag"]);
+
+        // 2. ApplyDraftState modifying only Project.Properties and UserDefinedProperties writes directly without creating a snapshot.
+        var projForApply = ProjectPersistenceService.Decode<ProjectJSONStructure>(setPropsResp.State.ProjectJson);
+        projForApply.Properties["ReferenceLines"] = "[100,200]";
+        projForApply.UserDefinedProperties["Tag"] = "v2";
+        var applyRev = await client.ApplyDraftStateAsync(new()
+        {
+            ProjectJson = ProjectPersistenceService.Encode(projForApply),
+            TimelineJson = setPropsResp.State.TimelineJson,
+            AssetsJson = setPropsResp.State.AssetsJson,
+            NoSave = false,
+            AutoSave = false,
+        });
+        Assert.IsFalse(applyRev.IsDirty);
+        Assert.HasCount(1, (await client.GetProjectHistoryAsync()).Nodes);
+        var onDisk2 = ProjectPersistenceService.Read<ProjectJSONStructure>(Path.Combine(projectRoot, "project.pjfc"));
+        Assert.AreEqual("[100,200]", onDisk2.Properties["ReferenceLines"]);
+        Assert.AreEqual("v2", onDisk2.UserDefinedProperties["Tag"]);
+
+        // 3. Create two timeline snapshots, then edit properties via RPC, then Undo -> properties must be preserved.
+        var stateNow = await client.GetProjectStateAsync();
+        var draft1 = ProjectPersistenceService.Decode<DraftStructureJSON>(stateNow.TimelineJson);
+        draft1.Duration = 100;
+        await client.SaveProjectAsync(new()
+        {
+            State = new()
+            {
+                ProjectJson = stateNow.ProjectJson,
+                TimelineJson = ProjectPersistenceService.Encode(draft1),
+                AssetsJson = stateNow.AssetsJson,
+                Change = new() { ChangeReason = "timeline-1" },
+            },
+            NoSlot = false,
+        });
+        var countAfterSnap1 = (await client.GetProjectHistoryAsync()).Nodes.Count;
+        Assert.AreEqual(2, countAfterSnap1); // Origin + timeline-1
+
+        // SaveProject with NoSlot=false changing ONLY properties must NOT create a new snapshot.
+        var stateAfterSnap1 = await client.GetProjectStateAsync();
+        var projForSave = ProjectPersistenceService.Decode<ProjectJSONStructure>(stateAfterSnap1.ProjectJson);
+        projForSave.Properties["InteractableEditor_ShowReferenceLines"] = "True";
+        await client.SaveProjectAsync(new()
+        {
+            State = new()
+            {
+                ProjectJson = ProjectPersistenceService.Encode(projForSave),
+                TimelineJson = stateAfterSnap1.TimelineJson,
+                AssetsJson = stateAfterSnap1.AssetsJson,
+            },
+            NoSlot = false,
+        });
+        Assert.AreEqual(countAfterSnap1, (await client.GetProjectHistoryAsync()).Nodes.Count);
+        var onDisk3 = ProjectPersistenceService.Read<ProjectJSONStructure>(Path.Combine(projectRoot, "project.pjfc"));
+        Assert.AreEqual("True", onDisk3.Properties["InteractableEditor_ShowReferenceLines"]);
+
+        // Mixed SetSettings (WidthPixels + UserDefinedProperties) creates a history node for resolution and persists both.
+        var stateBeforeMixed = await client.GetProjectStateAsync();
+        await client.ExecuteProjectEditAsync(new()
+        {
+            Kind = ProjectEditKind.SetSettings,
+            ParametersJson = """{"WidthPixels":1280,"HeightPixels":720,"UserDefinedProperties":{"Tag":"v3"}}""",
+            SessionId = stateBeforeMixed.Version.SessionId,
+            ExpectedRevision = stateBeforeMixed.Version.Revision,
+        });
+        Assert.AreEqual(countAfterSnap1 + 1, (await client.GetProjectHistoryAsync()).Nodes.Count);
+
+        // Undo restores resolution to 1920x1080, but preserves Properties and UserDefinedProperties ("Tag" == "v3").
+        var undone = await client.UndoAsync();
+        Assert.IsTrue(undone.Changed);
+        var afterUndo = await client.GetProjectStateAsync();
+        var restoredProject = ProjectPersistenceService.Decode<ProjectJSONStructure>(afterUndo.ProjectJson);
+        Assert.AreEqual(1920, restoredProject.RelativeWidth);
+        Assert.AreEqual(1080, restoredProject.RelativeHeight);
+        Assert.AreEqual("True", restoredProject.Properties["EnableHDR"]);
+        Assert.AreEqual("[100,200]", restoredProject.Properties["ReferenceLines"]);
+        Assert.AreEqual("True", restoredProject.Properties["InteractableEditor_ShowReferenceLines"]);
+        Assert.AreEqual("Bob", restoredProject.UserDefinedProperties["Author"]);
+        Assert.AreEqual("v3", restoredProject.UserDefinedProperties["Tag"]);
+    }
+
+    [TestMethod]
+    public async Task VirtualOriginSnapshotSupportsEmptyProjectUndoRedoRestoreAndBranching()
+    {
+        using var dir = new TempDir();
+        var projectRoot = CreateMinimalProject(dir.Path);
+        var userData = Path.Combine(dir.Path, "userdata");
+        Directory.CreateDirectory(userData);
+        await using var host = new EditingServerHost(projectRoot, userData);
+        await using var client = host.ConnectGui("tester");
+
+        await client.OpenProjectAsync(new() { ProjectRoot = projectRoot });
+
+        // Brand-new project starts at virtual Origin (Guid.Empty).
+        var initialGraph = await client.GetHistoryGraphAsync();
+        Assert.AreEqual(Guid.Empty, initialGraph.History.State.CurrentSnapshotId);
+        Assert.IsFalse(initialGraph.History.State.CanUndo);
+        Assert.IsFalse(initialGraph.History.State.CanRedo);
+        Assert.HasCount(1, initialGraph.History.Nodes);
+        Assert.AreEqual(Guid.Empty, initialGraph.History.Nodes[0].SnapshotId);
+        Assert.IsTrue(initialGraph.History.Nodes[0].IsCurrentSnapshot);
+        Assert.AreEqual(HistorySnapshotReasons.Origin, initialGraph.History.Nodes[0].SnapshotReason);
+
+        // ReadForRender supports snapshot:00000000-0000-0000-0000-000000000000 directly.
+        var projectInfo = ProjectPersistenceService.Read<ProjectJSONStructure>(Path.Combine(projectRoot, "project.pjfc"));
+        var (renderOriginTimeline, renderOriginAssets) = ProjectHistoryStore.ReadForRender(
+            projectRoot, projectInfo, ProjectPersistenceService.Options, $"snapshot:{Guid.Empty:D}");
+        Assert.AreEqual(Guid.Empty, renderOriginTimeline.SnapshotID);
+        Assert.IsEmpty(renderOriginTimeline.Clips);
+        Assert.IsEmpty(renderOriginTimeline.SoundTracks);
+        Assert.IsEmpty(renderOriginAssets);
+        Assert.AreEqual(1920, renderOriginTimeline.ProjectSettings?.Width);
+        Assert.AreEqual(1080, renderOriginTimeline.ProjectSettings?.Height);
+        Assert.AreEqual(30u, renderOriginTimeline.ProjectSettings?.FrameRate);
+
+        // Commit first real snapshot with a clip and an asset.
+        var state0 = await client.GetProjectStateAsync();
+        var draft1 = ProjectPersistenceService.Decode<DraftStructureJSON>(state0.TimelineJson);
+        draft1.Clips = [new ClipDraftDTO { Id = Guid.CreateVersion7(), Name = "FirstClip", Duration = 60 }];
+        draft1.Duration = 60;
+        var assets1 = new List<AssetItem> { new() { AssetId = "a-1", Name = "clip.mp4", Path = "asset/clip.mp4" } };
+        var rev1 = await client.SaveProjectAsync(new()
+        {
+            State = new()
+            {
+                ProjectJson = state0.ProjectJson,
+                TimelineJson = ProjectPersistenceService.Encode(draft1),
+                AssetsJson = ProjectPersistenceService.Encode(assets1),
+                Change = new() { ChangeReason = "add-first-clip" },
+            },
+            NoSlot = false,
+        });
+        var snap1 = rev1.SnapshotId;
+        Assert.AreNotEqual(Guid.Empty, snap1);
+
+        var graphAfter1 = await client.GetHistoryGraphAsync();
+        Assert.AreEqual(snap1, graphAfter1.History.State.CurrentSnapshotId);
+        Assert.IsTrue(graphAfter1.History.State.CanUndo);
+        Assert.IsFalse(graphAfter1.History.State.CanRedo);
+        Assert.HasCount(2, graphAfter1.History.Nodes);
+        Assert.IsTrue(graphAfter1.Edges.Any(e => e.From == Guid.Empty && e.To == snap1 && e.IsCurrentPath));
+
+        // Undo from first real snapshot returns to virtual Origin (empty timeline + empty assets, preserving project settings).
+        var undoRev = await client.UndoAsync();
+        Assert.IsTrue(undoRev.Changed);
+        Assert.AreEqual(Guid.Empty, undoRev.SnapshotId);
+        var stateAtOrigin = await client.GetProjectStateAsync();
+        var originDraft = ProjectPersistenceService.Decode<DraftStructureJSON>(stateAtOrigin.TimelineJson);
+        var originAssets = ProjectPersistenceService.Decode<List<AssetItem>>(stateAtOrigin.AssetsJson);
+        var originProj = ProjectPersistenceService.Decode<ProjectJSONStructure>(stateAtOrigin.ProjectJson);
+        Assert.IsEmpty(originDraft.Clips);
+        Assert.IsEmpty(originDraft.SoundTracks);
+        Assert.AreEqual(0u, originDraft.Duration);
+        Assert.IsEmpty(originAssets);
+        Assert.AreEqual(1920, originProj.RelativeWidth);
+        Assert.AreEqual(1080, originProj.RelativeHeight);
+        Assert.AreEqual(30u, originProj.TargetFrameRate);
+
+        var graphAtOrigin = await client.GetHistoryGraphAsync();
+        Assert.AreEqual(Guid.Empty, graphAtOrigin.History.State.CurrentSnapshotId);
+        Assert.IsFalse(graphAtOrigin.History.State.CanUndo);
+        Assert.IsTrue(graphAtOrigin.History.State.CanRedo);
+
+        // Redo from Origin restores snap1.
+        var redoRev = await client.RedoAsync();
+        Assert.IsTrue(redoRev.Changed);
+        Assert.AreEqual(snap1, redoRev.SnapshotId);
+        var stateAfterRedo = await client.GetProjectStateAsync();
+        var redoDraft = ProjectPersistenceService.Decode<DraftStructureJSON>(stateAfterRedo.TimelineJson);
+        Assert.HasCount(1, redoDraft.Clips);
+        Assert.AreEqual("FirstClip", redoDraft.Clips[0].Name);
+
+        // RestoreSnapshotAsync(Guid.Empty) directly restores Origin.
+        var restoreOriginRev = await client.RestoreSnapshotAsync(Guid.Empty);
+        Assert.IsTrue(restoreOriginRev.Changed);
+        Assert.AreEqual(Guid.Empty, restoreOriginRev.SnapshotId);
+
+        // Branching from Origin creates a second root child under Origin.
+        var stateBeforeBranch = await client.GetProjectStateAsync();
+        var draftBranch = ProjectPersistenceService.Decode<DraftStructureJSON>(stateBeforeBranch.TimelineJson);
+        draftBranch.Clips = [new ClipDraftDTO { Id = Guid.CreateVersion7(), Name = "BranchClip", Duration = 90 }];
+        draftBranch.Duration = 90;
+        var revBranch = await client.SaveProjectAsync(new()
+        {
+            State = new()
+            {
+                ProjectJson = stateBeforeBranch.ProjectJson,
+                TimelineJson = ProjectPersistenceService.Encode(draftBranch),
+                AssetsJson = "[]",
+                Change = new() { ChangeReason = "branch-from-origin" },
+            },
+            NoSlot = false,
+        });
+        var graphBranched = await client.GetHistoryGraphAsync();
+        var originNode = graphBranched.History.Nodes.Single(n => n.SnapshotId == Guid.Empty);
+        CollectionAssert.Contains(originNode.NextSnapshotIds, snap1);
+        CollectionAssert.Contains(originNode.NextSnapshotIds, revBranch.SnapshotId);
+    }
+
+    [TestMethod]
+    public async Task OrphanSnapshotAndPatchWithMissingParentFallbackToVirtualOrigin()
+    {
+        using var dir = new TempDir();
+        var storage = new ProjectPersistenceService(dir.Path);
+        var history = new ProjectHistoryService(storage);
+        history.OpenOrCreate();
+
+        var missingParentId = Guid.CreateVersion7();
+
+        // 1. Commit a snapshot whose ParentId points to a non-existent snapshot.
+        var orphanSnap = (await history.CommitChangeAsync(missingParentId, MakeState("orphan-snap", 45),
+            new(ChangeReason: "orphan-snap"), true))!;
+        Assert.AreEqual(missingParentId, orphanSnap.ParentId);
+
+        // Previous falls back to Origin (Guid.Empty), and GetGraph attaches orphanSnap under Origin.
+        Assert.AreEqual(Guid.Empty, history.Previous(orphanSnap.Id));
+        var graph = history.GetGraph(orphanSnap.Id);
+        var orphanGraphNode = graph.History.Nodes.Single(n => n.SnapshotId == orphanSnap.Id);
+        Assert.AreEqual(Guid.Empty, orphanGraphNode.PreviousSnapshotId);
+        Assert.IsTrue(graph.History.State.CanUndo);
+        Assert.IsTrue(graph.Edges.Any(e => e.From == Guid.Empty && e.To == orphanSnap.Id && e.IsCurrentPath));
+
+        // 2. Insert a patch node whose ParentId and BaseSnapshotId point to a non-existent snapshot.
+        var orphanPatchId = Guid.CreateVersion7();
+        var nowUtc = DateTime.UtcNow;
+        var nowLocal = nowUtc.ToLocalTime();
+        var patchDoc = new HistoryPatchDocument
+        {
+            Id = orphanPatchId,
+            ParentId = missingParentId,
+            BaseSnapshotId = missingParentId,
+            SavedAtUtc = nowUtc,
+            SavedAtLocal = nowLocal,
+            ChangeReason = "orphan-patch",
+            RpcDomain = HistoryDomains.Asset,
+            RpcOperation = "ManageAssets.Import",
+            Forward =
+            [
+                new HistoryPatchOp { Op = HistoryPatchOpKinds.UpsertAsset, Asset = new AssetItem { AssetId = "orphan-asset", Name = "FromOriginPatch", Path = "asset/a.mp4" } },
+                new HistoryPatchOp { Op = HistoryPatchOpKinds.SetDurations, Duration = 50, AudioDuration = 0 }
+            ],
+            BeforeValues =
+            [
+                new HistoryPatchOp { Op = HistoryPatchOpKinds.SetDurations, Duration = 0, AudioDuration = 0 },
+                new HistoryPatchOp { Op = HistoryPatchOpKinds.RemoveAsset, AssetId = "orphan-asset" }
+            ],
+            AssetCount = 1,
+            Duration = 50
+        };
+        var relPath = ProjectHistoryPatchCodec.BuildRelativePath(nowLocal, HistoryNodeKinds.Patch, orphanPatchId);
+        var absPath = ProjectHistoryPatchCodec.ResolveAbsolutePath(storage.HistoryRoot, relPath);
+        var (sha, size) = await ProjectHistoryPatchCodec.WriteJsonAtomicAsync(absPath, patchDoc, ProjectPersistenceService.Options);
+        history.Database!.InsertNodeAndAdvanceMeta(new HistoryIndexNode
+        {
+            Id = orphanPatchId,
+            ParentId = missingParentId,
+            Kind = HistoryNodeKinds.Patch,
+            BaseSnapshotId = missingParentId,
+            RelativePath = relPath,
+            SavedAtUtc = nowUtc,
+            SavedAtLocal = nowLocal,
+            ChangeReason = "orphan-patch",
+            AssetCount = 1,
+            Duration = 50,
+            FileSizeBytes = size,
+            Sha256 = sha
+        }, null, isDirty: true, resetSnapshotCounters: false);
+
+        // Materializing the orphan patch falls back to Origin empty state as base instead of throwing.
+        var materialized = history.MaterializeState(orphanPatchId, useCache: false);
+        Assert.HasCount(1, materialized.Assets);
+        Assert.AreEqual("FromOriginPatch", materialized.Assets[0].Name);
+        Assert.AreEqual(50u, materialized.Timeline.Duration);
+        Assert.AreEqual(Guid.Empty, history.Previous(orphanPatchId));
+
+        history.ReleaseDatabase();
+    }
+
+    [TestMethod]
+    public async Task EditingRpcPatchDumpsCommandAndBeforeValuesWithoutUpsertClip()
+    {
+        using var dir = new TempDir();
+        var projectRoot = CreateMinimalProject(dir.Path);
+        await using var host = new EditingServerHost(projectRoot, Path.Combine(dir.Path, "userdata"));
+        await using var client = host.ConnectGui("tester");
+
+        await client.OpenProjectAsync(new() { ProjectRoot = projectRoot, HistoryMemoryCacheCapacity = 0 });
+
+        // Seed initial snapshot with one clip.
+        var clipId = Guid.CreateVersion7();
+        var initialState = await client.GetProjectStateAsync();
+        var draft0 = ProjectPersistenceService.Decode<DraftStructureJSON>(initialState.TimelineJson);
+        draft0.Clips =
+        [
+            new ClipDraftDTO
+            {
+                Id = clipId,
+                Name = "OriginalName",
+                StartFrame = 10,
+                Duration = 60,
+                LayerIndex = 0,
+                SubLayerIndex = 0,
+                TargetWidth = 1920,
+                TargetHeight = 1080
+            }
+        ];
+        draft0.Duration = 70;
+        await client.SaveProjectAsync(new()
+        {
+            State = new()
+            {
+                ProjectJson = initialState.ProjectJson,
+                TimelineJson = ProjectPersistenceService.Encode(draft0),
+                AssetsJson = initialState.AssetsJson,
+                Change = new() { ChangeReason = "seed" }
+            },
+            NoSlot = false
+        });
+
+        // 1. MoveClip via Editing RPC
+        var beforeMove = await client.GetProjectStateAsync();
+        var moveResp = await client.ExecuteProjectEditAsync(new()
+        {
+            Kind = ProjectEditKind.MoveClip,
+            ParametersJson = JsonSerializer.Serialize(new { ClipId = clipId, StartFrame = 120u, TrackId = 2u }),
+            Tracks = [0, 1, 2],
+            SessionId = beforeMove.Version.SessionId,
+            ExpectedRevision = beforeMove.Version.Revision
+        });
+
+        // 2. RenameClip via Editing RPC
+        var renameResp = await client.ExecuteProjectEditAsync(new()
+        {
+            Kind = ProjectEditKind.RenameClip,
+            ParametersJson = JsonSerializer.Serialize(new { ClipId = clipId, Name = "RenamedClip" }),
+            Tracks = [0, 1, 2],
+            SessionId = moveResp.State.Version.SessionId,
+            ExpectedRevision = moveResp.State.Version.Revision
+        });
+
+        var historyRoot = Path.Combine(projectRoot, ProjectHistoryService.HistoryDirectoryName);
+        using var db = new ProjectHistoryIndexDatabase(historyRoot, readOnly: true);
+
+        var moveNode = db.GetNode(moveResp.State.Version.SnapshotId)!;
+        Assert.AreEqual(HistoryNodeKinds.Patch, moveNode.Kind);
+        var moveJson = File.ReadAllText(ProjectHistoryPatchCodec.ResolveAbsolutePath(historyRoot, moveNode.RelativePath));
+        StringAssert.DoesNotMatch(moveJson, new System.Text.RegularExpressions.Regex("upsert_clip"));
+        using (var moveRaw = JsonDocument.Parse(moveJson))
+            Assert.IsFalse(moveRaw.RootElement.TryGetProperty("Command", out _));
+        var moveDoc = JsonSerializer.Deserialize<HistoryPatchDocument>(moveJson, ProjectPersistenceService.Options)!;
+        Assert.AreEqual(HistoryDomains.Timeline, moveDoc.RpcDomain);
+        Assert.AreEqual("ExecuteProjectEdit.MoveClip", moveDoc.RpcOperation);
+        var moveForwardOp = moveDoc.Forward.Single(op => op.Op == HistoryPatchOpKinds.ClipTiming);
+        Assert.AreEqual(clipId, moveForwardOp.ClipId);
+        Assert.AreEqual(120u, moveForwardOp.StartFrame);
+        Assert.AreEqual(2u, moveForwardOp.TrackId);
+        Assert.IsNotNull(moveDoc.BeforeValues);
+        var moveBeforeOp = moveDoc.BeforeValues.Single(op => op.Op == HistoryPatchOpKinds.ClipTiming);
+        Assert.AreEqual(10u, moveBeforeOp.StartFrame);
+        Assert.AreEqual(0u, moveBeforeOp.TrackId);
+
+        var renameNode = db.GetNode(renameResp.State.Version.SnapshotId)!;
+        Assert.AreEqual(HistoryNodeKinds.Patch, renameNode.Kind);
+        var renameDoc = JsonSerializer.Deserialize<HistoryPatchDocument>(
+            File.ReadAllText(ProjectHistoryPatchCodec.ResolveAbsolutePath(historyRoot, renameNode.RelativePath)),
+            ProjectPersistenceService.Options)!;
+        Assert.AreEqual("ExecuteProjectEdit.RenameClip", renameDoc.RpcOperation);
+        Assert.AreEqual("RenamedClip", renameDoc.Forward.Single(op => op.Op == HistoryPatchOpKinds.RenameClip).Name);
+        Assert.AreEqual("OriginalName", renameDoc.BeforeValues?.Single(op => op.Op == HistoryPatchOpKinds.RenameClip).Name);
+
+        // Undo RenameClip -> L2 rollback via BeforeValues
+        await client.UndoAsync();
+        var afterUndo1 = ProjectPersistenceService.Decode<DraftStructureJSON>((await client.GetProjectStateAsync()).TimelineJson);
+        Assert.AreEqual("OriginalName", afterUndo1.Clips[0].Name);
+        Assert.AreEqual(120u, afterUndo1.Clips[0].StartFrame);
+        Assert.AreEqual(2u, afterUndo1.Clips[0].LayerIndex);
+
+        // Undo MoveClip -> L2 rollback via BeforeValues
+        await client.UndoAsync();
+        var afterUndo2 = ProjectPersistenceService.Decode<DraftStructureJSON>((await client.GetProjectStateAsync()).TimelineJson);
+        Assert.AreEqual("OriginalName", afterUndo2.Clips[0].Name);
+        Assert.AreEqual(10u, afterUndo2.Clips[0].StartFrame);
+        Assert.AreEqual(0u, afterUndo2.Clips[0].LayerIndex);
+
+        // Redo both -> forward replay
+        await client.RedoAsync();
+        await client.RedoAsync();
+        var afterRedo = ProjectPersistenceService.Decode<DraftStructureJSON>((await client.GetProjectStateAsync()).TimelineJson);
+        Assert.AreEqual("RenamedClip", afterRedo.Clips[0].Name);
+        Assert.AreEqual(120u, afterRedo.Clips[0].StartFrame);
+        Assert.AreEqual(2u, afterRedo.Clips[0].LayerIndex);
+    }
+
+    [TestMethod]
+    public async Task RemoveClipPatchOmitsBeforeValuesAndUndoFallsBackToBaseSnapshot()
+    {
+        using var dir = new TempDir();
+        var projectRoot = CreateMinimalProject(dir.Path);
+        await using var host = new EditingServerHost(projectRoot, Path.Combine(dir.Path, "userdata"));
+        await using var client = host.ConnectGui("tester");
+
+        await client.OpenProjectAsync(new() { ProjectRoot = projectRoot, HistoryMemoryCacheCapacity = 0 });
+
+        var clip1Id = Guid.CreateVersion7();
+        var clip2Id = Guid.CreateVersion7();
+        var initialState = await client.GetProjectStateAsync();
+        var draft0 = ProjectPersistenceService.Decode<DraftStructureJSON>(initialState.TimelineJson);
+        draft0.Clips =
+        [
+            new ClipDraftDTO { Id = clip1Id, Name = "Clip1", StartFrame = 0, Duration = 50, LayerIndex = 0 },
+            new ClipDraftDTO { Id = clip2Id, Name = "Clip2", StartFrame = 50, Duration = 40, LayerIndex = 0 }
+        ];
+        draft0.Duration = 90;
+        await client.SaveProjectAsync(new()
+        {
+            State = new()
+            {
+                ProjectJson = initialState.ProjectJson,
+                TimelineJson = ProjectPersistenceService.Encode(draft0),
+                AssetsJson = initialState.AssetsJson,
+                Change = new() { ChangeReason = "seed" }
+            },
+            NoSlot = false
+        });
+
+        // Move clip 1, then remove clip 2
+        var st1 = await client.GetProjectStateAsync();
+        var moveResp = await client.ExecuteProjectEditAsync(new()
+        {
+            Kind = ProjectEditKind.MoveClip,
+            ParametersJson = JsonSerializer.Serialize(new { ClipId = clip1Id, StartFrame = 25u }),
+            Tracks = [0],
+            SessionId = st1.Version.SessionId,
+            ExpectedRevision = st1.Version.Revision
+        });
+        var removeResp = await client.ExecuteProjectEditAsync(new()
+        {
+            Kind = ProjectEditKind.RemoveClip,
+            ParametersJson = JsonSerializer.Serialize(new { ClipId = clip2Id }),
+            Tracks = [0],
+            SessionId = moveResp.State.Version.SessionId,
+            ExpectedRevision = moveResp.State.Version.Revision
+        });
+
+        var historyRoot = Path.Combine(projectRoot, ProjectHistoryService.HistoryDirectoryName);
+        using var db = new ProjectHistoryIndexDatabase(historyRoot, readOnly: true);
+        var removeNode = db.GetNode(removeResp.State.Version.SnapshotId)!;
+        Assert.AreEqual(HistoryNodeKinds.Patch, removeNode.Kind);
+        var removeJson = File.ReadAllText(ProjectHistoryPatchCodec.ResolveAbsolutePath(historyRoot, removeNode.RelativePath));
+        StringAssert.DoesNotMatch(removeJson, new System.Text.RegularExpressions.Regex("upsert_clip"));
+        var removeDoc = JsonSerializer.Deserialize<HistoryPatchDocument>(removeJson, ProjectPersistenceService.Options)!;
+        Assert.AreEqual("ExecuteProjectEdit.RemoveClip", removeDoc.RpcOperation);
+        Assert.IsNull(removeDoc.BeforeValues);
+        Assert.IsTrue(removeDoc.Forward.Any(op => op.Op == HistoryPatchOpKinds.RemoveClip && op.ClipId == clip2Id));
+
+        // Undo RemoveClip with cache disabled -> falls back from L2 to L3 and restores Clip2 + moved Clip1
+        await client.UndoAsync();
+        var afterUndo = ProjectPersistenceService.Decode<DraftStructureJSON>((await client.GetProjectStateAsync()).TimelineJson);
+        Assert.HasCount(2, afterUndo.Clips);
+        Assert.AreEqual(25u, afterUndo.Clips.Single(c => c.Id == clip1Id).StartFrame);
+        Assert.AreEqual("Clip2", afterUndo.Clips.Single(c => c.Id == clip2Id).Name);
+
+        // Redo RemoveClip -> removes Clip2 again
+        await client.RedoAsync();
+        var afterRedo = ProjectPersistenceService.Decode<DraftStructureJSON>((await client.GetProjectStateAsync()).TimelineJson);
+        Assert.HasCount(1, afterRedo.Clips);
+        Assert.AreEqual(clip1Id, afterRedo.Clips[0].Id);
+    }
+
+    [TestMethod]
+    public async Task AddingNewClipPromotesToFullSnapshotAndUpsertClipOpIsRejected()
+    {
+        using var dir = new TempDir();
+        var storage = new ProjectPersistenceService(dir.Path);
+        var history = new ProjectHistoryService(storage);
+        history.OpenOrCreate();
+
+        var s0 = MakeState("clip0");
+        var n0 = (await history.CommitChangeAsync(Guid.Empty, s0, new(ChangeReason: "init"), true))!;
+        Assert.AreEqual(HistoryNodeKinds.Snapshot, n0.Kind);
+
+        // Adding a new clip cannot use upsert_clip, so it promotes to a full snapshot.
+        var s1 = MakeState("clip0");
+        var newClipId = Guid.CreateVersion7();
+        s1.Timeline.Clips = [.. s1.Timeline.Clips, new ClipDraftDTO { Id = newClipId, Name = "AddedClip", Duration = 42 }];
+        var n1 = (await history.CommitChangeAsync(n0.Id, s1, new(ChangeReason: "add-clip", RpcDomain: HistoryDomains.Timeline, RpcOperation: "ApplyDraftState"), true))!;
+        Assert.AreEqual(HistoryNodeKinds.Snapshot, n1.Kind);
+        Assert.AreEqual(HistorySnapshotReasons.NonPatchable, n1.SnapshotReason);
+        var materialized = history.MaterializeState(n1.Id, useCache: false);
+        Assert.IsTrue(materialized.Timeline.Clips.Any(c => c.Id == newClipId && c.Name == "AddedClip"));
+
+        // Applying an unsupported "upsert_clip" op must fail.
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            ProjectHistoryPatchCodec.ApplyOps(s0.DeepClone(), [new HistoryPatchOp { Op = "upsert_clip" }]));
+
+        history.ReleaseDatabase();
+    }
+
+    [TestMethod]
+    public async Task SetupClipTimingUpdatesAllTimingFieldsInSingleClipTimingPatch()
+    {
+        using var dir = new TempDir();
+        var projectRoot = CreateMinimalProject(dir.Path);
+        await using var host = new EditingServerHost(projectRoot, Path.Combine(dir.Path, "userdata"));
+        await using var client = host.ConnectGui("tester");
+
+        await client.OpenProjectAsync(new() { ProjectRoot = projectRoot, HistoryMemoryCacheCapacity = 0 });
+
+        var clipId = Guid.CreateVersion7();
+        var initialState = await client.GetProjectStateAsync();
+        var draft0 = ProjectPersistenceService.Decode<DraftStructureJSON>(initialState.TimelineJson);
+        draft0.Clips =
+        [
+            new ClipDraftDTO
+            {
+                Id = clipId,
+                Name = "TimingClip",
+                StartFrame = 10,
+                RelativeStartFrame = 5,
+                Duration = 60,
+                LayerIndex = 0,
+                SubLayerIndex = 0
+            }
+        ];
+        draft0.Duration = 70;
+        await client.SaveProjectAsync(new()
+        {
+            State = new()
+            {
+                ProjectJson = initialState.ProjectJson,
+                TimelineJson = ProjectPersistenceService.Encode(draft0),
+                AssetsJson = initialState.AssetsJson,
+                Change = new() { ChangeReason = "seed" }
+            },
+            NoSlot = false
+        });
+
+        var beforeTiming = await client.GetProjectStateAsync();
+        var timingResp = await client.ExecuteProjectEditAsync(new()
+        {
+            Kind = ProjectEditKind.SetupClipTiming,
+            ParametersJson = JsonSerializer.Serialize(new
+            {
+                ClipId = clipId,
+                StartFrame = 100u,
+                RelativeStartFrame = 20u,
+                DurationFrames = 90u,
+                TrackId = 2u,
+                SubLayerIndex = 1u
+            }),
+            Tracks = [0, 1, 2],
+            SessionId = beforeTiming.Version.SessionId,
+            ExpectedRevision = beforeTiming.Version.Revision
+        });
+
+        var historyRoot = Path.Combine(projectRoot, ProjectHistoryService.HistoryDirectoryName);
+        using var db = new ProjectHistoryIndexDatabase(historyRoot, readOnly: true);
+        var timingNode = db.GetNode(timingResp.State.Version.SnapshotId)!;
+        Assert.AreEqual(HistoryNodeKinds.Patch, timingNode.Kind);
+        var timingDoc = JsonSerializer.Deserialize<HistoryPatchDocument>(
+            File.ReadAllText(ProjectHistoryPatchCodec.ResolveAbsolutePath(historyRoot, timingNode.RelativePath)),
+            ProjectPersistenceService.Options)!;
+        Assert.AreEqual("ExecuteProjectEdit.SetupClipTiming", timingDoc.RpcOperation);
+        var fwd = timingDoc.Forward.Single(op => op.Op == HistoryPatchOpKinds.ClipTiming);
+        Assert.AreEqual(100u, fwd.StartFrame);
+        Assert.AreEqual(20u, fwd.SourceStartFrame);
+        Assert.AreEqual(90u, fwd.DurationFrames);
+        Assert.AreEqual(2u, fwd.TrackId);
+        Assert.AreEqual(1u, fwd.SubLayerIndex);
+        Assert.IsNotNull(timingDoc.BeforeValues);
+        var bwd = timingDoc.BeforeValues.Single(op => op.Op == HistoryPatchOpKinds.ClipTiming);
+        Assert.AreEqual(10u, bwd.StartFrame);
+        Assert.AreEqual(5u, bwd.SourceStartFrame);
+        Assert.AreEqual(60u, bwd.DurationFrames);
+        Assert.AreEqual(0u, bwd.TrackId);
+        Assert.AreEqual(0u, bwd.SubLayerIndex);
+
+        // Undo restores all five fields via clip_timing BeforeValues
+        await client.UndoAsync();
+        var afterUndo = ProjectPersistenceService.Decode<DraftStructureJSON>((await client.GetProjectStateAsync()).TimelineJson).Clips[0];
+        Assert.AreEqual(10u, afterUndo.StartFrame);
+        Assert.AreEqual(5u, afterUndo.RelativeStartFrame);
+        Assert.AreEqual(60u, afterUndo.Duration);
+        Assert.AreEqual(0u, afterUndo.LayerIndex);
+        Assert.AreEqual(0u, afterUndo.SubLayerIndex);
+
+        // Redo reapplies all five fields via clip_timing Forward
+        await client.RedoAsync();
+        var afterRedo = ProjectPersistenceService.Decode<DraftStructureJSON>((await client.GetProjectStateAsync()).TimelineJson).Clips[0];
+        Assert.AreEqual(100u, afterRedo.StartFrame);
+        Assert.AreEqual(20u, afterRedo.RelativeStartFrame);
+        Assert.AreEqual(90u, afterRedo.Duration);
+        Assert.AreEqual(2u, afterRedo.LayerIndex);
+        Assert.AreEqual(1u, afterRedo.SubLayerIndex);
+    }
+
+    [TestMethod]
+    public async Task ReadNodeDetailReturnsPatchOperationsSnapshotReasonAndFilePath()
+    {
+        using var dir = new TempDir();
+        var projectRoot = CreateMinimalProject(dir.Path);
+        await using var host = new EditingServerHost(projectRoot, Path.Combine(dir.Path, "userdata"));
+        await using var client = host.ConnectGui("tester");
+
+        await client.OpenProjectAsync(new() { ProjectRoot = projectRoot, HistoryMemoryCacheCapacity = 0 });
+
+        // 1. Virtual origin node
+        var originDetail = ProjectHistoryReader.ReadNodeDetail(projectRoot, Guid.Empty);
+        Assert.IsNotNull(originDetail);
+        Assert.AreEqual(HistoryNodeKinds.Snapshot, originDetail.NodeKind);
+        Assert.AreEqual(HistorySnapshotReasons.Origin, originDetail.SnapshotReason);
+        Assert.IsFalse(originDetail.FileExists);
+
+        // 2. Initial snapshot node
+        var clipId = Guid.CreateVersion7();
+        var initialState = await client.GetProjectStateAsync();
+        var draft0 = ProjectPersistenceService.Decode<DraftStructureJSON>(initialState.TimelineJson);
+        draft0.Clips =
+        [
+            new ClipDraftDTO
+            {
+                Id = clipId,
+                Name = "ClipA",
+                StartFrame = 10,
+                Duration = 60,
+                LayerIndex = 0
+            }
+        ];
+        draft0.Duration = 70;
+        var seedRev = await client.SaveProjectAsync(new()
+        {
+            State = new()
+            {
+                ProjectJson = initialState.ProjectJson,
+                TimelineJson = ProjectPersistenceService.Encode(draft0),
+                AssetsJson = initialState.AssetsJson,
+                Change = new() { ChangeReason = "Initial seed", Detail = "Added ClipA for testing" }
+            },
+            NoSlot = false
+        });
+
+        var snapDetail = ProjectHistoryReader.ReadNodeDetail(projectRoot, seedRev.SnapshotId);
+        Assert.IsNotNull(snapDetail);
+        Assert.AreEqual(HistoryNodeKinds.Snapshot, snapDetail.NodeKind);
+        Assert.AreEqual(HistorySnapshotReasons.Initial, snapDetail.SnapshotReason);
+        Assert.AreEqual("Initial seed", snapDetail.ChangeReason);
+        Assert.AreEqual("Added ClipA for testing", snapDetail.DetailedChangeReason);
+        Assert.IsTrue(snapDetail.FileExists);
+        Assert.IsTrue(File.Exists(snapDetail.FilePath));
+        StringAssert.Contains(snapDetail.FilePath, $"snapshot_{seedRev.SnapshotId:D}.json");
+
+        // 3. Patch node
+        var beforeRename = await client.GetProjectStateAsync();
+        var renameResp = await client.ExecuteProjectEditAsync(new()
+        {
+            Kind = ProjectEditKind.RenameClip,
+            ParametersJson = JsonSerializer.Serialize(new { ClipId = clipId, Name = "ClipB" }),
+            Tracks = [0],
+            SessionId = beforeRename.Version.SessionId,
+            ExpectedRevision = beforeRename.Version.Revision
+        });
+
+        var patchDetail = ProjectHistoryReader.ReadNodeDetail(projectRoot, renameResp.State.Version.SnapshotId);
+        Assert.IsNotNull(patchDetail);
+        Assert.AreEqual(HistoryNodeKinds.Patch, patchDetail.NodeKind);
+        Assert.AreEqual(seedRev.SnapshotId, patchDetail.BaseSnapshotId);
+        Assert.AreEqual("ExecuteProjectEdit.RenameClip", patchDetail.RpcOperation);
+        Assert.IsTrue(patchDetail.FileExists);
+        Assert.IsTrue(File.Exists(patchDetail.FilePath));
+        StringAssert.Contains(patchDetail.FilePath, $"patch_{renameResp.State.Version.SnapshotId:D}.json");
+        Assert.IsTrue(patchDetail.HasBeforeValues);
+        Assert.IsTrue(patchDetail.PatchOperations.Any(op =>
+            op.Op == HistoryPatchOpKinds.RenameClip && op.Summary.Contains("ClipB", StringComparison.Ordinal)));
     }
 
     private static string CreateMinimalProject(string parentDir)

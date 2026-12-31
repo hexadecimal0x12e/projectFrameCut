@@ -36,6 +36,46 @@ internal sealed partial class EffectEditingService(IEffectEditingRuntime runtime
         };
     }
 
+    internal bool ApplyClipAction(ClipDraftDTO clip, EffectEditAction action, EffectStage? stage = null,
+        bool dynamicEffects = false, bool supportsNativeEffects = false)
+    {
+        if (!_runtime.IsAvailable)
+            throw new InvalidOperationException(_runtime.UnavailableReason ?? "The effect provider runtime is not available.");
+        if (stage is null && action.Kind == EffectEditKind.AddProvider)
+            throw new ArgumentException("An effect stage is required when adding an effect provider.");
+        var resolvedStage = stage ?? ResolveProviderStage(clip, action.ProviderId);
+        var request = new EffectPanelRequest
+        {
+            ProvidersJson = JsonSerializer.Serialize(clip.EffectProviders ?? [], JsonOptions),
+            Stage = (int)resolvedStage,
+            ClipType = (int)clip.ClipType,
+            DynamicEffects = dynamicEffects,
+            HasBoundSoundTrack = !string.IsNullOrWhiteSpace(clip.BindedSoundTrack),
+            SupportsNativeEffects = supportsNativeEffects,
+            ClipStartFrame = 0,
+            ClipDuration = (int)Math.Min(clip.Duration, int.MaxValue),
+            ActionJson = JsonSerializer.Serialize(action, JsonOptions),
+            ClipId = clip.Id,
+        };
+        var response = Handle(request);
+        if (!string.IsNullOrEmpty(response.ErrorMessage)) throw new ArgumentException(response.ErrorMessage);
+        if (!response.Changed) throw new InvalidOperationException("The effect edit did not change the clip effect graph.");
+        var panel = JsonSerializer.Deserialize<EffectPanelSnapshot>(response.PanelJson, JsonOptions)
+            ?? throw new InvalidDataException("The effect panel snapshot is invalid.");
+        clip.EffectProviders = string.IsNullOrWhiteSpace(panel.ProvidersJson)
+            ? []
+            : JsonSerializer.Deserialize<EffectProviderJSONStructure[]>(panel.ProvidersJson, JsonOptions) ?? [];
+        return true;
+    }
+
+    private EffectStage ResolveProviderStage(ClipDraftDTO clip, Guid providerId)
+    {
+        var structures = ParseProviders(JsonSerializer.Serialize(clip.EffectProviders ?? [], JsonOptions));
+        var providers = _runtime.RestoreProviders(structures, out _);
+        if (providers.TryGetValue(providerId, out var provider)) return provider.Stage;
+        throw new ArgumentException($"Effect provider '{providerId}' was not found.");
+    }
+
     private EffectPanelSnapshot BuildSnapshot(EffectPanelRequest request, out string? error, out bool changed)
     {
         error = null;

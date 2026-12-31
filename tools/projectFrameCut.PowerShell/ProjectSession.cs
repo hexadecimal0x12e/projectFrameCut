@@ -19,8 +19,10 @@ internal sealed partial class ProjectSession
     private readonly bool _isWrite;
     private readonly Action<int>? _progress;
     private JsonObject _p = new();
+    private string? _changeReason;
     private ContentCatalog? _catalog;
     private ProjectDocument Document => _connection.Current;
+    private string EffectiveChangeReason => string.IsNullOrWhiteSpace(_changeReason) ? _reason : _changeReason;
 
     internal ProjectSession(Connection connection, CancellationToken token, string commandName, bool isWrite, Action<int>? progress = null)
     {
@@ -34,6 +36,7 @@ internal sealed partial class ProjectSession
     internal object? Execute(GuiProjectOperation operation, JsonObject parameters, bool isWrite, string? changeReason)
     {
         _p = parameters;
+        _changeReason = string.IsNullOrWhiteSpace(changeReason) ? null : changeReason.Trim();
         var backup = isWrite && _connection.Batch is not null ? _connection.Batch.Document.Copy() : null;
         try
         {
@@ -170,7 +173,7 @@ internal sealed partial class ProjectSession
             batch.OperationCount++;
             return;
         }
-        _connection.Apply(Document, _reason, _token);
+        _connection.Apply(Document, EffectiveChangeReason, _token);
     }
 
     /// <summary>Lets the editing server attach the generated soundtrack of a video clip.</summary>
@@ -188,6 +191,13 @@ internal sealed partial class ProjectSession
         }
     }
 
+    private EditingChange CreateChange() => new()
+    {
+        ChangeReason = EffectiveChangeReason,
+        Detail = $"PowerShell {_connection.ClientId}",
+        OperatorName = _connection.ClientId,
+    };
+
     /// <summary>Runs a server-side project edit. Returns null while a script batch is active,
     /// because the whole draft is staged locally and committed once.</summary>
     private JsonNode? TryServerEdit(ProjectEditKind kind, JsonObject parameters)
@@ -200,14 +210,10 @@ internal sealed partial class ProjectSession
             Tracks = Document.TrackIds().ToList(),
             SessionId = _connection.EditingSessionId,
             ExpectedRevision = kind is ProjectEditKind.SetSettings or ProjectEditKind.RelinkAsset ? _connection.EditingRevision : 0,
+            Change = CreateChange(),
         };
         var result = _connection.Editing.ExecuteProjectEditAsync(request, _token).AsTask().GetAwaiter().GetResult();
-        if (result.State is { } state)
-        {
-            _connection.Cached.UpdateFrom(state);
-            _connection.ReapplySessionTracks(_connection.Cached);
-            _connection.UpdateVersion(state.Version);
-        }
+        _connection.RefreshAfterWrite(result.State?.Version, _token);
         return string.IsNullOrWhiteSpace(result.ResultJson) ? null : ProjectDocument.Parse(result.ResultJson);
     }
 
@@ -808,10 +814,11 @@ internal sealed partial class ProjectSession
                 Name = S("Name") ?? "",
                 Copy = B("CopyToProject"),
                 EditingSessionId = _connection.EditingSessionId,
+                Change = CreateChange(),
             }, _token).AsTask().GetAwaiter().GetResult();
         var asset = ProjectDocument.ParseObject(response.Json, "asset");
-        _connection.Refresh(_token);
         if (_connection.Batch is not null) _connection.Batch.Document.Assets.Add(asset.DeepClone());
+        else _connection.RefreshAfterWrite(response.Version, _token);
         return new
         {
             AssetId = ProjectDocument.GetString(asset, "AssetId"),
@@ -861,6 +868,7 @@ internal sealed partial class ProjectSession
                 Name = S("Name") ?? "",
                 Copy = B("CopyToProject"),
                 EditingSessionId = _connection.EditingSessionId,
+                Change = CreateChange(),
             }, _token).AsTask().GetAwaiter().GetResult();
         }
         catch
@@ -885,20 +893,24 @@ internal sealed partial class ProjectSession
     private object? RemoveAsset()
     {
         var assetId = ReqS("AssetId");
-        _connection.Editing.ManageAssetsAsync(new AssetLibraryRequest
+        var response = _connection.Editing.ManageAssetsAsync(new AssetLibraryRequest
         {
             Operation = AssetLibraryOperation.Remove,
             Project = true,
             AssetId = assetId,
             EditingSessionId = _connection.EditingSessionId,
+            Change = CreateChange(),
         }, _token).AsTask().GetAwaiter().GetResult();
-        _connection.Refresh(_token);
         if (_connection.Batch is { } batch)
         {
             for (int i = batch.Document.Assets.Count - 1; i >= 0; i--)
                 if (batch.Document.Assets[i] is JsonObject asset
                     && string.Equals(ProjectDocument.GetString(asset, "AssetId"), assetId, StringComparison.Ordinal))
                     batch.Document.Assets.RemoveAt(i);
+        }
+        else
+        {
+            _connection.RefreshAfterWrite(response.Version, _token);
         }
         return null;
     }

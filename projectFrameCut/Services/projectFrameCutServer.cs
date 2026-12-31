@@ -36,6 +36,7 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
     private bool _startRenderer, _allowLocalFiles;
     private Guid _editingSessionId;
     private long _editingRevisionFloor;
+    private OpenEditingProjectResponse? _openResult;
     private int _disposing;
 
     public IRpcDispatcher Editing { get; private set; } = null!;
@@ -71,7 +72,7 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
 
     private sealed record WorkerGroup(WorkerProcess EditingProcess, EditingClient EditingClient, WorkerProcess? RenderProcess,
         NamedPipeRenderClientTransport? RenderTransport, string Root, string UploadDirectory, Guid SessionId,
-        EditingPipeEndpoint ReaderEndpoint, string CacheRoot);
+        EditingPipeEndpoint ReaderEndpoint, string CacheRoot, OpenEditingProjectResponse OpenResult);
 
     private void Install(WorkerGroup group)
     {
@@ -86,7 +87,41 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
             _editingSessionId = group.SessionId;
             _readerEndpoint = group.ReaderEndpoint;
             _cacheRoot = group.CacheRoot;
+            _openResult = group.OpenResult;
         }
+    }
+
+    public OpenEditingProjectResponse? OpenResult
+    {
+        get { lock (_gate) return _openResult; }
+    }
+
+    public async Task<OpenEditingProjectResponse> ConfirmRecoveryAsync(bool useSavedTimeline, Guid recoverySnapshotId, CancellationToken ct = default)
+    {
+        EditingClient client;
+        string root;
+        Guid sessionId;
+        long resumeRevision;
+        lock (_gate)
+        {
+            client = _editingClient ?? throw new InvalidOperationException("The editing RPC worker is not running.");
+            root = _canonicalRoot;
+            sessionId = _editingSessionId;
+            resumeRevision = NextResumeRevision();
+        }
+        var opened = await client.OpenProjectAsync(new()
+        {
+            ProjectRoot = root,
+            ConfirmRecovery = true,
+            UseSavedTimeline = useSavedTimeline,
+            RecoverySnapshotId = recoverySnapshotId,
+            ResumeSessionId = sessionId,
+            ResumeRevision = resumeRevision,
+            HistoryMemoryCacheCapacity = EditingRpcBootstrap.ReadConfiguredHistoryCacheCapacity()
+        }, ct).ConfigureAwait(false);
+        _editingRevisionFloor = Math.Max(_editingRevisionFloor, opened.State.Version.Revision);
+        lock (_gate) _openResult = opened;
+        return opened;
     }
 
     private async Task<WorkerGroup> StartGroupAsync(bool resume, CancellationToken ct)
@@ -120,8 +155,6 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
                 open.ResumeRevision = NextResumeRevision();
             }
             var opened = await AwaitReadyAsync(() => editingClient.OpenProjectAsync(open, ct), editingProcess, ct).ConfigureAwait(false);
-            if (opened.NeedsRecoveryChoice)
-                throw new InvalidOperationException("This project requires recovery before it can be opened remotely.");
             _editingRevisionFloor = Math.Max(_editingRevisionFloor, opened.State.Version.Revision);
             string cacheRoot = ProjectCachePaths.Initialize(opened.State.ProjectRoot);
             if (!string.Equals(cacheRoot, ProjectCachePaths.GetConfiguredRoot(opened.State.ProjectRoot),
@@ -130,7 +163,7 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
             string uploadDirectory = Path.Combine(opened.State.ProjectRoot, ".projectFrameCut-uploads",
                 opened.State.Version.SessionId.ToString("N"));
             if (!_startRenderer)
-                return new(editingProcess, editingClient, null, null, opened.State.ProjectRoot, uploadDirectory, opened.State.Version.SessionId, reader, cacheRoot);
+                return new(editingProcess, editingClient, null, null, opened.State.ProjectRoot, uploadDirectory, opened.State.Version.SessionId, reader, cacheRoot, opened);
 
             renderProcess = StartProcess("render", "managed_render_server", "Rendering", _projectName, renderer, reader, _ffmpegRoot,
                 $"--projectRoot={opened.State.ProjectRoot}", $"--dataRoot={_appDataRoot}", $"--userDataRoot={_userDataRoot}",
@@ -143,7 +176,7 @@ internal sealed class projectFrameCutServer : IManagedProjectWorkers
             }, ct), renderProcess, ct, editingProcess).ConfigureAwait(false);
             ProjectManagementClient.ThrowIfError(ready);
             return new(editingProcess, editingClient, renderProcess, renderTransport, opened.State.ProjectRoot, uploadDirectory,
-                opened.State.Version.SessionId, reader, cacheRoot);
+                opened.State.Version.SessionId, reader, cacheRoot, opened);
         }
         catch
         {

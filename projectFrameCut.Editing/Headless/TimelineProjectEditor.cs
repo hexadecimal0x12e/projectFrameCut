@@ -1,10 +1,9 @@
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Project;
-using projectFrameCut.Render.Effect;
 using projectFrameCut.Shared;
 using System.Text.Json;
 
-namespace projectFrameCut.IntegratedAPIServer.Headless;
+namespace projectFrameCut.Editing;
 
 public sealed class TimelineProjectEditor(TimelineProjectWorkspace workspace)
 {
@@ -19,7 +18,7 @@ public sealed class TimelineProjectEditor(TimelineProjectWorkspace workspace)
     public ClipDraftDTO UpsertClip(ClipDraftDTO clip)
     {
         ArgumentNullException.ThrowIfNull(clip);
-        EffectBindingHelper.NormalizeClipProviders(clip);
+        Workspace.Runtime.NormalizeClipProviders(clip);
         var clips = Workspace.Draft.Clips.ToList();
         int index = clips.FindIndex(c => c.Id == clip.Id);
         if (index >= 0)

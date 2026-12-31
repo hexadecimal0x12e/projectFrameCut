@@ -89,10 +89,18 @@ internal sealed class EditingBackendService(
                 if (!authenticated.Role.IsMasterOrOwner())
                     throw new UnauthorizedAccessException("Only an Owner or Master session can create additional pipes.");
                 if (ManageAdditionalPipe is null) return Error(RenderErrorCode.Unsupported, "Additional editing pipes are unavailable.");
-                var parent = pipeRequest.ParentSessionId != Guid.Empty
-                    ? Sessions.ResolveEffectiveCaller(authenticated, pipeRequest.ParentSessionId)
-                    : authenticated;
-                var pipeSession = Sessions.CreateSession(parent, pipeRequest.Role, pipeRequest.DisplayName, token, bindPipeToken: true);
+                EditingSessionRegistry.SessionRecord pipeSession;
+                if (pipeRequest.TargetSessionId != Guid.Empty)
+                {
+                    pipeSession = Sessions.BindPipeToken(authenticated, pipeRequest.TargetSessionId, token);
+                }
+                else
+                {
+                    var parent = pipeRequest.ParentSessionId != Guid.Empty
+                        ? Sessions.ResolveEffectiveCaller(authenticated, pipeRequest.ParentSessionId)
+                        : authenticated;
+                    pipeSession = Sessions.CreateSession(parent, pipeRequest.Role, pipeRequest.DisplayName, token, bindPipeToken: true, userId: pipeRequest.UserId);
+                }
                 await ManageAdditionalPipe(token, false, pipeRequest.AdditionalSids, pipeSession, pipeRequest.AllowUnauthorizedStaticIdPipe, cancellationToken).ConfigureAwait(false);
                 return Reply(new EmptyResponse());
             }
@@ -172,12 +180,16 @@ internal sealed class EditingBackendService(
                             Operations = Enum.GetNames<EditingOperation>().ToList()
                         });
                     case EditingOperation.GetSessionInfo:
-                        return Reply(authenticated.ToInfo(state.ClipLocks.HeldBy(authenticated.SessionId), state.ClipLocks.HasDirtyHeldBy(authenticated.SessionId)));
+                        return Reply(authenticated.ToInfo(
+                            state.ClipLocks.HeldBy(authenticated.SessionId),
+                            state.ClipLocks.HasDirtyHeldBy(authenticated.SessionId),
+                            state.IsShadowEditEnabled(authenticated.SessionId)));
                     case EditingOperation.CreateEditingSession:
                     {
                         var createReq = Read<CreateEditingSessionRequest>();
                         var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-                        var created = Sessions.CreateSession(authenticated, createReq.Role, createReq.DisplayName, token, bindPipeToken: createReq.CreatePipe, transportKind: createReq.TransportKind);
+                        var created = Sessions.CreateSession(authenticated, createReq.Role, createReq.DisplayName, token,
+                            bindPipeToken: createReq.CreatePipe, transportKind: createReq.TransportKind, userId: createReq.UserId);
                         var pipeName = string.Empty;
                         if (createReq.CreatePipe)
                         {
@@ -198,7 +210,7 @@ internal sealed class EditingBackendService(
                             throw new UnauthorizedAccessException("Only the Owner session can list editing sessions.");
                         return Reply(new EditingSessionListResponse
                         {
-                            Sessions = Sessions.List(state.ClipLocks.HeldBy, state.ClipLocks.HasDirtyHeldBy),
+                            Sessions = Sessions.List(state.ClipLocks.HeldBy, state.ClipLocks.HasDirtyHeldBy, state.IsShadowEditEnabled),
                         });
                     case EditingOperation.RevokeEditingSession:
                     {
@@ -233,6 +245,18 @@ internal sealed class EditingBackendService(
                         state.CheckClipLocks(caller, checkReq);
                         return Reply(new EmptyResponse());
                     }
+                    case EditingOperation.AcquireShadowEdit:
+                    {
+                        var shadowReq = Read<AcquireShadowEditRequest>();
+                        var caller = Sessions.ResolveEffectiveCaller(authenticated, shadowReq.OnBehalfOfSessionId);
+                        return Reply(state.AcquireShadowEdit(caller, shadowReq));
+                    }
+                    case EditingOperation.SyncSlaveProfile:
+                    {
+                        var syncReq = Read<SyncSlaveProfileRequest>();
+                        var caller = Sessions.ResolveEffectiveCaller(authenticated, syncReq.OnBehalfOfSessionId);
+                        return Reply(state.SyncSlaveProfile(caller, syncReq));
+                    }
                     case EditingOperation.OpenProject:
                         if (!authenticated.Role.IsMasterOrOwner())
                             throw new UnauthorizedAccessException("Only an Owner or Master session can open projects.");
@@ -248,17 +272,17 @@ internal sealed class EditingBackendService(
                         state.CancelPendingSave();
                         return Reply(new EmptyResponse());
                     case EditingOperation.GetRevision:
-                        return Reply(state.GetRevision());
+                        return Reply(state.GetRevision(authenticated));
                     case EditingOperation.GetProjectState:
-                        return Reply(state.GetState());
+                        return Reply(state.GetState(authenticated));
                     case EditingOperation.GetRenderProjectState:
-                        return Reply(state.GetRenderState(Read<RenderProjectStateRequest>(), cancellationToken));
+                        return Reply(state.GetRenderState(Read<RenderProjectStateRequest>(), cancellationToken, authenticated));
                     case EditingOperation.ApplyDraftState:
                     {
                         var draft = Read<ApplyDraftStateRequest>();
                         var caller = Sessions.ResolveEffectiveCaller(authenticated, draft.OnBehalfOfSessionId);
                         state.ResolveAssetState(draft);
-                        return Reply(state.Apply(draft, caller));
+                        return Reply(await state.ApplyAsync(draft, caller).ConfigureAwait(false));
                     }
                     case EditingOperation.SaveProject:
                     {
@@ -268,9 +292,9 @@ internal sealed class EditingBackendService(
                         return Reply(await state.SaveAsync(save, caller).ConfigureAwait(false));
                     }
                     case EditingOperation.GetProjectHistory:
-                        return Reply(state.GetHistory().History);
+                        return Reply(state.GetHistory(authenticated).History);
                     case EditingOperation.GetHistoryGraph:
-                        return Reply(state.GetHistory());
+                        return Reply(state.GetHistory(authenticated));
                     case EditingOperation.Undo:
                     case EditingOperation.Redo:
                     case EditingOperation.RestoreSnapshot:

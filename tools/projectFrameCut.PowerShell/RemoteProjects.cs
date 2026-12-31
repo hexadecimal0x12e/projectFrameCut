@@ -276,8 +276,14 @@ internal sealed class RemoteProjectLease : IAsyncDisposable
         if (info.SessionId == Guid.Empty || string.IsNullOrWhiteSpace(info.Token))
             throw new InvalidDataException("The project server returned an invalid project session.");
         var lease = new ProjectManagementClient(server.CreateTransport($"sessions/{info.SessionId:D}", info.Token, clientId));
-        return new RemoteProjectLease(lease, info,
+        var session = new RemoteProjectLease(lease, info,
             string.IsNullOrWhiteSpace(projectId) ? localPath ?? "" : projectId);
+        if (info.NeedsRecoveryChoice)
+        {
+            await session.DisposeAsync().ConfigureAwait(false);
+            throw new InvalidOperationException("This project requires recovery before it can be opened remotely.");
+        }
+        return session;
     }
 
     private async Task MaintainAsync()

@@ -157,7 +157,7 @@ public partial class RenderPage
             if (vm.UseAlphaBrightnessPackage)
                 Log("Alpha/Brightness packaging is not supported for remote render targets; the server renders a regular video.", "warn");
             SetSubProg("PackProject");
-            if (sourceSession is not null && !sourceSession.IsLocalDaemon)
+            if (sourceSession is not null && !sourceSession.IsLocalAssets)
             {
                 mirror = Path.Combine(MauiProgram.CachePath, "RemoteRenderMirror", Guid.NewGuid().ToString("N"));
                 await sourceSession.MaterializeProjectAsync(mirror,

@@ -1,4 +1,6 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Shared;
 
@@ -12,6 +14,7 @@ internal static class HistoryNodeKinds
 
 internal static class HistorySnapshotReasons
 {
+    internal const string Origin = "origin";
     internal const string Initial = "initial";
     internal const string PeriodicCount = "periodic_count";
     internal const string PeriodicTime = "periodic_time";
@@ -19,8 +22,8 @@ internal static class HistorySnapshotReasons
     internal const string Explicit = "explicit";
     internal const string Batch = "batch";
     internal const string Migration = "migration";
-    internal const string PatchTooLarge = "patch_too_large";
     internal const string Rebase = "rebase";
+    internal const string NonPatchable = "non_patchable";
 }
 
 internal static class HistoryDomains
@@ -62,8 +65,6 @@ internal sealed class HistoryProjectMetadata
         Width = source.Width,
         Height = source.Height,
         CoverPath = source.CoverPath,
-        Properties = source.Properties is null ? new() : new(source.Properties),
-        UserDefinedProperties = source.UserDefinedProperties is null ? new() : new(source.UserDefinedProperties),
     };
 }
 
@@ -129,7 +130,7 @@ internal sealed class HistorySnapshotDocument
 
 internal sealed class HistoryPatchDocument
 {
-    public const int CurrentFormatVersion = 2;
+    public const int CurrentFormatVersion = 3;
 
     public int FormatVersion { get; set; } = CurrentFormatVersion;
     public string Kind { get; set; } = HistoryNodeKinds.Patch;
@@ -148,7 +149,8 @@ internal sealed class HistoryPatchDocument
     public string RpcOperation { get; set; } = string.Empty;
     public string RpcParametersSummary { get; set; } = string.Empty;
     public List<HistoryPatchOp> Forward { get; set; } = [];
-    public List<HistoryPatchOp> Reverse { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<HistoryPatchOp>? BeforeValues { get; set; }
     public int ClipCount { get; set; }
     public int SoundtrackCount { get; set; }
     public int AssetCount { get; set; }
@@ -160,13 +162,28 @@ internal sealed class HistoryPatchDocument
 internal static class HistoryPatchOpKinds
 {
     internal const string SetProjectSettings = "set_project_settings";
-    internal const string UpsertClip = "upsert_clip";
+    internal const string ClipTiming = "clip_timing";
+    internal const string MoveClip = "move_clip";
+    internal const string ResizeClip = "resize_clip";
+    internal const string SetClipPosition = "set_clip_position";
+    internal const string SetClipSize = "set_clip_size";
+    internal const string SetClipRotation = "set_clip_rotation";
+    internal const string SetClipOpacity = "set_clip_opacity";
+    internal const string RenameClip = "rename_clip";
+    internal const string SetClipFilePath = "set_clip_file_path";
+    internal const string AddClipEffectProvider = "add_clip_effect_provider";
+    internal const string RemoveClipEffectProvider = "remove_clip_effect_provider";
+    internal const string UpsertClipEffectProvider = "upsert_clip_effect_provider";
+    internal const string SetClipEffectProviderEnabled = "set_clip_effect_provider_enabled";
+    internal const string SetClipEffectProviderName = "set_clip_effect_provider_name";
+    internal const string SetClipEffectFieldValue = "set_clip_effect_field_value";
+    internal const string SetClipEffectInputAnchor = "set_clip_effect_input_anchor";
+    internal const string SetClipEffectAnchor = "set_clip_effect_anchor";
     internal const string RemoveClip = "remove_clip";
     internal const string UpsertSoundtrack = "upsert_soundtrack";
     internal const string RemoveSoundtrack = "remove_soundtrack";
     internal const string SetMutedTracks = "set_muted_tracks";
     internal const string SetDurations = "set_durations";
-    internal const string ReplaceTimeline = "replace_timeline";
     internal const string UpsertAsset = "upsert_asset";
     internal const string RemoveAsset = "remove_asset";
     internal const string UpsertResource = "upsert_resource";
@@ -179,14 +196,33 @@ internal sealed class HistoryPatchOp
 {
     public string Op { get; set; } = string.Empty;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public HistoryProjectMetadata? Project { get; set; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ClipDraftDTO? Clip { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Guid? ClipId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public uint? StartFrame { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public uint? DurationFrames { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public uint? SourceStartFrame { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public uint? TrackId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public uint? SubLayerIndex { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? XPixels { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? YPixels { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? WidthPixels { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? HeightPixels { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public float? Rotation { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public float? Opacity { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Name { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? FilePath { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Guid? ProviderId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public EffectProviderJSONStructure? Provider { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? ProviderIndex { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? Enabled { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? FieldId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? SourceId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public JsonElement? Value { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? Removed { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public SoundtrackDTO? Soundtrack { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? SoundtrackId { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public uint[]? MutedTracks { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public uint? Duration { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public uint? AudioDuration { get; set; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DraftStructureJSON? Timeline { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public AssetItem? Asset { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? AssetId { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ResourceHistoryEntry? Resource { get; set; }
@@ -195,6 +231,12 @@ internal sealed class HistoryPatchOp
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Guid? PreviewVersionId { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public long? ResourceRevision { get; set; }
 }
+
+internal sealed record HistoryPatchBuildResult(
+    bool HasChanges,
+    bool CanPatch,
+    List<HistoryPatchOp> Forward,
+    List<HistoryPatchOp>? BeforeValues);
 
 internal sealed class HistoryIndexNode
 {
@@ -273,6 +315,39 @@ internal sealed class HistoryMaterializedState
         };
     }
 
+    public static HistoryMaterializedState CreateOrigin(HistoryProjectMetadata? projectMetadata = null)
+    {
+        var project = projectMetadata is null
+            ? new HistoryProjectMetadata()
+            : new HistoryProjectMetadata
+            {
+                ProjectName = projectMetadata.ProjectName,
+                PluginUsed = [],
+                Settings = HistoryProjectMetadata.CloneSettings(projectMetadata.Settings ?? new())
+            };
+        var timeline = new DraftStructureJSON
+        {
+            SnapshotID = Guid.Empty,
+            PreviousSnapshot = Guid.Empty,
+            Clips = [],
+            SoundTracks = [],
+            MutedTracks = [],
+            Duration = 0,
+            AudioDuration = 0,
+            ChangeReason = "Origin",
+            DetailedChangeReason = string.Empty,
+            ProjectSettings = HistoryProjectMetadata.CloneSettings(project.Settings)
+        };
+        return new HistoryMaterializedState
+        {
+            Project = project,
+            Timeline = timeline,
+            Assets = [],
+            Resources = [],
+            ResourceRevision = 0
+        };
+    }
+
     public static HistoryMaterializedState FromSnapshot(HistorySnapshotDocument doc)
     {
         var timeline = ProjectPersistenceService.Decode<DraftStructureJSON>(ProjectPersistenceService.Encode(doc.Timeline));
@@ -285,13 +360,15 @@ internal sealed class HistoryMaterializedState
         timeline.OperatorDetailName = doc.OperatorDetailName;
         timeline.ChangedByUser = doc.ChangedByUser;
         timeline.ChangedByUserDisplayName = doc.ChangedByUserDisplayName;
+        var project = doc.Project is null
+            ? new HistoryProjectMetadata()
+            : ProjectPersistenceService.Decode<HistoryProjectMetadata>(ProjectPersistenceService.Encode(doc.Project));
+        project.Settings = HistoryProjectMetadata.CloneSettings(project.Settings ?? new());
         if (doc.Project?.Settings is not null)
-            timeline.ProjectSettings = HistoryProjectMetadata.CloneSettings(doc.Project.Settings);
+            timeline.ProjectSettings = HistoryProjectMetadata.CloneSettings(project.Settings);
         return new HistoryMaterializedState
         {
-            Project = doc.Project is null
-                ? new HistoryProjectMetadata()
-                : ProjectPersistenceService.Decode<HistoryProjectMetadata>(ProjectPersistenceService.Encode(doc.Project)),
+            Project = project,
             Timeline = timeline,
             Assets = ProjectPersistenceService.Decode<List<AssetItem>>(ProjectPersistenceService.Encode(doc.Assets ?? [])),
             Resources = (doc.Resources ?? []).Select(r => r.Clone()).ToList(),

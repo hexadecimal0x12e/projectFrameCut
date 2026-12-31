@@ -205,6 +205,8 @@ internal static class ProjectHistoryMigration
             var resSnapshot = isCurrent ? initialResources.Select(r => r.Clone()).ToList() : [];
             var resRevision = isCurrent ? initialResourceRevision : 0;
 
+            var projectMeta = HistoryProjectMetadata.Capture(project, draft);
+            draft.ProjectSettings = HistoryProjectMetadata.CloneSettings(projectMeta.Settings);
             var snapshotDoc = new HistorySnapshotDocument
             {
                 Id = id,
@@ -220,7 +222,7 @@ internal static class ProjectHistoryMigration
                 RpcDomain = HistoryDomains.Migration,
                 RpcOperation = "Migration.FromSaveSlot",
                 SnapshotReason = HistorySnapshotReasons.Migration,
-                Project = HistoryProjectMetadata.Capture(project, draft),
+                Project = projectMeta,
                 Timeline = draft,
                 Assets = assets,
                 Resources = resSnapshot,
@@ -284,12 +286,14 @@ internal static class ProjectHistoryMigration
             rootDraft.SnapshotID = id;
             var savedAtUtc = DateTime.UtcNow;
             var savedAtLocal = savedAtUtc.ToLocalTime();
+            var rootProjectMeta = HistoryProjectMetadata.Capture(project, rootDraft);
+            rootDraft.ProjectSettings = HistoryProjectMetadata.CloneSettings(rootProjectMeta.Settings);
             var doc = new HistorySnapshotDocument
             {
                 Id = id, ParentId = Guid.Empty, SavedAtUtc = savedAtUtc, SavedAtLocal = savedAtLocal,
                 ChangeReason = rootDraft.ChangeReason ?? "Initial", RpcDomain = HistoryDomains.Migration,
                 RpcOperation = "Migration.FromRootTimeline", SnapshotReason = HistorySnapshotReasons.Migration,
-                Project = HistoryProjectMetadata.Capture(project, rootDraft), Timeline = rootDraft,
+                Project = rootProjectMeta, Timeline = rootDraft,
                 Assets = rootAssets, Resources = initialResources, ResourceRevision = initialResourceRevision,
                 ClipCount = rootDraft.Clips?.Length ?? 0, SoundtrackCount = rootDraft.SoundTracks?.Length ?? 0,
                 AssetCount = rootAssets.Count, ResourceCount = initialResources.Count,

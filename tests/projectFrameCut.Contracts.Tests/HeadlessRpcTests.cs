@@ -1,6 +1,6 @@
 using projectFrameCut.Rpc;
+using projectFrameCut.Editing;
 using projectFrameCut.IntegratedAPIServer;
-using projectFrameCut.IntegratedAPIServer.Headless;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RPCProtocol;
 using System.Net;
@@ -50,7 +50,7 @@ public sealed class HeadlessRpcTests
         string root = CreateEmptyProject();
         try
         {
-            await using var service = new HeadlessProjectService();
+            await using var service = new HeadlessProjectService(new RenderBackendService(), new EditingEffectRuntime(), ownsRenderService: true);
             var openRequest = Request(RenderOperation.OpenHeadlessProject, new OpenHeadlessProjectRequest { ProjectRoot = root });
             RenderResponseEnvelope openResponse = await service.DispatchAsync(openRequest);
             Assert.IsNull(openResponse.Error);
@@ -95,7 +95,7 @@ public sealed class HeadlessRpcTests
         string pipeName = $"projectFrameCut-headless-test-{Guid.NewGuid():N}";
         string token = Convert.ToHexString(Guid.NewGuid().ToByteArray());
         using var cancellation = new CancellationTokenSource();
-        var service = new HeadlessProjectService();
+        var service = new HeadlessProjectService(new RenderBackendService(), new EditingEffectRuntime(), ownsRenderService: true);
         await service.InitializeAsync(root);
         Task serverTask = new NamedPipeRenderServer(service)
             .RunAsync(pipeName, token, cancellationToken: cancellation.Token);

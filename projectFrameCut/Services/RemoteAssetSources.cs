@@ -5,7 +5,7 @@ using projectFrameCut.Render.RenderAPIBase.Project;
 namespace projectFrameCut.Services;
 
 internal sealed class RemoteAssetEndpoint(IProjectServerConnection server, string route, string? token = null,
-    string? projectId = null, IEnumerable<string>? legacyCacheKeys = null, bool project = false)
+    string? projectId = null, IEnumerable<string>? legacyCacheKeys = null, bool project = false, EditingClient? sharedClient = null)
 {
     internal static RemoteAssetEndpoint Global(IProjectServerConnection server, Guid? sourceId = null)
     {
@@ -15,7 +15,7 @@ internal sealed class RemoteAssetEndpoint(IProjectServerConnection server, strin
         return new(server, "assets", legacyCacheKeys: keys);
     }
 
-    internal bool UsesLocalSources => server.IsLocalDaemon;
+    internal bool UsesLocalSources => server.UsesLocalFilesystem;
 
     internal EditingClient Connect()
     {
@@ -28,18 +28,26 @@ internal sealed class RemoteAssetEndpoint(IProjectServerConnection server, strin
     {
         if (UsesLocalSources)
         {
-            await using var client = Connect();
-            var response = await client.ManageAssetsAsync(new()
+            EditingClient? owned = sharedClient is null ? Connect() : null;
+            try
             {
-                Operation = AssetLibraryOperation.Get,
-                Project = project,
-                AssetId = id,
-            }, ct).ConfigureAwait(false);
-            var asset = LocalAssetLibrary.Decode(response);
-            var path = thumbnail && !string.IsNullOrWhiteSpace(asset.ThumbnailPath) ? asset.ThumbnailPath : asset.Path;
-            return string.IsNullOrWhiteSpace(path)
-                ? throw new FileNotFoundException($"Asset '{id}' has no local file.", id)
-                : path;
+                var client = sharedClient ?? owned!;
+                var response = await client.ManageAssetsAsync(new()
+                {
+                    Operation = AssetLibraryOperation.Get,
+                    Project = project,
+                    AssetId = id,
+                }, ct).ConfigureAwait(false);
+                var asset = LocalAssetLibrary.Decode(response);
+                var path = thumbnail && !string.IsNullOrWhiteSpace(asset.ThumbnailPath) ? asset.ThumbnailPath : asset.Path;
+                return string.IsNullOrWhiteSpace(path)
+                    ? throw new FileNotFoundException($"Asset '{id}' has no local file.", id)
+                    : path;
+            }
+            finally
+            {
+                if (owned is not null) await owned.DisposeAsync().ConfigureAwait(false);
+            }
         }
         var cache = new RemoteAssetCache(MauiProgram.DataPath);
         var serverId = server.CacheServerId;
@@ -59,6 +67,8 @@ internal sealed class RemoteAssetEndpoint(IProjectServerConnection server, strin
 
     internal async Task<List<AssetItem>> ListAsync(bool project = false, CancellationToken ct = default)
     {
+        if (sharedClient is not null)
+            return await LocalAssetLibrary.ListAsync(sharedClient, project, ct).ConfigureAwait(false);
         await using var client = Connect();
         return await LocalAssetLibrary.ListAsync(client, project, ct).ConfigureAwait(false);
     }

@@ -19,7 +19,8 @@ public enum EditingOperation
     CopyClipEffectStage,
     GetSessionInfo, CreateEditingSession, ListEditingSessions, RevokeEditingSession,
     AcquireClipLocks, ReleaseClipLocks, GetClipLocks, CheckClipLocks,
-    StartHistoryMigration, GetHistoryMigrationStatus, CancelHistoryMigration, ConfigureHistoryCache
+    StartHistoryMigration, GetHistoryMigrationStatus, CancelHistoryMigration, ConfigureHistoryCache,
+    AcquireShadowEdit, SyncSlaveProfile
 }
 
 [ProtoContract]
@@ -52,6 +53,8 @@ public sealed class CreateEditingPipeRequest
     /// accepts any local user and keeps listening after each client disconnects.
     /// </summary>
     [ProtoMember(7)] public bool AllowUnauthorizedStaticIdPipe { get; set; }
+    [ProtoMember(8)] public Guid UserId { get; set; }
+    [ProtoMember(9)] public Guid TargetSessionId { get; set; }
 }
 
 [ProtoContract]
@@ -72,6 +75,8 @@ public sealed class EditingSessionInfo
     [ProtoMember(13)] public int ActiveConnectionCount { get; set; }
     [ProtoMember(14)] public DateTime? LastActivityUtc { get; set; }
     [ProtoMember(15)] public bool HasDirtyLocks { get; set; }
+    [ProtoMember(16)] public Guid UserId { get; set; }
+    [ProtoMember(17)] public bool ShadowEditEnabled { get; set; }
 }
 
 [ProtoContract]
@@ -82,6 +87,7 @@ public sealed class CreateEditingSessionRequest
     [ProtoMember(3)] public bool CreatePipe { get; set; }
     [ProtoMember(4)] public List<string> AdditionalSids { get; set; } = [];
     [ProtoMember(5)] public string TransportKind { get; set; } = string.Empty;
+    [ProtoMember(6)] public Guid UserId { get; set; }
 }
 
 [ProtoContract]
@@ -137,6 +143,31 @@ public sealed class ReleaseClipLocksRequest
     [ProtoMember(3)] public bool Rollback { get; set; }
     [ProtoMember(4)] public EditingChange? Change { get; set; }
     [ProtoMember(5)] public Guid OnBehalfOfSessionId { get; set; }
+    [ProtoMember(6)] public bool ReplayHistory { get; set; }
+}
+
+[ProtoContract]
+public sealed class AcquireShadowEditRequest
+{
+    [ProtoMember(1)] public bool Enable { get; set; } = true;
+    [ProtoMember(2)] public string Reason { get; set; } = string.Empty;
+    [ProtoMember(3)] public Guid OnBehalfOfSessionId { get; set; }
+}
+
+[ProtoContract]
+public sealed class SlaveProfileStateResponse
+{
+    [ProtoMember(1)] public Guid SessionId { get; set; }
+    [ProtoMember(2)] public Guid UserId { get; set; }
+    [ProtoMember(3)] public bool ShadowEditEnabled { get; set; }
+    [ProtoMember(4)] public EditingRevision Version { get; set; } = new();
+}
+
+[ProtoContract]
+public sealed class SyncSlaveProfileRequest
+{
+    [ProtoMember(1)] public bool PreserveLockedClips { get; set; } = true;
+    [ProtoMember(2)] public Guid OnBehalfOfSessionId { get; set; }
 }
 
 [ProtoContract]
@@ -161,7 +192,17 @@ public sealed class ClipLockListResponse
     [ProtoMember(1)] public List<ClipLockInfo> Locks { get; set; } = [];
 }
 
-public enum ProjectEditKind { SplitClip, PatchClip, RemoveClip, RemoveTrack, JoinClips, UngroupClips, SetTrackMuted, SetSettings, RelinkAsset, SetVectorDefinition, SetEffectGraph, ImportProjectAsset, RemoveProjectAsset }
+public enum ProjectEditKind
+{
+    SplitClip, PatchClip, RemoveClip, RemoveTrack, JoinClips, UngroupClips, SetTrackMuted, SetSettings,
+    RelinkAsset, SetVectorDefinition, SetEffectGraph, ImportProjectAsset, RemoveProjectAsset,
+    MoveClip, ResizeClip, SetupClipTiming,
+    SetClipPosition, SetClipSize, SetClipRotation, SetClipOpacity, RenameClip, SetClipFilePath,
+    AddClipEffectProvider, RemoveClipEffectProvider,
+    SetClipEffectProviderEnabled, SetClipEffectProviderName,
+    SetClipEffectInputAnchor, SetClipEffectOutputAnchor,
+    SetClipEffectFieldValue, SetClipEffectContinuousRange
+}
 
 [ProtoContract]
 public sealed class ProjectEditRequest

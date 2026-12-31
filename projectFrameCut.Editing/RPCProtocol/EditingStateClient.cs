@@ -1,7 +1,6 @@
-using projectFrameCut.Editing;
 using projectFrameCut.Render.Contracts;
 
-namespace projectFrameCut.Render.RPCProtocol;
+namespace projectFrameCut.Editing;
 
 public sealed class EditingStateClient(EditingClient client, bool ownsClient = true) : IAsyncDisposable
 {

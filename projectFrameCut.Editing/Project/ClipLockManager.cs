@@ -60,7 +60,8 @@ internal sealed class ClipLockManager
     internal sealed record EditValidation(
         bool SuppressSnapshot,
         HashSet<Guid> LockedTouchedIds,
-        HashSet<Guid> AutoLockIds);
+        HashSet<Guid> AutoLockIds,
+        HashSet<Guid> ShadowTouchedIds);
 
     private readonly Dictionary<Guid, LockEntry> _locks = [];
 
@@ -161,9 +162,11 @@ internal sealed class ClipLockManager
         return result;
     }
 
-    public void EnsureCanMutate(EditingSessionRegistry.SessionRecord caller, IEnumerable<Guid> clipIds, DraftStructureJSON draft, bool creating)
+    public void EnsureCanMutate(EditingSessionRegistry.SessionRecord caller, IEnumerable<Guid> clipIds, DraftStructureJSON draft, bool creating,
+        bool allowShadowEdit = false)
     {
         if (creating) return;
+        if (caller.Role == EditingSessionRole.Slave && allowShadowEdit) return;
         var audioById = BuildAudioMap(draft);
         var audioToVideo = BuildGeneratedAudioMap(draft, audioById);
         foreach (var id in clipIds.Where(id => id != Guid.Empty).Distinct())
@@ -238,7 +241,8 @@ internal sealed class ClipLockManager
             GeneratedAudioToVideo: audioToVideo);
     }
 
-    public EditValidation ValidateAndClassify(EditingSessionRegistry.SessionRecord caller, DraftDiff diff, DraftStructureJSON nextDraft)
+    public EditValidation ValidateAndClassify(EditingSessionRegistry.SessionRecord caller, DraftDiff diff, DraftStructureJSON nextDraft,
+        bool allowShadowEdit = false)
     {
         if (diff.NonResourceGlobalChanged && caller.Role == EditingSessionRole.Slave)
             throw new UnauthorizedAccessException("Slave sessions cannot modify project-wide settings or tracks.");
@@ -246,6 +250,7 @@ internal sealed class ClipLockManager
         var nextAudio = BuildAudioMap(nextDraft);
         var nextClips = nextDraft.Clips.ToDictionary(c => c.Id);
         var lockedTouched = new HashSet<Guid>();
+        var shadowTouched = new HashSet<Guid>();
         bool allTouchedLockedByCaller = true;
 
         foreach (var id in diff.Modified.Union(diff.Removed))
@@ -253,13 +258,25 @@ internal sealed class ClipLockManager
             var entry = FindOwningLock(id, diff.GeneratedAudioToVideo);
             if (entry is not null)
             {
-                if (entry.OwnerSessionId != caller.SessionId)
+                if (entry.OwnerSessionId == caller.SessionId)
+                {
+                    lockedTouched.Add(entry.ClipId);
+                }
+                else if (caller.Role == EditingSessionRole.Slave && allowShadowEdit)
+                {
+                    shadowTouched.Add(id);
+                }
+                else
+                {
                     throw CreateClipLockedException(entry, id);
-                lockedTouched.Add(entry.ClipId);
+                }
             }
             else if (caller.Role == EditingSessionRole.Slave)
             {
-                throw CreateLockRequiredException(id);
+                if (allowShadowEdit)
+                    shadowTouched.Add(id);
+                else
+                    throw CreateLockRequiredException(id);
             }
             else
             {
@@ -273,10 +290,17 @@ internal sealed class ClipLockManager
             var entry = FindOwningLock(id, diff.GeneratedAudioToVideo);
             if (entry is not null)
             {
-                if (entry.OwnerSessionId != caller.SessionId)
-                    throw CreateClipLockedException(entry, id);
-                lockedTouched.Add(entry.ClipId);
-                continue;
+                if (entry.OwnerSessionId == caller.SessionId)
+                {
+                    lockedTouched.Add(entry.ClipId);
+                    continue;
+                }
+                if (caller.Role == EditingSessionRole.Slave && allowShadowEdit)
+                {
+                    shadowTouched.Add(id);
+                    continue;
+                }
+                throw CreateClipLockedException(entry, id);
             }
 
             // If this is a generated audio track whose parent video clip is being added/locked by the same caller, keep it grouped under the video clip.
@@ -287,7 +311,14 @@ internal sealed class ClipLockManager
             {
                 // Make sure the newly created clip isn't colliding with an already-locked clip.
                 if (_locks.TryGetValue(id, out var existing) && existing.OwnerSessionId != caller.SessionId)
+                {
+                    if (allowShadowEdit)
+                    {
+                        shadowTouched.Add(id);
+                        continue;
+                    }
                     throw CreateClipLockedException(existing, id);
+                }
                 if (nextClips.ContainsKey(id) || nextAudio.ContainsKey(id))
                     autoLockIds.Add(id);
             }
@@ -304,7 +335,7 @@ internal sealed class ClipLockManager
             && (lockedTouched.Count > 0 || hasAutoLocks)
             && allTouchedLockedByCaller;
 
-        return new EditValidation(suppressSnapshot, lockedTouched, autoLockIds);
+        return new EditValidation(suppressSnapshot, lockedTouched, autoLockIds, shadowTouched);
     }
 
     public bool ApplyPostEditTracking(EditingSessionRegistry.SessionRecord caller, EditValidation validation,
@@ -389,11 +420,150 @@ internal sealed class ClipLockManager
         return rollback ? targets.Where(t => t.Dirty).ToList() : targets;
     }
 
+    public bool RecomputeSessionLockDirtyState(Guid sessionId, DraftStructureJSON slaveDraft, DraftStructureJSON mainDraft)
+    {
+        var slaveClips = slaveDraft.Clips.ToDictionary(c => c.Id);
+        var mainClips = mainDraft.Clips.ToDictionary(c => c.Id);
+        var slaveAudio = BuildAudioMap(slaveDraft);
+        var mainAudio = BuildAudioMap(mainDraft);
+        bool changed = false;
+
+        foreach (var entry in _locks.Values.Where(l => l.OwnerSessionId == sessionId))
+        {
+            bool dirty;
+            bool deleted;
+            if (entry.BaselineIsSoundtrack)
+            {
+                bool inSlave = slaveAudio.TryGetValue(entry.ClipId, out var sAudio);
+                bool inMain = mainAudio.TryGetValue(entry.ClipId, out var mAudio);
+                deleted = !inSlave;
+                dirty = inSlave != inMain || (inSlave && inMain && !JsonEquals(sAudio!, mAudio!));
+            }
+            else
+            {
+                bool inSlave = slaveClips.TryGetValue(entry.ClipId, out var sClip);
+                bool inMain = mainClips.TryGetValue(entry.ClipId, out var mClip);
+                deleted = !inSlave;
+                dirty = inSlave != inMain || (inSlave && inMain && !ClipJsonEquals(sClip!, mClip!));
+                if (!dirty && inSlave)
+                {
+                    var sAid = GetGeneratedAudioId(sClip!, slaveAudio);
+                    var mAid = GetGeneratedAudioId(mClip!, mainAudio);
+                    if (sAid != mAid)
+                        dirty = true;
+                    else if (sAid is { } aid && (!slaveAudio.TryGetValue(aid, out var sa) || !mainAudio.TryGetValue(aid, out var ma) || !JsonEquals(sa, ma)))
+                        dirty = true;
+                }
+            }
+
+            if (entry.Dirty != dirty || entry.DeletedWhileLocked != deleted)
+            {
+                entry.Dirty = dirty;
+                entry.DeletedWhileLocked = deleted;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    public static DraftStructureJSON MergeClipSubset(DraftStructureJSON target, DraftStructureJSON source, IReadOnlySet<Guid> clipIds)
+    {
+        var merged = Decode<DraftStructureJSON>(Encode(target));
+        if (clipIds.Count == 0) return merged;
+
+        var sourceById = source.Clips.ToDictionary(c => c.Id);
+        var scopedAudioIds = new HashSet<Guid>(clipIds);
+        foreach (var clip in target.Clips.Concat(source.Clips))
+        {
+            if (clipIds.Contains(clip.Id) && Guid.TryParse(clip.BindedSoundTrack, out var boundId) && boundId != Guid.Empty)
+                scopedAudioIds.Add(boundId);
+        }
+
+        bool IsScopedAudio(SoundtrackDTO track)
+        {
+            if (Guid.TryParse(track.Id, out var tid) && scopedAudioIds.Contains(tid)) return true;
+            if (IsGeneratedAudioOfAny(track, clipIds)) return true;
+            return false;
+        }
+
+        var nextClips = merged.Clips.Where(c => !clipIds.Contains(c.Id)).ToList();
+        foreach (var id in clipIds)
+        {
+            if (sourceById.TryGetValue(id, out var updated))
+                nextClips.Add(Decode<ClipDraftDTO>(Encode(updated)));
+        }
+
+        var nextAudio = merged.SoundTracks.Where(t => !IsScopedAudio(t)).ToList();
+        foreach (var track in source.SoundTracks)
+        {
+            if (IsScopedAudio(track))
+                nextAudio.Add(Decode<SoundtrackDTO>(Encode(track)));
+        }
+
+        merged.Clips = nextClips.ToArray();
+        merged.SoundTracks = nextAudio.ToArray();
+        merged.Duration = merged.Clips
+            .Where(c => c.ClipType != ClipMode.AudioClip
+                && !(c.ClipType == ClipMode.MarkingClip && string.Equals(c.TypeName, "RenderOutputClip", StringComparison.Ordinal)))
+            .Select(c => AddFrames(c.StartFrame, c.Duration))
+            .DefaultIfEmpty()
+            .Max();
+        merged.AudioDuration = merged.Clips
+            .Where(c => c.ClipType == ClipMode.AudioClip)
+            .Select(c => AddFrames(c.StartFrame, c.Duration))
+            .Concat(merged.SoundTracks.Select(t => AddFrames(t.StartFrame, t.Duration)))
+            .DefaultIfEmpty()
+            .Max();
+        return merged;
+    }
+
+    public static bool HasClipSubsetDiff(DraftStructureJSON left, DraftStructureJSON right, IReadOnlySet<Guid> clipIds)
+    {
+        if (clipIds.Count == 0) return false;
+        var leftClips = left.Clips.ToDictionary(c => c.Id);
+        var rightClips = right.Clips.ToDictionary(c => c.Id);
+        var leftAudio = BuildAudioMap(left);
+        var rightAudio = BuildAudioMap(right);
+
+        var audioScope = new HashSet<Guid>(clipIds);
+        foreach (var clip in left.Clips.Concat(right.Clips))
+        {
+            if (clipIds.Contains(clip.Id) && Guid.TryParse(clip.BindedSoundTrack, out var boundId) && boundId != Guid.Empty)
+                audioScope.Add(boundId);
+        }
+        foreach (var track in left.SoundTracks.Concat(right.SoundTracks))
+        {
+            if (IsGeneratedAudioOfAny(track, clipIds) && Guid.TryParse(track.Id, out var tid) && tid != Guid.Empty)
+                audioScope.Add(tid);
+        }
+
+        foreach (var id in clipIds)
+        {
+            bool inLeft = leftClips.TryGetValue(id, out var lc);
+            bool inRight = rightClips.TryGetValue(id, out var rc);
+            if (inLeft != inRight) return true;
+            if (inLeft && inRight && !ClipJsonEquals(lc!, rc!)) return true;
+        }
+
+        foreach (var aid in audioScope)
+        {
+            bool inLeft = leftAudio.TryGetValue(aid, out var la);
+            bool inRight = rightAudio.TryGetValue(aid, out var ra);
+            if (inLeft != inRight) return true;
+            if (inLeft && inRight && !JsonEquals(la!, ra!)) return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsGeneratedAudioOfAny(SoundtrackDTO audio, IReadOnlySet<Guid> videoClipIds)
+        => TryGetGeneratedAudioSourceClipId(audio) is { } vid && videoClipIds.Contains(vid);
+
     public DraftStructureJSON ProjectSnapshotDraft(DraftStructureJSON draft, IReadOnlySet<Guid>? committingClipIds)
     {
         var clone = Decode<DraftStructureJSON>(Encode(draft));
         var masked = _locks.Values
-            .Where(l => l.Dirty && (committingClipIds is null || !committingClipIds.Contains(l.ClipId)))
+            .Where(l => l.Dirty && l.OwnerRole != EditingSessionRole.Slave && (committingClipIds is null || !committingClipIds.Contains(l.ClipId)))
             .ToList();
         if (masked.Count == 0) return clone;
         ApplyBaselines(clone, masked);

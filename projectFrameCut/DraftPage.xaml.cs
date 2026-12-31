@@ -409,6 +409,7 @@ public partial class DraftPage : ContentPage, IDraftPage
     public bool IsPopupShowing => Popup.IsVisible;
     public bool IsTimelineScrollEnabled { get; set { if (field == value) return; field = value; OnPropertyChanged(nameof(IsTimelineScrollEnabled)); RefreshToggleCommandStates(); } }
     public bool AllowExit { get; set; } = true;
+    public bool ProjectPageOnlyMode { get; set; } = false;
     public bool BetterAccessibilityMode { get; set; } = false;
     #endregion
 
@@ -424,8 +425,8 @@ public partial class DraftPage : ContentPage, IDraftPage
     internal EditingSessionRole SessionRole => _remoteProjectSession?.SessionRole ?? EditingSessionRole.Owner;
     internal bool IsSessionOwner => EditingClient is not null && SessionRole == EditingSessionRole.Owner;
     internal bool HasRemoteExternalSourceSelection => _remoteProjectSession?.HasExternalSourceSelection == true;
-    /// <summary>The local daemon shares this machine's filesystem, so local assets can be referenced as well as copied.</summary>
-    internal bool CanReferenceLocalAssets => !IsRemoteProject || _remoteProjectSession?.IsLocalDaemon == true;
+    /// <summary>The local daemon or a local pipe/socket RPC server shares this machine's filesystem, so local assets can be referenced as well as copied.</summary>
+    internal bool CanReferenceLocalAssets => !IsRemoteProject || _remoteProjectSession?.IsLocalAssets == true;
     internal bool IsSplitRendering => _remoteProjectSession?.LocalRenderRoot is not null;
     private bool UsesLocalRenderBackend => !IsRemoteProject || IsSplitRendering;
     public TimeSpan SyncCooldown { get; set; } = TimeSpan.FromMilliseconds(500);
@@ -804,8 +805,8 @@ public partial class DraftPage : ContentPage, IDraftPage
         ArrowRightCommand = new Command(async () => await HandleMoveArrowAsync(SnapGridPixels, 0));
         ArrowUpCommand = new Command(async () => await HandleMoveArrowAsync(0, -1));
         ArrowDownCommand = new Command(async () => await HandleMoveArrowAsync(0, 1));
-        ExitNoSaveCommand = new Command(async () => await ExitButNoSave());
-        ExitCommand = new Command(async () => await Navigation.PopToRootAsync());
+        ExitNoSaveCommand = new Command(async () => await Exit(false));
+        ExitCommand = new Command(async () => await Exit(true));
         ManageWindowCommand = new Command<string?>(ExecuteManageWindowCommand);
         ShowAssetPanelCommand = new Command(async () => await ShowAssetPanelAsync());
         ResetMultiWindowViewCommand = new Command(() => ResetLayout());
@@ -1051,6 +1052,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         LoadProjectPlugins = environment.LoadProjectPlugins;
         UseDynamicPreview = environment.UseDynamicPreview;
         UseLightweightDynamicPreviewHost = environment.UseLightweightDynamicPreviewHost;
+        ProjectPageOnlyMode = environment.PushToNavStackRoot;
 
         static bool IsHandledElsewhere(string name) =>
             name is nameof(DraftLaunchEnvironment.UseDaemon)
@@ -1059,7 +1061,8 @@ public partial class DraftPage : ContentPage, IDraftPage
                 or nameof(DraftLaunchEnvironment.LoadProjectPlugins)
                 or nameof(DraftLaunchEnvironment.ShowBackendConsole)
                 or nameof(DraftLaunchEnvironment.UseDynamicPreview)
-                or nameof(DraftLaunchEnvironment.UseLightweightDynamicPreviewHost);
+                or nameof(DraftLaunchEnvironment.UseLightweightDynamicPreviewHost)
+                or nameof(DraftLaunchEnvironment.PushToNavStackRoot);
 
         void ApplyValue(string name, object? value)
         {
@@ -8957,6 +8960,31 @@ public partial class DraftPage : ContentPage, IDraftPage
     }
 
     /// <summary>
+    /// Opens a project hosted by a local RPC server using either an RPC token
+    /// (such as one created by DraftPage) or a full named-pipe / Unix domain socket
+    /// path template whose <c>&lt;server&gt;</c> placeholder is replaced with the
+    /// concrete service name (such as <c>editing</c> and <c>render</c>).
+    /// </summary>
+    public static async Task<DraftPage> OpenLocalRpcAsync(
+        string tokenOrEndpointTemplate,
+        string? token = null,
+        string? clientId = null,
+        CancellationToken cancellationToken = default)
+    {
+        RemoteProjectSession session = await RemoteProjectSession.OpenLocalRpcAsync(
+            tokenOrEndpointTemplate, token, clientId, cancellationToken);
+        try
+        {
+            return await CreateFromRemoteSessionAsync(session, cancellationToken);
+        }
+        catch
+        {
+            await session.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Builds an editor page over an already-open remote session. The returned
     /// page takes ownership of the session and closes it when the page exits.
     /// </summary>
@@ -9085,7 +9113,8 @@ public partial class DraftPage : ContentPage, IDraftPage
                         if (AlreadyDisappeared || !ReferenceEquals(_remoteProjectSession, session)) return;
                         IsReadonly = true;
                         await DisplayAlertAsync(Localized._Error, Localized.DraftPage_SessionTerminated, Localized._OK);
-                        await Navigation.PopToRootAsync();
+                        if (ProjectPageOnlyMode) Environment.Exit(0);
+                        else await Navigation.PopToRootAsync();
                     });
                     return;
                 }
@@ -9587,13 +9616,14 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     bool ExitNoSave = false;
 
-    private async Task ExitButNoSave()
+    private async Task Exit(bool save = true)
     {
-        if (await DisplayAlertAsync(Localized._Warn, Localized.DraftPage_ExitWithoutSave_Warn, Localized._Confirm, Localized._Cancel))
+        if (!save && await DisplayAlertAsync(Localized._Warn, Localized.DraftPage_ExitWithoutSave_Warn, Localized._Confirm, Localized._Cancel))
         {
             ExitNoSave = true;
-            await Navigation.PopAsync();
         }
+        if (ProjectPageOnlyMode) Environment.Exit(0);
+        else await Navigation.PopToRootAsync();
     }
 
 
@@ -10879,7 +10909,8 @@ public partial class DraftPage : ContentPage, IDraftPage
             return false;
         }
         if (Window is not null) Window?.SizeChanged -= Window_SizeChanged;
-        Navigation.PopToRootAsync();
+        if (ProjectPageOnlyMode) Environment.Exit(0);
+        else Navigation.PopToRootAsync();
         return true;
     }
 
@@ -11628,6 +11659,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         public TimeSpan RenderBackendReconnectTimeout = TimeSpan.FromSeconds(30);
         public double DraftContextMenuWidth = 300;
         public double DraftContextMenuMaxHeight = 420;
+        public bool PushToNavStackRoot { get; set; } = false;
     }
 
     #endregion

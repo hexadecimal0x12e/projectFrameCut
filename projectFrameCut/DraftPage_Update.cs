@@ -492,7 +492,8 @@ public partial class DraftPage : ContentPage, IDraftPage
                         || (e.Reason == ClipUpdateReason.PropertyChanged && e.DetailInfo == "timing"))
                     && TimelineEditing.ReadPlacement(d, placementId) is { } placement)
                 {
-                    d = await CommitProjectedEditAsync(editing, ProjectEditKind.PatchClip, d, e, placement, cancellationToken);
+                    var placementKind = e.Reason == ClipUpdateReason.ClipItselfMove ? ProjectEditKind.MoveClip : ProjectEditKind.ResizeClip;
+                    d = await CommitProjectedEditAsync(editing, placementKind, d, e, placement, cancellationToken);
                     await SyncPreviewFromEditingAsync(GetEditingVersion()!, d, cancellationToken);
                 }
                 else if (!IsReadonly && !e.NoSave && ProjectEditing is { } vectorEditing && e.DetailInfo == Localized.VectorContentEditorView_Properties

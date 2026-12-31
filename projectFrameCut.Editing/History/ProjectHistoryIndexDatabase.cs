@@ -536,8 +536,8 @@ internal sealed class ProjectHistoryIndexDatabase : IDisposable
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
-            var id = ParseGuid(reader.GetString(1));
-            if (id == Guid.Empty) continue;
+            var raw = reader.IsDBNull(1) ? null : reader.GetString(1);
+            if (!Guid.TryParse(raw, out var id)) continue;
             list.Add(new HistoryPointerRecord
             {
                 Sequence = reader.GetInt64(0),
@@ -573,7 +573,7 @@ internal sealed class ProjectHistoryIndexDatabase : IDisposable
         using var connection = Open();
         using var cmd = Command(connection,
             parentId == Guid.Empty
-                ? "SELECT * FROM nodes WHERE parent_id IS NULL OR parent_id = '' ORDER BY saved_at_utc DESC, id DESC;"
+                ? "SELECT * FROM nodes WHERE parent_id IS NULL OR parent_id = '' OR parent_id = '00000000-0000-0000-0000-000000000000' OR NOT EXISTS (SELECT 1 FROM nodes p WHERE p.id = nodes.parent_id) ORDER BY saved_at_utc DESC, id DESC;"
                 : "SELECT * FROM nodes WHERE parent_id = $p ORDER BY saved_at_utc DESC, id DESC;",
             ("$p", parentId.ToString("D")));
         var result = new List<HistoryIndexNode>();
@@ -597,10 +597,12 @@ internal sealed class ProjectHistoryIndexDatabase : IDisposable
         return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
     }
 
-    internal Guid GetPrevious(Guid id)
+    internal Guid? GetPrevious(Guid id)
     {
+        if (id == Guid.Empty) return null;
         var node = GetNode(id);
-        if (node is null || node.ParentId == Guid.Empty) return Guid.Empty;
+        if (node is null) return null;
+        if (node.ParentId == Guid.Empty) return Guid.Empty;
         return GetNode(node.ParentId) is null ? Guid.Empty : node.ParentId;
     }
 
@@ -809,9 +811,7 @@ internal sealed class ProjectHistoryIndexDatabase : IDisposable
                 {
                     var patch = JsonSerializer.Deserialize<HistoryPatchDocument>(bytes, ProjectPersistenceService.Options);
                     if (patch is null || patch.Id == Guid.Empty) continue;
-                    var refs = patch.Forward.Concat(patch.Reverse)
-                        .SelectMany(op => new[] { op.Resource?.VersionId ?? Guid.Empty, op.Resource?.PreviewVersionId ?? Guid.Empty, op.PreviewVersionId ?? Guid.Empty })
-                        .Where(v => v != Guid.Empty).Distinct().ToList();
+                    var refs = ProjectHistoryPatchCodec.CollectResourceRefs(patch.Forward, patch.BeforeValues);
                     discovered[patch.Id] = (new HistoryIndexNode
                     {
                         Id = patch.Id, ParentId = patch.ParentId, Kind = HistoryNodeKinds.Patch, BaseSnapshotId = patch.BaseSnapshotId,

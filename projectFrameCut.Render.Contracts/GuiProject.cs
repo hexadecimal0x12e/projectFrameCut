@@ -137,6 +137,8 @@ public sealed class ProjectHistoryNode
     [ProtoMember(10)] public string RpcOperation { get; set; } = string.Empty;
     [ProtoMember(11)] public string SnapshotReason { get; set; } = string.Empty;
     [ProtoMember(12)] public int ResourceCount { get; set; }
+    [ProtoMember(13)] public string DetailedChangeReason { get; set; } = string.Empty;
+    [ProtoMember(14)] public string RpcDomain { get; set; } = string.Empty;
 }
 
 [ProtoContract]

@@ -60,6 +60,7 @@ public enum ProjectManagementOperation
     AppendRenderUpload,
     CancelRenderUpload,
     OpenRenderSession,
+    ConfirmProjectRecovery,
 }
 
 [ProtoContract]
@@ -105,6 +106,8 @@ public sealed class ProjectManagementRequest
     [ProtoMember(15)] public long Length { get; set; }
     [ProtoMember(16)] public ProjectOpenMode OpenMode { get; set; } = ProjectOpenMode.Default;
     [ProtoMember(17)] public string ClientDisplayName { get; set; } = "";
+    [ProtoMember(18)] public bool UseSavedTimeline { get; set; }
+    [ProtoMember(19)] public Guid RecoverySnapshotId { get; set; }
 }
 
 [ProtoContract]
@@ -123,6 +126,9 @@ public sealed class ManagedProjectSessionInfo
     [ProtoMember(4)] public int TimeoutSeconds { get; set; }
     [ProtoMember(5), DefaultValue(EditingSessionRole.Owner)] public EditingSessionRole Role { get; set; } = EditingSessionRole.Owner;
     [ProtoMember(6)] public Guid EditingSessionId { get; set; }
+    [ProtoMember(7)] public bool NeedsRecoveryChoice { get; set; }
+    [ProtoMember(8)] public EditingProjectState? SavedTimeline { get; set; }
+    [ProtoMember(9)] public EditingProjectState? LatestSnapshot { get; set; }
 }
 
 [ProtoContract]

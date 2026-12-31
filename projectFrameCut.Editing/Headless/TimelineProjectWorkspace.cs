@@ -1,10 +1,9 @@
 using projectFrameCut.Render.RenderAPIBase.Project;
-using projectFrameCut.Render.Effect;
 using projectFrameCut.Shared;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace projectFrameCut.IntegratedAPIServer.Headless;
+namespace projectFrameCut.Editing;
 
 public sealed class TimelineProjectWorkspace
 {
@@ -15,21 +14,24 @@ public sealed class TimelineProjectWorkspace
     };
 
     public string ProjectRoot { get; }
+    public IEffectEditingRuntime Runtime { get; }
     public ProjectJSONStructure ProjectInfo { get; private set; }
     public DraftStructureJSON Draft { get; private set; }
     public List<AssetItem> Assets { get; private set; }
 
-    private TimelineProjectWorkspace(string projectRoot, ProjectJSONStructure projectInfo, DraftStructureJSON draft, List<AssetItem> assets)
+    private TimelineProjectWorkspace(string projectRoot, IEffectEditingRuntime runtime, ProjectJSONStructure projectInfo, DraftStructureJSON draft, List<AssetItem> assets)
     {
         ProjectRoot = projectRoot;
+        Runtime = runtime;
         ProjectInfo = projectInfo;
         Draft = draft;
         Assets = assets;
     }
 
-    public static TimelineProjectWorkspace Load(string projectRoot)
+    public static TimelineProjectWorkspace Load(string projectRoot, IEffectEditingRuntime runtime)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
+        ArgumentNullException.ThrowIfNull(runtime);
         string root = Path.GetFullPath(projectRoot);
 
         string projectFile = File.Exists(Path.Combine(root, "project.pjfc"))
@@ -62,7 +64,7 @@ public sealed class TimelineProjectWorkspace
             throw new FileNotFoundException("No timeline.json or save slot could be loaded.", timelineFile);
         }
 
-        EffectBindingHelper.NormalizeDraftProviders(draft);
+        runtime.NormalizeDraftProviders(draft);
         projectFrameCut.Render.ProjectReferences.ProjectReferenceStore.RefreshLinked(draft, root, project.ProjectUniqueId);
 
         List<AssetItem> assets = [];
@@ -79,13 +81,13 @@ public sealed class TimelineProjectWorkspace
             }
         }
 
-        return new TimelineProjectWorkspace(root, project, draft, assets);
+        return new TimelineProjectWorkspace(root, runtime, project, draft, assets);
     }
 
     public void Save(string? changeReason = null)
     {
         Directory.CreateDirectory(ProjectRoot);
-        EffectBindingHelper.NormalizeDraftProviders(Draft);
+        Runtime.NormalizeDraftProviders(Draft);
 
         var savedAt = DateTimeOffset.UtcNow;
         if (Draft.SnapshotID == Guid.Empty)
@@ -115,7 +117,7 @@ public sealed class TimelineProjectWorkspace
     public void ReplaceDraft(DraftStructureJSON draft)
     {
         Draft = draft ?? throw new ArgumentNullException(nameof(draft));
-        EffectBindingHelper.NormalizeDraftProviders(Draft);
+        Runtime.NormalizeDraftProviders(Draft);
     }
 
     public void ReplaceProjectInfo(ProjectJSONStructure projectInfo)

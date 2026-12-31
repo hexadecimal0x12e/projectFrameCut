@@ -94,7 +94,11 @@ public sealed class EffectEditingServiceTests
         public EffectProviderJSONStructure SerializeProvider(IEffectProvider provider) => throw new NotSupportedException();
         public IReadOnlyList<EffectPanelDiagnostic> ValidateBindings(IReadOnlyDictionary<Guid, IEffectProvider> providers, EffectFieldTypeResolution types, bool dynamicEffects) => [];
         public bool HasTypeErrors(EffectFieldTypeResolution types, bool dynamicEffects) => false;
+        public void NormalizeDraftProviders(DraftStructureJSON draft) { }
+        public void NormalizeClipProviders(ClipDraftDTO clip) { }
         public void AutoConnectProviderToOutput(IDictionary<Guid, IEffectProvider> providers, IEffectProvider provider, EffectTarget target) { }
+        public void AutoConnectProviderToInput(IDictionary<Guid, IEffectProvider> providers, IEffectProvider provider) { }
+        public void MaterializeFields(IEnumerable<IEffectProvider> providers) { }
         public bool RemoveProvider(IDictionary<Guid, IEffectProvider> providers, Guid providerId) => false;
         public void SetFinalOutput(IDictionary<Guid, IEffectProvider> providers, Guid? providerId, EffectStage stage, string? outputId = null) { }
         public void RemoveReferencesTo(IEnumerable<IEffectProvider> providers, string sourceId) { }

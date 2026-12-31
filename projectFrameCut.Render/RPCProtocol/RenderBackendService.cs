@@ -26,7 +26,7 @@ using projectFrameCut.Editing;
 
 namespace projectFrameCut.Render.RPCProtocol;
 
-public sealed partial class RenderBackendService(IRenderArtifactStore? artifactStore = null, string? stateRoot = null, Action<RenderJob>? completionSink = null, Action<RenderJob>? progressSink = null, IAudioPreviewSinkFactory? previewAudioSinkFactory = null, EditingStateClient? editing = null) : IRenderService, IAsyncDisposable
+public sealed partial class RenderBackendService(IRenderArtifactStore? artifactStore = null, string? stateRoot = null, Action<RenderJob>? completionSink = null, Action<RenderJob>? progressSink = null, IAudioPreviewSinkFactory? previewAudioSinkFactory = null, EditingStateClient? editing = null) : IHeadlessRenderBackend, IAsyncDisposable
 {
     private bool _filePayloadAttached = AttachFilePayloadRuntime(editing);
 

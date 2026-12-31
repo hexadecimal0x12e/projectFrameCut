@@ -115,6 +115,10 @@ public sealed class EditingClient : IAsyncDisposable, IRpcDispatcher
         EditingSessionRole role, string displayName = "", CancellationToken ct = default)
         => SendAsync<CreateEditingPipeRequest, EmptyResponse>(EditingOperation.CreateAdditionalPipe,
             new() { Token = token, AdditionalSids = additionalSids.ToList(), Role = role, DisplayName = displayName }, ct);
+    public ValueTask<EmptyResponse> CreateSessionPipeAsync(Guid targetSessionId, string token, IReadOnlyList<string>? additionalSids = null,
+        CancellationToken ct = default)
+        => SendAsync<CreateEditingPipeRequest, EmptyResponse>(EditingOperation.CreateAdditionalPipe,
+            new() { Token = token, TargetSessionId = targetSessionId, AdditionalSids = additionalSids?.ToList() ?? [] }, ct);
     public ValueTask<EmptyResponse> CreateAdditionalPipeAsync(string token, bool allowUnauthorizedStaticIdPipe, CancellationToken ct = default)
         => SendAsync<CreateEditingPipeRequest, EmptyResponse>(EditingOperation.CreateAdditionalPipe,
             new() { Token = token, AllowUnauthorizedStaticIdPipe = allowUnauthorizedStaticIdPipe }, ct);
@@ -136,6 +140,10 @@ public sealed class EditingClient : IAsyncDisposable, IRpcDispatcher
         => SendAsync<ClipLockListResponse>(EditingOperation.GetClipLocks, ct);
     public ValueTask<EmptyResponse> CheckClipLocksAsync(CheckClipLocksRequest request, CancellationToken ct = default)
         => SendAsync<CheckClipLocksRequest, EmptyResponse>(EditingOperation.CheckClipLocks, request, ct);
+    public ValueTask<SlaveProfileStateResponse> AcquireShadowEditAsync(AcquireShadowEditRequest request, CancellationToken ct = default)
+        => SendAsync<AcquireShadowEditRequest, SlaveProfileStateResponse>(EditingOperation.AcquireShadowEdit, request, ct);
+    public ValueTask<EditingProjectState> SyncSlaveProfileAsync(SyncSlaveProfileRequest request, CancellationToken ct = default)
+        => SendAsync<SyncSlaveProfileRequest, EditingProjectState>(EditingOperation.SyncSlaveProfile, request, ct);
     public ValueTask<OpenEditingProjectResponse> OpenProjectAsync(OpenEditingProjectRequest request, CancellationToken ct = default)
         => SendAsync<OpenEditingProjectRequest, OpenEditingProjectResponse>(EditingOperation.OpenProject, request, ct);
     public ValueTask<EmptyResponse> CloseProjectAsync(CancellationToken ct = default)

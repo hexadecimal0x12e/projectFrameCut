@@ -153,4 +153,131 @@ public sealed class ConnectedProjectCmdletTests
             ps.InvokeExpectingErrors("Disconnect-ProjectFrameCut");
         }
     }
+
+    [TestMethod]
+    public async Task RapidEditsWaitForBackendRefreshAndHistorySnapshotsBeforeReturning()
+    {
+        using var ps = new PowerShellTestSession();
+        var (root, userData, _, server) = await StartProjectServerAsync(ps, "RapidEdits");
+        using var _root = root;
+        using var _userData = userData;
+        await using var _server = server;
+
+        ps.Invoke("Connect-ProjectFrameCut -PipeId $token", new Dictionary<string, object?> { ["token"] = server.Token });
+        try
+        {
+            var script = """
+                $track = Add-ProjectTrack -PassThru
+                $clip = Add-ProjectSolidColorClip -TrackId $track.TrackId -Name 'Block1' -StartFrame 0 -DurationFrames 60 -ChangeReason 'Add Block1' -PassThru
+                $afterAddInfo = Get-ProjectInfo
+                $afterAddHistory = Get-ProjectHistory
+
+                $emptyTrack = Add-ProjectTrack -PassThru
+                $afterEmptyTrackInfo = Get-ProjectInfo
+
+                Set-ProjectClipGeometry -ClipId $clip.ClipId -XPixels 120 -YPixels 40 -ChangeReason 'Move Block1'
+                $afterMoveInfo = Get-ProjectInfo
+                $afterMoveHistory = Get-ProjectHistory
+
+                $copy = Copy-ProjectClip -ClipId $clip.ClipId -Name 'Block2' -StartFrame 60 -ChangeReason 'Copy Block1' -PassThru
+                $afterCopyInfo = Get-ProjectInfo
+                $afterCopyHistory = Get-ProjectHistory
+
+                Undo-ProjectHistory
+                $clipsAfterUndo = @(Get-ProjectClip -TrackId $track.TrackId)
+                $afterUndoInfo = Get-ProjectInfo
+
+                [pscustomobject]@{
+                    AfterAddSnapshot = $afterAddInfo.CurrentSnapshotId
+                    AfterAddRevision = $afterAddInfo.Revision
+                    AfterAddHistorySnapshot = $afterAddHistory.State.CurrentSnapshotId
+                    AfterEmptyTrackSnapshot = $afterEmptyTrackInfo.CurrentSnapshotId
+                    AfterMoveSnapshot = $afterMoveInfo.CurrentSnapshotId
+                    AfterMoveRevision = $afterMoveInfo.Revision
+                    AfterMoveHistorySnapshot = $afterMoveHistory.State.CurrentSnapshotId
+                    AfterCopySnapshot = $afterCopyInfo.CurrentSnapshotId
+                    AfterCopyRevision = $afterCopyInfo.Revision
+                    AfterCopyHistorySnapshot = $afterCopyHistory.State.CurrentSnapshotId
+                    ClipsAfterUndoCount = $clipsAfterUndo.Count
+                    AfterUndoSnapshot = $afterUndoInfo.CurrentSnapshotId
+                }
+                """;
+            var result = ps.Invoke(script)[0];
+
+            var afterAddSnapshot = (Guid)result.Properties["AfterAddSnapshot"].Value;
+            var afterEmptyTrackSnapshot = (Guid)result.Properties["AfterEmptyTrackSnapshot"].Value;
+            var afterMoveSnapshot = (Guid)result.Properties["AfterMoveSnapshot"].Value;
+            var afterCopySnapshot = (Guid)result.Properties["AfterCopySnapshot"].Value;
+            var afterUndoSnapshot = (Guid)result.Properties["AfterUndoSnapshot"].Value;
+
+            Assert.AreNotEqual(Guid.Empty, afterAddSnapshot, "Add-ProjectSolidColorClip should commit a new snapshot before returning.");
+            Assert.AreEqual(afterAddSnapshot, (Guid)result.Properties["AfterAddHistorySnapshot"].Value);
+            Assert.AreEqual(afterAddSnapshot, afterEmptyTrackSnapshot, "Adding an empty track with no timeline diff should not create a duplicate snapshot.");
+
+            Assert.AreNotEqual(afterAddSnapshot, afterMoveSnapshot, "Set-ProjectClipGeometry should commit a new snapshot before returning.");
+            Assert.IsGreaterThan(Convert.ToInt64(result.Properties["AfterAddRevision"].Value), Convert.ToInt64(result.Properties["AfterMoveRevision"].Value));
+            Assert.AreEqual(afterMoveSnapshot, (Guid)result.Properties["AfterMoveHistorySnapshot"].Value);
+
+            Assert.AreNotEqual(afterMoveSnapshot, afterCopySnapshot, "Copy-ProjectClip should commit a new snapshot before returning.");
+            Assert.IsGreaterThan(Convert.ToInt64(result.Properties["AfterMoveRevision"].Value), Convert.ToInt64(result.Properties["AfterCopyRevision"].Value));
+            Assert.AreEqual(afterCopySnapshot, (Guid)result.Properties["AfterCopyHistorySnapshot"].Value);
+
+            Assert.AreEqual(1, Convert.ToInt32(result.Properties["ClipsAfterUndoCount"].Value), "Undoing after rapid edits should undo only the last edit.");
+            Assert.AreEqual(afterMoveSnapshot, afterUndoSnapshot);
+        }
+        finally
+        {
+            ps.InvokeExpectingErrors("Disconnect-ProjectFrameCut");
+        }
+    }
+
+    [TestMethod]
+    public async Task LockedClipEditSkipsSnapshotUntilUnlockAndThenCommitsSnapshot()
+    {
+        using var ps = new PowerShellTestSession();
+        var (root, userData, _, server) = await StartProjectServerAsync(ps, "LockedClipSnapshot");
+        using var _root = root;
+        using var _userData = userData;
+        await using var _server = server;
+
+        ps.Invoke("Connect-ProjectFrameCut -PipeId $token", new Dictionary<string, object?> { ["token"] = server.Token });
+        try
+        {
+            var script = """
+                $track = Add-ProjectTrack -PassThru
+                $clip = Add-ProjectSolidColorClip -TrackId $track.TrackId -Name 'LockedBlock' -StartFrame 0 -DurationFrames 60 -PassThru
+                $beforeLockInfo = Get-ProjectInfo
+
+                Lock-ProjectClip -ClipId $clip.ClipId -Reason 'Edit locked' | Out-Null
+                Set-ProjectClipGeometry -ClipId $clip.ClipId -XPixels 200 -YPixels 100
+                $whileLockedInfo = Get-ProjectInfo
+
+                Unlock-ProjectClip -ClipId $clip.ClipId -ChangeReason 'Commit locked edit' | Out-Null
+                $afterUnlockInfo = Get-ProjectInfo
+                $geometry = Get-ProjectClipGeometry -ClipId $clip.ClipId
+
+                [pscustomobject]@{
+                    BeforeLockSnapshot = $beforeLockInfo.CurrentSnapshotId
+                    WhileLockedSnapshot = $whileLockedInfo.CurrentSnapshotId
+                    AfterUnlockSnapshot = $afterUnlockInfo.CurrentSnapshotId
+                    XPixels = $geometry.XPixels
+                    YPixels = $geometry.YPixels
+                }
+                """;
+            var result = ps.Invoke(script)[0];
+
+            var beforeLock = (Guid)result.Properties["BeforeLockSnapshot"].Value;
+            var whileLocked = (Guid)result.Properties["WhileLockedSnapshot"].Value;
+            var afterUnlock = (Guid)result.Properties["AfterUnlockSnapshot"].Value;
+
+            Assert.AreEqual(beforeLock, whileLocked, "Editing a locked clip should not create a snapshot while locked.");
+            Assert.AreNotEqual(beforeLock, afterUnlock, "Unlocking a dirty clip should commit a new snapshot before returning.");
+            Assert.AreEqual(200, Convert.ToInt32(result.Properties["XPixels"].Value));
+            Assert.AreEqual(100, Convert.ToInt32(result.Properties["YPixels"].Value));
+        }
+        finally
+        {
+            ps.InvokeExpectingErrors("Disconnect-ProjectFrameCut");
+        }
+    }
 }

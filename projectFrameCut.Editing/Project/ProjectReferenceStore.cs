@@ -2,6 +2,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using projectFrameCut.Render.RenderAPIBase.Project;
+using projectFrameCut.Shared;
+using static projectFrameCut.Shared.Logger;
 
 namespace projectFrameCut.Render.ProjectReferences;
 

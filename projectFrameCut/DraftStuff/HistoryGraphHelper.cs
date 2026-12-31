@@ -14,12 +14,14 @@ public sealed class HistoryGraphNode
     public List<Guid> NextSnapshotIDs { get; set; } = new();
     public DateTime SavedAt { get; init; }
     public string ChangeReason { get; init; } = string.Empty;
+    public string DetailedChangeReason { get; init; } = string.Empty;
     public string ChangedByUserDisplayName { get; init; } = string.Empty;
     public Guid ChangedByUser { get; init; }
     public bool IsCurrentSnapshot { get; set; }
     public bool IsHead { get; set; }
     public bool IsBranchNode { get; set; }
     public string NodeKind { get; init; } = "snapshot";
+    public string RpcDomain { get; init; } = string.Empty;
     public string RpcOperation { get; init; } = string.Empty;
     public string SnapshotReason { get; init; } = string.Empty;
     public int ResourceCount { get; init; }
@@ -173,6 +175,11 @@ public interface IHistoryGraphProvider
     View? GetDetailsPanelExtension(HistoryGraphNode node) => null;
 
     /// <summary>
+    /// Optional: loads detailed metadata, patch operations, snapshot reason, and file path for a history node.
+    /// </summary>
+    Task<ProjectHistoryNodeDetail?> GetNodeDetailAsync(HistoryGraphNode node) => Task.FromResult<ProjectHistoryNodeDetail?>(null);
+
+    /// <summary>
     /// Called when the user selects a node in the graph or list view.
     /// </summary>
     void OnNodeSelected(HistoryGraphNode node) { }
@@ -191,9 +198,9 @@ internal static class HistoryGraphDataBuilder
         => (response.History.Nodes.Select(n => new HistoryGraphNode
         {
             SnapshotID = n.SnapshotId, PreviousSnapshotID = n.PreviousSnapshotId, NextSnapshotIDs = n.NextSnapshotIds,
-            SavedAt = n.SavedAtUtc == default ? default : n.SavedAtUtc.ToLocalTime(), ChangeReason = n.ChangeReason, ChangedByUserDisplayName = n.ChangedBy,
+            SavedAt = n.SavedAtUtc == default ? default : n.SavedAtUtc.ToLocalTime(), ChangeReason = n.ChangeReason, DetailedChangeReason = n.DetailedChangeReason, ChangedByUserDisplayName = n.ChangedBy,
             ChangedByUser = n.ChangedByUserId, IsCurrentSnapshot = n.IsCurrentSnapshot, IsHead = n.NextSnapshotIds.Count == 0,
-            NodeKind = n.NodeKind, RpcOperation = n.RpcOperation, SnapshotReason = n.SnapshotReason, ResourceCount = n.ResourceCount
+            NodeKind = n.NodeKind, RpcDomain = n.RpcDomain, RpcOperation = n.RpcOperation, SnapshotReason = n.SnapshotReason, ResourceCount = n.ResourceCount
         }).ToList(), response.Edges.Select(e => new HistoryGraphEdge
         {
             FromSnapshotID = e.From, ToSnapshotID = e.To, IsCurrentPath = e.IsCurrentPath
@@ -240,6 +247,14 @@ public sealed class DraftHistoryGraphProvider : IHistoryGraphProvider
     public void NotifyExternalSnapshotChanged()
     {
         CurrentSnapshotChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public Task<ProjectHistoryNodeDetail?> GetNodeDetailAsync(HistoryGraphNode node)
+    {
+        var projectRoot = _page.WorkingPath;
+        if (string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot))
+            return Task.FromResult<ProjectHistoryNodeDetail?>(null);
+        return Task.Run(() => ProjectHistoryReader.ReadNodeDetail(projectRoot, node.SnapshotID));
     }
 
     public async Task<bool> ApplySnapshotAsync(Guid snapshotId)

@@ -13,6 +13,13 @@ internal static class LocalDaemonHost
         string? ffmpegRoot, int? hostProcessId, CancellationToken ct)
     {
         var basicRoot = MauiProgram.BasicDataPath;
+#if DEBUG
+        if (File.Exists(Path.Combine(DaemonDescriptor.GetDirectory(basicRoot), "stuck.flag")))
+        {
+            Logger.Log("Found stuck.flag; blocking local daemon startup for testing.");
+            Thread.Sleep(Timeout.Infinite);
+        }
+#endif
         var directory = DaemonDescriptor.GetDirectory(basicRoot);
         Directory.CreateDirectory(directory);
         if (!OperatingSystem.IsWindows())

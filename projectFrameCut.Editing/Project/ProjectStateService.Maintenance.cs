@@ -17,11 +17,11 @@ internal sealed partial class ProjectStateService
         switch (request.Operation)
         {
             case ProjectMaintenanceOperation.ReadMetadata:
-                return new() { Json = ProjectPersistenceService.Encode(_project), Revision = _revision };
+                return new() { Json = ProjectPersistenceService.Encode(GetEffectiveProject(effectiveCaller)), Revision = GetEffectiveRevision(effectiveCaller) };
             case ProjectMaintenanceOperation.ReadWorkspace:
-                return new() { State = GetState(), Revision = _revision };
+                return new() { State = GetState(effectiveCaller), Revision = GetEffectiveRevision(effectiveCaller) };
             case ProjectMaintenanceOperation.ReadHistory:
-                return new() { History = GetHistory(), Revision = _revision };
+                return new() { History = GetHistory(effectiveCaller), Revision = GetEffectiveRevision(effectiveCaller) };
             case ProjectMaintenanceOperation.ListAssetFiles:
                 return ProjectMaintenanceService.ListAssetFiles(_draft, _assets, root, _assetLibrary);
             case ProjectMaintenanceOperation.ReadStatistics:

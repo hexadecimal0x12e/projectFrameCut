@@ -10,7 +10,7 @@ namespace projectFrameCut.Services;
 
 internal sealed class RemoteRenderStateRelay(RemoteServerConnection? server, string route, string token,
     EditingClient editing, EditingProjectState initial, string projectRoot, string projectId,
-    bool preferLocalMedia = false, bool allowAdditionalEditingPipes = false) : IRpcDispatcher, IAsyncDisposable
+    bool preferLocalMedia = false, bool allowAdditionalEditingPipes = false, bool ownsEditing = true) : IRpcDispatcher, IAsyncDisposable
 {
     private readonly RemoteAssetCache _cache = new(MauiProgram.DataPath);
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -151,6 +151,6 @@ internal sealed class RemoteRenderStateRelay(RemoteServerConnection? server, str
         return cached;
     }
 
-    public ValueTask DisposeAsync() => editing.DisposeAsync();
+    public ValueTask DisposeAsync() => ownsEditing ? editing.DisposeAsync() : ValueTask.CompletedTask;
 }
 #endif

@@ -12,10 +12,13 @@ public interface IManagedProjectWorkers : IAsyncDisposable
     IRpcDispatcher Editing { get; }
     IRpcDispatcher? Rendering { get; }
     Task Exited { get; }
+    OpenEditingProjectResponse? OpenResult => null;
     Task EnsureRendererAsync(CancellationToken ct = default) => Task.CompletedTask;
     Task<(IRpcDispatcher Dispatcher, IAsyncDisposable? Connection)> ConnectEditingSessionAsync(
         CreateEditingSessionResponse session, string clientId, CancellationToken ct = default)
         => throw new NotSupportedException("Multi-client editing sessions are not supported by this worker host.");
+    Task<OpenEditingProjectResponse> ConfirmRecoveryAsync(bool useSavedTimeline, Guid recoverySnapshotId, CancellationToken ct = default)
+        => throw new NotSupportedException("Project recovery is not supported by this worker host.");
 }
 
 public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
@@ -241,7 +244,7 @@ public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
                         existingHost.Clients[lease.Id] = lease;
                         _leases[lease.Id] = lease;
                         _writeStatus($"Reclaimed Owner session {leaseId:D} for '{root}'.");
-                        return new()
+                        return WithRecoveryChoice(new()
                         {
                             SessionId = leaseId,
                             RelativeAddress = $"sessions/{leaseId:D}/",
@@ -249,7 +252,7 @@ public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
                             TimeoutSeconds = _timeoutSeconds,
                             Role = EditingSessionRole.Owner,
                             EditingSessionId = existingHost.OwnerEditingSessionId,
-                        };
+                        }, existingHost.Workers);
                     }
                 }
                 else
@@ -293,7 +296,7 @@ public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
                         createdEditingSessionId = null;
                         createdChildOnHost = null;
                         _writeStatus($"Joined project session {leaseId:D} ({role}) for '{root}'.");
-                        return new()
+                        return WithRecoveryChoice(new()
                         {
                             SessionId = leaseId,
                             RelativeAddress = $"sessions/{leaseId:D}/",
@@ -301,7 +304,7 @@ public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
                             TimeoutSeconds = _timeoutSeconds,
                             Role = role,
                             EditingSessionId = created.Session.SessionId,
-                        };
+                        }, existingHost.Workers);
                     }
                 }
             }
@@ -328,7 +331,7 @@ public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
             }
             _ = WatchAsync(host);
             _writeStatus($"Remote project session {id:D} (Owner) is ready for '{root}'.");
-            return new()
+            return WithRecoveryChoice(new()
             {
                 SessionId = id,
                 RelativeAddress = $"sessions/{id:D}/",
@@ -336,7 +339,7 @@ public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
                 TimeoutSeconds = _timeoutSeconds,
                 Role = EditingSessionRole.Owner,
                 EditingSessionId = ownerEditingSessionId,
-            };
+            }, host.Workers);
         }
         finally
         {
@@ -359,6 +362,15 @@ public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
                 }
             }
         }
+    }
+
+    private static ManagedProjectSessionInfo WithRecoveryChoice(ManagedProjectSessionInfo info, IManagedProjectWorkers workers)
+    {
+        if (workers.OpenResult is not { NeedsRecoveryChoice: true } open) return info;
+        info.NeedsRecoveryChoice = true;
+        info.SavedTimeline = open.SavedTimeline;
+        info.LatestSnapshot = open.LatestSnapshot;
+        return info;
     }
 
     private static async Task<Guid> TryGetOwnerEditingSessionIdAsync(IRpcDispatcher editing, CancellationToken ct)
@@ -398,6 +410,8 @@ public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
     public async ValueTask<RenderResponseEnvelope> DispatchSessionAsync(Guid id, string token, RenderRequestEnvelope request)
     {
         Task? closing = null;
+        ClientLease? recoveryLease = null;
+        ProjectManagementRequest? recoveryRequest = null;
         lock (_gate)
         {
             var code = Authenticate(id, token, out var lease);
@@ -411,11 +425,30 @@ public sealed class ManagedProjectSessions : IRpcDispatcher, IAsyncDisposable
                 case ProjectManagementOperation.CloseProjectSession:
                     closing = RemoveLease(lease, revokeInEditingServer: true);
                     break;
+                case ProjectManagementOperation.ConfirmProjectRecovery:
+                    if (!lease.Role.IsMasterOrOwner())
+                        return Error(request, RenderErrorCode.Unauthorized, "Only an Owner or Master session can confirm project recovery.");
+                    recoveryLease = lease;
+                    recoveryRequest = RenderRpcSerializer.Deserialize<ProjectManagementRequest>(request.Payload);
+                    break;
                 default:
                     return Error(request, RenderErrorCode.Unsupported, "Unsupported session operation.");
             }
         }
         if (closing is not null) await closing.ConfigureAwait(false);
+        if (recoveryLease is not null && recoveryRequest is not null)
+        {
+            try
+            {
+                return Reply(request, await recoveryLease.Host.Workers.ConfirmRecoveryAsync(
+                    recoveryRequest.UseSavedTimeline, recoveryRequest.RecoverySnapshotId).ConfigureAwait(false));
+            }
+            catch (Exception ex)
+            {
+                Logger.Log(ex, "Confirm project recovery choice");
+                return Failure(request, ex);
+            }
+        }
         return Reply(request, new EmptyResponse());
     }
 

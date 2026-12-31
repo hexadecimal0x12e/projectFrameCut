@@ -84,27 +84,39 @@ internal static class LocalDaemon
                 descriptor = await DaemonDescriptor.ReadAsync(root, ct).ConfigureAwait(false);
             }
 
-            await Task.Run(() => Spawn(hostProcessId), ct).ConfigureAwait(false);
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            var connection = await SpawnAsync(hostProcessId, ct).ConfigureAwait(false);
+            _connection = connection;
+            if (hostProcessId.HasValue) await RegisterHostProcessAsync(connection, hostProcessId.Value, projectIdentifier, ct).ConfigureAwait(false);
+            return connection;
+        }
+        finally { Gate.Release(); }
+    }
+
+    private static async Task<DaemonServerConnection> SpawnAsync(int? hostProcessId, CancellationToken ct)
+    {
+        await Task.Run(() => Spawn(hostProcessId), ct).ConfigureAwait(false);
+        var root = MauiProgram.BasicDataPath;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
             while (true)
             {
                 timeout.Token.ThrowIfCancellationRequested();
-                descriptor = await DaemonDescriptor.ReadAsync(root, timeout.Token).ConfigureAwait(false);
+                var descriptor = await DaemonDescriptor.ReadAsync(root, timeout.Token).ConfigureAwait(false);
                 if (descriptor is not null)
                 {
                     var connection = new DaemonServerConnection(descriptor);
-                    if (await PingAsync(connection, timeout.Token).ConfigureAwait(false))
-                    {
-                        _connection = connection;
-                        if (hostProcessId.HasValue) await RegisterHostProcessAsync(connection, hostProcessId.Value, projectIdentifier, timeout.Token).ConfigureAwait(false);
-                        return connection;
-                    }
+                    if (await PingAsync(connection, timeout.Token).ConfigureAwait(false)) return connection;
                 }
                 await Task.Delay(150, timeout.Token).ConfigureAwait(false);
             }
         }
-        finally { Gate.Release(); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            Logger.Log("The local daemon did not start within 30 seconds.", "error");
+            throw new TimeoutException("The local daemon did not start within 30 seconds.");
+        }
     }
 
     private static bool IsAlive(int processId)
@@ -165,21 +177,6 @@ internal static class LocalDaemon
 
     private static void Spawn(int? hostProcessId)
     {
-#if WINDOWS
-        if (WinUI.App.IsPackaged())
-        {
-            try
-            {
-                var arguments = $"daemon --dataRoot=\"{MauiProgram.BasicDataPath}\" --userDataRoot=\"{MauiProgram.DataPath}\"";
-                if (hostProcessId is > 0) arguments += $" --hostPid={hostProcessId.Value}";
-                int result = ActivateApplication($"{WinUI.App.GetPackageFamilyName()}!Daemon", arguments);
-                if (result < 0) System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(result);
-                Logger.Log("Activated the local daemon through its application identity.");
-                return;
-            }
-            catch (Exception ex) { Logger.Log(ex, "Activate local daemon by AUMID"); }
-        }
-#endif
         var executable = CliProcessLauncher.GetExecutableCandidates("daemon").FirstOrDefault(File.Exists)
             ?? throw new InvalidOperationException("Cannot locate the local daemon apphost.");
         var info = new ProcessStartInfo(executable)

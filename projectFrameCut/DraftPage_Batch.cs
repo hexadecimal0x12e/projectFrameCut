@@ -414,6 +414,8 @@ public partial class DraftPage
         ProjectInfo.LastChanged = project.LastChanged;
         ProjectInfo.NormallyExited = project.NormallyExited;
         ProjectInfo.PluginUsed = project.PluginUsed;
+        ProjectInfo.Properties = new(project.Properties);
+        ProjectInfo.UserDefinedProperties = new(project.UserDefinedProperties);
         bool frameRateChanged = project.TargetFrameRate != ProjectInfo.TargetFrameRate;
         if (frameRateChanged) SecondsPerFrame = 1d / Math.Max(1, project.TargetFrameRate);
         if (refreshContent || frameRateChanged)
@@ -421,7 +423,7 @@ public partial class DraftPage
                 new(result.Tracks));
         else
         {
-            draft.ProjectSettings?.ApplyTo(ProjectInfo);
+            ProjectSettingsSnapshot.Capture(project).ApplyTo(ProjectInfo);
             RestoreMutedTracks(draft);
             previewer.ProjectJson = state.ProjectJson;
             RefreshAnnotationMarkers();
@@ -438,13 +440,20 @@ public partial class DraftPage
     {
         var imported = DraftImportAndExportHelper.ImportFromJSON(draft, project);
         ProjectSettingsSnapshot.Capture(project).ApplyTo(ProjectInfo);
+        ProjectInfo.Properties = new(project.Properties);
+        ProjectInfo.UserDefinedProperties = new(project.UserDefinedProperties);
         foreach (var track in Tracks.Values) track.Children.Clear();
         Clips = new ConcurrentDictionary<Guid, ClipElementUI>(imported.Item1);
         Assets = new ConcurrentDictionary<string, AssetItem>(assets);
         ClipEditor.SetAssets(Assets);
         _workspace.GetModule<AssetModule>().Reset(Assets.Values);
-        foreach (int track in Tracks.Keys.Except(tracks).ToArray()) RemoveEmptyGuiBatchTrack(track);
-        foreach (int track in tracks.Order()) if (!Tracks.ContainsKey(track)) AddATrack(track);
+        var effectiveTracks = new HashSet<int>(tracks);
+        foreach (var annotation in ProjectAnnotations.ReadJson(ProjectInfo.Properties.GetValueOrDefault(ProjectAnnotations.PropertyKey)))
+            effectiveTracks.Add(annotation.TrackId);
+        if (effectiveTracks.Count == 0 && Tracks.ContainsKey(0))
+            effectiveTracks.Add(0);
+        foreach (int track in Tracks.Keys.Except(effectiveTracks).ToArray()) RemoveEmptyGuiBatchTrack(track);
+        foreach (int track in effectiveTracks.Order()) if (!Tracks.ContainsKey(track)) AddATrack(track);
         foreach (var clip in Clips.Values.OrderBy(c => c.origTrack).ThenBy(c => c.origX))
         {
             RegisterClip(clip, false);
