@@ -10,8 +10,8 @@ namespace projectFrameCut.Editing;
 /// <summary>
 /// Owns the directory-backed resource libraries. Every resource is a folder that holds a
 /// <c>resource.pjfc</c> manifest next to its payload files; the category folders sit directly under
-/// the user data root (global scope) or the project directory (project scope), while
-/// <c>ResourceDatabase/index.json</c> caches the scanned records.
+/// the user data root (global scope) or <c>resources</c> under the project directory (project scope),
+/// while <c>ResourceDatabase/index.json</c> under each library root caches the scanned records.
 /// </summary>
 internal sealed class ProjectResourceService(string? userDataRoot, string? projectRoot)
 {
@@ -25,35 +25,122 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
     private const int IndexSchema = 2;
     private const string GlobalScope = "global";
     private const string ProjectScope = "project";
+    internal const string ProjectResourcesDirectory = "resources";
     private const string DatabaseDirectory = "ResourceDatabase";
     private const string IndexFileName = "index.json";
     private const string PreviewFileName = "preview.png";
 
     private readonly string? _globalRoot = NormalizeRoot(userDataRoot);
     private string? _projectRoot = NormalizeRoot(projectRoot);
+    private string? _projectResourcesRoot = ToProjectResourcesRoot(projectRoot);
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<Guid, UploadState> _uploads = [];
     private readonly Dictionary<string, DownloadState> _downloads = new(StringComparer.Ordinal);
     private readonly HashSet<string> _synchronizedScopes = new(StringComparer.Ordinal);
-    private ProjectHistoryService? _projectHistory;
+    private ResourceHistoryService? _globalHistory;
+    private ResourceHistoryService? _projectHistory;
     private Func<Task>? _flushPendingAsync;
-    private Func<ProjectResourceHistoryCommit, Task>? _commitProjectHistoryAsync;
+    private Func<ResourceHistoryCommitNotification, Task>? _onProjectHistoryCommittedAsync;
     private bool _projectReadOnly;
 
-    internal void BindProject(string? projectRoot, ProjectHistoryService? history, bool readOnly,
-        Func<Task>? flushPendingAsync, Func<ProjectResourceHistoryCommit, Task>? commitHistoryAsync)
+    internal ResourceHistoryService? GetHistoryService(string scope) => scope switch
     {
+        GlobalScope => _globalHistory,
+        ProjectScope => _projectHistory,
+        _ => null
+    };
+
+    internal bool HasHistoryEnabled(string scope) => GetHistoryService(scope)?.IsEnabled == true;
+
+    internal void BindProject(string? projectRoot, bool readOnly,
+        Func<Task>? flushPendingAsync, Func<ResourceHistoryCommitNotification, Task>? onHistoryCommittedAsync)
+    {
+        _projectHistory?.Dispose();
+        _projectHistory = null;
         _projectRoot = NormalizeRoot(projectRoot);
-        _projectHistory = history;
+        _projectResourcesRoot = ToProjectResourcesRoot(projectRoot);
         _projectReadOnly = readOnly;
         _flushPendingAsync = flushPendingAsync;
-        _commitProjectHistoryAsync = commitHistoryAsync;
+        _onProjectHistoryCommittedAsync = onHistoryCommittedAsync;
         _synchronizedScopes.Remove(ProjectScope);
+        if (_projectResourcesRoot is { } resRoot)
+        {
+            var svc = new ResourceHistoryService(ProjectScope, resRoot, readOnly);
+            if (svc.TryOpenIfEnabled())
+                _projectHistory = svc;
+            else
+                svc.Dispose();
+        }
+    }
+
+    internal async Task<ResourceHistoryStatus> SetHistoryEnabledAsync(string scope, bool enabled, bool deleteData = false, CancellationToken ct = default)
+    {
+        var root = RequireRoot(scope);
+        if (scope == ProjectScope && _projectReadOnly)
+            throw new InvalidOperationException("The project resource library is read-only.");
+
+        var current = GetHistoryService(scope);
+        if (!enabled)
+        {
+            if (current is not null)
+            {
+                current.Disable(deleteData);
+                if (scope == GlobalScope) _globalHistory = null;
+                else _projectHistory = null;
+            }
+            else if (deleteData)
+            {
+                using var temp = new ResourceHistoryService(scope, root, readOnly: false);
+                temp.Disable(deleteData: true);
+            }
+            return new ResourceHistoryStatus
+            {
+                Scope = scope,
+                Enabled = false,
+                HistoryRoot = ResourceHistoryService.BuildHistoryRoot(root)
+            };
+        }
+
+        if (current is { IsEnabled: true })
+            return current.GetStatus();
+
+        await EnsureSynchronizedAsync(scope, force: false, ct).ConfigureAwait(false);
+        var index = await ReadIndexAsync(root, ct).ConfigureAwait(false);
+        var entries = index.Resources.Select(r => r.ToHistoryEntry()).ToList();
+
+        var service = current ?? new ResourceHistoryService(scope, root, readOnly: false);
+        var initialCommit = await service.EnableAsync(entries, index.Revision, ct).ConfigureAwait(false);
+        if (scope == GlobalScope) _globalHistory = service;
+        else _projectHistory = service;
+
+        if (initialCommit is not null)
+        {
+            for (int i = 0; i < index.Resources.Count && i < entries.Count; i++)
+            {
+                index.Resources[i].VersionId = entries[i].VersionId;
+                index.Resources[i].PreviewVersionId = entries[i].PreviewVersionId;
+            }
+            await SaveIndexAsync(root, index, ct).ConfigureAwait(false);
+            if (scope == ProjectScope && _onProjectHistoryCommittedAsync is not null)
+                await _onProjectHistoryCommittedAsync(initialCommit).ConfigureAwait(false);
+        }
+
+        return service.GetStatus();
+    }
+
+    internal async Task<bool> RestoreProjectHistoryNodeAsync(Guid resourceHistoryNodeId, CancellationToken ct = default)
+    {
+        if (_projectResourcesRoot is not { } root) return false;
+        if (_projectHistory is not { HasDatabase: true } svc) return false;
+        if (_projectReadOnly) return false;
+        var state = svc.RestoreToNode(resourceHistoryNodeId);
+        await ApplyRestoredProjectStateAsync(state.Resources, state.Revision, ct).ConfigureAwait(false);
+        return true;
     }
 
     internal async Task<(List<ResourceHistoryEntry> Resources, long Revision)> CaptureProjectSnapshotAsync(CancellationToken ct = default)
     {
-        if (_projectRoot is not { } root) return ([], 0);
+        if (_projectResourcesRoot is not { } root) return ([], 0);
         await EnsureSynchronizedAsync(ProjectScope, force: false, ct).ConfigureAwait(false);
         var index = await ReadIndexAsync(root, ct).ConfigureAwait(false);
         return (index.Resources.Select(r => r.ToHistoryEntry()).ToList(), index.Revision);
@@ -61,7 +148,7 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
 
     internal async Task ApplyRestoredProjectStateAsync(List<ResourceHistoryEntry> entries, long revision, CancellationToken ct = default)
     {
-        if (_projectRoot is not { } root) return;
+        if (_projectResourcesRoot is not { } root) return;
         var index = new LibraryIndex
         {
             SchemaVersion = IndexSchema,
@@ -72,24 +159,111 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
         _synchronizedScopes.Add(ProjectScope);
     }
 
-    private bool HasProjectHistory => _projectRoot is not null && _projectHistory?.Database is not null && !_projectReadOnly;
-
     private async Task FlushPendingIfProjectAsync(string scope)
     {
-        if (scope == ProjectScope && HasProjectHistory && _flushPendingAsync is not null)
+        if (scope == ProjectScope && HasHistoryEnabled(ProjectScope) && _flushPendingAsync is not null)
             await _flushPendingAsync().ConfigureAwait(false);
     }
 
-    private async Task CommitProjectHistoryAsync(string scope, LibraryIndex index, string rpcOperation,
+    private async Task CommitScopeHistoryAsync(string scope, LibraryIndex index, string rpcOperation,
         string changeReason, string detail, string paramsSummary, IReadOnlyCollection<Guid>? extraRefs = null)
     {
-        if (scope != ProjectScope || !HasProjectHistory || _commitProjectHistoryAsync is null) return;
+        var history = GetHistoryService(scope);
+        if (history is not { IsEnabled: true }) return;
         var resources = index.Resources.Select(r => r.ToHistoryEntry()).ToList();
-        var refs = ProjectHistoryIndexDatabase.CollectResourceRefs(resources);
-        if (extraRefs is not null)
-            refs = refs.Concat(extraRefs).Where(v => v != Guid.Empty).Distinct().ToList();
-        await _commitProjectHistoryAsync(new ProjectResourceHistoryCommit(
-            rpcOperation, changeReason, detail, paramsSummary, resources, index.Revision, refs)).ConfigureAwait(false);
+        var commit = await history.CommitChangeAsync(
+            rpcOperation, changeReason, detail, paramsSummary, resources, index.Revision, extraRefs).ConfigureAwait(false);
+        if (scope == ProjectScope && _onProjectHistoryCommittedAsync is not null)
+            await _onProjectHistoryCommittedAsync(commit).ConfigureAwait(false);
+    }
+
+    private ResourceHistoryService EnsureGlobalHistoryChecked()
+    {
+        if (_globalHistory is null && _globalRoot is not null)
+        {
+            var svc = new ResourceHistoryService(GlobalScope, _globalRoot, readOnly: false);
+            if (svc.TryOpenIfEnabled()) _globalHistory = svc;
+            else svc.Dispose();
+        }
+        return _globalHistory ?? new ResourceHistoryService(GlobalScope, RequireRoot(GlobalScope), readOnly: false);
+    }
+
+    private ResourceHistoryStatus GetHistoryStatusCore(string scope)
+    {
+        var root = RequireRoot(scope);
+        var svc = scope == GlobalScope && _globalHistory is null
+            ? TryOpenReadOnlyOrExisting(scope, root)
+            : GetHistoryService(scope);
+        if (svc is null)
+            return new ResourceHistoryStatus { Scope = scope, Enabled = false, HistoryRoot = ResourceHistoryService.BuildHistoryRoot(root) };
+        var status = svc.GetStatus();
+        if (!ReferenceEquals(svc, GetHistoryService(scope))) svc.Dispose();
+        return status;
+    }
+
+    private ResourceHistoryService? TryOpenReadOnlyOrExisting(string scope, string root)
+    {
+        var svc = new ResourceHistoryService(scope, root, readOnly: scope == ProjectScope && _projectReadOnly);
+        if (svc.TryOpenIfEnabled()) return svc;
+        svc.Dispose();
+        return null;
+    }
+
+    private async Task<ResourceHistoryStatus> ApplyScopeHistoryStateAsync(string scope, ResourceHistoryState? restored, CancellationToken ct)
+    {
+        var root = RequireRoot(scope);
+        var svc = GetHistoryService(scope) ?? throw new InvalidOperationException($"Resource history is not enabled for scope '{scope}'.");
+        if (restored is not null)
+        {
+            var index = new LibraryIndex
+            {
+                SchemaVersion = IndexSchema,
+                Revision = restored.Revision,
+                Resources = restored.Resources.Select(IndexEntry.FromHistoryEntry).ToList()
+            };
+            await SaveIndexAsync(root, index, ct).ConfigureAwait(false);
+            _synchronizedScopes.Add(scope);
+        }
+        return svc.GetStatus();
+    }
+
+    private Task<ResourceHistoryStatus> HandleSetHistoryEnabledAsync(string scope, SetResourceHistoryEnabledRequest request, CancellationToken ct)
+        => SetHistoryEnabledAsync(scope, request.Enabled, request.DeleteData, ct);
+
+    private ResourceHistoryGraph ReadHistoryCore(string scope)
+    {
+        var root = RequireRoot(scope);
+        var svc = GetHistoryService(scope);
+        if (svc is not null) return svc.GetGraph();
+        using var opened = TryOpenReadOnlyOrExisting(scope, root);
+        return opened is not null
+            ? opened.GetGraph()
+            : new ResourceHistoryGraph
+            {
+                Status = new ResourceHistoryStatus
+                {
+                    Scope = scope, Enabled = false, HistoryRoot = ResourceHistoryService.BuildHistoryRoot(root)
+                }
+            };
+    }
+
+    private ResourceHistoryStatus DeleteHistoryNodesCore(string scope, DeleteResourceHistoryNodesRequest request)
+    {
+        var svc = GetHistoryService(scope) ?? throw new InvalidOperationException($"Resource history is not enabled for scope '{scope}'.");
+        svc.DeleteNodesOffline(request.NodeIds);
+        return svc.GetStatus();
+    }
+
+    private ResourceHistoryStatus ClearHistoryCore(string scope, ClearResourceHistoryRequest request)
+    {
+        var svc = GetHistoryService(scope) ?? throw new InvalidOperationException($"Resource history is not enabled for scope '{scope}'.");
+        svc.ClearHistory(request.DisableAfterClear);
+        if (request.DisableAfterClear)
+        {
+            if (scope == GlobalScope) _globalHistory = null;
+            else _projectHistory = null;
+        }
+        return GetHistoryStatusCore(scope);
     }
 
     private sealed class LibraryIndex
@@ -185,6 +359,27 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
                 ProjectResourceOperation.Scan => JsonResponse(await EnsureSynchronizedAsync(request.Scope, force: true, ct).ConfigureAwait(false)),
                 ProjectResourceOperation.RegisterDirectory => JsonResponse(await RegisterDirectoryAsync(
                     request.Scope, ProjectResourceJson.Decode<ProjectResourceDirectoryImport>(request.Json), ct).ConfigureAwait(false)),
+                ProjectResourceOperation.GetHistoryStatus => JsonResponse(GetHistoryStatusCore(request.Scope)),
+                ProjectResourceOperation.SetHistoryEnabled => JsonResponse(await HandleSetHistoryEnabledAsync(
+                    request.Scope, ProjectResourceJson.Decode<SetResourceHistoryEnabledRequest>(request.Json), ct).ConfigureAwait(false)),
+                ProjectResourceOperation.ReadHistory => JsonResponse(ReadHistoryCore(request.Scope)),
+                ProjectResourceOperation.RestoreHistory => JsonResponse(await ApplyScopeHistoryStateAsync(
+                    request.Scope, GetHistoryService(request.Scope)?.RestoreToNode(Guid.TryParse(request.Id, out var restoreId) ? restoreId : Guid.Empty)
+                        ?? throw new InvalidOperationException($"Resource history is not enabled for scope '{request.Scope}'."), ct).ConfigureAwait(false)),
+                ProjectResourceOperation.UndoHistory => JsonResponse(await ApplyScopeHistoryStateAsync(
+                    request.Scope, GetHistoryService(request.Scope)?.Undo()
+                        ?? null, ct).ConfigureAwait(false)),
+                ProjectResourceOperation.RedoHistory => JsonResponse(await ApplyScopeHistoryStateAsync(
+                    request.Scope, GetHistoryService(request.Scope)?.Redo()
+                        ?? null, ct).ConfigureAwait(false)),
+                ProjectResourceOperation.DeleteHistoryNodes => JsonResponse(DeleteHistoryNodesCore(
+                    request.Scope, ProjectResourceJson.Decode<DeleteResourceHistoryNodesRequest>(request.Json))),
+                ProjectResourceOperation.ClearHistory => JsonResponse(ClearHistoryCore(
+                    request.Scope, ProjectResourceJson.Decode<ClearResourceHistoryRequest>(request.Json))),
+                ProjectResourceOperation.CollectHistoryGarbage => JsonResponse(new ResourceHistoryGcResult
+                {
+                    RemovedEntries = (GetHistoryService(request.Scope) ?? throw new InvalidOperationException($"Resource history is not enabled for scope '{request.Scope}'.")).CollectGarbage()
+                }),
                 _ => throw new ArgumentException($"Unknown resource operation {request.Operation}.")
             };
         }
@@ -202,17 +397,28 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
     private static string? NormalizeRoot(string? root) => string.IsNullOrWhiteSpace(root)
         ? null : Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
 
+    internal static string GetProjectResourcesRoot(string projectRoot)
+        => Path.Combine(Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectRoot)), ProjectResourcesDirectory);
+
+    private static string? ToProjectResourcesRoot(string? projectRoot)
+        => NormalizeRoot(projectRoot) is { } root ? Path.Combine(root, ProjectResourcesDirectory) : null;
+
     private string? Root(string scope) => scope switch
     {
         GlobalScope => _globalRoot,
-        ProjectScope => _projectRoot,
+        ProjectScope => _projectResourcesRoot,
         _ => throw new ArgumentException("Unknown resource library scope.")
     };
 
     private string RequireRoot(string scope) => Root(scope)
         ?? throw new InvalidOperationException("This editing server does not have the requested resource library.");
 
-    private bool CanWrite(string scope) => Root(scope) is not null;
+    private bool CanWrite(string scope) => scope switch
+    {
+        ProjectScope => _projectResourcesRoot is not null && !_projectReadOnly,
+        GlobalScope => _globalRoot is not null,
+        _ => false
+    };
 
     private static string DatabasePath(string root) => Path.Combine(root, DatabaseDirectory);
     private static string IndexPath(string root) => Path.Combine(DatabasePath(root), IndexFileName);
@@ -275,15 +481,15 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
                 CanWrite = CanWrite(GlobalScope), ReadOnlyReason = CanWrite(GlobalScope) ? "" : "This server has no writable global resource library."
             });
         }
-        if (_projectRoot is { } projectDirectory)
+        if (_projectResourcesRoot is { } projectResourcesDirectory)
         {
             await EnsureSynchronizedAsync(ProjectScope, force: false, ct).ConfigureAwait(false);
-            var index = await ReadIndexAsync(projectDirectory, ct).ConfigureAwait(false);
+            var index = await ReadIndexAsync(projectResourcesDirectory, ct).ConfigureAwait(false);
             var (projectId, projectName) = await ReadProjectIdentityAsync(ct).ConfigureAwait(false);
             result.Add(new()
             {
                 Scope = ProjectScope, Name = "Current project", Revision = index.Revision,
-                CanWrite = CanWrite(ProjectScope), ReadOnlyReason = CanWrite(ProjectScope) ? "" : "This server has no writable project resource library.",
+                CanWrite = CanWrite(ProjectScope), ReadOnlyReason = CanWrite(ProjectScope) ? "" : (_projectReadOnly ? "This project is read-only." : "This server has no writable project resource library."),
                 ProjectId = projectId, ProjectName = projectName
             });
         }
@@ -442,7 +648,7 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
         {
             index.Revision++;
             await SaveIndexAsync(root, index, ct).ConfigureAwait(false);
-            if (string.Equals(root, _projectRoot, StringComparison.OrdinalIgnoreCase) && HasProjectHistory)
+            if (string.Equals(root, _projectResourcesRoot, StringComparison.OrdinalIgnoreCase) && HasHistoryEnabled(ProjectScope))
             {
                 var nowUtc = DateTime.UtcNow;
                 var nowLocal = nowUtc.ToLocalTime();
@@ -450,12 +656,12 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
                 foreach (var entry in index.Resources)
                 {
                     if (!entry.External && entry.VersionId == Guid.Empty && !string.IsNullOrEmpty(entry.Directory))
-                        entry.VersionId = ProjectHistoryResourceFiles.RegisterLiveDirectory(db, entry.Id, entry.Kind, entry.ContentHash, entry.Directory, nowUtc, nowLocal).VersionId;
+                        entry.VersionId = ResourceHistoryFiles.RegisterLiveDirectory(db, entry.Id, entry.Kind, entry.ContentHash, entry.Directory, nowUtc, nowLocal).VersionId;
                     if (entry.HasPreview && entry.PreviewVersionId == Guid.Empty && !string.IsNullOrEmpty(entry.Directory))
-                        entry.PreviewVersionId = ProjectHistoryResourceFiles.RegisterLivePreview(db, entry.Id, entry.Kind, entry.ContentHash, $"{entry.Directory.Replace('\\', '/')}/{PreviewFileName}", nowUtc, nowLocal).VersionId;
+                        entry.PreviewVersionId = ResourceHistoryFiles.RegisterLivePreview(db, entry.Id, entry.Kind, entry.ContentHash, $"{entry.Directory.Replace('\\', '/')}/{PreviewFileName}", nowUtc, nowLocal).VersionId;
                 }
                 await SaveIndexAsync(root, index, ct).ConfigureAwait(false);
-                await CommitProjectHistoryAsync(ProjectScope, index, "ProjectResources.Scan",
+                await CommitScopeHistoryAsync(ProjectScope, index, "ProjectResources.Scan",
                     "Scan project resources", $"+{result.Added} ~{result.Updated} -{result.Removed}",
                     $"{{\"added\":{result.Added},\"updated\":{result.Updated},\"removed\":{result.Removed}}}").ConfigureAwait(false);
             }
@@ -888,20 +1094,21 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
                 if (!entry.External)
                 {
                     var directory = ResolveDirectory(root, entry);
-                    if (scope == ProjectScope && HasProjectHistory)
+                    if (HasHistoryEnabled(scope))
                     {
+                        var history = GetHistoryService(scope)!;
                         var nowUtc = DateTime.UtcNow;
                         var nowLocal = nowUtc.ToLocalTime();
-                        var db = _projectHistory!.Database!;
+                        var db = history.Database!;
                         if (entry.HasPreview)
                         {
-                            var pRec = ProjectHistoryResourceFiles.ArchiveExistingPreview(root, _projectHistory.HistoryRoot, db,
+                            var pRec = ResourceHistoryFiles.ArchiveExistingPreview(root, history.HistoryRoot, db,
                                 entry.Id, entry.Kind, entry.ContentHash, $"{entry.Directory.Replace('\\', '/')}/{PreviewFileName}",
                                 nowUtc, nowLocal, entry.PreviewVersionId);
                             entry.PreviewVersionId = pRec.VersionId;
                             extraRefs.Add(pRec.VersionId);
                         }
-                        var rec = ProjectHistoryResourceFiles.ArchiveExistingDirectory(root, _projectHistory.HistoryRoot, db,
+                        var rec = ResourceHistoryFiles.ArchiveExistingDirectory(root, history.HistoryRoot, db,
                             entry.Id, entry.Kind, entry.ContentHash, entry.Directory, nowUtc, nowLocal, entry.VersionId);
                         entry.VersionId = rec.VersionId;
                         extraRefs.Add(rec.VersionId);
@@ -943,14 +1150,14 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
                 var created = CreateEntry(manifest, VerifyManifestFiles(directory, manifest),
                     Path.GetRelativePath(root, directory), external: false,
                     File.GetLastWriteTimeUtc(Path.Combine(directory, ProjectResourceManifest.FileName)).Ticks, directory);
-                if (scope == ProjectScope && HasProjectHistory)
+                if (HasHistoryEnabled(scope))
                 {
-                    var db = _projectHistory!.Database!;
+                    var db = GetHistoryService(scope)!.Database!;
                     var nowUtc = now.UtcDateTime;
                     var nowLocal = nowUtc.ToLocalTime();
-                    created.VersionId = ProjectHistoryResourceFiles.RegisterLiveDirectory(db, created.Id, created.Kind, created.ContentHash, created.Directory, nowUtc, nowLocal).VersionId;
+                    created.VersionId = ResourceHistoryFiles.RegisterLiveDirectory(db, created.Id, created.Kind, created.ContentHash, created.Directory, nowUtc, nowLocal).VersionId;
                     if (created.HasPreview)
-                        created.PreviewVersionId = ProjectHistoryResourceFiles.RegisterLivePreview(db, created.Id, created.Kind, created.ContentHash, $"{created.Directory.Replace('\\', '/')}/{PreviewFileName}", nowUtc, nowLocal).VersionId;
+                        created.PreviewVersionId = ResourceHistoryFiles.RegisterLivePreview(db, created.Id, created.Kind, created.ContentHash, $"{created.Directory.Replace('\\', '/')}/{PreviewFileName}", nowUtc, nowLocal).VersionId;
                 }
                 index.Resources.Add(created);
                 changeReason = $"Duplicate resource {name}";
@@ -958,12 +1165,38 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
                 summary = JsonSerializer.Serialize(new { action = mutation.Action, sourceId = source.Id, id, name }, ProjectResourceJson.Options);
                 break;
             }
+            case "linkFromGlobal":
+            {
+                if (scope != ProjectScope)
+                    throw new InvalidOperationException("Resources can only be linked into the project library.");
+                if (!CanWrite(ProjectScope))
+                    throw new InvalidOperationException("The project resource library is read-only.");
+                if (_globalRoot is not { } globalRoot)
+                    throw new InvalidOperationException("This server has no global resource library.");
+                await EnsureSynchronizedAsync(GlobalScope, force: false, ct).ConfigureAwait(false);
+                var globalIndex = await ReadIndexAsync(globalRoot, ct).ConfigureAwait(false);
+                var source = FindEntry(globalIndex, mutation.Id);
+                var sourceDirectory = ResolveDirectory(globalRoot, source);
+                if (!Directory.Exists(sourceDirectory))
+                    throw new DirectoryNotFoundException($"Resource directory was not found: {sourceDirectory}");
+                var manifest = await ReadManifestAsync(sourceDirectory, ct).ConfigureAwait(false);
+                var files = VerifyManifestFiles(sourceDirectory, manifest);
+                var stamp = File.GetLastWriteTimeUtc(Path.Combine(sourceDirectory, ProjectResourceManifest.FileName)).Ticks;
+                var linked = CreateEntry(manifest, files, Path.GetFullPath(sourceDirectory), external: true, stamp, sourceDirectory);
+                var existingIndex = index.Resources.FindIndex(item => item.Id == linked.Id);
+                if (existingIndex >= 0) index.Resources[existingIndex] = linked;
+                else index.Resources.Add(linked);
+                changeReason = $"Link resource {linked.Name} from global";
+                detail = linked.Id.ToString("D");
+                summary = JsonSerializer.Serialize(new { action = mutation.Action, id = linked.Id, name = linked.Name, external = true }, ProjectResourceJson.Options);
+                break;
+            }
             default:
                 throw new ArgumentException("Unknown resource library action.");
         }
         index.Revision++;
         await SaveIndexAsync(root, index, ct).ConfigureAwait(false);
-        await CommitProjectHistoryAsync(scope, index, $"ProjectResources.Mutate.{mutation.Action}", changeReason, detail, summary, extraRefs).ConfigureAwait(false);
+        await CommitScopeHistoryAsync(scope, index, $"ProjectResources.Mutate.{mutation.Action}", changeReason, detail, summary, extraRefs).ConfigureAwait(false);
         return InfoFor(scope, index);
     }
 
@@ -1198,20 +1431,21 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
             var directory = entry is not null && !entry.External && Directory.Exists(ResolveDirectory(upload.Root, entry))
                 ? ResolveDirectory(upload.Root, entry)
                 : UniqueResourceDirectory(upload.Root, kind, name, id);
-            bool recordHistory = scope == ProjectScope && HasProjectHistory;
+            bool recordHistory = HasHistoryEnabled(scope);
             if (entry is not null && !entry.External && Directory.Exists(directory))
             {
                 if (recordHistory)
                 {
-                    var db = _projectHistory!.Database!;
+                    var history = GetHistoryService(scope)!;
+                    var db = history.Database!;
                     if (entry.HasPreview && !copiedPreview)
                     {
-                        var oldPrev = ProjectHistoryResourceFiles.ArchiveExistingPreview(upload.Root, _projectHistory.HistoryRoot, db,
+                        var oldPrev = ResourceHistoryFiles.ArchiveExistingPreview(upload.Root, history.HistoryRoot, db,
                             entry.Id, entry.Kind, entry.ContentHash, $"{entry.Directory.Replace('\\', '/')}/{PreviewFileName}",
                             nowUtc, nowLocal, entry.PreviewVersionId);
                         extraRefs.Add(oldPrev.VersionId);
                     }
-                    var oldDir = ProjectHistoryResourceFiles.ArchiveExistingDirectory(upload.Root, _projectHistory.HistoryRoot, db,
+                    var oldDir = ResourceHistoryFiles.ArchiveExistingDirectory(upload.Root, history.HistoryRoot, db,
                         entry.Id, entry.Kind, entry.ContentHash, entry.Directory, nowUtc, nowLocal, entry.VersionId);
                     extraRefs.Add(oldDir.VersionId);
                 }
@@ -1230,20 +1464,20 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
                 File.GetLastWriteTimeUtc(Path.Combine(directory, ProjectResourceManifest.FileName)).Ticks, directory);
             if (recordHistory)
             {
-                var db = _projectHistory!.Database!;
-                scanned.VersionId = ProjectHistoryResourceFiles.RegisterLiveDirectory(db, scanned.Id, scanned.Kind, scanned.ContentHash, scanned.Directory, nowUtc, nowLocal).VersionId;
+                var db = GetHistoryService(scope)!.Database!;
+                scanned.VersionId = ResourceHistoryFiles.RegisterLiveDirectory(db, scanned.Id, scanned.Kind, scanned.ContentHash, scanned.Directory, nowUtc, nowLocal).VersionId;
                 if (scanned.HasPreview)
                 {
                     scanned.PreviewVersionId = copiedPreview && entry?.PreviewVersionId is { } prevVid && prevVid != Guid.Empty
                         ? prevVid
-                        : ProjectHistoryResourceFiles.RegisterLivePreview(db, scanned.Id, scanned.Kind, scanned.ContentHash, $"{scanned.Directory.Replace('\\', '/')}/{PreviewFileName}", nowUtc, nowLocal).VersionId;
+                        : ResourceHistoryFiles.RegisterLivePreview(db, scanned.Id, scanned.Kind, scanned.ContentHash, $"{scanned.Directory.Replace('\\', '/')}/{PreviewFileName}", nowUtc, nowLocal).VersionId;
                 }
             }
             if (entry is null) index.Resources.Add(scanned);
             else index.Resources[index.Resources.IndexOf(entry)] = scanned;
             index.Revision++;
             await SaveIndexAsync(upload.Root, index, ct).ConfigureAwait(false);
-            await CommitProjectHistoryAsync(scope, index,
+            await CommitScopeHistoryAsync(scope, index,
                 entry is null ? "ProjectResources.Import" : "ProjectResources.Replace",
                 entry is null ? $"Import resource {name}" : $"Replace resource {name}",
                 $"{kind}:{id:D}",
@@ -1404,12 +1638,13 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, PreviewFileName);
         var extraRefs = new List<Guid>();
-        bool recordHistory = scope == ProjectScope && HasProjectHistory && !entry.External;
+        bool recordHistory = HasHistoryEnabled(scope) && !entry.External;
         var nowUtc = DateTime.UtcNow;
         var nowLocal = nowUtc.ToLocalTime();
         if (recordHistory && File.Exists(path))
         {
-            var archived = ProjectHistoryResourceFiles.ArchiveExistingPreview(root, _projectHistory!.HistoryRoot, _projectHistory.Database!,
+            var history = GetHistoryService(scope)!;
+            var archived = ResourceHistoryFiles.ArchiveExistingPreview(root, history.HistoryRoot, history.Database!,
                 entry.Id, entry.Kind, entry.ContentHash, $"{entry.Directory.Replace('\\', '/')}/{PreviewFileName}",
                 nowUtc, nowLocal, entry.PreviewVersionId);
             extraRefs.Add(archived.VersionId);
@@ -1420,13 +1655,13 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
         entry.HasPreview = true;
         if (recordHistory)
         {
-            var live = ProjectHistoryResourceFiles.RegisterLivePreview(_projectHistory!.Database!,
+            var live = ResourceHistoryFiles.RegisterLivePreview(GetHistoryService(scope)!.Database!,
                 entry.Id, entry.Kind, entry.ContentHash, $"{entry.Directory.Replace('\\', '/')}/{PreviewFileName}",
                 nowUtc, nowLocal);
             entry.PreviewVersionId = live.VersionId;
         }
         await SaveIndexAsync(root, index, ct).ConfigureAwait(false);
-        await CommitProjectHistoryAsync(scope, index, "ProjectResources.SetPreview",
+        await CommitScopeHistoryAsync(scope, index, "ProjectResources.SetPreview",
             $"Update preview for {entry.Name}", entry.Id.ToString("D"),
             JsonSerializer.Serialize(new { id = entry.Id, bytes = content.Length }, ProjectResourceJson.Options), extraRefs).ConfigureAwait(false);
         return new() { ContentHash = entry.ContentHash, Done = true };
@@ -1452,7 +1687,7 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
         var seen = new HashSet<Guid>();
         var extraRefs = new List<Guid>();
         var link = string.Equals(request.Mode, "link", StringComparison.OrdinalIgnoreCase);
-        bool recordHistory = scope == ProjectScope && HasProjectHistory;
+        bool recordHistory = HasHistoryEnabled(scope);
         var nowUtc = DateTime.UtcNow;
         var nowLocal = nowUtc.ToLocalTime();
         foreach (var directory in directories.OrderBy(item => item, StringComparer.OrdinalIgnoreCase))
@@ -1472,17 +1707,19 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
                     var existing = index.Resources.FirstOrDefault(item => item.Id == manifest.Id);
                     if (recordHistory && existing is not null && !existing.External && Directory.Exists(ResolveDirectory(root, existing)))
                     {
-                        var oldDir = ProjectHistoryResourceFiles.ArchiveExistingDirectory(root, _projectHistory!.HistoryRoot, _projectHistory.Database!,
+                        var history = GetHistoryService(scope)!;
+                        var oldDir = ResourceHistoryFiles.ArchiveExistingDirectory(root, history.HistoryRoot, history.Database!,
                             existing.Id, existing.Kind, existing.ContentHash, existing.Directory, nowUtc, nowLocal, existing.VersionId);
                         extraRefs.Add(oldDir.VersionId);
                     }
                     var imported = await CopyIntoLibraryAsync(root, directory, manifest, files, index, ct).ConfigureAwait(false);
                     if (recordHistory)
                     {
-                        imported.VersionId = ProjectHistoryResourceFiles.RegisterLiveDirectory(_projectHistory!.Database!,
+                        var history = GetHistoryService(scope)!;
+                        imported.VersionId = ResourceHistoryFiles.RegisterLiveDirectory(history.Database!,
                             imported.Id, imported.Kind, imported.ContentHash, imported.Directory, nowUtc, nowLocal).VersionId;
                         if (imported.HasPreview)
-                            imported.PreviewVersionId = ProjectHistoryResourceFiles.RegisterLivePreview(_projectHistory.Database!,
+                            imported.PreviewVersionId = ResourceHistoryFiles.RegisterLivePreview(history.Database!,
                                 imported.Id, imported.Kind, imported.ContentHash, $"{imported.Directory.Replace('\\', '/')}/{PreviewFileName}", nowUtc, nowLocal).VersionId;
                     }
                     Upsert(index, imported, seen, result, manifest.Name);
@@ -1498,7 +1735,7 @@ internal sealed class ProjectResourceService(string? userDataRoot, string? proje
         {
             index.Revision++;
             await SaveIndexAsync(root, index, ct).ConfigureAwait(false);
-            await CommitProjectHistoryAsync(scope, index, "ProjectResources.RegisterDirectory",
+            await CommitScopeHistoryAsync(scope, index, "ProjectResources.RegisterDirectory",
                 $"Register resources ({result.Added} added, {result.Updated} updated)",
                 request.Mode,
                 JsonSerializer.Serialize(new { mode = request.Mode, added = result.Added, updated = result.Updated }, ProjectResourceJson.Options),

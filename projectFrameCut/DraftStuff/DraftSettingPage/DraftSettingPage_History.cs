@@ -179,10 +179,11 @@ public partial class DraftSettingPage
         }
     }
 
-    public View BuildHistoryGraphTab(bool listOnly = false)
+    public View BuildHistoryGraphTab(bool listOnly = false, bool showPreferToWindowOption = true)
     {
         var provider = IsStandaloneJsonMode ? null : new DraftHistoryGraphProvider(parent);
         var historyView = provider is null ? new HistoryGraphView() : new HistoryGraphView(provider);
+        historyView.ShowPreferToWindowOption = showPreferToWindowOption && !IsStandaloneJsonMode;
         if (IsStandaloneJsonMode && !string.IsNullOrWhiteSpace(standaloneProjectPath))
         {
             var projectRoot = standaloneProjectPath;

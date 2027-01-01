@@ -97,8 +97,6 @@
                                 <Label AutomationId="Create_PreviewResolutionLabel" Text="{Binding ResolutionDisplay}" TextColor="White" FontAttributes="Bold" />
                                 <Label AutomationId="Create_PreviewAspectRatioLabel" Text="{Binding AspectRatioText}" HorizontalOptions="Center" FontAttributes="Bold" />
                             </VerticalStackLayout>
-
-
                         </Grid>
                     </Border>
                 </Grid>
@@ -106,84 +104,5 @@
 
         </Grid>
 
-
-
-        <Border Grid.Row="1"
-                StrokeThickness="1"
-                 Padding="14">
-            <Grid RowDefinitions="Auto,Auto,*"
-                  RowSpacing="10">
-                <Label Text="{l:Localized Key=CreatePage_StartFromTemplate}"
-                       FontSize="20"
-                       FontAttributes="Bold" />
-                <Label Grid.Row="1"
-                       Text="{Binding TemplateCountText}"
-                       FontSize="13"
-                       Opacity="0.8" />
-
-                <CollectionView Grid.Row="2"
-                                ItemsSource="{Binding Templates}"
-                                SelectionMode="None"
-                                ItemSizingStrategy="MeasureAllItems"
-                                EmptyView="{l:Localized Key=CreatePage_NoTemplatesAvailable}">
-                    <CollectionView.ItemsLayout>
-                        <GridItemsLayout Orientation="Vertical"
-                                         Span="{OnIdiom Phone=1, Default=3}"
-                                         VerticalItemSpacing="10"
-                                         HorizontalItemSpacing="10" />
-                    </CollectionView.ItemsLayout>
-                    <CollectionView.ItemTemplate>
-                        <DataTemplate>
-                            <Border BackgroundColor="{AppThemeBinding Light=#F7FAFF, Dark=#13274B}"
-                                    Stroke="{AppThemeBinding Light=#D9E3F7, Dark=#2A4D82}"
-                                    StrokeThickness="1"
-                                    StrokeShape="RoundRectangle 12"
-                                    Padding="12">
-                                <VerticalStackLayout Spacing="8">
-                                    <Label Text="{Binding Name}"
-                                           FontSize="20"
-                                           FontAttributes="Bold"
-                                           LineBreakMode="TailTruncation" />
-                                    <Label Text="{Binding Description}"
-                                           FontSize="13"
-                                           MaxLines="2"
-                                           LineBreakMode="TailTruncation" />
-
-                                    <HorizontalStackLayout Spacing="6"
-                                                           BindableLayout.ItemsSource="{Binding Tags}"
-                                                           IsVisible="{Binding HasTags}">
-                                        <BindableLayout.ItemTemplate>
-                                            <DataTemplate>
-                                                <Border Stroke="{AppThemeBinding Light=#C8D8F6, Dark=#44669A}"
-                                                        StrokeThickness="1"
-                                                        StrokeShape="RoundRectangle 14"
-                                                        Padding="8,2">
-                                                    <Label Text="{Binding .}" FontSize="11" />
-                                                </Border>
-                                            </DataTemplate>
-                                        </BindableLayout.ItemTemplate>
-                                    </HorizontalStackLayout>
-
-                                    <Grid ColumnDefinitions="*,Auto"
-                                          ColumnSpacing="8">
-                                        <Label Text="{Binding ResolutionText}"
-                                               FontSize="12"
-                                               Opacity="0.85" />
-                                        <Label Grid.Column="1"
-                                               Text="{Binding FrameRateText}"
-                                               FontSize="12"
-                                               Opacity="0.85" />
-                                    </Grid>
-
-                                    <Button Text="{l:Localized Key=CreatePage_UseTemplate}"
-                                            Command="{Binding Source={x:Reference CreateProjectPage}, Path=CreateWithTemplateCommand}"
-                                            CommandParameter="{Binding .}" />
-                                </VerticalStackLayout>
-                            </Border>
-                        </DataTemplate>
-                    </CollectionView.ItemTemplate>
-                </CollectionView>
-            </Grid>
-        </Border>
     </Grid>
 </ContentPage>

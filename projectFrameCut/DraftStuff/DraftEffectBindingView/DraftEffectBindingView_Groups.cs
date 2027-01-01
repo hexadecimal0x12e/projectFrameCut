@@ -627,6 +627,21 @@ public partial class DraftEffectBindingView
         catch (Exception ex) { GroupError(ex); }
     }
 
+    internal bool TryAddGroupTemplate(EffectGroupTemplate source)
+    {
+        if (_clip is null) return false;
+        try
+        {
+            AddGroupTemplate(source);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            GroupError(ex);
+            return false;
+        }
+    }
+
     private void AddGroupTemplate(EffectGroupTemplate source)
     {
         if (_clip is null) return;

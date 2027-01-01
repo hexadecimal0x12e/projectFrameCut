@@ -46,6 +46,7 @@ public sealed class DaemonHostProcessRequest
     [ProtoMember(3)] public string AppUserModelId { get; set; } = "";
     [ProtoMember(4)] public string ExecutablePath { get; set; } = "";
     [ProtoMember(5)] public bool ClearProjectIdentifier { get; set; }
+    [ProtoMember(6)] public bool CrashRestartDisabled { get; set; }
 }
 
 [ProtoContract]

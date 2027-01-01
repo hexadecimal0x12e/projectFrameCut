@@ -10,6 +10,7 @@ internal static class HistoryNodeKinds
 {
     internal const string Snapshot = "snapshot";
     internal const string Patch = "patch";
+    internal const string Mapping = "mapping";
 }
 
 internal static class HistorySnapshotReasons
@@ -165,20 +166,25 @@ internal static class HistoryPatchOpKinds
     internal const string ClipTiming = "clip_timing";
     internal const string MoveClip = "move_clip";
     internal const string ResizeClip = "resize_clip";
+    internal const string ClipGeometry = "clip_geometry";
     internal const string SetClipPosition = "set_clip_position";
     internal const string SetClipSize = "set_clip_size";
     internal const string SetClipRotation = "set_clip_rotation";
     internal const string SetClipOpacity = "set_clip_opacity";
     internal const string RenameClip = "rename_clip";
     internal const string SetClipFilePath = "set_clip_file_path";
+    internal const string SetClipBindedSoundTrack = "set_clip_binded_soundtrack";
+    internal const string SetClipMetadata = "set_clip_metadata";
     internal const string AddClipEffectProvider = "add_clip_effect_provider";
     internal const string RemoveClipEffectProvider = "remove_clip_effect_provider";
     internal const string UpsertClipEffectProvider = "upsert_clip_effect_provider";
+    internal const string ReorderClipEffectProviders = "reorder_clip_effect_providers";
     internal const string SetClipEffectProviderEnabled = "set_clip_effect_provider_enabled";
     internal const string SetClipEffectProviderName = "set_clip_effect_provider_name";
     internal const string SetClipEffectFieldValue = "set_clip_effect_field_value";
     internal const string SetClipEffectInputAnchor = "set_clip_effect_input_anchor";
     internal const string SetClipEffectAnchor = "set_clip_effect_anchor";
+    internal const string AddClip = "add_clip";
     internal const string RemoveClip = "remove_clip";
     internal const string UpsertSoundtrack = "upsert_soundtrack";
     internal const string RemoveSoundtrack = "remove_soundtrack";
@@ -197,11 +203,14 @@ internal sealed class HistoryPatchOp
     public string Op { get; set; } = string.Empty;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public HistoryProjectMetadata? Project { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Guid? ClipId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ClipDraftDTO? Clip { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public uint? StartFrame { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public uint? DurationFrames { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public uint? SourceStartFrame { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public uint? TrackId { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public uint? SubLayerIndex { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? StartingX { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? StartingY { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? XPixels { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? YPixels { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? WidthPixels { get; set; }
@@ -210,9 +219,11 @@ internal sealed class HistoryPatchOp
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public float? Opacity { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Name { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? FilePath { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? BindedSoundTrack { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Guid? ProviderId { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public EffectProviderJSONStructure? Provider { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? ProviderIndex { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Guid[]? ProviderOrder { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? Enabled { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? FieldId { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? SourceId { get; set; }
@@ -238,12 +249,45 @@ internal sealed record HistoryPatchBuildResult(
     List<HistoryPatchOp> Forward,
     List<HistoryPatchOp>? BeforeValues);
 
+internal sealed class HistoryMappingSnapshotDocument
+{
+    public const int CurrentFormatVersion = 1;
+
+    public int FormatVersion { get; set; } = CurrentFormatVersion;
+    public string Kind { get; set; } = HistoryNodeKinds.Mapping;
+    public Guid Id { get; set; }
+    public Guid ParentId { get; set; }
+    public Guid BaseSnapshotId { get; set; }
+    public Guid ProjectNodeId { get; set; }
+    public Guid ResourceHistoryNodeId { get; set; }
+    public long ResourceRevision { get; set; }
+    public DateTime SavedAtUtc { get; set; }
+    public DateTime SavedAtLocal { get; set; }
+    public string ChangeReason { get; set; } = string.Empty;
+    public string DetailedChangeReason { get; set; } = string.Empty;
+    public ClipChangeOperatorKind Operator { get; set; } = ClipChangeOperatorKind.User;
+    public string OperatorDetailName { get; set; } = string.Empty;
+    public Guid ChangedByUser { get; set; }
+    public string ChangedByUserDisplayName { get; set; } = string.Empty;
+    public string RpcDomain { get; set; } = HistoryDomains.Resource;
+    public string RpcOperation { get; set; } = string.Empty;
+    public string RpcParametersSummary { get; set; } = string.Empty;
+    public int ClipCount { get; set; }
+    public int SoundtrackCount { get; set; }
+    public int AssetCount { get; set; }
+    public int ResourceCount { get; set; }
+    public uint Duration { get; set; }
+    public uint AudioDuration { get; set; }
+}
+
 internal sealed class HistoryIndexNode
 {
     public Guid Id { get; set; }
     public Guid ParentId { get; set; }
     public string Kind { get; set; } = HistoryNodeKinds.Snapshot;
     public Guid BaseSnapshotId { get; set; }
+    public Guid ProjectNodeId { get; set; }
+    public Guid ResourceHistoryNodeId { get; set; }
     public string RelativePath { get; set; } = string.Empty;
     public DateTime SavedAtUtc { get; set; }
     public DateTime SavedAtLocal { get; set; }

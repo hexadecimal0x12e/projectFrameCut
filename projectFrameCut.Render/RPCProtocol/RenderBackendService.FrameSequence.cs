@@ -11,7 +11,7 @@ public sealed partial class RenderBackendService
         await session.RenderGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            string relativeRoot = $"Temp/FrameSequences/{entry.JobId:N}";
+            string relativeRoot = $"cache/FrameSequences/{entry.JobId:N}";
             using var writer = new PngSequenceVideoWriter
             {
                 OutputPath = _artifacts.ResolveProjectPath(session.ProjectRoot, relativeRoot),

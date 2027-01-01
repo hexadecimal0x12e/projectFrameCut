@@ -201,7 +201,8 @@ public enum ProjectEditKind
     AddClipEffectProvider, RemoveClipEffectProvider,
     SetClipEffectProviderEnabled, SetClipEffectProviderName,
     SetClipEffectInputAnchor, SetClipEffectOutputAnchor,
-    SetClipEffectFieldValue, SetClipEffectContinuousRange
+    SetClipEffectFieldValue, SetClipEffectContinuousRange,
+    SetupClipGeometry, SetClipBindedSoundTrack, SetClipMetadata, ReorderClipEffectProviders
 }
 
 [ProtoContract]

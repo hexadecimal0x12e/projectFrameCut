@@ -167,7 +167,7 @@
                         Text="&#xe8ff;"
                         FontFamily="Icons"
                         Clicked="ZoomInButton_Clicked"
-                        ToolTipProperties.Text="{l:Localized Key=DraftPage_MenuBar_View_ZoomIn}" />
+                        ToolTipProperties.Text="{l:Localized Key=InteractableEditor_ZoomIn}" />
             </HorizontalStackLayout>
 
             <Border x:Name="OverviewHost"

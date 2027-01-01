@@ -3,6 +3,7 @@ using projectFrameCut.Shared;
 using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.Render.Rendering;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
+using projectFrameCut.Render.RenderAPIBase.Sources;
 
 namespace projectFrameCut.Render.Compose;
 
@@ -208,4 +209,68 @@ public sealed class AudioSampleSource(IClip[] clips, ISoundTrack[] tracks, int f
         }
         return hash.ToHashCode();
     }
+}
+
+/// <summary>
+/// Adapts a session-local <see cref="AudioSampleSource"/> to <see cref="IAudioSource{T}"/> so
+/// <see cref="projectFrameCut.Render.RenderAPIBase.Context.IRenderContext.ComposedAudio"/> works
+/// during single-frame preview and in-memory rendering without a pre-rendered audio file.
+/// </summary>
+internal sealed class AudioSampleSourceAdapter(AudioSampleSource source, CancellationToken cancellationToken = default) : IAudioSource<float>
+{
+    public bool IsDeterministic => true;
+    public string[] PreferredExtension => [];
+
+    public uint Duration
+    {
+        get
+        {
+            var frames = source.TotalProjectFrames ?? source.GetTimelineFrameCount();
+            if (source.FrameRate <= 0) return 0;
+            return (uint)Math.Min(uint.MaxValue, Math.Ceiling((double)frames / source.FrameRate));
+        }
+    }
+
+    public double? DurationSeconds
+    {
+        get
+        {
+            var frames = source.TotalProjectFrames ?? source.GetTimelineFrameCount();
+            return source.FrameRate > 0 ? (double)frames / source.FrameRate : null;
+        }
+    }
+
+    public int ChannelCount => source.ChannelCount;
+    public int SamplePerSecond => source.SamplePerSecond;
+    public bool Disposed => false;
+
+    public void Initialize() { }
+
+    public IAudioSource<float> CreateNew(string newSource) =>
+        throw new NotSupportedException("Composed preview audio does not support CreateNew.");
+
+    public IAudioSamples<float> GetSample(uint startIndex, long count)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (count <= 0 || startIndex > int.MaxValue)
+        {
+            return new FloatAudioSamples
+            {
+                Channels = Enumerable.Range(0, Math.Max(1, source.ChannelCount)).Select(_ => Array.Empty<float>()).ToArray(),
+                SampleCount = 0,
+                SamplePerSecond = source.SamplePerSecond,
+            };
+        }
+
+        int clampedCount = (int)Math.Min(count, int.MaxValue - (int)startIndex);
+        return source.ReadSamples((int)startIndex, clampedCount, cancellationToken);
+    }
+
+    public float GetSingleSample(uint index)
+    {
+        var sample = GetSample(index, 1);
+        return sample.SampleCount > 0 && sample.channelCount > 0 ? sample.GetSamples(0)[0] : 0f;
+    }
+
+    public void Dispose() { }
 }

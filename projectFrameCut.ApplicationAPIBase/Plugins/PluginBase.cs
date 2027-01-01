@@ -1,23 +1,24 @@
 ﻿// For agents: ****NEVER change CurrentAppLevelPluginAPIVersion****, even if you are adding new features to the plugin API.
 // This version number will changes at new major version of the plugin API, and will be used to check for compatibility between the plugin and the host application.
 using projectFrameCut.ApplicationAPIBase.Effect;
+using projectFrameCut.ApplicationAPIBase.Project;
+using projectFrameCut.ApplicationAPIBase.Text;
+using projectFrameCut.ApplicationAPIBase.VectorComponentHandler;
 using projectFrameCut.ApplicationAPIBase.Views.MultiWindowView;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
-using projectFrameCut.Render.RenderAPIBase.Text;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Plugins;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.RenderAPIBase.Sources;
+using projectFrameCut.Render.RenderAPIBase.Text;
 using projectFrameCut.Shared;
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.Intrinsics.X86;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using projectFrameCut.ApplicationAPIBase.Project;
-using projectFrameCut.ApplicationAPIBase.Text;
-using projectFrameCut.ApplicationAPIBase.VectorComponentHandler;
 
 
 namespace projectFrameCut.ApplicationAPIBase.Plugins
@@ -78,6 +79,8 @@ namespace projectFrameCut.ApplicationAPIBase.Plugins
         public virtual ITextClipStyleUIProvider? GetDefaultTextClipStyleUIProvider(ITextClipStyleProvider source) => null;
 
         /// <summary>
+        /// <b>DO NOT USE THIS IN YOUR PLUGIN. VectorComponent IS NOT DESIGNED FOR EXPANSION.</b>
+        /// <para />
         /// Gets a dictionary that maps vector component type names to their corresponding handler creation functions.
         /// </summary>
         public Dictionary<string, Func<IVectorComponentHandler>> VectorComponentHandlerProvider { get; }

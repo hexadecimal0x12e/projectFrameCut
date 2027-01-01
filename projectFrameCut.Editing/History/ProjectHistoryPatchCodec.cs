@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Project;
 
@@ -153,13 +154,17 @@ internal static class ProjectHistoryPatchCodec
             beforeValues.Add(new() { Op = HistoryPatchOpKinds.SetProjectSettings, Project = Clone(before.Project, opts) });
         }
 
-        // 2. Clips (never uses upsert_clip; new clips or non-patchable clip edits promote to full snapshot)
+        // 2. Clips (new clips use add_clip; non-patchable clip edits promote to full snapshot)
         var beforeClips = (before.Timeline.Clips ?? []).ToDictionary(c => c.Id);
         var afterClips = (after.Timeline.Clips ?? []).ToDictionary(c => c.Id);
         foreach (var (id, clip) in afterClips)
         {
             if (!beforeClips.TryGetValue(id, out var prev))
-                return new HistoryPatchBuildResult(true, false, [], null);
+            {
+                forward.Add(new() { Op = HistoryPatchOpKinds.AddClip, ClipId = id, Clip = Clone(clip, opts) });
+                beforeValues.Add(new() { Op = HistoryPatchOpKinds.RemoveClip, ClipId = id });
+                continue;
+            }
 
             if (!ClipJsonEquals(prev, clip, opts))
             {
@@ -169,13 +174,12 @@ internal static class ProjectHistoryPatchCodec
                     canRollback = false;
             }
         }
-        foreach (var (id, _) in beforeClips)
+        foreach (var (id, prev) in beforeClips)
         {
             if (!afterClips.ContainsKey(id))
             {
                 forward.Add(new() { Op = HistoryPatchOpKinds.RemoveClip, ClipId = id });
-                // Without upsert_clip, clip removal cannot be rolled back from the patch alone; undo falls back to L3.
-                canRollback = false;
+                beforeValues.Add(new() { Op = HistoryPatchOpKinds.AddClip, ClipId = id, Clip = Clone(prev, opts) });
             }
         }
 
@@ -352,15 +356,19 @@ internal static class ProjectHistoryPatchCodec
                 case HistoryPatchOpKinds.ClipTiming:
                 case HistoryPatchOpKinds.MoveClip:
                 case HistoryPatchOpKinds.ResizeClip:
+                case HistoryPatchOpKinds.ClipGeometry:
                 case HistoryPatchOpKinds.SetClipPosition:
                 case HistoryPatchOpKinds.SetClipSize:
                 case HistoryPatchOpKinds.SetClipRotation:
                 case HistoryPatchOpKinds.SetClipOpacity:
                 case HistoryPatchOpKinds.RenameClip:
                 case HistoryPatchOpKinds.SetClipFilePath:
+                case HistoryPatchOpKinds.SetClipBindedSoundTrack:
+                case HistoryPatchOpKinds.SetClipMetadata:
                 case HistoryPatchOpKinds.AddClipEffectProvider:
                 case HistoryPatchOpKinds.RemoveClipEffectProvider:
                 case HistoryPatchOpKinds.UpsertClipEffectProvider:
+                case HistoryPatchOpKinds.ReorderClipEffectProviders:
                 case HistoryPatchOpKinds.SetClipEffectProviderEnabled:
                 case HistoryPatchOpKinds.SetClipEffectProviderName:
                 case HistoryPatchOpKinds.SetClipEffectFieldValue:
@@ -371,6 +379,14 @@ internal static class ProjectHistoryPatchCodec
                     var clip = op.ClipId is { } opClipId ? clips!.FirstOrDefault(c => c.Id == opClipId) : null;
                     if (clip is null || !TryApplyClipOp(clip, op, opts))
                         throw new InvalidDataException($"History op '{op.Op}' could not be applied.");
+                    break;
+                }
+                case HistoryPatchOpKinds.AddClip when op.Clip is not null:
+                {
+                    EnsureClips();
+                    if (clips!.Any(c => c.Id == op.Clip.Id))
+                        throw new InvalidDataException($"History op '{op.Op}' cannot overwrite existing clip '{op.Clip.Id}'.");
+                    clips.Add(Clone(op.Clip, opts));
                     break;
                 }
                 case HistoryPatchOpKinds.RemoveClip when op.ClipId is { } cid:
@@ -487,41 +503,90 @@ internal static class ProjectHistoryPatchCodec
             reverse.Add(r);
         }
 
-        if (before.TargetX != after.TargetX || before.TargetY != after.TargetY)
+        if (before.StartingX != after.StartingX
+            || before.StartingY != after.StartingY
+            || before.TargetX != after.TargetX
+            || before.TargetY != after.TargetY
+            || before.TargetWidth != after.TargetWidth
+            || before.TargetHeight != after.TargetHeight
+            || before.Rotation != after.Rotation
+            || before.Opacity != after.Opacity)
         {
-            var f = new HistoryPatchOp { Op = HistoryPatchOpKinds.SetClipPosition, ClipId = clipId };
-            var r = new HistoryPatchOp { Op = HistoryPatchOpKinds.SetClipPosition, ClipId = clipId };
+            var f = new HistoryPatchOp { Op = HistoryPatchOpKinds.ClipGeometry, ClipId = clipId };
+            var r = new HistoryPatchOp { Op = HistoryPatchOpKinds.ClipGeometry, ClipId = clipId };
+            if (before.StartingX != after.StartingX) { f.StartingX = after.StartingX; r.StartingX = before.StartingX; }
+            if (before.StartingY != after.StartingY) { f.StartingY = after.StartingY; r.StartingY = before.StartingY; }
             if (before.TargetX != after.TargetX) { f.XPixels = after.TargetX; r.XPixels = before.TargetX; }
             if (before.TargetY != after.TargetY) { f.YPixels = after.TargetY; r.YPixels = before.TargetY; }
-            forward.Add(f);
-            reverse.Add(r);
-        }
-        if (before.TargetWidth != after.TargetWidth || before.TargetHeight != after.TargetHeight)
-        {
-            var f = new HistoryPatchOp { Op = HistoryPatchOpKinds.SetClipSize, ClipId = clipId };
-            var r = new HistoryPatchOp { Op = HistoryPatchOpKinds.SetClipSize, ClipId = clipId };
             if (before.TargetWidth != after.TargetWidth) { f.WidthPixels = after.TargetWidth; r.WidthPixels = before.TargetWidth; }
             if (before.TargetHeight != after.TargetHeight) { f.HeightPixels = after.TargetHeight; r.HeightPixels = before.TargetHeight; }
+            if (before.Rotation != after.Rotation) { f.Rotation = after.Rotation; r.Rotation = before.Rotation; }
+            if (before.Opacity != after.Opacity) { f.Opacity = after.Opacity; r.Opacity = before.Opacity; }
             forward.Add(f);
             reverse.Add(r);
-        }
-        if (before.Rotation != after.Rotation)
-        {
-            forward.Add(new() { Op = HistoryPatchOpKinds.SetClipRotation, ClipId = clipId, Rotation = after.Rotation });
-            reverse.Add(new() { Op = HistoryPatchOpKinds.SetClipRotation, ClipId = clipId, Rotation = before.Rotation });
-        }
-        if (before.Opacity != after.Opacity)
-        {
-            forward.Add(new() { Op = HistoryPatchOpKinds.SetClipOpacity, ClipId = clipId, Opacity = after.Opacity });
-            reverse.Add(new() { Op = HistoryPatchOpKinds.SetClipOpacity, ClipId = clipId, Opacity = before.Opacity });
         }
         if (!string.Equals(before.FilePath, after.FilePath, StringComparison.Ordinal))
         {
             forward.Add(new() { Op = HistoryPatchOpKinds.SetClipFilePath, ClipId = clipId, FilePath = after.FilePath });
             reverse.Add(new() { Op = HistoryPatchOpKinds.SetClipFilePath, ClipId = clipId, FilePath = before.FilePath });
         }
+        if (!string.Equals(before.BindedSoundTrack, after.BindedSoundTrack, StringComparison.Ordinal))
+        {
+            forward.Add(new()
+            {
+                Op = HistoryPatchOpKinds.SetClipBindedSoundTrack,
+                ClipId = clipId,
+                BindedSoundTrack = after.BindedSoundTrack,
+                Removed = after.BindedSoundTrack is null ? true : null
+            });
+            reverse.Add(new()
+            {
+                Op = HistoryPatchOpKinds.SetClipBindedSoundTrack,
+                ClipId = clipId,
+                BindedSoundTrack = before.BindedSoundTrack,
+                Removed = before.BindedSoundTrack is null ? true : null
+            });
+        }
 
+        BuildClipMetadataOps(clipId, before.MetaData, after.MetaData, forward, reverse, options);
         BuildEffectProviderOps(clipId, before.EffectProviders, after.EffectProviders, forward, reverse, options);
+    }
+
+    private static void BuildClipMetadataOps(Guid clipId, Dictionary<string, object>? before,
+        Dictionary<string, object>? after, List<HistoryPatchOp> forward, List<HistoryPatchOp> reverse,
+        JsonSerializerOptions options)
+    {
+        var beforeMap = ClipInitializationMetadata.ForPersistence(before) ?? new();
+        var afterMap = ClipInitializationMetadata.ForPersistence(after) ?? new();
+        if (beforeMap.Count == 0 && afterMap.Count == 0) return;
+
+        var keys = new HashSet<string>(beforeMap.Keys, StringComparer.Ordinal);
+        foreach (string key in afterMap.Keys) keys.Add(key);
+        keys.Remove(ClipDraftDTO.ProjectFrameRateMetaKey);
+        keys.Remove(ClipDraftDTO.FrameSemanticVersionMetaKey);
+
+        foreach (string key in keys.OrderBy(k => k, StringComparer.Ordinal))
+        {
+            bool hasBefore = beforeMap.TryGetValue(key, out var beforeValue);
+            bool hasAfter = afterMap.TryGetValue(key, out var afterValue);
+            if (hasBefore && hasAfter && ObjectJsonEquals(beforeValue, afterValue, options)) continue;
+            forward.Add(new()
+            {
+                Op = HistoryPatchOpKinds.SetClipMetadata,
+                ClipId = clipId,
+                FieldId = key,
+                Value = hasAfter ? ToElement(afterValue, options) : null,
+                Removed = hasAfter ? null : true
+            });
+            reverse.Add(new()
+            {
+                Op = HistoryPatchOpKinds.SetClipMetadata,
+                ClipId = clipId,
+                FieldId = key,
+                Value = hasBefore ? ToElement(beforeValue, options) : null,
+                Removed = hasBefore ? null : true
+            });
+        }
     }
 
     private static void BuildEffectProviderOps(Guid clipId, EffectProviderJSONStructure[]? before,
@@ -533,13 +598,16 @@ internal static class ProjectHistoryPatchCodec
         if (beforeList.Length == 0 && afterList.Length == 0) return;
         var beforeById = beforeList.ToDictionary(p => p.Id);
         var afterById = afterList.ToDictionary(p => p.Id);
+        var workingOrder = beforeList.Select(p => p.Id).ToList();
 
-        for (int i = 0; i < beforeList.Length; i++)
+        // Emit removals from highest index to lowest so reverse-order rollback re-inserts from lowest to highest.
+        for (int i = beforeList.Length - 1; i >= 0; i--)
         {
             var provider = beforeList[i];
             if (afterById.ContainsKey(provider.Id)) continue;
             forward.Add(new() { Op = HistoryPatchOpKinds.RemoveClipEffectProvider, ClipId = clipId, ProviderId = provider.Id, ProviderIndex = i });
             reverse.Add(new() { Op = HistoryPatchOpKinds.AddClipEffectProvider, ClipId = clipId, Provider = Clone(provider, options), ProviderIndex = i });
+            workingOrder.Remove(provider.Id);
         }
         for (int i = 0; i < afterList.Length; i++)
         {
@@ -548,9 +616,17 @@ internal static class ProjectHistoryPatchCodec
             {
                 forward.Add(new() { Op = HistoryPatchOpKinds.AddClipEffectProvider, ClipId = clipId, Provider = Clone(provider, options), ProviderIndex = i });
                 reverse.Add(new() { Op = HistoryPatchOpKinds.RemoveClipEffectProvider, ClipId = clipId, ProviderId = provider.Id, ProviderIndex = i });
+                workingOrder.Insert(Math.Clamp(i, 0, workingOrder.Count), provider.Id);
                 continue;
             }
             BuildEffectProviderUpdateOps(clipId, prev, provider, forward, reverse, options);
+        }
+
+        var afterOrder = afterList.Select(p => p.Id).ToArray();
+        if (!workingOrder.SequenceEqual(afterOrder))
+        {
+            forward.Add(new() { Op = HistoryPatchOpKinds.ReorderClipEffectProviders, ClipId = clipId, ProviderOrder = afterOrder });
+            reverse.Add(new() { Op = HistoryPatchOpKinds.ReorderClipEffectProviders, ClipId = clipId, ProviderOrder = workingOrder.ToArray() });
         }
     }
 
@@ -667,6 +743,16 @@ internal static class ProjectHistoryPatchCodec
                 if (op.DurationFrames is { } duration) clip.Duration = duration;
                 if (op.SourceStartFrame is { } sourceStart) clip.RelativeStartFrame = sourceStart;
                 return true;
+            case HistoryPatchOpKinds.ClipGeometry:
+                if (op.StartingX is { } startX) clip.StartingX = startX;
+                if (op.StartingY is { } startY) clip.StartingY = startY;
+                if (op.XPixels is { } geoX) clip.TargetX = geoX;
+                if (op.YPixels is { } geoY) clip.TargetY = geoY;
+                if (op.WidthPixels is { } geoWidth) clip.TargetWidth = geoWidth;
+                if (op.HeightPixels is { } geoHeight) clip.TargetHeight = geoHeight;
+                if (op.Rotation is { } geoRotation) clip.Rotation = geoRotation;
+                if (op.Opacity is { } geoOpacity) clip.Opacity = geoOpacity;
+                return true;
             case HistoryPatchOpKinds.SetClipPosition:
                 if (op.XPixels is { } x) clip.TargetX = x;
                 if (op.YPixels is { } y) clip.TargetY = y;
@@ -686,6 +772,14 @@ internal static class ProjectHistoryPatchCodec
                 return true;
             case HistoryPatchOpKinds.SetClipFilePath:
                 clip.FilePath = op.FilePath;
+                return true;
+            case HistoryPatchOpKinds.SetClipBindedSoundTrack:
+                clip.BindedSoundTrack = op.Removed == true ? null! : (op.BindedSoundTrack ?? string.Empty);
+                return true;
+            case HistoryPatchOpKinds.SetClipMetadata when op.FieldId is { } metaKey:
+                clip.MetaData ??= new();
+                if (op.Removed == true) clip.MetaData.Remove(metaKey);
+                else clip.MetaData[metaKey] = op.Value is { } metaValue ? metaValue.Clone() : JsonNullElement.Clone();
                 return true;
             case HistoryPatchOpKinds.AddClipEffectProvider when op.Provider is not null:
             {
@@ -710,6 +804,22 @@ internal static class ProjectHistoryPatchCodec
                 if (index >= 0) list[index] = clone;
                 else list.Add(clone);
                 clip.EffectProviders = list.ToArray();
+                return true;
+            }
+            case HistoryPatchOpKinds.ReorderClipEffectProviders when op.ProviderOrder is { } order:
+            {
+                var current = clip.EffectProviders ?? [];
+                if (current.Length != order.Length) return false;
+                var byId = current.ToDictionary(p => p.Id);
+                var reordered = new EffectProviderJSONStructure[order.Length];
+                var seen = new HashSet<Guid>();
+                for (int i = 0; i < order.Length; i++)
+                {
+                    if (!seen.Add(order[i]) || !byId.TryGetValue(order[i], out var provider))
+                        return false;
+                    reordered[i] = provider;
+                }
+                clip.EffectProviders = reordered;
                 return true;
             }
             case HistoryPatchOpKinds.SetClipEffectProviderEnabled when op.ProviderId is { } enabledId:
@@ -772,16 +882,43 @@ internal static class ProjectHistoryPatchCodec
     {
         var leftNode = JsonSerializer.SerializeToNode(left, options);
         var rightNode = JsonSerializer.SerializeToNode(right, options);
-        StripAutoFrameSemanticsMetadata(leftNode);
-        StripAutoFrameSemanticsMetadata(rightNode);
+        NormalizeClipJsonForComparison(leftNode);
+        NormalizeClipJsonForComparison(rightNode);
         return JsonNode.DeepEquals(leftNode, rightNode);
     }
 
-    private static void StripAutoFrameSemanticsMetadata(JsonNode? clipNode)
+    private static void NormalizeClipJsonForComparison(JsonNode? clipNode)
     {
         if (clipNode is not JsonObject clipObj) return;
         clipObj.Remove(ClipDraftDTO.ProjectFrameRateMetaKey);
         clipObj.Remove(ClipDraftDTO.FrameSemanticVersionMetaKey);
+
+        if (clipObj.TryGetPropertyValue(nameof(ClipDraftDTO.EffectProviders), out var providersNode))
+        {
+            if (providersNode is null || (providersNode is JsonArray arr && arr.Count == 0))
+            {
+                clipObj.Remove(nameof(ClipDraftDTO.EffectProviders));
+            }
+            else if (providersNode is JsonArray providersArr)
+            {
+                foreach (var item in providersArr)
+                {
+                    if (item is not JsonObject providerObj) continue;
+                    RemoveIfNullOrEmptyObject(providerObj, nameof(EffectProviderJSONStructure.StaticFields));
+                    RemoveIfNullOrEmptyObject(providerObj, nameof(EffectProviderJSONStructure.AnchorsBindingState));
+                    RemoveIfNullOrEmptyObject(providerObj, nameof(EffectProviderJSONStructure.MetaData));
+                }
+            }
+        }
+    }
+
+    private static void RemoveIfNullOrEmptyObject(JsonObject obj, string propertyName)
+    {
+        if (obj.TryGetPropertyValue(propertyName, out var node)
+            && (node is null || (node is JsonObject inner && inner.Count == 0)))
+        {
+            obj.Remove(propertyName);
+        }
     }
 
     internal static bool JsonEquals<T>(T left, T right, JsonSerializerOptions options)

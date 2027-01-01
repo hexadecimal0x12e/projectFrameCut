@@ -1,5 +1,6 @@
 using Microsoft.Maui.ApplicationModel;
 using Microsoft.Maui.Devices;
+using projectFrameCut.ViewModels;
 using projectFrameCut.ApplicationAPIBase.Project;
 using projectFrameCut.ApplicationAPIBase.Views.MultiWindowView;
 using static LocalizedResources.SimpleLocalizerBaseGeneratedHelper_PropertyPanel;
@@ -16,10 +17,113 @@ public partial class DraftPage
     #region multiform
     private readonly SemaphoreSlim _formSwitchLock = new(1, 1);
     private readonly List<MenuFlyoutItem> _workspaceWindowMenuItems = [];
+    private readonly List<MobileWindowModalEntry> _mobileWindowModals = [];
+    private bool _mobileModalPoppedSubscribed;
     private DraftPageForm? _currentForm;
     private bool _formInitialized;
-    private MultiWindowItem? _mobilePanelWindow;
-    private View? _mobilePanelContent;
+
+    private sealed class MobileWindowModalEntry(MobileWindowModalPage page, MultiWindowItem window, View content)
+    {
+        public MobileWindowModalPage Page { get; } = page;
+        public MultiWindowItem Window { get; } = window;
+        public View Content { get; } = content;
+        public bool Restored { get; set; }
+    }
+
+    private sealed class MobileWindowModalPage : ContentPage
+    {
+        private readonly ContentView _host;
+        private readonly Func<Task> _closeAsync;
+
+        public MobileWindowModalPage(string title, View content, Func<Task> closeAsync, Style? buttonStyle)
+        {
+            _closeAsync = closeAsync;
+            Title = title;
+            NavigationPage.SetHasNavigationBar(this, false);
+            Shell.SetNavBarIsVisible(this, false);
+            SetDynamicResource(BackgroundColorProperty, "MultiWindowViewBackgroundColor");
+
+            var backButton = new Button
+            {
+                AutomationId = "Draft_MobileWindowModalCloseButton",
+                FontFamily = MaterialIconFontFamily,
+                Text = "\ue5c4",
+                FontSize = 20,
+                Padding = new Thickness(10, 0),
+                MinimumWidthRequest = 44,
+                MinimumHeightRequest = 44,
+                BackgroundColor = Colors.Transparent,
+                VerticalOptions = LayoutOptions.Center
+            };
+            if (buttonStyle is not null) backButton.Style = buttonStyle;
+            SemanticProperties.SetDescription(backButton, Localized._Back);
+            ToolTipProperties.SetText(backButton, Localized._Back);
+            backButton.Clicked += async (_, _) => await _closeAsync();
+
+            var titleLabel = new Label
+            {
+                Text = title,
+                FontAttributes = FontAttributes.Bold,
+                FontSize = 16,
+                VerticalOptions = LayoutOptions.Center,
+                LineBreakMode = LineBreakMode.TailTruncation
+            };
+
+            var header = new Grid
+            {
+                ColumnDefinitions =
+                {
+                    new ColumnDefinition(GridLength.Auto),
+                    new ColumnDefinition(GridLength.Star)
+                },
+                ColumnSpacing = 8,
+                Padding = new Thickness(8, 6),
+                MinimumHeightRequest = 48
+            };
+            header.Add(backButton, 0, 0);
+            header.Add(titleLabel, 1, 0);
+
+            var divider = new BoxView
+            {
+                HeightRequest = 1,
+                Opacity = 0.15,
+                BackgroundColor = Application.Current?.RequestedTheme == AppTheme.Dark ? Colors.White : Colors.Black
+            };
+
+            _host = new ContentView
+            {
+                Content = content,
+                HorizontalOptions = LayoutOptions.Fill,
+                VerticalOptions = LayoutOptions.Fill
+            };
+
+            var root = new Grid
+            {
+                RowDefinitions =
+                {
+                    new RowDefinition(GridLength.Auto),
+                    new RowDefinition(GridLength.Auto),
+                    new RowDefinition(GridLength.Star)
+                }
+            };
+            root.Add(header, 0, 0);
+            root.Add(divider, 0, 1);
+            root.Add(_host, 0, 2);
+
+            Content = root;
+        }
+
+        public void DetachHostedContent()
+        {
+            _host.Content = null;
+        }
+
+        protected override bool OnBackButtonPressed()
+        {
+            Dispatcher.Dispatch(async () => await _closeAsync());
+            return true;
+        }
+    }
 
     public static DraftPageForm DefaultForm => DeviceInfo.Idiom == DeviceIdiom.Phone
         ? DraftPageForm.Mobile : DraftPageForm.Workspace;
@@ -150,7 +254,7 @@ public partial class DraftPage
 
         if (_formInitialized)
         {
-            RefreshWorkspaceWindowMenu();
+            RefreshQuickCommands();
             UpdateTrackHeaderLayoutForViewport();
             ApplyDefaultMainMultiWindowLayout();
             await RefreshSelectionUiAsync(refreshPreview: false);
@@ -167,54 +271,238 @@ public partial class DraftPage
         if (previous != form) FormChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void WorkspaceWindowsChanged(object? sender, MultiWindowItem window) => RefreshWorkspaceWindowMenu();
-
-    private void RefreshWorkspaceWindowMenu()
+    private async Task TogglePreviewFormAsync()
     {
-        foreach (var item in _workspaceWindowMenuItems) ViewMenuBarItem.Remove(item);
-        _workspaceWindowMenuItems.Clear();
-        if (IsWorkspaceForm)
+        if (AlreadyDisappeared || IsGuiBatchOverlayVisible) return;
+        try
         {
-            foreach (var window in MainMultiWindowView.Windows)
+            await SwitchFormAsync(IsPreviewForm ? GetAdaptiveForm() : DraftPageForm.Preview);
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "Toggle preview form", this);
+        }
+    }
+
+    public sealed record WorkspaceWindowEntry(
+        string WindowKey,
+        string Title,
+        string IconGlyph,
+        System.Windows.Input.ICommand Command,
+        string CommandParameter,
+        string AutomationId);
+
+    public System.Collections.ObjectModel.ObservableCollection<WorkspaceWindowEntry> WorkspaceWindowEntries { get; } = [];
+
+    private void PopulateWorkspaceWindowMenu()
+    {
+        if (_workspaceWindowHost is null) return;
+        foreach (var item in _workspaceWindowMenuItems) WindowMenuBarItem.Remove(item);
+        _workspaceWindowMenuItems.Clear();
+        WorkspaceWindowEntries.Clear();
+
+        var insertIndex = 0;
+        foreach (var (windowKey, window) in _workspaceWindowHost.Windows)
+        {
+            var glyph = GetWorkspaceWindowIconGlyph(windowKey);
+            var commandParameter = $"window:{windowKey}";
+            var item = new MenuFlyoutItem
             {
-                var item = new MenuFlyoutItem
-                {
-                    Text = window.Title,
-                    IconImageSource = new FontImageSource { FontFamily = MaterialIconFontFamily, Glyph = "\uf71b" },
-                    Command = ManageWindowCommand,
-                    CommandParameter = window.WindowID.ToString()
-                };
-                _workspaceWindowMenuItems.Add(item);
-                ViewMenuBarItem.Insert(0, item);
-            }
+                Text = window.Title,
+                IconImageSource = new FontImageSource { FontFamily = MaterialIconFontFamily, Glyph = glyph },
+                Command = ManageWindowCommand,
+                CommandParameter = commandParameter
+            };
+            _workspaceWindowMenuItems.Add(item);
+            WindowMenuBarItem.Insert(insertIndex++, item);
+            WorkspaceWindowEntries.Add(new WorkspaceWindowEntry(
+                windowKey,
+                window.Title ?? windowKey,
+                glyph,
+                ManageWindowCommand,
+                commandParameter,
+                $"Draft_EmptyWorkspaceWindow_{windowKey.Replace('.', '_')}"));
         }
         RefreshQuickCommands();
     }
 
+    private static string GetWorkspaceWindowIconGlyph(string windowKey) => windowKey switch
+    {
+        "preview.main" => "\ue417",
+        "timeline.main" => "\ueb85",
+        "properties.main" => "\ue8b8",
+        "clips.add" => "\ue145",
+        "assets.browser" => "\ue413",
+        "resources.browser" => "\ue2c7",
+        "history.main" => "\ue889",
+        _ => "\uf71b"
+    };
+
+    private async Task OpenWorkspaceWindowAsync(string windowKey)
+    {
+        if (AlreadyDisappeared || _workspaceWindowHost is null || !_workspaceWindowHost.Windows.TryGetValue(windowKey, out var window))
+            return;
+
+        if (IsPreviewForm)
+        {
+            await SwitchFormAsync(GetAdaptiveForm());
+        }
+
+        switch (windowKey)
+        {
+            case "clips.add":
+                await (AddClipView.MainTabView.BindingContext as ProjectAddClipViewModel)?.Refresh();
+                if (!ReferenceEquals(AddClipHost.Content, AddClipView))
+                {
+                    DetachViewFromParent(AddClipView);
+                    AddClipHost.Content = AddClipView;
+                }
+                AddClipView.IsVisible = true;
+                break;
+            case "assets.browser":
+                if (!IsWorkspaceForm || (!MainMultiWindowView.Children.Contains(AssetSubwindow) && !AssetSubwindow.IsInStandaloneWindowMode))
+                {
+                    AssetSubwindow.Content = CreateWorkspaceAssetView();
+                }
+                break;
+            case "resources.browser":
+                if (_embeddedResourcesPage is null)
+                {
+                    ResourcesSubwindow.Content = CreateWorkspaceResourcesView();
+                }
+                break;
+            case "history.main":
+                if (_historyPanelDirty || HistorySubWindow.Content is null)
+                {
+                    RefreshHistorySubWindowContent();
+                }
+                break;
+        }
+
+        await OpenFormWindowAsync(window);
+
+        if (windowKey == "resources.browser" && _embeddedResourcesPage is not null)
+        {
+            await _embeddedResourcesPage.EnsureEmbeddedInitializedAsync();
+        }
+    }
+
     private async Task OpenFormWindowAsync(MultiWindowItem window)
     {
+        if (IsPreviewForm)
+        {
+            await SwitchFormAsync(GetAdaptiveForm());
+        }
+
         if (IsWorkspaceForm)
         {
             ActivateMultiWindowItem(window);
             return;
         }
+
         if (window == PreviewSubwindow || window == TimelineSubwindow) return;
-        await HidePopup(true);
+        if (_mobileWindowModals.Any(entry => ReferenceEquals(entry.Window, window))) return;
+
+        await HideOverlayPopupAsync(true);
         if (window.Content is not View content) return;
-        _mobilePanelWindow = window;
-        _mobilePanelContent = content;
+
         window.Content = null;
         DetachViewFromParent(content);
-        await ShowAPopup(new ContentView { Content = content }, disableScrollWrapping: true);
+
+        MobileWindowModalEntry? entry = null;
+        var buttonStyle = Resources.TryGetValue("DraftTitleBarButtonStyle", out var styleObj) ? styleObj as Style : null;
+        var modalPage = new MobileWindowModalPage(
+            window.Title ?? string.Empty,
+            content,
+            () => entry is null ? Task.CompletedTask : CloseMobileWindowModalAsync(entry),
+            buttonStyle);
+        entry = new MobileWindowModalEntry(modalPage, window, content);
+        _mobileWindowModals.Add(entry);
+        SubscribeMobileModalPopped();
+
+        try
+        {
+            await Navigation.PushModalAsync(modalPage);
+        }
+        catch (Exception ex)
+        {
+            Log(ex, $"Open mobile window modal '{window.Title}'", this);
+            RestoreMobileWindowModalEntry(entry);
+            throw;
+        }
     }
 
-    private void RestoreMobilePanelContent()
+    private void SubscribeMobileModalPopped()
     {
-        if (_mobilePanelWindow is null || _mobilePanelContent is null) return;
-        DetachViewFromParent(_mobilePanelContent);
-        _mobilePanelWindow.Content = _mobilePanelContent;
-        _mobilePanelWindow = null;
-        _mobilePanelContent = null;
+        if (_mobileModalPoppedSubscribed || Application.Current is null) return;
+        Application.Current.ModalPopped += OnApplicationModalPopped;
+        _mobileModalPoppedSubscribed = true;
+    }
+
+    private void UnsubscribeMobileModalPopped()
+    {
+        if (!_mobileModalPoppedSubscribed) return;
+        if (Application.Current is not null) Application.Current.ModalPopped -= OnApplicationModalPopped;
+        _mobileModalPoppedSubscribed = false;
+    }
+
+    private void OnApplicationModalPopped(object? sender, ModalPoppedEventArgs e)
+    {
+        var entry = _mobileWindowModals.FirstOrDefault(x => ReferenceEquals(x.Page, e.Modal));
+        if (entry is not null)
+        {
+            RestoreMobileWindowModalEntry(entry);
+        }
+    }
+
+    private async Task CloseMobileWindowModalAsync(MobileWindowModalEntry entry)
+    {
+        try
+        {
+            if (Navigation.ModalStack.Contains(entry.Page))
+            {
+                if (ReferenceEquals(Navigation.ModalStack.LastOrDefault(), entry.Page))
+                {
+                    await Navigation.PopModalAsync();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log(ex, $"Close mobile window modal '{entry.Window.Title}'", this);
+        }
+        finally
+        {
+            RestoreMobileWindowModalEntry(entry);
+        }
+    }
+
+    private async Task CloseTopMobileWindowModalAsync()
+    {
+        if (_mobileWindowModals.Count == 0) return;
+        var top = _mobileWindowModals[^1];
+        await CloseMobileWindowModalAsync(top);
+    }
+
+    private async Task CloseAllMobileWindowModalsAsync()
+    {
+        foreach (var entry in _mobileWindowModals.ToArray().Reverse())
+        {
+            await CloseMobileWindowModalAsync(entry);
+        }
+    }
+
+    private void RestoreMobileWindowModalEntry(MobileWindowModalEntry entry)
+    {
+        if (entry.Restored) return;
+        entry.Restored = true;
+        _mobileWindowModals.Remove(entry);
+        entry.Page.DetachHostedContent();
+        DetachViewFromParent(entry.Content);
+        if (entry.Window.Content is null)
+        {
+            entry.Window.Content = entry.Content;
+        }
     }
 
     private async Task SelectFormAsync()

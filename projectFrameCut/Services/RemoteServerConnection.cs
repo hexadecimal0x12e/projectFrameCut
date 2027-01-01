@@ -198,6 +198,9 @@ internal sealed class RemoteServerConnection : IProjectServerConnection
                 or (int)EditingOperation.GetClipLocks => true,
             (int)EditingOperation.ManageAssets => RenderRpcSerializer.Deserialize<AssetLibraryRequest>(request.Payload).Operation
                 is AssetLibraryOperation.List or AssetLibraryOperation.Get or AssetLibraryOperation.CancelUpload,
+            (int)EditingOperation.ProjectResources => RenderRpcSerializer.Deserialize<ProjectResourceRequest>(request.Payload).Operation
+                is ProjectResourceOperation.ListLibraries or ProjectResourceOperation.Query or ProjectResourceOperation.Get
+                    or ProjectResourceOperation.ReadPackage or ProjectResourceOperation.GetPreview,
             (int)RenderOperation.GetCapabilities or (int)RenderOperation.GetProjectSnapshot or (int)RenderOperation.GetTimeline
                 or (int)RenderOperation.GetAssetMetadata or (int)RenderOperation.GetAvailableEffects or (int)RenderOperation.GetContentCatalog
                 or (int)RenderOperation.GetJobStatus or (int)RenderOperation.ListRenderJobs or (int)RenderOperation.GetPreviewAudioClock

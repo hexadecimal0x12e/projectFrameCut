@@ -55,7 +55,7 @@ public partial class DraftSettingPage
         tabView = new() { AutomationId = "DraftSettings_TabView" };
         tabView.HeadersPanel.BackgroundColor = Colors.Transparent;
         this.parent = parent;
-        if (historyOnly) HistoryTabContent = BuildHistoryGraphTab();
+        if (historyOnly) HistoryTabContent = BuildHistoryGraphTab(showPreferToWindowOption: false);
         else Build();
     }
 
@@ -201,7 +201,7 @@ public partial class DraftSettingPage
                         var w = new ApplicationAPIBase.Views.MultiWindowView.MultiWindowItem
                         {
                             Title = Localized.DraftSettingPage_Tab_History,
-                            Content = BuildHistoryGraphTab(),
+                            Content = BuildHistoryGraphTab(showPreferToWindowOption: false),
                             IsNavigationVisible = false,
                             IsPopOutVisible = true,
                             WidthRequest = 880,

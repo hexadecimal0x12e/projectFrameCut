@@ -26,6 +26,8 @@ using projectFrameCut.Render;
 using projectFrameCut.Render.ClipsAndTracks;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RenderAPIBase.Project;
+using projectFrameCut.Render.RenderAPIBase.Text;
+using projectFrameCut.Render.Text;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Shared;
 using projectFrameCut.IntegratedAPIServer;
@@ -180,7 +182,10 @@ public partial class DraftPage : ContentPage, IDraftPage
     private MultiWindowItem HistorySubWindow = null!;
     private MultiWindowItem TimelineSubwindow = null!;
     private MultiWindowItem AssetSubwindow = null!;
+    private MultiWindowItem ResourcesSubwindow = null!;
     private MultiWindowItem AddClipSubwindow = null!;
+    private MultiWindowItem? _lastFocusedNonResourcesWindow;
+    private ResourcesPage? _embeddedResourcesPage;
     private TabbedView? _fixedClipInfoTabs;
     private TabbedView? _fixedClipInfoPopupTabs;
     private bool _syncingFixedClipInfoTabs;
@@ -364,7 +369,9 @@ public partial class DraftPage : ContentPage, IDraftPage
     public ICommand ExitCommand { get; private set; }
     public ICommand ManageWindowCommand { get; private set; }
     public ICommand ShowAssetPanelCommand { get; private set; }
+    public ICommand ShowResourcesPanelCommand { get; private set; }
     public ICommand ResetMultiWindowViewCommand { get; private set; }
+    public ICommand TogglePreviewFormCommand { get; private set; }
     public ICommand AddTransformToNeighborsCommand { get; private set; }
     public ICommand AddHorizontalReferenceLineCommand { get; private set; }
     public ICommand AddVerticalReferenceLineCommand { get; private set; }
@@ -809,7 +816,9 @@ public partial class DraftPage : ContentPage, IDraftPage
         ExitCommand = new Command(async () => await Exit(true));
         ManageWindowCommand = new Command<string?>(ExecuteManageWindowCommand);
         ShowAssetPanelCommand = new Command(async () => await ShowAssetPanelAsync());
+        ShowResourcesPanelCommand = new Command(async () => await ShowResourcesPanelAsync());
         ResetMultiWindowViewCommand = new Command(() => ResetLayout());
+        TogglePreviewFormCommand = new Command(async () => await TogglePreviewFormAsync());
         ZoomCommand = new Command<string?>(async (param) => await Task.FromResult(param switch { "+" => PerformZoom(1.2), "0" => PerformZoom(1.0 / tracksZoomOffest), "-" => PerformZoom(1.0 / 1.2), _ => -1 }));
         AddHorizontalReferenceLineCommand = new Command(() =>
         {
@@ -939,6 +948,8 @@ public partial class DraftPage : ContentPage, IDraftPage
             : RenderServerProcessManager.SupportsCliRenderProcess;
 #endif
         await _workspace.StartAsync(cancellationToken);
+        if (ResourcesSubwindow is not null && MainMultiWindowView.Children.Contains(ResourcesSubwindow))
+            _ = Dispatcher.DispatchAsync(() => _embeddedResourcesPage?.EnsureEmbeddedInitializedAsync() ?? Task.CompletedTask);
         if (!IsRemoteProject && GetEditingVersion()?.IsDirty == true)
             _workspace.GetModule<ProjectModule>().MarkDirty(_initialEditingChangeReason);
         if (!IsRemoteProject && ProjectEditing is not null)
@@ -1258,13 +1269,12 @@ public partial class DraftPage : ContentPage, IDraftPage
         TimelineScrollView_HandlerChanged(TimelineScrollView, EventArgs.Empty);
         LogDiagnostic("Configured shared timeline scroll input before native ScrollViewer processing.");
 #endif
-        PreviewSubwindow.IsClosable = false;
-        PropertiesSubwindow.IsClosable = false;
 
         if (!Tracks.Any()) AddATrack(0);
         UpdatePlayheadHeight();
 
         RefreshHistorySubWindowContent();
+        _ = EnsureProjectResourceHistoryEnabledAsync();
         ApplyDefaultMainMultiWindowLayout();
         DropGestureRecognizer fileDropGesture = new();
         fileDropGesture.AllowDrop = true;
@@ -1562,6 +1572,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             .RegisterModule(new TimelineModule(draft))
             .RegisterModule(new HistoryModule())
             .RegisterModule(new AssetModule(Assets.Values))
+            .RegisterModule(new ResourceModule())
             .RegisterModule(new PreviewModule())
             .RegisterModule(new PropertyModule());
         foreach (var pluginModule in PluginManager.LoadedPlugins.Values.OfType<IWorkspaceModule>())
@@ -1591,7 +1602,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 new WorkspaceExperienceDefinition
                 {
                     WindowKey = "preview.main", ModuleId = PreviewModule.ModuleId, Title = Localized.AssetPage_ShowPreview,
-                    IsClosable = false, IsNavigationVisible = false, CreateContent = () => ClipEditorHost,
+                    IsClosable = true, IsNavigationVisible = false, CreateContent = () => ClipEditorHost,
                     DefaultPlacement = new WorkspaceWindowPlacement { SnapZone = WindowSnapZone.TopLeftQuarter }
                 }
             ]),
@@ -1600,7 +1611,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 new WorkspaceExperienceDefinition
                 {
                     WindowKey = "timeline.main", ModuleId = TimelineModule.ModuleId, Title = Localized.DraftPage_MenuBar_Timeline,
-                    IsClosable = false, IsNavigationVisible = false, CreateContent = () => LowerContent,
+                    IsClosable = true, IsNavigationVisible = false, CreateContent = () => LowerContent,
                     DefaultPlacement = new WorkspaceWindowPlacement { SnapZone = WindowSnapZone.BottomHalf, Height = 500 }
                 }
             ]),
@@ -1609,7 +1620,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 new WorkspaceExperienceDefinition
                 {
                     WindowKey = "properties.main", ModuleId = PropertyModule.ModuleId, Title = Localized.PropertyPanel,
-                    IsClosable = false, IsNavigationVisible = false,  CreateContent = () => RightContentBorder,
+                    IsClosable = true, IsNavigationVisible = false,  CreateContent = () => RightContentBorder,
                     DefaultPlacement = new WorkspaceWindowPlacement { SnapZone = WindowSnapZone.TopRightQuarter }
                 }
             ]),
@@ -1626,6 +1637,15 @@ public partial class DraftPage : ContentPage, IDraftPage
                     WindowKey = "assets.browser", ModuleId = AssetModule.ModuleId, Title = Localized.DraftPage_AssetPanel_LocalAssets,
                     IsInitiallyVisible = false, IsNavigationVisible = false, CreateContent = CreateWorkspaceAssetView,
                     DefaultPlacement = new WorkspaceWindowPlacement { Width = 520, Height = 600, X = 24, Y = 24 }
+                }
+            ]),
+            new DraftWorkspaceExperienceProvider(ResourceModule.ModuleId,
+            [
+                new WorkspaceExperienceDefinition
+                {
+                    WindowKey = "resources.browser", ModuleId = ResourceModule.ModuleId, Title = Localized.ResourcesPage_Title,
+                    IsInitiallyVisible = false, IsNavigationVisible = false, CreateContent = CreateWorkspaceResourcesView,
+                    DefaultPlacement = new WorkspaceWindowPlacement { Width = 780, Height = 600, X = 32, Y = 32 }
                 }
             ]),
             new DraftWorkspaceExperienceProvider(HistoryModule.ModuleId,
@@ -1649,6 +1669,9 @@ public partial class DraftPage : ContentPage, IDraftPage
         PropertiesSubwindow = _workspaceWindowHost.GetWindow("properties.main");
         AddClipSubwindow = _workspaceWindowHost.GetWindow("clips.add");
         AssetSubwindow = _workspaceWindowHost.GetWindow("assets.browser");
+        ResourcesSubwindow = _workspaceWindowHost.GetWindow("resources.browser");
+        ResourcesSubwindow.MinimumWindowWidth = 520;
+        ResourcesSubwindow.MinimumWindowHeight = 400;
         HistorySubWindow = _workspaceWindowHost.GetWindow("history.main");
         HistorySubWindow.MinimumWindowWidth = 560;
         HistorySubWindow.MinimumWindowHeight = 400;
@@ -1659,8 +1682,15 @@ public partial class DraftPage : ContentPage, IDraftPage
         {
             _workspaceWindowHost.OpenWindow("clips.add");
         }
-        MainMultiWindowView.WindowAdded += WorkspaceWindowsChanged;
-        MainMultiWindowView.WindowClosed += WorkspaceWindowsChanged;
+        PopulateWorkspaceWindowMenu();
+        MainMultiWindowView.WindowClosed += (_, window) =>
+        {
+            if (ReferenceEquals(_lastFocusedNonResourcesWindow, window)) _lastFocusedNonResourcesWindow = null;
+        };
+        MainMultiWindowView.WindowFocused += (_, window) =>
+        {
+            if (!ReferenceEquals(window, ResourcesSubwindow)) _lastFocusedNonResourcesWindow = window;
+        };
         cancellationToken.ThrowIfCancellationRequested();
     }
 
@@ -1673,6 +1703,140 @@ public partial class DraftPage : ContentPage, IDraftPage
         drop.Drop += File_Drop;
         view.GestureRecognizers.Add(drop);
         return view;
+    }
+
+    private View CreateWorkspaceResourcesView()
+    {
+        _embeddedResourcesPage = new ResourcesPage(this);
+        return _embeddedResourcesPage.ExtractEmbeddedContent();
+    }
+
+    internal async Task EnsureProjectResourceHistoryEnabledAsync()
+    {
+        if (IsReadonly || EditingClient is not { } editing) return;
+        try
+        {
+            var resClient = new ProjectResourceClient(editing);
+            await resClient.SetHistoryEnabledAsync("project", enabled: true).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Shared.Logger.Log(ex, "Enable project resource library history from DraftPage");
+        }
+    }
+
+    internal void OnEmbeddedProjectResourcesChanged()
+    {
+        if (_workspace is not null && _workspace.State is not (WorkspaceState.Disposed or WorkspaceState.Faulted)
+            && _workspace.TryGetModule<ResourceModule>(out var resourceModule))
+        {
+            resourceModule?.NotifyChanged();
+        }
+        if (AddClipView?.BindingContext is ProjectAddClipViewModel addClipVm)
+        {
+            _ = addClipVm.InitializeCatalogResourcesAsync();
+        }
+    }
+
+    internal DraftEffectBindingView? GetFocusedEffectBindingView()
+    {
+        if (IsMobileForm && Popup.IsVisible && Popup.Content is DraftEffectBindingView mobileBindView)
+            return mobileBindView;
+        if (_lastFocusedNonResourcesWindow is { IsVisible: true, IsMinimized: false, Content: DraftEffectBindingView bindView } window
+            && MainMultiWindowView.Windows.Contains(window))
+            return bindView;
+        return null;
+    }
+
+    internal async Task ShowAddTextStylePopupAsync(TextClipPreset preset)
+    {
+        if (IsReadonly) return;
+        if (TextStyleStore.GetError(preset) is { } error)
+        {
+            await DisplayAlertAsync(Localized._Error, error, Localized._OK);
+            return;
+        }
+        if (AddClipView?.BindingContext is not ProjectAddClipViewModel addClipVm) return;
+
+        var titleLabel = new Label
+        {
+            Text = string.IsNullOrWhiteSpace(preset.Name) ? Localized.ResourcesPage_Kind_TextStyle : preset.Name,
+            FontAttributes = FontAttributes.Bold,
+            FontSize = 16
+        };
+        var editor = new Editor
+        {
+            Placeholder = Localized.DraftPage_AddClipView_AddText_InputPlaceholder,
+            Text = preset.SampleText ?? string.Empty,
+            MinimumHeightRequest = 96,
+            VerticalOptions = LayoutOptions.Fill,
+            IsSpellCheckEnabled = true
+        };
+        var subTrackCheckBox = new CheckBox
+        {
+            IsChecked = addClipVm.TextClipInSubTrack,
+            VerticalOptions = LayoutOptions.Center
+        };
+        var subTrackRow = new HorizontalStackLayout
+        {
+            Spacing = 4,
+            Children =
+            {
+                subTrackCheckBox,
+                new Label
+                {
+                    Text = Localized.DraftPage_AddClipView_AddText_ShouldInSubtrack,
+                    VerticalOptions = LayoutOptions.Center
+                }
+            }
+        };
+        var addButton = new Button
+        {
+            Text = Localized.TextStyles_Add,
+            IsEnabled = !string.IsNullOrWhiteSpace(editor.Text)
+        };
+        var cancelButton = new Button
+        {
+            Text = Localized._Cancel
+        };
+
+        editor.TextChanged += (_, e) => addButton.IsEnabled = !string.IsNullOrWhiteSpace(e.NewTextValue);
+        cancelButton.Clicked += async (_, _) => await HidePopup();
+        addButton.Clicked += async (_, _) =>
+        {
+            var text = editor.Text ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(text)) return;
+            var inSubTrack = subTrackCheckBox.IsChecked;
+            await HidePopup();
+            await addClipVm.AddTextClipWithPresetAsync(preset, text, inSubTrack);
+        };
+
+        var buttonsRow = new HorizontalStackLayout
+        {
+            Spacing = 8,
+            HorizontalOptions = LayoutOptions.End,
+            Children = { cancelButton, addButton }
+        };
+        var panel = new Grid
+        {
+            Padding = new Thickness(8),
+            RowSpacing = 12,
+            RowDefinitions =
+            {
+                new RowDefinition(GridLength.Auto),
+                new RowDefinition(GridLength.Star),
+                new RowDefinition(GridLength.Auto),
+                new RowDefinition(GridLength.Auto)
+            }
+        };
+
+        panel.Add(titleLabel, 0, 0);
+        panel.Add(editor, 0, 1);
+        panel.Add(subTrackRow, 0, 2);
+        panel.Add(buttonsRow, 0, 3);
+
+        await ShowAPopup(panel, mode: "dialog", disableScrollWrapping: true, dialogHeight: 300, dialogWidth: 460);
+        Dispatcher.Dispatch(() => editor.Focus());
     }
 
     private void ForwardClipChangeToWorkspace(object? sender, ClipUpdateEventArgs args)
@@ -3059,15 +3223,7 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     private async void AddClip_Clicked(object sender, EventArgs e)
     {
-        await (AddClipView.MainTabView.BindingContext as ProjectAddClipViewModel)?.Refresh();
-        if (IsMobileForm)
-        {
-            await HidePopup(true);
-            DetachViewFromParent(AddClipView);
-            AddClipView.IsVisible = true;
-            await ShowAPopup(new ContentView { Content = AddClipView }, disableScrollWrapping: true);
-        }
-        else _workspaceWindowHost.OpenWindow("clips.add");
+        await OpenWorkspaceWindowAsync("clips.add");
     }
 
     public void BeginClipPlacement(Func<int, double, ClipElementUI> clipFactory, Predicate<int>? trackFilter = null, string? name = null, Action? afterPlacement = null)
@@ -5401,15 +5557,24 @@ public partial class DraftPage : ContentPage, IDraftPage
     {
         try
         {
-            // Recreate the browser so its view model reflects the latest asset collection.
-            // The provider is stable; only this window's content is refreshed.
-            await HidePopup(true);
-            AssetSubwindow.Content = CreateWorkspaceAssetView();
-            await OpenFormWindowAsync(AssetSubwindow);
+            await OpenWorkspaceWindowAsync("assets.browser");
         }
         catch (Exception ex)
         {
             Log(ex, "Show asset panel", this);
+            throw;
+        }
+    }
+
+    private async Task ShowResourcesPanelAsync()
+    {
+        try
+        {
+            await OpenWorkspaceWindowAsync("resources.browser");
+        }
+        catch (Exception ex)
+        {
+            Log(ex, "Show resources panel", this);
             throw;
         }
     }
@@ -5741,6 +5906,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         RegisterStandardCommand("select_clip", () => new("select_clip", Localized.DraftPage_MenuBar_Edit_Select, SelectCommand, "\ue162"));
         RegisterStandardCommand("clip_properties", () => new("clip_properties", Localized.PropertyPanel, ShowClipInfoPanelCommand, "\ue8b8"));
         RegisterStandardCommand("asset_panel", () => new("asset_panel", Localized.DraftPage_CenterMenuBar_Asset, ShowAssetPanelCommand, "\ue413"));
+        RegisterStandardCommand("resources_panel", () => new("resources_panel", Localized.ResourcesPage_Title, ShowResourcesPanelCommand, "\ue2c7"));
         RegisterStandardCommand("export_current_frame", () => new("export_current_frame", Localized.DraftPage_MenuBar_Clip_ExportCurrentFrame, ExportCurrentFrameCommand, "\ue3f4"));
         RegisterStandardCommand("export_selected_clip_frame", () => new("export_selected_clip_frame", Localized.DraftPage_MenuBar_Clip_ExportSelectedClipFrame, ExportSelectedClipFrameCommand, "\ue3f4"));
         RegisterStandardCommand("split_or_combine", () => new("split_or_combine", MultiSelectEnabled ? Localized.DraftPage_MenuBar_Edit_Combine : Localized.DraftPage_MenuBar_Edit_Spilt, SpiltOrCombineCommand, MultiSelectEnabled ? "\uf420" : "\ue14e"));
@@ -5766,6 +5932,7 @@ public partial class DraftPage : ContentPage, IDraftPage
         RegisterStandardCommand("zoom_in", () => new("zoom_in", Localized.DraftPage_MenuBar_View_ZoomIn, ZoomCommand, "\ue8ff", "-"));
         RegisterStandardCommand("zoom_reset", () => new("zoom_reset", Localized.DraftPage_MenuBar_View_ZoomReset, ZoomCommand, "\uea10", "0"));
         RegisterStandardCommand("zoom_out", () => new("zoom_out", Localized.DraftPage_MenuBar_View_ZoomOut, ZoomCommand, "\ue900", "+"));
+        RegisterStandardCommand("preview_mode", () => new("preview_mode", Localized.DraftPage_MenuBar_View_PreviewMode, TogglePreviewFormCommand, "\ue5d0"));
         RegisterStandardCommand("switch_window", () => new("switch_window", Localized.DraftPage_MenuBar_View_Switch, ManageWindowCommand, "\xf742", "switch"));
         RegisterStandardCommand("close_extra_windows", () => new("close_extra_windows", Localized.DraftPage_MenuBar_View_CloseAdditional, ManageWindowCommand, "\xf230", "close-extra"));
         RegisterStandardCommand("close_active_window", () => new("close_active_window", Localized.DraftPage_MenuBar_View_CloseActive, ManageWindowCommand, "\xf745", "active"));
@@ -8083,8 +8250,12 @@ public partial class DraftPage : ContentPage, IDraftPage
         }
     }
 
-    public async Task ShowAPopup(View? content = null, View? border = null, ClipElementUI? clip = null, string mode = "bottom", bool disableScrollWrapping = false)
+    public async Task ShowAPopup(View? content = null, View? border = null, ClipElementUI? clip = null, string mode = "bottom", bool disableScrollWrapping = false, double? dialogHeight = null, double? dialogWidth = null)
     {
+        if (_mobileWindowModals.Count > 0)
+        {
+            await CloseAllMobileWindowModalsAsync();
+        }
         HideDraftContextMenu();
         content ??= (border != null && clip != null) ? await BuildPropertyPanelOrLockPlaceholderAsync(clip) : new Label { Text = $"No content to show. This SHOULD is a bug, please feedback.\r\n{Environment.StackTrace.Split(Environment.NewLine).Skip(1).Aggregate((a, b) => $"{a}{Environment.NewLine}{b}")}" };
         disableScrollWrapping |= clip?.ClipType == ClipMode.VideoClip || clip?.ClipType == ClipMode.PhotoClip;
@@ -8098,7 +8269,7 @@ public partial class DraftPage : ContentPage, IDraftPage
             switch (mode)
             {
                 case "dialog":
-                    await ShowACenteredPopup(popupHostSize.Height / 1.5, popupHostSize.Width / 2, content, disableScrollWrapping);
+                    await ShowACenteredPopup(dialogHeight ?? popupHostSize.Height / 1.5, dialogWidth ?? popupHostSize.Width / 2, content, disableScrollWrapping);
                     break;
                 default:
                     await ShowAFullscreenPopupInBottom(popupHostSize.Height / 1.2, content, disableScrollWrapping);
@@ -8242,6 +8413,20 @@ public partial class DraftPage : ContentPage, IDraftPage
 
     public async Task HidePopup(bool force = false)
     {
+        var hadOverlayPopup = popupShowingDirection != "none" || _currentCommunityToolkitPopup is not null || OverlayLayer.IsVisible;
+        await HideOverlayPopupAsync(force);
+        if (force)
+        {
+            await CloseAllMobileWindowModalsAsync();
+        }
+        else if (!hadOverlayPopup && _mobileWindowModals.Count > 0)
+        {
+            await CloseTopMobileWindowModalAsync();
+        }
+    }
+
+    private async Task HideOverlayPopupAsync(bool force = false)
+    {
         if (!force && !IsPopupClosableByTapBackground) return;
         HideDraftContextMenu();
         if (UseCommunityToolkitPopupInsteadOfOverlayLayer)
@@ -8268,7 +8453,6 @@ public partial class DraftPage : ContentPage, IDraftPage
         _popupWidthRatio = 0;
         _popupResizeLayer = null;
         OverlayLayer.BackgroundColor = Colors.Transparent;
-        RestoreMobilePanelContent();
     }
 
     private async Task ShowAFullscreenPopupInBottom(double height, View content, bool disableScrollWrapping = false)
@@ -8647,10 +8831,25 @@ public partial class DraftPage : ContentPage, IDraftPage
         {
             RefreshHistorySubWindowContent();
         }
+        else if (window == ResourcesSubwindow && _embeddedResourcesPage is not null)
+        {
+            _ = _embeddedResourcesPage.EnsureEmbeddedInitializedAsync();
+        }
+
+        if (window.IsInStandaloneWindowMode)
+        {
+            if (window.Window is { } hostWindow) Application.Current?.ActivateWindow(hostWindow);
+            return;
+        }
 
         if (!MainMultiWindowView.Children.Contains(window))
         {
             MainMultiWindowView.AddWindow(window);
+        }
+
+        if (window.IsMinimized)
+        {
+            window.Minimize();
         }
 
         window.IsVisible = true;
@@ -8661,8 +8860,22 @@ public partial class DraftPage : ContentPage, IDraftPage
     {
         switch (action)
         {
+            case var c when c?.StartsWith("window:", StringComparison.Ordinal) == true:
+                {
+                    await OpenWorkspaceWindowAsync(c["window:".Length..]);
+                    break;
+                }
             case var c when Guid.TryParse(c, out var wid):
                 {
+                    if (_workspaceWindowHost is not null)
+                    {
+                        var match = _workspaceWindowHost.Windows.FirstOrDefault(x => x.Value.WindowID == wid);
+                        if (!string.IsNullOrEmpty(match.Key))
+                        {
+                            await OpenWorkspaceWindowAsync(match.Key);
+                            break;
+                        }
+                    }
                     if (MainMultiWindowView.Windows.FirstOrDefault(x => x.WindowID == wid) is MultiWindowItem window)
                     {
                         await OpenFormWindowAsync(window);
@@ -8704,18 +8917,34 @@ public partial class DraftPage : ContentPage, IDraftPage
             case "active":
                 if (MainMultiWindowView?.ActiveWindow?.IsClosable ?? false) MainMultiWindowView?.ActiveWindow?.Close(false);
                 break;
+            case "setting-history":
             case "history":
-                SettingsClick(this, new());
-                if (Popup.Content is TabbedView tv)
+                if (HistoryGraphView.PreferToWindow)
                 {
-                    tv.SelectByTag("history");
+                    if (IsPopupShowing) await HidePopup();
+                    await OpenWorkspaceWindowAsync("history.main");
+                }
+                else
+                {
+                    SettingsClick(this, new());
+                    if (Popup.Content is TabbedView tv)
+                    {
+                        tv.SelectByTag("history");
+                    }
+                }
+                break;
+            case "setting-sessions":
+                SettingsClick(this, new());
+                if (Popup.Content is TabbedView tv1)
+                {
+                    tv1.SelectByTag("sessions");
                 }
                 break;
             case "messages":
                 SettingsClick(this, new());
-                if (Popup.Content is TabbedView tv1)
+                if (Popup.Content is TabbedView tv2)
                 {
-                    tv1.SelectByTag("messages");
+                    tv2.SelectByTag("messages");
                 }
                 break;
             //case "preview":
@@ -9054,6 +9283,11 @@ public partial class DraftPage : ContentPage, IDraftPage
         StopRemoteProjectMonitor();
         if (Inited) await CloseRemoteRenderSessionAsync();
         previewer.CleanupMaterializedPreviews();
+        try
+        {
+            if (_embeddedResourcesPage is not null) await _embeddedResourcesPage.DisposeEmbeddedAsync();
+        }
+        catch (Exception ex) { Log(ex, "Dispose embedded resources page after opening failed", this); }
         try
         {
             if (_workspaceWindowHost is not null) await _workspaceWindowHost.DisposeAsync();
@@ -10593,6 +10827,8 @@ public partial class DraftPage : ContentPage, IDraftPage
             //the window maybe closed; just ignore any exception here
         }
         AlreadyDisappeared = true;
+        await CloseAllMobileWindowModalsAsync();
+        UnsubscribeMobileModalPopped();
         UnregisterImageColorPickerExtension();
         if (_localEditingMonitorCts is not null)
         {
@@ -10672,8 +10908,6 @@ public partial class DraftPage : ContentPage, IDraftPage
         OverlayLayer.SizeChanged -= OverlayLayer_SizeChanged;
         ((VisualElement)PreviewFormEditor).SizeChanged -= PreviewSurface_SizeChanged;
         MainMultiWindowView.SizeChanged -= MainMultiWindowView_SizeChanged;
-        MainMultiWindowView.WindowAdded -= WorkspaceWindowsChanged;
-        MainMultiWindowView.WindowClosed -= WorkspaceWindowsChanged;
         MyLoggerExtensions.OnExceptionLog -= MyLoggerExtensions_OnExceptionLog;
 
         foreach (var item in PluginManager.LoadedPlugins)
@@ -10723,6 +10957,7 @@ public partial class DraftPage : ContentPage, IDraftPage
                 ProjectCachePaths.Forget(previewer.ProjectRoot);
                 try
                 {
+                    if (_embeddedResourcesPage is not null) await _embeddedResourcesPage.DisposeEmbeddedAsync();
                     await _workspaceWindowHost.DisposeAsync();
                     await _workspace.DisposeAsync();
                 }
@@ -10756,10 +10991,8 @@ public partial class DraftPage : ContentPage, IDraftPage
 #if WINDOWS || LINUX
                     if (!remote.IsLocalDaemon && LocalDaemon.IsEnabled)
                     {
-                        var hostProcessId = MauiProgram.NoCrashHandler || SettingsManager.IsBoolSettingTrue("General_NoRebootAfterCrash") || Debugger.IsAttached
-                            ? 0
-                            : Environment.ProcessId;
-                        try { await LocalDaemon.EnsureStartedAsync(hostProcessId: hostProcessId, projectIdentifier: ""); }
+                        var crashRestartEnabled = !(MauiProgram.NoCrashHandler || SettingsManager.IsBoolSettingTrue("General_NoRebootAfterCrash") || Debugger.IsAttached);
+                        try { await LocalDaemon.EnsureStartedAsync(hostProcessId: Environment.ProcessId, projectIdentifier: "", crashRestartEnabled: crashRestartEnabled); }
                         catch (Exception ex) { Log(ex, "Clear remote crash restart target", this); }
                     }
 #endif

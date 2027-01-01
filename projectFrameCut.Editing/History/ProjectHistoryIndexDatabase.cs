@@ -8,7 +8,7 @@ namespace projectFrameCut.Editing;
 internal sealed class ProjectHistoryIndexDatabase : IDisposable
 {
     internal const string FileName = "index.sqlite";
-    internal const string SchemaVersion = "1";
+    internal const string SchemaVersion = "2";
     internal const string MetaSchemaVersion = "schema_version";
     internal const string MetaCurrentNodeId = "current_node_id";
     internal const string MetaLastSnapshotId = "last_snapshot_id";
@@ -28,8 +28,10 @@ internal sealed class ProjectHistoryIndexDatabase : IDisposable
         CREATE TABLE IF NOT EXISTS nodes (
             id                      TEXT PRIMARY KEY,
             parent_id               TEXT,
-            kind                    TEXT NOT NULL CHECK (kind IN ('snapshot', 'patch')),
+            kind                    TEXT NOT NULL CHECK (kind IN ('snapshot', 'patch', 'mapping')),
             base_snapshot_id        TEXT NOT NULL,
+            project_node_id         TEXT NOT NULL DEFAULT '',
+            resource_node_id        TEXT NOT NULL DEFAULT '',
             relative_path           TEXT NOT NULL,
             saved_at_utc            TEXT NOT NULL,
             saved_at_local          TEXT NOT NULL,
@@ -149,6 +151,103 @@ internal sealed class ProjectHistoryIndexDatabase : IDisposable
             using var command = Command(connection, $"PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; {SchemaSql}");
             command.ExecuteNonQuery();
             EnsureMeta(connection, MetaSchemaVersion, SchemaVersion);
+            MigrateSchemaIfNeeded(connection);
+        }
+    }
+
+    private static void MigrateSchemaIfNeeded(SqliteConnection connection)
+    {
+        var version = GetMeta(connection, null, MetaSchemaVersion);
+        if (string.Equals(version, SchemaVersion, StringComparison.Ordinal))
+            return;
+
+        // Check whether nodes already has the new columns (e.g., partial upgrade).
+        bool hasProjectNodeId = false;
+        bool hasResourceNodeId = false;
+        bool allowsMappingKind = false;
+        using (var info = Command(connection, "PRAGMA table_info(nodes);"))
+        using (var reader = info.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                var name = reader.GetString(1);
+                if (string.Equals(name, "project_node_id", StringComparison.OrdinalIgnoreCase)) hasProjectNodeId = true;
+                if (string.Equals(name, "resource_node_id", StringComparison.OrdinalIgnoreCase)) hasResourceNodeId = true;
+            }
+        }
+        using (var sqlCmd = Command(connection, "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'nodes';"))
+        {
+            var tableSql = sqlCmd.ExecuteScalar() as string ?? string.Empty;
+            allowsMappingKind = tableSql.Contains("'mapping'", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (!allowsMappingKind || !hasProjectNodeId || !hasResourceNodeId)
+        {
+            using var tx = connection.BeginTransaction();
+            var selectProjectNode = hasProjectNodeId ? "project_node_id" : "''";
+            var selectResourceNode = hasResourceNodeId ? "resource_node_id" : "''";
+            using (var recreate = Command(connection, tx, $"""
+                CREATE TABLE nodes_v2 (
+                    id                      TEXT PRIMARY KEY,
+                    parent_id               TEXT,
+                    kind                    TEXT NOT NULL CHECK (kind IN ('snapshot', 'patch', 'mapping')),
+                    base_snapshot_id        TEXT NOT NULL,
+                    project_node_id         TEXT NOT NULL DEFAULT '',
+                    resource_node_id        TEXT NOT NULL DEFAULT '',
+                    relative_path           TEXT NOT NULL,
+                    saved_at_utc            TEXT NOT NULL,
+                    saved_at_local          TEXT NOT NULL,
+                    change_reason           TEXT NOT NULL DEFAULT '',
+                    detailed_change_reason  TEXT NOT NULL DEFAULT '',
+                    operator                INTEGER NOT NULL DEFAULT 0,
+                    operator_detail_name    TEXT NOT NULL DEFAULT '',
+                    changed_by_user         TEXT NOT NULL DEFAULT '',
+                    changed_by_user_name    TEXT NOT NULL DEFAULT '',
+                    rpc_domain              TEXT NOT NULL DEFAULT '',
+                    rpc_operation           TEXT NOT NULL DEFAULT '',
+                    snapshot_reason         TEXT NOT NULL DEFAULT '',
+                    clip_count              INTEGER NOT NULL DEFAULT 0,
+                    soundtrack_count        INTEGER NOT NULL DEFAULT 0,
+                    asset_count             INTEGER NOT NULL DEFAULT 0,
+                    resource_count          INTEGER NOT NULL DEFAULT 0,
+                    duration                INTEGER NOT NULL DEFAULT 0,
+                    audio_duration          INTEGER NOT NULL DEFAULT 0,
+                    file_size_bytes         INTEGER NOT NULL DEFAULT 0,
+                    sha256                  TEXT NOT NULL DEFAULT '',
+                    sequence                INTEGER NOT NULL
+                );
+                INSERT INTO nodes_v2 (
+                    id, parent_id, kind, base_snapshot_id, project_node_id, resource_node_id, relative_path,
+                    saved_at_utc, saved_at_local, change_reason, detailed_change_reason,
+                    operator, operator_detail_name, changed_by_user, changed_by_user_name,
+                    rpc_domain, rpc_operation, snapshot_reason,
+                    clip_count, soundtrack_count, asset_count, resource_count,
+                    duration, audio_duration, file_size_bytes, sha256, sequence
+                )
+                SELECT
+                    id, parent_id, kind, base_snapshot_id, {selectProjectNode}, {selectResourceNode}, relative_path,
+                    saved_at_utc, saved_at_local, change_reason, detailed_change_reason,
+                    operator, operator_detail_name, changed_by_user, changed_by_user_name,
+                    rpc_domain, rpc_operation, snapshot_reason,
+                    clip_count, soundtrack_count, asset_count, resource_count,
+                    duration, audio_duration, file_size_bytes, sha256, sequence
+                FROM nodes;
+                DROP TABLE nodes;
+                ALTER TABLE nodes_v2 RENAME TO nodes;
+                CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(parent_id);
+                CREATE INDEX IF NOT EXISTS idx_nodes_saved_at ON nodes(saved_at_utc DESC, id DESC);
+                CREATE INDEX IF NOT EXISTS idx_nodes_kind ON nodes(kind);
+                CREATE INDEX IF NOT EXISTS idx_nodes_base_snapshot ON nodes(base_snapshot_id);
+                """))
+            {
+                recreate.ExecuteNonQuery();
+            }
+            UpsertMeta(connection, tx, MetaSchemaVersion, SchemaVersion);
+            tx.Commit();
+        }
+        else
+        {
+            UpsertMeta(connection, null, MetaSchemaVersion, SchemaVersion);
         }
     }
 
@@ -169,7 +268,8 @@ internal sealed class ProjectHistoryIndexDatabase : IDisposable
                 if (IsUnderFilesDirectory(historyRoot, file)) continue;
                 var name = Path.GetFileName(file);
                 if (name.StartsWith("snapshot_", StringComparison.OrdinalIgnoreCase)
-                    || name.StartsWith("patch_", StringComparison.OrdinalIgnoreCase))
+                    || name.StartsWith("patch_", StringComparison.OrdinalIgnoreCase)
+                    || name.StartsWith("mapping_", StringComparison.OrdinalIgnoreCase))
                     return true;
             }
         }
@@ -740,6 +840,17 @@ internal sealed class ProjectHistoryIndexDatabase : IDisposable
         cmd.ExecuteNonQuery();
     }
 
+    internal void UpdateMappedProjectNode(Guid nodeId, Guid newProjectNodeId, Guid newBaseSnapshotId)
+    {
+        using var connection = Open();
+        using var cmd = Command(connection,
+            "UPDATE nodes SET project_node_id = $proj, base_snapshot_id = $b WHERE id = $id;",
+            ("$proj", newProjectNodeId == Guid.Empty ? string.Empty : newProjectNodeId.ToString("D")),
+            ("$b", newBaseSnapshotId.ToString("D")),
+            ("$id", nodeId.ToString("D")));
+        cmd.ExecuteNonQuery();
+    }
+
     internal void UpdateBaseSnapshot(Guid nodeId, Guid newBaseSnapshotId)
     {
         using var connection = Open();
@@ -778,7 +889,8 @@ internal sealed class ProjectHistoryIndexDatabase : IDisposable
         {
             var name = Path.GetFileName(file);
             if (!name.StartsWith("snapshot_", StringComparison.OrdinalIgnoreCase)
-                && !name.StartsWith("patch_", StringComparison.OrdinalIgnoreCase))
+                && !name.StartsWith("patch_", StringComparison.OrdinalIgnoreCase)
+                && !name.StartsWith("mapping_", StringComparison.OrdinalIgnoreCase))
                 continue;
             try
             {
@@ -825,6 +937,27 @@ internal sealed class ProjectHistoryIndexDatabase : IDisposable
                         Duration = patch.Duration, AudioDuration = patch.AudioDuration,
                         FileSizeBytes = bytes.Length, Sha256 = sha
                     }, refs, null);
+                }
+                else if (kind == HistoryNodeKinds.Mapping)
+                {
+                    var mapping = JsonSerializer.Deserialize<HistoryMappingSnapshotDocument>(bytes, ProjectPersistenceService.Options);
+                    if (mapping is null || mapping.Id == Guid.Empty) continue;
+                    discovered[mapping.Id] = (new HistoryIndexNode
+                    {
+                        Id = mapping.Id, ParentId = mapping.ParentId, Kind = HistoryNodeKinds.Mapping,
+                        BaseSnapshotId = mapping.BaseSnapshotId,
+                        ProjectNodeId = mapping.ProjectNodeId,
+                        ResourceHistoryNodeId = mapping.ResourceHistoryNodeId,
+                        RelativePath = rel, SavedAtUtc = EnsureUtc(mapping.SavedAtUtc), SavedAtLocal = mapping.SavedAtLocal,
+                        ChangeReason = mapping.ChangeReason, DetailedChangeReason = mapping.DetailedChangeReason,
+                        Operator = mapping.Operator, OperatorDetailName = mapping.OperatorDetailName,
+                        ChangedByUser = mapping.ChangedByUser, ChangedByUserName = mapping.ChangedByUserDisplayName,
+                        RpcDomain = mapping.RpcDomain, RpcOperation = mapping.RpcOperation,
+                        ClipCount = mapping.ClipCount, SoundtrackCount = mapping.SoundtrackCount,
+                        AssetCount = mapping.AssetCount, ResourceCount = mapping.ResourceCount,
+                        Duration = mapping.Duration, AudioDuration = mapping.AudioDuration,
+                        FileSizeBytes = bytes.Length, Sha256 = sha
+                    }, [], null);
                 }
             }
             catch (Exception ex)
@@ -905,12 +1038,13 @@ internal sealed class ProjectHistoryIndexDatabase : IDisposable
         if (projectRoot is not null && currentId != Guid.Empty && discovered.TryGetValue(currentId, out var curDisc)
             && curDisc.SnapshotResources is { Count: > 0 } resList)
         {
+            var resourcesRoot = ProjectResourceService.GetProjectResourcesRoot(projectRoot);
             var nowUtc = DateTime.UtcNow;
             var nowLocal = nowUtc.ToLocalTime();
             foreach (var entry in resList)
             {
                 if (entry.External || string.IsNullOrEmpty(entry.Directory)) continue;
-                var liveDir = Path.Combine(projectRoot, entry.Directory.Replace('/', Path.DirectorySeparatorChar));
+                var liveDir = Path.Combine(resourcesRoot, entry.Directory.Replace('/', Path.DirectorySeparatorChar));
                 if (entry.VersionId != Guid.Empty && Directory.Exists(liveDir) && GetResourceVersion(entry.VersionId) is null)
                 {
                     ProjectHistoryResourceFiles.RegisterLiveDirectory(this, entry.Id, entry.Kind, entry.ContentHash,
@@ -977,13 +1111,13 @@ internal sealed class ProjectHistoryIndexDatabase : IDisposable
     {
         using var cmd = Command(connection, tx, """
             INSERT INTO nodes (
-                id, parent_id, kind, base_snapshot_id, relative_path, saved_at_utc, saved_at_local,
+                id, parent_id, kind, base_snapshot_id, project_node_id, resource_node_id, relative_path, saved_at_utc, saved_at_local,
                 change_reason, detailed_change_reason, operator, operator_detail_name,
                 changed_by_user, changed_by_user_name, rpc_domain, rpc_operation, snapshot_reason,
                 clip_count, soundtrack_count, asset_count, resource_count, duration, audio_duration,
                 file_size_bytes, sha256, sequence
             ) VALUES (
-                $id, $parent, $kind, $base, $path, $utc, $local,
+                $id, $parent, $kind, $base, $projNode, $resNode, $path, $utc, $local,
                 $reason, $detail, $op, $opName,
                 $uid, $uname, $dom, $rpcOp, $snapReason,
                 $cc, $sc, $ac, $rc, $dur, $adur,
@@ -994,6 +1128,8 @@ internal sealed class ProjectHistoryIndexDatabase : IDisposable
             ("$parent", node.ParentId == Guid.Empty ? null : node.ParentId.ToString("D")),
             ("$kind", node.Kind),
             ("$base", node.BaseSnapshotId.ToString("D")),
+            ("$projNode", node.ProjectNodeId == Guid.Empty ? string.Empty : node.ProjectNodeId.ToString("D")),
+            ("$resNode", node.ResourceHistoryNodeId == Guid.Empty ? string.Empty : node.ResourceHistoryNodeId.ToString("D")),
             ("$path", node.RelativePath),
             ("$utc", FormatUtc(node.SavedAtUtc)),
             ("$local", FormatLocal(node.SavedAtLocal)),
@@ -1024,27 +1160,29 @@ internal sealed class ProjectHistoryIndexDatabase : IDisposable
         ParentId = r.IsDBNull(1) ? Guid.Empty : ParseGuid(r.GetString(1)),
         Kind = r.GetString(2),
         BaseSnapshotId = ParseGuid(r.GetString(3)),
-        RelativePath = r.GetString(4),
-        SavedAtUtc = ParseUtc(r.GetString(5)),
-        SavedAtLocal = ParseLocal(r.GetString(6)),
-        ChangeReason = r.GetString(7),
-        DetailedChangeReason = r.GetString(8),
-        Operator = (ClipChangeOperatorKind)r.GetInt32(9),
-        OperatorDetailName = r.GetString(10),
-        ChangedByUser = ParseGuid(r.GetString(11)),
-        ChangedByUserName = r.GetString(12),
-        RpcDomain = r.GetString(13),
-        RpcOperation = r.GetString(14),
-        SnapshotReason = r.GetString(15),
-        ClipCount = r.GetInt32(16),
-        SoundtrackCount = r.GetInt32(17),
-        AssetCount = r.GetInt32(18),
-        ResourceCount = r.GetInt32(19),
-        Duration = (uint)Math.Max(0, r.GetInt64(20)),
-        AudioDuration = (uint)Math.Max(0, r.GetInt64(21)),
-        FileSizeBytes = r.GetInt64(22),
-        Sha256 = r.GetString(23),
-        Sequence = r.GetInt64(24)
+        ProjectNodeId = r.IsDBNull(4) ? Guid.Empty : ParseGuid(r.GetString(4)),
+        ResourceHistoryNodeId = r.IsDBNull(5) ? Guid.Empty : ParseGuid(r.GetString(5)),
+        RelativePath = r.GetString(6),
+        SavedAtUtc = ParseUtc(r.GetString(7)),
+        SavedAtLocal = ParseLocal(r.GetString(8)),
+        ChangeReason = r.GetString(9),
+        DetailedChangeReason = r.GetString(10),
+        Operator = (ClipChangeOperatorKind)r.GetInt32(11),
+        OperatorDetailName = r.GetString(12),
+        ChangedByUser = ParseGuid(r.GetString(13)),
+        ChangedByUserName = r.GetString(14),
+        RpcDomain = r.GetString(15),
+        RpcOperation = r.GetString(16),
+        SnapshotReason = r.GetString(17),
+        ClipCount = r.GetInt32(18),
+        SoundtrackCount = r.GetInt32(19),
+        AssetCount = r.GetInt32(20),
+        ResourceCount = r.GetInt32(21),
+        Duration = (uint)Math.Max(0, r.GetInt64(22)),
+        AudioDuration = (uint)Math.Max(0, r.GetInt64(23)),
+        FileSizeBytes = r.GetInt64(24),
+        Sha256 = r.GetString(25),
+        Sequence = r.GetInt64(26)
     };
 
     private static ResourceVersionRecord ReadResourceVersion(SqliteDataReader r) => new()

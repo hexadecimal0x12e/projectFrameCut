@@ -16,6 +16,7 @@ public sealed class WindowsFileImageSourceService : FileImageSourceService
         string path = file.File;
         try
         {
+            if (!File.Exists(path)) throw new FileNotFoundException("Image not found.", path);
             // StorageFile can pump COM messages and reenter WinUI during layout.
             return await _streamService.GetImageSourceAsync(
                 Microsoft.Maui.Controls.ImageSource.FromStream(() => File.OpenRead(path)),

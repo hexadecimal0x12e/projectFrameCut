@@ -119,6 +119,8 @@ internal sealed class ProjectEditWorkspace(ProjectJSONStructure project, DraftSt
                 return UpdateClip(Id(), clip => TimelineEditing.Resize(clip, args, Tracks), runtime, root, globalAssets).Id;
             case ProjectEditKind.SetupClipTiming:
                 return UpdateClip(Id(), clip => TimelineEditing.SetupTiming(clip, args, Tracks), runtime, root, globalAssets).Id;
+            case ProjectEditKind.SetupClipGeometry:
+                return UpdateClip(Id(), clip => TimelineEditing.SetupGeometry(clip, args), runtime, root, globalAssets).Id;
             case ProjectEditKind.SetClipPosition:
                 return UpdateClip(Id(), clip => TimelineEditing.SetPosition(clip, args), runtime, root, globalAssets).Id;
             case ProjectEditKind.SetClipSize:
@@ -131,6 +133,12 @@ internal sealed class ProjectEditWorkspace(ProjectJSONStructure project, DraftSt
                 return UpdateClip(Id(), clip => TimelineEditing.Rename(clip, args), runtime, root, globalAssets).Id;
             case ProjectEditKind.SetClipFilePath:
                 return UpdateClip(Id(), clip => TimelineEditing.SetFilePath(clip, args), runtime, root, globalAssets).Id;
+            case ProjectEditKind.SetClipBindedSoundTrack:
+                return UpdateClip(Id(), clip => TimelineEditing.SetBindedSoundTrack(clip, args), runtime, root, globalAssets).Id;
+            case ProjectEditKind.SetClipMetadata:
+                return UpdateClip(Id(), clip => TimelineEditing.SetMetadata(clip, args), runtime, root, globalAssets).Id;
+            case ProjectEditKind.ReorderClipEffectProviders:
+                return UpdateClip(Id(), clip => TimelineEditing.ReorderEffectProviders(clip, args), runtime, root, globalAssets).Id;
             case ProjectEditKind.RemoveClip:
                 TimelineEditing.Remove(this, Id());
                 return null;

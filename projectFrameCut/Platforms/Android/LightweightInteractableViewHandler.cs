@@ -12,6 +12,7 @@ using Microsoft.Maui.Handlers;
 using Microsoft.Maui.Platform;
 using projectFrameCut.Controls;
 using Color = Android.Graphics.Color;
+using Paint = Android.Graphics.Paint;
 using Rect = Microsoft.Maui.Graphics.Rect;
 using View = Microsoft.Maui.Controls.View;
 

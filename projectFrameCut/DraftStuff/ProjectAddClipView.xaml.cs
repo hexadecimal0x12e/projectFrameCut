@@ -3,6 +3,8 @@ using projectFrameCut.Controls;
 using projectFrameCut.ViewModels;
 using projectFrameCut.Services;
 using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.RenderAPIBase.Text;
+using projectFrameCut.Render.Text;
 
 namespace projectFrameCut.DraftStuff;
 
@@ -16,7 +18,6 @@ public partial class ProjectAddClipView : ContentView
         ("SharedAssets", Localized.DraftPage_AssetPanel_SharedAssets),
         ("RpcSources", Localized.DraftPage_AssetPanel_NonFileSources),
         ("Scratch", Localized.DraftPage_AddClipView_CreateFromScratch),
-        ("Resources", "Resource"),
         ("Templates", Localized.DraftPage_AssetPanel_Templates),
         ("Graphics", Localized.DraftPage_AddClipView_Graphics),
         ("Masks", Localized.Mask_Title),
@@ -99,6 +100,32 @@ public partial class ProjectAddClipView : ContentView
     private void RefreshTextStyles() => MainThread.BeginInvokeOnMainThread(() =>
         _ = Services.TextStyleServices.RunAsync(_page, _viewModel.InitializeTextStyles));
 
+    internal async Task FocusAndHighlightTextStyleAsync(TextClipPreset preset)
+    {
+        MainTabView.SelectByTag("Text");
+        if (_viewModel.TextStyleFilter != 0)
+            _viewModel.TextStyleFilter = 0;
+        await Services.TextStyleServices.RunAsync(_page, _viewModel.InitializeTextStyles);
+
+        var match = _viewModel.FilteredAvailableTextStyleProviders
+            .FirstOrDefault(p => p.Preset.Id == preset.Id)
+            ?? _viewModel.FilteredAvailableTextStyleProviders
+                .FirstOrDefault(p => string.Equals(p.Name, preset.Name, StringComparison.OrdinalIgnoreCase));
+
+        if (match is null)
+        {
+            match = new TextStyleProviderItemViewModel(_viewModel, preset, isUserStyle: true, error: Services.TextStyleStore.GetError(preset));
+            _viewModel.AvailableTextStyleProviders.Add(match);
+            _viewModel.FilteredAvailableTextStyleProviders.Add(match);
+        }
+
+        foreach (var item in _viewModel.AvailableTextStyleProviders)
+            item.IsHighlighted = ReferenceEquals(item, match);
+
+        TextStyleProviderCollectionView.ScrollTo(match, position: ScrollToPosition.Center, animate: true);
+        TextToAddEditor.Focus();
+    }
+
     private void UpdateExternalSourceAvailability()
     {
         var allowed = _page.IsRemoteProject || Services.ProjectExternalSourceService.AllowRpcSources || Services.ProjectExternalSourceService.AllowAssemblySources
@@ -132,29 +159,6 @@ public partial class ProjectAddClipView : ContentView
         if (e.Tag == "Masks") _ = _viewModel.LoadMaskSources();
         if (e.Tag == "Text") RefreshTextStyles();
         if (e.Tag == "Tts") _ = _viewModel.LoadTtsTimbresAsync();
-        if (e.Tag == "Resources") _ = _viewModel.InitializeCatalogResourcesAsync();
-    }
-
-    private void OnCatalogSearchTextChanged(object? sender, TextChangedEventArgs e)
-    {
-        if (_viewModel is null) return;
-        _viewModel.CatalogSearchText = e.NewTextValue ?? "";
-        _viewModel.FilterCatalogResources();
-    }
-
-    private void OnCatalogSearchPressed(object? sender, EventArgs e)
-    {
-        if (_viewModel is null) return;
-        _viewModel.CatalogSearchText = CatalogSearchInput.Text ?? "";
-        _viewModel.FilterCatalogResources();
-    }
-
-    private void OnCatalogFilterChanged(object? sender, EventArgs e)
-    {
-        if (_viewModel is null) return;
-        _viewModel.CatalogKindFilter = CatalogKindPicker.SelectedIndex;
-        _viewModel.CatalogScopeFilter = CatalogScopePicker.SelectedIndex;
-        _viewModel.FilterCatalogResources();
     }
 
     private void UpdateAssetSources()

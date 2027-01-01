@@ -991,7 +991,7 @@ public partial class HomePage : ContentPage
         {
             await OpenRemoteProjectAsync(title, null, async (openMode, ct) =>
             {
-                var server = await LocalDaemon.EnsureStartedAsync(ct, GetDaemonCrashRestartHostProcessId());
+                var server = await LocalDaemon.EnsureStartedAsync(ct, Environment.ProcessId, crashRestartEnabled: IsDaemonCrashRestartEnabled());
                 return await RemoteProjectSession.OpenManagedAsync(server, projectId ?? "", ct,
                     splitRendering: true, localPath: projectId is null ? path : null, openMode: openMode);
             }, managed: true, lastOpenedServer: "local", loadingText: loadingText, launchEnvironment: launchEnvironment);
@@ -1001,14 +1001,12 @@ public partial class HomePage : ContentPage
 
     private async Task WarmDaemonAsync()
     {
-        try { await LocalDaemon.EnsureStartedAsync(hostProcessId: GetDaemonCrashRestartHostProcessId()); }
+        try { await LocalDaemon.EnsureStartedAsync(hostProcessId: Environment.ProcessId, crashRestartEnabled: IsDaemonCrashRestartEnabled()); }
         catch (Exception ex) { Log(ex, "Start local daemon", this); }
     }
 
-    private static int GetDaemonCrashRestartHostProcessId() =>
-        MauiProgram.NoCrashHandler || SettingsManager.IsBoolSettingTrue("General_NoRebootAfterCrash") || Debugger.IsAttached
-            ? 0
-            : Environment.ProcessId;
+    private static bool IsDaemonCrashRestartEnabled() =>
+        !(MauiProgram.NoCrashHandler || SettingsManager.IsBoolSettingTrue("General_NoRebootAfterCrash") || Debugger.IsAttached);
 
     private async Task GoDraft(string draftSourcePath, string title, bool isReadonly = false, bool throwOnException = false, bool? skipAskForRecover = null, bool? overrideLayoutOption = null, Func<DraftPage, Task>? configure = null, string? loadingText = null, DraftPage.DraftLaunchEnvironment? launchEnvironment = null)
     {
@@ -2529,6 +2527,7 @@ public partial class HomePage : ContentPage
             page.ApplyLaunchEnvironment(launchEnvironment);
             await page.PostInit(ct);
             await page.PrepareRenderBackendAsync(ct);
+            page.MenuBarItems.Remove(page.ExtensionsMenuBar);
             ct.ThrowIfCancellationRequested();
 
             Shell.SetTabBarIsVisible(page, false);
@@ -2560,7 +2559,7 @@ public partial class HomePage : ContentPage
                 {
                     try
                     {
-                        await LocalDaemon.EnsureStartedAsync(ct, GetDaemonCrashRestartHostProcessId(), crashRestartIdentifier);
+                        await LocalDaemon.EnsureStartedAsync(ct, Environment.ProcessId, crashRestartIdentifier, IsDaemonCrashRestartEnabled());
                     }
                     catch (Exception ex) { Log(ex, "Register remote project crash restart target", this); }
                 }

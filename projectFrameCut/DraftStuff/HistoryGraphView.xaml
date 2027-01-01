@@ -5,22 +5,32 @@
              x:Class="projectFrameCut.DraftStuff.HistoryGraphView">
     <Grid RowDefinitions="Auto,*,Auto" BackgroundColor="#1e1e1e">
         <!-- Row 0: Toolbar -->
-        <HorizontalStackLayout Grid.Row="0" Spacing="4" Padding="4"
-                               BackgroundColor="#2d2d2d">
-            <Button x:Name="ZoomInButton" Text="+" WidthRequest="36" HeightRequest="36"
-                    Clicked="OnZoomIn" BackgroundColor="#3d3d3d" TextColor="White"/>
-            <Button x:Name="ZoomOutButton" Text="-" WidthRequest="36" HeightRequest="36"
-                    Clicked="OnZoomOut" BackgroundColor="#3d3d3d" TextColor="White"/>
-            <Button x:Name="ResetViewButton" Text="&#x21BA;" WidthRequest="36" HeightRequest="36"
-                    Clicked="OnResetView" BackgroundColor="#3d3d3d" TextColor="White"/>
-            <Button x:Name="FitAllButton" Text="&#x26F6;" WidthRequest="36" HeightRequest="36"
-                    Clicked="OnFitAll" BackgroundColor="#3d3d3d" TextColor="White"/>
-            <!-- View toggle: list/graph -->
-            <Button x:Name="ToggleViewButton" Text="☰" WidthRequest="36" HeightRequest="36"
-                    Clicked="OnToggleViewClicked" BackgroundColor="#3d3d3d" TextColor="White"/>
-            <Label x:Name="InfoLabel" TextColor="#999" VerticalOptions="Center" Margin="8,0,0,0"
-                   FontSize="12"/>
-        </HorizontalStackLayout>
+        <Grid Grid.Row="0" BackgroundColor="#2d2d2d">
+            <HorizontalStackLayout HorizontalOptions="Start" Spacing="4" Padding="4">
+                <Button x:Name="ZoomInButton" Text="+" WidthRequest="36" HeightRequest="36"
+                        Clicked="OnZoomIn" BackgroundColor="#3d3d3d" TextColor="White"/>
+                <Button x:Name="ZoomOutButton" Text="-" WidthRequest="36" HeightRequest="36"
+                        Clicked="OnZoomOut" BackgroundColor="#3d3d3d" TextColor="White"/>
+                <Button x:Name="ResetViewButton" Text="&#x21BA;" WidthRequest="36" HeightRequest="36"
+                        Clicked="OnResetView" BackgroundColor="#3d3d3d" TextColor="White"/>
+                <Button x:Name="FitAllButton" Text="&#x26F6;" WidthRequest="36" HeightRequest="36"
+                        Clicked="OnFitAll" BackgroundColor="#3d3d3d" TextColor="White"/>
+                <!-- View toggle: list/graph -->
+                <Button x:Name="ToggleViewButton" Text="☰" WidthRequest="36" HeightRequest="36"
+                        Clicked="OnToggleViewClicked" BackgroundColor="#3d3d3d" TextColor="White"/>
+                <Label x:Name="InfoLabel" TextColor="#999" VerticalOptions="Center" Margin="8,0,0,0"
+                       FontSize="12"/>
+            </HorizontalStackLayout>
+            <HorizontalStackLayout HorizontalOptions="End" x:Name="PreferToWindowView">
+                <CheckBox x:Name="PreferToWindowCheckbox" />
+                <Label Text="{l:Localized Key=DraftSettingPage_Tab_History_PreferToWindow}" VerticalOptions="Center" Margin="0,0,4,0">
+                    <Label.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnPreferToWindowLabelTapped" />
+                    </Label.GestureRecognizers>
+                </Label>
+            </HorizontalStackLayout>
+        </Grid>
+
 
         <!-- Row 1: Canvas (shared container for graph + list) -->
         <Grid Grid.Row="1" BackgroundColor="#1e1e1e">

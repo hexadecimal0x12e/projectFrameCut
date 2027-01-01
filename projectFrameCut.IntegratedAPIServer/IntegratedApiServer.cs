@@ -276,9 +276,9 @@ public sealed partial class IntegratedApiServer : IAsyncDisposable
             }, authorized, context.Token);
         }
         if (_globalAssetHost is { } host)
-            return HandleRpcAsync(context, (request, ct) => (EditingOperation)request.OperationCode is EditingOperation.ListTemplates or EditingOperation.GetTemplate
+            return HandleRpcAsync(context, (request, ct) => (EditingOperation)request.OperationCode is EditingOperation.ListTemplates or EditingOperation.GetTemplate or EditingOperation.ProjectResources
                 ? host.RenderDispatcher.DispatchAsync(request, ct)
-                : ValueTask.FromResult(ProjectManagementService.Error(request, RenderErrorCode.Unsupported, "This endpoint accepts template library queries.")),
+                : ValueTask.FromResult(ProjectManagementService.Error(request, RenderErrorCode.Unsupported, "This endpoint accepts template and read-only resource library queries.")),
                 ValidateBearerToken(context), context.Token);
         return SendNotFoundAsync(context);
     }

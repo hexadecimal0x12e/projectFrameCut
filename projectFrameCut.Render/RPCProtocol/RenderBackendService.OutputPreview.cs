@@ -27,6 +27,10 @@ public sealed partial class RenderBackendService
             if (settings is { FollowMainOutput: false, Width: > 0, Height: > 0 })
                 height = Math.Max(1, (int)Math.Round((double)width * settings.Height / settings.Width));
             var pixelMode = IPicture.PicturePixelMode.Float16Picture;
+            var visualClips = GetVisualClips(session.Clips);
+            using var previewContextScope = new PreviewRenderContext(
+                this, session, visualClips, request.FrameIndex, Math.Max(1, request.Width), Math.Max(1, request.Height),
+                session.Width, session.Height, pixelMode, token).Enter();
             InitializePreviewClips(clips, pixelMode, request.FrameIndex, token);
             using var project = ValueProviderFrameContext.PushProject(ValueProviderFrameContext.GetTimelineFrameCount(clips));
             foreach (var marker in markers.Where(c => c.Settings.Enabled && c.IsActiveAtFrame(request.FrameIndex)))

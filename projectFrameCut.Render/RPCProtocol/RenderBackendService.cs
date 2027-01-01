@@ -9,6 +9,7 @@ using projectFrameCut.Render.EncodeAndDecode;
 using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.PreviewAudio;
 using projectFrameCut.Render.RenderAPIBase.ClipAndTrack;
+using projectFrameCut.Render.RenderAPIBase.Context;
 using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Plugins;
 using projectFrameCut.Render.RenderAPIBase.Project;
@@ -679,6 +680,9 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
             cancellationToken.ThrowIfCancellationRequested();
             var visualClips = GetVisualClips(session.Clips);
             var pixelMode = IPicture.PicturePixelMode.Float16Picture;
+            using var previewContextScope = new PreviewRenderContext(
+                this, session, visualClips, request.FrameIndex, width, height,
+                session.Width, session.Height, pixelMode, cancellationToken).Enter();
             InitializePreviewClips(visualClips, pixelMode, request.FrameIndex, cancellationToken);
             var hashOptions = new FrameHashOptions
             {
@@ -801,6 +805,11 @@ public sealed partial class RenderBackendService(IRenderArtifactStore? artifactS
             }
             var visualClips = GetVisualClips(clips);
             var pixelMode = IPicture.PicturePixelMode.Float16Picture;
+            using var previewContextScope = IRenderContext.Current is null
+                ? new PreviewRenderContext(
+                    this, session, visualClips, request.FrameIndex, canvasWidth, canvasHeight,
+                    projectWidth, projectHeight, pixelMode, cancellationToken).Enter()
+                : default;
             var hashOptions = new FrameHashOptions
             {
                 Width = canvasWidth, Height = canvasHeight,

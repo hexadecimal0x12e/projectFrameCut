@@ -324,7 +324,7 @@ internal sealed class LightweightInteractableViewHandler : ViewHandler<Lightweig
         {
             if (_lastZIndex == zIndex) return;
             _lastZIndex = zIndex;
-            NativeCanvas.SetZIndex(Container, zIndex);
+            NativeCanvas.SetZIndex(Container, zIndex >= int.MaxValue ? int.MaxValue - 5 : zIndex);
         }
 
         public void SetVisible(bool visible)

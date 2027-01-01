@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text.Json;
 using projectFrameCut.Editing;
 using projectFrameCut.Render.Contracts;
+using projectFrameCut.Render.RenderAPIBase.EffectAndMixture;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.RenderAPIBase.Resources;
 using projectFrameCut.Shared;
@@ -216,21 +217,31 @@ public sealed class ProjectHistoryServiceTests
         await client.OpenProjectAsync(new() { ProjectRoot = projectRoot });
         var resClient = new ProjectResourceClient(client);
 
+        // Opt in to project resource library history (disabled by default)
+        var initialStatus = await resClient.GetHistoryStatusAsync("project");
+        Assert.IsFalse(initialStatus.Enabled);
+        var enabledStatus = await resClient.SetHistoryEnabledAsync("project", enabled: true);
+        Assert.IsTrue(enabledStatus.Enabled);
+
         // Import resource v1 into project scope
         var pkgV1 = ProjectResourceClient.BuildPackage(ProjectResourceKinds.TextStyle, 1, "StyleV1", "desc",
             new Dictionary<string, byte[]> { [ProjectResourceKinds.TextStylePayload] = "{\"v\":1}"u8.ToArray() });
         var rec1 = await resClient.UploadAsync(new() { Scope = "project", Kind = ProjectResourceKinds.TextStyle, Name = "StyleV1", Description = "desc" }, pkgV1);
         var historyRoot = Path.Combine(projectRoot, ProjectHistoryService.HistoryDirectoryName);
+        var resHistoryRoot = ResourceHistoryService.BuildHistoryRoot(ProjectResourceService.GetProjectResourcesRoot(projectRoot));
         var db = new ProjectHistoryIndexDatabase(historyRoot, readOnly: true);
         var nodeImport = db.ReadStateMeta().CurrentNodeId;
+        Assert.AreEqual(HistoryNodeKinds.Mapping, db.GetNode(nodeImport)!.Kind);
+        Assert.AreNotEqual(Guid.Empty, db.GetNode(nodeImport)!.ResourceHistoryNodeId);
 
-        // Replace resource with v2 -> old v1 moved into history/files/
+        // Replace resource with v2 -> old v1 moved into resources/ResourceDatabase/history/files/
         var pkgV2 = ProjectResourceClient.BuildPackage(ProjectResourceKinds.TextStyle, 1, "StyleV2", "desc2",
             new Dictionary<string, byte[]> { [ProjectResourceKinds.TextStylePayload] = "{\"v\":2}"u8.ToArray() });
         var rec2 = await resClient.UploadAsync(new() { Scope = "project", Kind = ProjectResourceKinds.TextStyle, Name = "StyleV2", Description = "desc2", ReplaceId = rec1.Id }, pkgV2);
         var nodeReplaceV2 = db.ReadStateMeta().CurrentNodeId;
-        Assert.IsTrue(Directory.Exists(Path.Combine(historyRoot, "files")));
-        Assert.IsTrue(Directory.EnumerateFiles(Path.Combine(historyRoot, "files"), "*", SearchOption.AllDirectories).Any());
+        Assert.AreEqual(HistoryNodeKinds.Mapping, db.GetNode(nodeReplaceV2)!.Kind);
+        Assert.IsTrue(Directory.Exists(Path.Combine(resHistoryRoot, "files")));
+        Assert.IsTrue(Directory.EnumerateFiles(Path.Combine(resHistoryRoot, "files"), "*", SearchOption.AllDirectories).Any());
 
         // Set preview PNG v1 then overwrite with preview PNG v2
         byte[] png1 = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01];
@@ -250,20 +261,20 @@ public sealed class ProjectHistoryServiceTests
         var v1Pkg = ProjectResourceClient.ReadPackage(v1Bytes);
         Assert.AreEqual("{\"v\":1}", System.Text.Encoding.UTF8.GetString(v1Pkg.Files[ProjectResourceKinds.TextStylePayload]));
 
-        // Branch from v1 by replacing with v3 (triggers branch_divergence snapshot)
+        // Branch from v1 by replacing with v3 (creates a mapping node branching from v1)
         var pkgV3 = ProjectResourceClient.BuildPackage(ProjectResourceKinds.TextStyle, 1, "StyleV3", "desc3",
             new Dictionary<string, byte[]> { [ProjectResourceKinds.TextStylePayload] = "{\"v\":3}"u8.ToArray() });
         await resClient.UploadAsync(new() { Scope = "project", Kind = ProjectResourceKinds.TextStyle, Name = "StyleV3", Description = "desc3", ReplaceId = rec1.Id }, pkgV3);
         var nodeV3 = db.ReadStateMeta().CurrentNodeId;
-        Assert.AreEqual(HistoryNodeKinds.Snapshot, db.GetNode(nodeV3)!.Kind);
-        Assert.AreEqual(HistorySnapshotReasons.BranchDivergence, db.GetNode(nodeV3)!.SnapshotReason);
+        Assert.AreEqual(HistoryNodeKinds.Mapping, db.GetNode(nodeV3)!.Kind);
+        Assert.AreEqual(nodeImport, db.GetNode(nodeV3)!.ParentId);
 
         // Restore back to v2 branch -> v2 bytes intact
         await client.RestoreSnapshotAsync(nodeReplaceV2);
         var v2Pkg = ProjectResourceClient.ReadPackage(await resClient.DownloadPackageAsync("project", rec1.Id));
         Assert.AreEqual("{\"v\":2}", System.Text.Encoding.UTF8.GetString(v2Pkg.Files[ProjectResourceKinds.TextStylePayload]));
 
-        // Delete resource -> moved into history/files/, Undo restores it
+        // Delete resource -> moved into ResourceDatabase/history/files/, Undo restores it
         await resClient.MutateAsync("project", new ProjectResourceMutation { Action = "deleteResource", Id = rec1.Id });
         var pageAfterDelete = await resClient.QueryAsync(new ProjectResourceQuery { Scope = "project" });
         Assert.AreEqual(0, pageAfterDelete.Total);
@@ -1040,10 +1051,11 @@ public sealed class ProjectHistoryServiceTests
         StringAssert.DoesNotMatch(removeJson, new System.Text.RegularExpressions.Regex("upsert_clip"));
         var removeDoc = JsonSerializer.Deserialize<HistoryPatchDocument>(removeJson, ProjectPersistenceService.Options)!;
         Assert.AreEqual("ExecuteProjectEdit.RemoveClip", removeDoc.RpcOperation);
-        Assert.IsNull(removeDoc.BeforeValues);
+        Assert.IsNotNull(removeDoc.BeforeValues);
         Assert.IsTrue(removeDoc.Forward.Any(op => op.Op == HistoryPatchOpKinds.RemoveClip && op.ClipId == clip2Id));
+        Assert.IsTrue(removeDoc.BeforeValues.Any(op => op.Op == HistoryPatchOpKinds.AddClip && op.ClipId == clip2Id && op.Clip?.Name == "Clip2"));
 
-        // Undo RemoveClip with cache disabled -> falls back from L2 to L3 and restores Clip2 + moved Clip1
+        // Undo RemoveClip with cache disabled -> restores Clip2 + moved Clip1 via L2 BeforeValues (add_clip)
         await client.UndoAsync();
         var afterUndo = ProjectPersistenceService.Decode<DraftStructureJSON>((await client.GetProjectStateAsync()).TimelineJson);
         Assert.HasCount(2, afterUndo.Clips);
@@ -1058,7 +1070,7 @@ public sealed class ProjectHistoryServiceTests
     }
 
     [TestMethod]
-    public async Task AddingNewClipPromotesToFullSnapshotAndUpsertClipOpIsRejected()
+    public async Task AddingNewClipProducesReversibleAddClipPatchAndUpsertClipOpIsRejected()
     {
         using var dir = new TempDir();
         var storage = new ProjectPersistenceService(dir.Path);
@@ -1069,19 +1081,30 @@ public sealed class ProjectHistoryServiceTests
         var n0 = (await history.CommitChangeAsync(Guid.Empty, s0, new(ChangeReason: "init"), true))!;
         Assert.AreEqual(HistoryNodeKinds.Snapshot, n0.Kind);
 
-        // Adding a new clip cannot use upsert_clip, so it promotes to a full snapshot.
+        // Adding a new clip produces a reversible add_clip patch (with remove_clip rollback).
         var s1 = MakeState("clip0");
         var newClipId = Guid.CreateVersion7();
         s1.Timeline.Clips = [.. s1.Timeline.Clips, new ClipDraftDTO { Id = newClipId, Name = "AddedClip", Duration = 42 }];
         var n1 = (await history.CommitChangeAsync(n0.Id, s1, new(ChangeReason: "add-clip", RpcDomain: HistoryDomains.Timeline, RpcOperation: "ApplyDraftState"), true))!;
-        Assert.AreEqual(HistoryNodeKinds.Snapshot, n1.Kind);
-        Assert.AreEqual(HistorySnapshotReasons.NonPatchable, n1.SnapshotReason);
+        Assert.AreEqual(HistoryNodeKinds.Patch, n1.Kind);
+        var patchDoc = JsonSerializer.Deserialize<HistoryPatchDocument>(
+            File.ReadAllText(ProjectHistoryPatchCodec.ResolveAbsolutePath(storage.HistoryRoot, n1.RelativePath)),
+            ProjectPersistenceService.Options)!;
+        Assert.IsTrue(patchDoc.Forward.Any(op => op.Op == HistoryPatchOpKinds.AddClip && op.ClipId == newClipId && op.Clip?.Name == "AddedClip"));
+        Assert.IsNotNull(patchDoc.BeforeValues);
+        Assert.IsTrue(patchDoc.BeforeValues.Any(op => op.Op == HistoryPatchOpKinds.RemoveClip && op.ClipId == newClipId));
+
         var materialized = history.MaterializeState(n1.Id, useCache: false);
         Assert.IsTrue(materialized.Timeline.Clips.Any(c => c.Id == newClipId && c.Name == "AddedClip"));
 
-        // Applying an unsupported "upsert_clip" op must fail.
+        var rolledBack = history.MaterializeState(n0.Id, currentId: n1.Id, currentState: materialized, useCache: false);
+        Assert.IsFalse(rolledBack.Timeline.Clips.Any(c => c.Id == newClipId));
+
+        // Applying an unsupported "upsert_clip" op or duplicating an existing clip via add_clip must fail.
         Assert.ThrowsExactly<InvalidDataException>(() =>
             ProjectHistoryPatchCodec.ApplyOps(s0.DeepClone(), [new HistoryPatchOp { Op = "upsert_clip" }]));
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            ProjectHistoryPatchCodec.ApplyOps(s0.DeepClone(), [new HistoryPatchOp { Op = HistoryPatchOpKinds.AddClip, ClipId = s0.Timeline.Clips[0].Id, Clip = s0.Timeline.Clips[0] }]));
 
         history.ReleaseDatabase();
     }
@@ -1261,6 +1284,393 @@ public sealed class ProjectHistoryServiceTests
         Assert.IsTrue(patchDetail.HasBeforeValues);
         Assert.IsTrue(patchDetail.PatchOperations.Any(op =>
             op.Op == HistoryPatchOpKinds.RenameClip && op.Summary.Contains("ClipB", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task SetupClipGeometryUpdatesAllGeometryFieldsInSinglePatchAndKeepsLegacyOpsCompatible()
+    {
+        using var dir = new TempDir();
+        var projectRoot = CreateMinimalProject(dir.Path);
+        await using var host = new EditingServerHost(projectRoot, Path.Combine(dir.Path, "userdata"));
+        await using var client = host.ConnectGui("tester");
+
+        await client.OpenProjectAsync(new() { ProjectRoot = projectRoot, HistoryMemoryCacheCapacity = 0 });
+
+        var clipId = Guid.CreateVersion7();
+        var initialState = await client.GetProjectStateAsync();
+        var draft0 = ProjectPersistenceService.Decode<DraftStructureJSON>(initialState.TimelineJson);
+        draft0.Clips =
+        [
+            new ClipDraftDTO
+            {
+                Id = clipId,
+                Name = "GeoClip",
+                Duration = 60,
+                StartingX = 1,
+                StartingY = 2,
+                TargetX = 10,
+                TargetY = 20,
+                TargetWidth = 640,
+                TargetHeight = 360,
+                Rotation = 15f,
+                Opacity = 0.8f
+            }
+        ];
+        draft0.Duration = 60;
+        await client.SaveProjectAsync(new()
+        {
+            State = new()
+            {
+                ProjectJson = initialState.ProjectJson,
+                TimelineJson = ProjectPersistenceService.Encode(draft0),
+                AssetsJson = initialState.AssetsJson,
+                Change = new() { ChangeReason = "seed" }
+            },
+            NoSlot = false
+        });
+
+        var beforeGeo = await client.GetProjectStateAsync();
+        var geoResp = await client.ExecuteProjectEditAsync(new()
+        {
+            Kind = ProjectEditKind.SetupClipGeometry,
+            ParametersJson = JsonSerializer.Serialize(new
+            {
+                ClipId = clipId,
+                StartingX = 12,
+                StartingY = 24,
+                XPixels = 100,
+                YPixels = 200,
+                WidthPixels = 1280,
+                HeightPixels = 720,
+                RotationDegrees = 45f,
+                Opacity = 0.5f
+            }),
+            Tracks = [0],
+            SessionId = beforeGeo.Version.SessionId,
+            ExpectedRevision = beforeGeo.Version.Revision
+        });
+
+        var historyRoot = Path.Combine(projectRoot, ProjectHistoryService.HistoryDirectoryName);
+        using var db = new ProjectHistoryIndexDatabase(historyRoot, readOnly: true);
+        var geoNode = db.GetNode(geoResp.State.Version.SnapshotId)!;
+        Assert.AreEqual(HistoryNodeKinds.Patch, geoNode.Kind);
+        var geoDoc = JsonSerializer.Deserialize<HistoryPatchDocument>(
+            File.ReadAllText(ProjectHistoryPatchCodec.ResolveAbsolutePath(historyRoot, geoNode.RelativePath)),
+            ProjectPersistenceService.Options)!;
+        Assert.AreEqual("ExecuteProjectEdit.SetupClipGeometry", geoDoc.RpcOperation);
+        var fwd = geoDoc.Forward.Single(op => op.Op == HistoryPatchOpKinds.ClipGeometry);
+        Assert.AreEqual(12, fwd.StartingX);
+        Assert.AreEqual(24, fwd.StartingY);
+        Assert.AreEqual(100, fwd.XPixels);
+        Assert.AreEqual(200, fwd.YPixels);
+        Assert.AreEqual(1280, fwd.WidthPixels);
+        Assert.AreEqual(720, fwd.HeightPixels);
+        Assert.AreEqual(45f, fwd.Rotation);
+        Assert.AreEqual(0.5f, fwd.Opacity);
+        Assert.IsNotNull(geoDoc.BeforeValues);
+        var bwd = geoDoc.BeforeValues.Single(op => op.Op == HistoryPatchOpKinds.ClipGeometry);
+        Assert.AreEqual(1, bwd.StartingX);
+        Assert.AreEqual(2, bwd.StartingY);
+        Assert.AreEqual(10, bwd.XPixels);
+        Assert.AreEqual(20, bwd.YPixels);
+        Assert.AreEqual(640, bwd.WidthPixels);
+        Assert.AreEqual(360, bwd.HeightPixels);
+        Assert.AreEqual(15f, bwd.Rotation);
+        Assert.AreEqual(0.8f, bwd.Opacity);
+
+        // Undo & Redo round-trip
+        await client.UndoAsync();
+        var afterUndo = ProjectPersistenceService.Decode<DraftStructureJSON>((await client.GetProjectStateAsync()).TimelineJson).Clips[0];
+        Assert.AreEqual(1, afterUndo.StartingX);
+        Assert.AreEqual(2, afterUndo.StartingY);
+        Assert.AreEqual(10, afterUndo.TargetX);
+        Assert.AreEqual(20, afterUndo.TargetY);
+        Assert.AreEqual(640, afterUndo.TargetWidth);
+        Assert.AreEqual(360, afterUndo.TargetHeight);
+        Assert.AreEqual(15f, afterUndo.Rotation);
+        Assert.AreEqual(0.8f, afterUndo.Opacity);
+
+        await client.RedoAsync();
+        var afterRedo = ProjectPersistenceService.Decode<DraftStructureJSON>((await client.GetProjectStateAsync()).TimelineJson).Clips[0];
+        Assert.AreEqual(12, afterRedo.StartingX);
+        Assert.AreEqual(24, afterRedo.StartingY);
+        Assert.AreEqual(100, afterRedo.TargetX);
+        Assert.AreEqual(200, afterRedo.TargetY);
+        Assert.AreEqual(1280, afterRedo.TargetWidth);
+        Assert.AreEqual(720, afterRedo.TargetHeight);
+        Assert.AreEqual(45f, afterRedo.Rotation);
+        Assert.AreEqual(0.5f, afterRedo.Opacity);
+
+        // Strict validation: WidthPixels / HeightPixels must be > 0
+        Assert.ThrowsExactly<ArgumentException>(() =>
+            TimelineEditing.SetupGeometry(afterRedo, JsonSerializer.SerializeToElement(new { WidthPixels = 0 })));
+        Assert.ThrowsExactly<ArgumentException>(() =>
+            TimelineEditing.SetupGeometry(afterRedo, JsonSerializer.SerializeToElement(new { TargetHeight = -10 })));
+
+        // Legacy RPC (SetClipPosition) still works and emits clip_geometry
+        var beforeLegacyRpc = await client.GetProjectStateAsync();
+        var legacyResp = await client.ExecuteProjectEditAsync(new()
+        {
+            Kind = ProjectEditKind.SetClipPosition,
+            ParametersJson = JsonSerializer.Serialize(new { ClipId = clipId, XPixels = 321, YPixels = 654 }),
+            Tracks = [0],
+            SessionId = beforeLegacyRpc.Version.SessionId,
+            ExpectedRevision = beforeLegacyRpc.Version.Revision
+        });
+        var legacyNode = db.GetNode(legacyResp.State.Version.SnapshotId)!;
+        Assert.AreEqual(HistoryNodeKinds.Patch, legacyNode.Kind);
+        var legacyClip = ProjectPersistenceService.Decode<DraftStructureJSON>(legacyResp.State.TimelineJson).Clips[0];
+        Assert.AreEqual(321, legacyClip.TargetX);
+        Assert.AreEqual(654, legacyClip.TargetY);
+
+        // Legacy patch ops replay cleanly via ApplyOps
+        var replayState = MakeState("geo");
+        var replayClipId = replayState.Timeline.Clips[0].Id;
+        ProjectHistoryPatchCodec.ApplyOps(replayState,
+        [
+            new HistoryPatchOp { Op = HistoryPatchOpKinds.SetClipPosition, ClipId = replayClipId, XPixels = 55, YPixels = 66 },
+            new HistoryPatchOp { Op = HistoryPatchOpKinds.SetClipSize, ClipId = replayClipId, WidthPixels = 800, HeightPixels = 600 },
+            new HistoryPatchOp { Op = HistoryPatchOpKinds.SetClipRotation, ClipId = replayClipId, Rotation = 90f },
+            new HistoryPatchOp { Op = HistoryPatchOpKinds.SetClipOpacity, ClipId = replayClipId, Opacity = 0.25f }
+        ]);
+        var replayed = replayState.Timeline.Clips[0];
+        Assert.AreEqual(55, replayed.TargetX);
+        Assert.AreEqual(66, replayed.TargetY);
+        Assert.AreEqual(800, replayed.TargetWidth);
+        Assert.AreEqual(600, replayed.TargetHeight);
+        Assert.AreEqual(90f, replayed.Rotation);
+        Assert.AreEqual(0.25f, replayed.Opacity);
+    }
+
+    [TestMethod]
+    public async Task SetClipMetadataAndBindedSoundTrackProduceReversiblePatches()
+    {
+        using var dir = new TempDir();
+        var projectRoot = CreateMinimalProject(dir.Path);
+        await using var host = new EditingServerHost(projectRoot, Path.Combine(dir.Path, "userdata"));
+        await using var client = host.ConnectGui("tester");
+
+        await client.OpenProjectAsync(new() { ProjectRoot = projectRoot, HistoryMemoryCacheCapacity = 0 });
+
+        var clipId = Guid.CreateVersion7();
+        var initialState = await client.GetProjectStateAsync();
+        var draft0 = ProjectPersistenceService.Decode<DraftStructureJSON>(initialState.TimelineJson);
+        draft0.Clips =
+        [
+            new ClipDraftDTO
+            {
+                Id = clipId,
+                Name = "MetaClip",
+                Duration = 60,
+                BindedSoundTrack = "",
+                MetaData = new Dictionary<string, object> { ["Text"] = "Hello", ["FontSize"] = 24 }
+            }
+        ];
+        draft0.Duration = 60;
+        await client.SaveProjectAsync(new()
+        {
+            State = new()
+            {
+                ProjectJson = initialState.ProjectJson,
+                TimelineJson = ProjectPersistenceService.Encode(draft0),
+                AssetsJson = initialState.AssetsJson,
+                Change = new() { ChangeReason = "seed" }
+            },
+            NoSlot = false
+        });
+
+        var historyRoot = Path.Combine(projectRoot, ProjectHistoryService.HistoryDirectoryName);
+        using var db = new ProjectHistoryIndexDatabase(historyRoot, readOnly: true);
+
+        // 1. BindedSoundTrack RPC -> set_clip_binded_soundtrack patch
+        var s1 = await client.GetProjectStateAsync();
+        var bindResp = await client.ExecuteProjectEditAsync(new()
+        {
+            Kind = ProjectEditKind.SetClipBindedSoundTrack,
+            ParametersJson = JsonSerializer.Serialize(new { ClipId = clipId, BindedSoundTrack = "st-audio-1" }),
+            Tracks = [0],
+            SessionId = s1.Version.SessionId,
+            ExpectedRevision = s1.Version.Revision
+        });
+        var bindNode = db.GetNode(bindResp.State.Version.SnapshotId)!;
+        Assert.AreEqual(HistoryNodeKinds.Patch, bindNode.Kind);
+        var bindDoc = JsonSerializer.Deserialize<HistoryPatchDocument>(
+            File.ReadAllText(ProjectHistoryPatchCodec.ResolveAbsolutePath(historyRoot, bindNode.RelativePath)),
+            ProjectPersistenceService.Options)!;
+        Assert.AreEqual("ExecuteProjectEdit.SetClipBindedSoundTrack", bindDoc.RpcOperation);
+        Assert.IsTrue(bindDoc.Forward.Any(op => op.Op == HistoryPatchOpKinds.SetClipBindedSoundTrack && op.BindedSoundTrack == "st-audio-1"));
+        Assert.IsNotNull(bindDoc.BeforeValues);
+
+        // 2. MetaData RPC (add, modify, remove) -> set_clip_metadata patch
+        var s2 = await client.GetProjectStateAsync();
+        var metaResp = await client.ExecuteProjectEditAsync(new()
+        {
+            Kind = ProjectEditKind.SetClipMetadata,
+            ParametersJson = JsonSerializer.Serialize(new
+            {
+                ClipId = clipId,
+                Entries = new Dictionary<string, object>
+                {
+                    ["Text"] = "World",
+                    ["Style"] = new { Bold = true, Color = "#FFFFFF" }
+                },
+                RemoveKeys = new[] { "FontSize" }
+            }),
+            Tracks = [0],
+            SessionId = s2.Version.SessionId,
+            ExpectedRevision = s2.Version.Revision
+        });
+        var metaNode = db.GetNode(metaResp.State.Version.SnapshotId)!;
+        Assert.AreEqual(HistoryNodeKinds.Patch, metaNode.Kind);
+        var metaDoc = JsonSerializer.Deserialize<HistoryPatchDocument>(
+            File.ReadAllText(ProjectHistoryPatchCodec.ResolveAbsolutePath(historyRoot, metaNode.RelativePath)),
+            ProjectPersistenceService.Options)!;
+        Assert.AreEqual("ExecuteProjectEdit.SetClipMetadata", metaDoc.RpcOperation);
+        Assert.IsTrue(metaDoc.Forward.Any(op => op.Op == HistoryPatchOpKinds.SetClipMetadata && op.FieldId == "Text"));
+        Assert.IsTrue(metaDoc.Forward.Any(op => op.Op == HistoryPatchOpKinds.SetClipMetadata && op.FieldId == "Style"));
+        Assert.IsTrue(metaDoc.Forward.Any(op => op.Op == HistoryPatchOpKinds.SetClipMetadata && op.FieldId == "FontSize" && op.Removed == true));
+        Assert.IsNotNull(metaDoc.BeforeValues);
+
+        // Undo MetaData -> restores Hello + FontSize=24 and removes Style
+        await client.UndoAsync();
+        var afterUndoMeta = ProjectPersistenceService.Decode<DraftStructureJSON>((await client.GetProjectStateAsync()).TimelineJson).Clips[0];
+        Assert.AreEqual("st-audio-1", afterUndoMeta.BindedSoundTrack);
+        Assert.AreEqual("Hello", ((JsonElement)afterUndoMeta.MetaData!["Text"]).GetString());
+        Assert.AreEqual(24, ((JsonElement)afterUndoMeta.MetaData["FontSize"]).GetInt32());
+        Assert.IsFalse(afterUndoMeta.MetaData.ContainsKey("Style"));
+
+        // Undo BindedSoundTrack -> restores ""
+        await client.UndoAsync();
+        var afterUndoBind = ProjectPersistenceService.Decode<DraftStructureJSON>((await client.GetProjectStateAsync()).TimelineJson).Clips[0];
+        Assert.AreEqual("", afterUndoBind.BindedSoundTrack);
+
+        // Redo both
+        await client.RedoAsync();
+        await client.RedoAsync();
+        var afterRedo = ProjectPersistenceService.Decode<DraftStructureJSON>((await client.GetProjectStateAsync()).TimelineJson).Clips[0];
+        Assert.AreEqual("st-audio-1", afterRedo.BindedSoundTrack);
+        Assert.AreEqual("World", ((JsonElement)afterRedo.MetaData!["Text"]).GetString());
+        Assert.IsFalse(afterRedo.MetaData.ContainsKey("FontSize"));
+        Assert.IsTrue(((JsonElement)afterRedo.MetaData["Style"]).GetProperty("Bold").GetBoolean());
+    }
+
+    [TestMethod]
+    public async Task EffectProvidersReorderAndCombinedMutationsProduceReversiblePatches()
+    {
+        using var dir = new TempDir();
+        var projectRoot = CreateMinimalProject(dir.Path);
+        await using var host = new EditingServerHost(projectRoot, Path.Combine(dir.Path, "userdata"));
+        await using var client = host.ConnectGui("tester");
+
+        await client.OpenProjectAsync(new() { ProjectRoot = projectRoot, HistoryMemoryCacheCapacity = 0 });
+
+        var clipId = Guid.CreateVersion7();
+        var p1 = Guid.CreateVersion7();
+        var p2 = Guid.CreateVersion7();
+        var p3 = Guid.CreateVersion7();
+        var p4 = Guid.CreateVersion7();
+        var p5 = Guid.CreateVersion7();
+
+        EffectProviderJSONStructure MakeProvider(Guid id, string name, bool enabled = true, Dictionary<string, object>? fields = null) => new()
+        {
+            Id = id,
+            TypeName = "TestEffect",
+            FromPlugin = "TestPlugin",
+            Name = name,
+            Enabled = enabled,
+            AnchorsBindingState = new(),
+            StaticFields = fields
+        };
+
+        var initialState = await client.GetProjectStateAsync();
+        var draft0 = ProjectPersistenceService.Decode<DraftStructureJSON>(initialState.TimelineJson);
+        draft0.Clips =
+        [
+            new ClipDraftDTO
+            {
+                Id = clipId,
+                Name = "FxClip",
+                Duration = 60,
+                EffectProviders =
+                [
+                    MakeProvider(p1, "P1", fields: new() { ["Strength"] = 1.0 }),
+                    MakeProvider(p2, "P2"),
+                    MakeProvider(p3, "P3"),
+                    MakeProvider(p4, "P4")
+                ]
+            }
+        ];
+        draft0.Duration = 60;
+        await client.SaveProjectAsync(new()
+        {
+            State = new()
+            {
+                ProjectJson = initialState.ProjectJson,
+                TimelineJson = ProjectPersistenceService.Encode(draft0),
+                AssetsJson = initialState.AssetsJson,
+                Change = new() { ChangeReason = "seed" }
+            },
+            NoSlot = false
+        });
+
+        var historyRoot = Path.Combine(projectRoot, ProjectHistoryService.HistoryDirectoryName);
+        using var db = new ProjectHistoryIndexDatabase(historyRoot, readOnly: true);
+
+        // 1. Reorder RPC -> reorder_clip_effect_providers patch
+        var s1 = await client.GetProjectStateAsync();
+        var reorderResp = await client.ExecuteProjectEditAsync(new()
+        {
+            Kind = ProjectEditKind.ReorderClipEffectProviders,
+            ParametersJson = JsonSerializer.Serialize(new { ClipId = clipId, ProviderOrder = new[] { p4, p2, p1, p3 } }),
+            Tracks = [0],
+            SessionId = s1.Version.SessionId,
+            ExpectedRevision = s1.Version.Revision
+        });
+        var reorderNode = db.GetNode(reorderResp.State.Version.SnapshotId)!;
+        Assert.AreEqual(HistoryNodeKinds.Patch, reorderNode.Kind);
+        var reorderDoc = JsonSerializer.Deserialize<HistoryPatchDocument>(
+            File.ReadAllText(ProjectHistoryPatchCodec.ResolveAbsolutePath(historyRoot, reorderNode.RelativePath)),
+            ProjectPersistenceService.Options)!;
+        Assert.AreEqual("ExecuteProjectEdit.ReorderClipEffectProviders", reorderDoc.RpcOperation);
+        Assert.IsTrue(reorderDoc.Forward.Any(op => op.Op == HistoryPatchOpKinds.ReorderClipEffectProviders));
+        Assert.IsNotNull(reorderDoc.BeforeValues);
+
+        await client.UndoAsync();
+        var afterUndoOrder = ProjectPersistenceService.Decode<DraftStructureJSON>((await client.GetProjectStateAsync()).TimelineJson)
+            .Clips[0].EffectProviders!.Select(p => p.Id).ToArray();
+        CollectionAssert.AreEqual(new[] { p1, p2, p3, p4 }, afterUndoOrder);
+
+        // 2. Combined multi-remove (indices 1 & 2: p2 & p3), add (p5), update (p1), reorder ([p4, p5, p1]) + null/empty StaticFields
+        var beforeState = MakeState("fx");
+        beforeState.Timeline.Clips[0].EffectProviders =
+        [
+            MakeProvider(p1, "P1", enabled: true, fields: new() { ["Strength"] = 1.0 }),
+            MakeProvider(p2, "P2"),
+            MakeProvider(p3, "P3"),
+            MakeProvider(p4, "P4", fields: null)
+        ];
+        var afterState = beforeState.DeepClone();
+        afterState.Timeline.Clips[0].EffectProviders =
+        [
+            MakeProvider(p4, "P4", fields: new()),
+            MakeProvider(p5, "P5"),
+            MakeProvider(p1, "P1-Updated", enabled: false, fields: null)
+        ];
+
+        var patch = ProjectHistoryPatchCodec.BuildPatch(beforeState, afterState);
+        Assert.IsTrue(patch.HasChanges);
+        Assert.IsTrue(patch.CanPatch, "Combined EffectProviders add/remove/update/reorder should be patchable.");
+        Assert.IsNotNull(patch.BeforeValues, "Combined EffectProviders patch should be reversible.");
+
+        var forwardReplay = beforeState.DeepClone();
+        ProjectHistoryPatchCodec.ApplyOps(forwardReplay, patch.Forward);
+        Assert.IsFalse(ProjectHistoryPatchCodec.HasStateChanges(forwardReplay, afterState));
+        CollectionAssert.AreEqual(new[] { p4, p5, p1 }, forwardReplay.Timeline.Clips[0].EffectProviders!.Select(p => p.Id).ToArray());
+
+        var reverseReplay = afterState.DeepClone();
+        ProjectHistoryPatchCodec.ApplyOps(reverseReplay, patch.BeforeValues);
+        Assert.IsFalse(ProjectHistoryPatchCodec.HasStateChanges(reverseReplay, beforeState));
+        CollectionAssert.AreEqual(new[] { p1, p2, p3, p4 }, reverseReplay.Timeline.Clips[0].EffectProviders!.Select(p => p.Id).ToArray());
     }
 
     private static string CreateMinimalProject(string parentDir)

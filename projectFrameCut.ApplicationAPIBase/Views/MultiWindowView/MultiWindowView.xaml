@@ -16,6 +16,15 @@
     <!-- MDI Container Area (Row 0).
          Children added here (MultiWindowItems) will float over this background. -->
 
+    <!-- Optional Empty State Placeholder — shown when no windows are open -->
+    <ContentView x:Name="EmptyContentHost"
+                 AutomationId="MultiWindowView_EmptyContentHost"
+                 Grid.Row="0"
+                 IsVisible="False"
+                 ZIndex="-1"
+                 HorizontalOptions="Fill"
+                 VerticalOptions="Fill" />
+
     <!-- Snap Preview Overlay (only covers MDI area) -->
     <Border x:Name="SnapPreviewOverlay"
             AutomationId="MultiWindowView_SnapPreviewOverlay"

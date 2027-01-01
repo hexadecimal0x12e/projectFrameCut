@@ -33,6 +33,15 @@ public sealed class ProjectResourceClient(EditingClient editing) : IProjectResou
             Operation = ProjectResourceOperation.Mutate, Scope = scope, Json = ProjectResourceJson.Encode(mutation)
         }, ct).ConfigureAwait(false)).Json);
 
+    /// <summary>Links a resource from the server's global library into the current project library without copying files.</summary>
+    public Task<ProjectResourceLibraryInfo> LinkFromGlobalAsync(Guid id, long expectedRevision = 0, CancellationToken ct = default)
+        => MutateAsync("project", new()
+        {
+            Action = "linkFromGlobal",
+            Id = id,
+            ExpectedRevision = expectedRevision
+        }, ct);
+
     /// <summary>Scans the fixed category folders of the library and registers every resource folder it finds.</summary>
     public async Task<ProjectResourceScanResult> ScanAsync(string scope, CancellationToken ct = default)
         => ProjectResourceJson.Decode<ProjectResourceScanResult>((await SendAsync(new()
@@ -137,6 +146,63 @@ public sealed class ProjectResourceClient(EditingClient editing) : IProjectResou
             Operation = ProjectResourceOperation.SetPreview, Scope = scope, Id = id.ToString(), Content = png
         }, ct).ConfigureAwait(false);
     }
+
+    public async Task<ResourceHistoryStatus> GetHistoryStatusAsync(string scope, CancellationToken ct = default)
+        => ProjectResourceJson.Decode<ResourceHistoryStatus>((await SendAsync(new()
+        {
+            Operation = ProjectResourceOperation.GetHistoryStatus, Scope = scope
+        }, ct).ConfigureAwait(false)).Json);
+
+    public async Task<ResourceHistoryStatus> SetHistoryEnabledAsync(string scope, bool enabled, bool deleteData = false, CancellationToken ct = default)
+        => ProjectResourceJson.Decode<ResourceHistoryStatus>((await SendAsync(new()
+        {
+            Operation = ProjectResourceOperation.SetHistoryEnabled, Scope = scope,
+            Json = ProjectResourceJson.Encode(new SetResourceHistoryEnabledRequest { Enabled = enabled, DeleteData = deleteData })
+        }, ct).ConfigureAwait(false)).Json);
+
+    public async Task<ResourceHistoryGraph> ReadHistoryAsync(string scope, CancellationToken ct = default)
+        => ProjectResourceJson.Decode<ResourceHistoryGraph>((await SendAsync(new()
+        {
+            Operation = ProjectResourceOperation.ReadHistory, Scope = scope
+        }, ct).ConfigureAwait(false)).Json);
+
+    public async Task<ResourceHistoryStatus> RestoreHistoryAsync(string scope, Guid nodeId, CancellationToken ct = default)
+        => ProjectResourceJson.Decode<ResourceHistoryStatus>((await SendAsync(new()
+        {
+            Operation = ProjectResourceOperation.RestoreHistory, Scope = scope, Id = nodeId.ToString("D")
+        }, ct).ConfigureAwait(false)).Json);
+
+    public async Task<ResourceHistoryStatus> UndoHistoryAsync(string scope, CancellationToken ct = default)
+        => ProjectResourceJson.Decode<ResourceHistoryStatus>((await SendAsync(new()
+        {
+            Operation = ProjectResourceOperation.UndoHistory, Scope = scope
+        }, ct).ConfigureAwait(false)).Json);
+
+    public async Task<ResourceHistoryStatus> RedoHistoryAsync(string scope, CancellationToken ct = default)
+        => ProjectResourceJson.Decode<ResourceHistoryStatus>((await SendAsync(new()
+        {
+            Operation = ProjectResourceOperation.RedoHistory, Scope = scope
+        }, ct).ConfigureAwait(false)).Json);
+
+    public async Task<ResourceHistoryStatus> DeleteHistoryNodesAsync(string scope, IReadOnlyCollection<Guid> nodeIds, CancellationToken ct = default)
+        => ProjectResourceJson.Decode<ResourceHistoryStatus>((await SendAsync(new()
+        {
+            Operation = ProjectResourceOperation.DeleteHistoryNodes, Scope = scope,
+            Json = ProjectResourceJson.Encode(new DeleteResourceHistoryNodesRequest { NodeIds = [.. nodeIds] })
+        }, ct).ConfigureAwait(false)).Json);
+
+    public async Task<ResourceHistoryStatus> ClearHistoryAsync(string scope, bool disableAfterClear = false, CancellationToken ct = default)
+        => ProjectResourceJson.Decode<ResourceHistoryStatus>((await SendAsync(new()
+        {
+            Operation = ProjectResourceOperation.ClearHistory, Scope = scope,
+            Json = ProjectResourceJson.Encode(new ClearResourceHistoryRequest { DisableAfterClear = disableAfterClear })
+        }, ct).ConfigureAwait(false)).Json);
+
+    public async Task<ResourceHistoryGcResult> CollectHistoryGarbageAsync(string scope, CancellationToken ct = default)
+        => ProjectResourceJson.Decode<ResourceHistoryGcResult>((await SendAsync(new()
+        {
+            Operation = ProjectResourceOperation.CollectHistoryGarbage, Scope = scope
+        }, ct).ConfigureAwait(false)).Json);
 
     public static byte[] BuildPackage(string kind, int payloadSchema, string name, string description,
         IReadOnlyDictionary<string, byte[]> files)

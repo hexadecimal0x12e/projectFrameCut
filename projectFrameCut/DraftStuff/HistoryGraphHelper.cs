@@ -25,6 +25,8 @@ public sealed class HistoryGraphNode
     public string RpcOperation { get; init; } = string.Empty;
     public string SnapshotReason { get; init; } = string.Empty;
     public int ResourceCount { get; init; }
+    public Guid ResourceHistoryNodeId { get; init; }
+    public Guid MappedProjectNodeId { get; init; }
 
     [JsonIgnore]
     public Guid NextSnapshotID => NextSnapshotIDs?.FirstOrDefault() ?? Guid.Empty;
@@ -200,7 +202,8 @@ internal static class HistoryGraphDataBuilder
             SnapshotID = n.SnapshotId, PreviousSnapshotID = n.PreviousSnapshotId, NextSnapshotIDs = n.NextSnapshotIds,
             SavedAt = n.SavedAtUtc == default ? default : n.SavedAtUtc.ToLocalTime(), ChangeReason = n.ChangeReason, DetailedChangeReason = n.DetailedChangeReason, ChangedByUserDisplayName = n.ChangedBy,
             ChangedByUser = n.ChangedByUserId, IsCurrentSnapshot = n.IsCurrentSnapshot, IsHead = n.NextSnapshotIds.Count == 0,
-            NodeKind = n.NodeKind, RpcDomain = n.RpcDomain, RpcOperation = n.RpcOperation, SnapshotReason = n.SnapshotReason, ResourceCount = n.ResourceCount
+            NodeKind = n.NodeKind, RpcDomain = n.RpcDomain, RpcOperation = n.RpcOperation, SnapshotReason = n.SnapshotReason, ResourceCount = n.ResourceCount,
+            ResourceHistoryNodeId = n.ResourceHistoryNodeId, MappedProjectNodeId = n.MappedProjectNodeId
         }).ToList(), response.Edges.Select(e => new HistoryGraphEdge
         {
             FromSnapshotID = e.From, ToSnapshotID = e.To, IsCurrentPath = e.IsCurrentPath

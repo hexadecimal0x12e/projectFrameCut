@@ -2,6 +2,7 @@ using projectFrameCut.Editing;
 using projectFrameCut.Render.Contracts;
 using projectFrameCut.Render.RPCProtocol;
 using projectFrameCut.Rpc;
+using projectFrameCut.Setting.SettingManager;
 using projectFrameCut.Shared;
 using static projectFrameCut.Editing.ProjectManagementService;
 
@@ -64,6 +65,9 @@ internal static class LocalDaemonHost
                         userDataRoot, appDataRoot, allowed, ffmpegRoot, token, allowLocalFiles: true),
                     message => Logger.Log(message), exposeLocalAccess: true);
                 await using var dispatcher = new DaemonDispatcher(sessions, descriptor, lifetime.Cancel, projectsRoot, lifetime.Token);
+#if DEBUG && WINDOWS
+                using var deploymentWatcher = DebugDeploymentShutdownWatcher.TryCreate(lifetime.Cancel);
+#endif
                 if (hostProcessId is > 0) await dispatcher.SetHostProcessAsync(hostProcessId.Value, null, "", "").ConfigureAwait(false);
                 Logger.Log($"Local daemon {descriptor.ServerId:D} started.");
                 try
@@ -126,6 +130,25 @@ internal static class LocalDaemonHost
         return 0;
     }
 
+    private static bool IsForcedExitCode(int exitCode)
+    {
+        var code = unchecked((uint)exitCode);
+        if (OperatingSystem.IsWindows())
+        {
+            return code is 0xFFFFFFFFu // TerminateProcess / Process.Kill / Task Manager End Task
+                or 0xC000013Au // STATUS_CONTROL_C_EXIT (Ctrl+C / console close)
+                or 0x40010004u // DBG_TERMINATE_PROCESS (debugger stop)
+                or 0x40010003u; // DBG_TERMINATE_THREAD
+        }
+
+        // POSIX signal exit codes (128 + signal)
+        return code is 0xFFFFFFFFu
+            or 129u // SIGHUP
+            or 130u // SIGINT
+            or 137u // SIGKILL
+            or 143u; // SIGTERM
+    }
+
     private static async Task WatchHostProcessAsync(int hostProcessId, DaemonDispatcher dispatcher, CancellationToken ct)
     {
         try
@@ -134,10 +157,31 @@ internal static class LocalDaemonHost
             await host.WaitForExitAsync(ct).ConfigureAwait(false);
             var exitCode = host.ExitCode;
             var restartTarget = dispatcher.RestartTarget;
+            var crashRestartDisabled = dispatcher.CrashRestartDisabled
+                || SettingsManager.IsBoolSettingTrue("General_NoRebootAfterCrash");
             await dispatcher.CloseHostSessionsAsync().ConfigureAwait(false);
-            if (exitCode == 0 || exitCode == -1)
+            if (IsForcedExitCode(exitCode))
+            {
+                if (crashRestartDisabled)
+                {
+                    Logger.Log($"GUI host {hostProcessId} was forcefully terminated (exit code 0x{unchecked((uint)exitCode):X8}) and crash auto-restart is disabled; shutting down local daemon.");
+                    dispatcher.RequestShutdown();
+                    return;
+                }
+
+                Logger.Log($"GUI host {hostProcessId} exited with code 0x{unchecked((uint)exitCode):X8}; skipping crash restart.");
+                return;
+            }
+
+            if (exitCode == 0)
             {
                 Logger.Log($"GUI host {hostProcessId} exited with code {exitCode}; skipping crash restart.");
+                return;
+            }
+
+            if (crashRestartDisabled)
+            {
+                Logger.Log($"GUI host {hostProcessId} exited with code 0x{unchecked((uint)exitCode):X8}; crash auto-restart is disabled.");
                 return;
             }
 
@@ -189,9 +233,21 @@ internal static class LocalDaemonHost
         private Task _hostMonitorTask = Task.CompletedTask;
         private int _hostProcessId;
         private bool _hostSessionsClosing;
+        private bool _crashRestartDisabled;
         private string? _restartProjectIdentifier;
         private string _appUserModelId = "";
         private string _executablePath = "";
+
+        public bool CrashRestartDisabled
+        {
+            get { lock (_projectGate) return _crashRestartDisabled; }
+        }
+
+        public void RequestShutdown()
+        {
+            try { shutdown(); }
+            catch (ObjectDisposedException) { }
+        }
 
         public (string? Identifier, string AppUserModelId, string ExecutablePath) RestartTarget
         {
@@ -234,7 +290,7 @@ internal static class LocalDaemonHost
         }
 
         public async Task SetHostProcessAsync(int processId, string? projectIdentifier, string appUserModelId, string executablePath,
-            bool clearProjectIdentifier = false)
+            bool clearProjectIdentifier = false, bool crashRestartDisabled = false)
         {
             if (processId < 0) throw new ArgumentOutOfRangeException(nameof(processId));
             await _hostMonitorGate.WaitAsync(lifetimeToken).ConfigureAwait(false);
@@ -266,6 +322,7 @@ internal static class LocalDaemonHost
                     }
                     if (newHostProcess || !string.IsNullOrWhiteSpace(appUserModelId)) _appUserModelId = appUserModelId;
                     if (newHostProcess || !string.IsNullOrWhiteSpace(executablePath)) _executablePath = executablePath;
+                    _crashRestartDisabled = crashRestartDisabled;
                     _hostProcessId = processId;
                 }
                 if (processId > 0)
@@ -415,7 +472,7 @@ internal static class LocalDaemonHost
                         var host = RenderRpcSerializer.Deserialize<DaemonHostProcessRequest>(request.Payload);
                         if (host.ProcessId < 0) return Error(request, RenderErrorCode.InvalidRequest, "Host process ID cannot be negative.");
                         await SetHostProcessAsync(host.ProcessId, host.ProjectIdentifier, host.AppUserModelId, host.ExecutablePath,
-                            host.ClearProjectIdentifier).ConfigureAwait(false);
+                            host.ClearProjectIdentifier, host.CrashRestartDisabled).ConfigureAwait(false);
                         return Reply(request, new EmptyResponse());
                     default:
                         return Error(request, RenderErrorCode.Unsupported, "Unsupported daemon operation.");
@@ -457,4 +514,245 @@ internal static class LocalDaemonHost
             Payload = RenderRpcSerializer.Serialize(response),
         };
     }
+
+#if DEBUG && WINDOWS
+    /// <summary>
+    /// Debug-only helper that shuts the local daemon down when Visual Studio or the AppX deployment
+    /// service begins updating the application layout, so loaded binaries do not block deployment.
+    /// </summary>
+    private sealed class DebugDeploymentShutdownWatcher : IDisposable
+    {
+        private const string AppXDeploymentChannel = "Microsoft-Windows-AppXDeploymentServer/Operational";
+        private const string AppXDeploymentQuery =
+            "*[System[(EventID=603 or EventID=607 or EventID=613 or EventID=617 or EventID=628 or EventID=651 or EventID=854 or EventID=855)]]";
+        private const uint EvtSubscribeToFutureEvents = 1;
+        private const int EvtSubscribeActionDeliver = 1;
+        private const uint EvtRenderEventXml = 1;
+
+        private static readonly HashSet<string> DeploymentExtensions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".dll",
+            ".exe",
+            ".pdb",
+            ".pri",
+            ".xbf",
+            ".resw",
+            ".appxrecipe",
+            ".msix",
+            ".appx",
+            ".appxbundle",
+        };
+
+        private static readonly HashSet<string> DeploymentFileNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "AppxManifest.xml",
+            "vs.appxrecipe",
+            "projectFrameCut.deps.json",
+            "projectFrameCut.runtimeconfig.json",
+        };
+
+        private readonly Action _onTriggered;
+        private readonly long _ignoreBeforeTicks;
+        private readonly string? _packageFamilyName;
+        private readonly string? _workersDirectory;
+        private readonly FileSystemWatcher? _fileWatcher;
+        private readonly EvtSubscribeCallback? _eventCallback;
+        private nint _eventSubscription;
+        private int _triggered;
+        private int _disposed;
+
+        private delegate uint EvtSubscribeCallback(int action, nint userContext, nint hEvent);
+
+        [System.Runtime.InteropServices.DllImport("wevtapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        private static extern nint EvtSubscribe(
+            nint session,
+            nint signalEvent,
+            string channelPath,
+            string query,
+            nint bookmark,
+            nint context,
+            EvtSubscribeCallback callback,
+            uint flags);
+
+        [System.Runtime.InteropServices.DllImport("wevtapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+        private static extern bool EvtRender(
+            nint context,
+            nint fragment,
+            uint flags,
+            uint bufferSize,
+            System.Text.StringBuilder? buffer,
+            out uint bufferUsed,
+            out uint propertyCount);
+
+        [System.Runtime.InteropServices.DllImport("wevtapi.dll", SetLastError = true)]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+        private static extern bool EvtClose(nint handle);
+
+        public static DebugDeploymentShutdownWatcher? TryCreate(Action onTriggered)
+        {
+            try
+            {
+                return new DebugDeploymentShutdownWatcher(onTriggered);
+            }
+            catch (Exception ex)
+            {
+                Logger.Log(ex, "DEBUG: Failed to initialize deployment shutdown watcher");
+                return null;
+            }
+        }
+
+        private DebugDeploymentShutdownWatcher(Action onTriggered)
+        {
+            _onTriggered = onTriggered;
+            _ignoreBeforeTicks = Environment.TickCount64 + 1000;
+
+            var assemblyPath = typeof(LocalDaemonHost).Assembly.Location;
+            var layoutDirectory = string.IsNullOrWhiteSpace(assemblyPath)
+                ? null
+                : Path.GetDirectoryName(Path.GetFullPath(assemblyPath));
+
+            if (!string.IsNullOrWhiteSpace(layoutDirectory)
+                && Directory.Exists(layoutDirectory)
+                && !IsWindowsAppsDirectory(layoutDirectory))
+            {
+                _workersDirectory = Path.Combine(layoutDirectory, "workers") + Path.DirectorySeparatorChar;
+                _fileWatcher = new FileSystemWatcher(layoutDirectory)
+                {
+                    IncludeSubdirectories = true,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime,
+                };
+                _fileWatcher.Changed += OnFileChanged;
+                _fileWatcher.Created += OnFileChanged;
+                _fileWatcher.Deleted += OnFileChanged;
+                _fileWatcher.Renamed += OnFileRenamed;
+                _fileWatcher.Error += (_, e) => Logger.Log(e.GetException(), "DEBUG: Deployment FileSystemWatcher error");
+                _fileWatcher.EnableRaisingEvents = true;
+                Logger.Log($"DEBUG: Watching layout directory for deployment changes: {layoutDirectory}");
+            }
+
+            if (WinUI.App.IsPackaged())
+            {
+                try
+                {
+                    _packageFamilyName = WinUI.App.GetPackageFamilyName();
+                    if (!string.IsNullOrWhiteSpace(_packageFamilyName))
+                    {
+                        _eventCallback = OnAppXDeploymentEvent;
+                        _eventSubscription = EvtSubscribe(
+                            0,
+                            0,
+                            AppXDeploymentChannel,
+                            AppXDeploymentQuery,
+                            0,
+                            0,
+                            _eventCallback,
+                            EvtSubscribeToFutureEvents);
+                        if (_eventSubscription == 0)
+                        {
+                            var error = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+                            Logger.Log($"DEBUG: Could not subscribe to '{AppXDeploymentChannel}' (Win32 error {error}); relying on file watcher.", "warning");
+                        }
+                        else
+                        {
+                            Logger.Log($"DEBUG: Subscribed to '{AppXDeploymentChannel}' for package '{_packageFamilyName}'.");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log(ex, "DEBUG: Failed to subscribe to AppX deployment event log");
+                }
+            }
+        }
+
+        private static bool IsWindowsAppsDirectory(string path) =>
+            path.Contains($"{Path.DirectorySeparatorChar}WindowsApps{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith($"{Path.DirectorySeparatorChar}WindowsApps", StringComparison.OrdinalIgnoreCase);
+
+        private void OnFileChanged(object sender, FileSystemEventArgs e)
+        {
+            if (Environment.TickCount64 < _ignoreBeforeTicks) return;
+            if (!IsDeploymentRelevantPath(e.FullPath)) return;
+            TriggerShutdown($"Detected layout file {e.ChangeType}: '{e.FullPath}'");
+        }
+
+        private void OnFileRenamed(object sender, RenamedEventArgs e)
+        {
+            if (Environment.TickCount64 < _ignoreBeforeTicks) return;
+            if (!IsDeploymentRelevantPath(e.FullPath) && !IsDeploymentRelevantPath(e.OldFullPath)) return;
+            TriggerShutdown($"Detected layout file rename: '{e.OldFullPath}' -> '{e.FullPath}'");
+        }
+
+        private bool IsDeploymentRelevantPath(string fullPath)
+        {
+            if (string.IsNullOrWhiteSpace(fullPath)) return false;
+            if (_workersDirectory is not null && fullPath.StartsWith(_workersDirectory, StringComparison.OrdinalIgnoreCase))
+                return true;
+            var fileName = Path.GetFileName(fullPath);
+            if (DeploymentFileNames.Contains(fileName)) return true;
+            var extension = Path.GetExtension(fileName);
+            return DeploymentExtensions.Contains(extension);
+        }
+
+        private uint OnAppXDeploymentEvent(int action, nint userContext, nint hEvent)
+        {
+            if (action != EvtSubscribeActionDeliver || hEvent == 0 || Volatile.Read(ref _triggered) != 0)
+                return 0;
+            if (string.IsNullOrWhiteSpace(_packageFamilyName))
+                return 0;
+
+            try
+            {
+                var xml = RenderEventXml(hEvent);
+                if (!string.IsNullOrEmpty(xml) && xml.Contains(_packageFamilyName, StringComparison.OrdinalIgnoreCase))
+                {
+                    TriggerShutdown($"Detected AppX deployment event for '{_packageFamilyName}'");
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Log(ex, "DEBUG: Failed to inspect AppX deployment event");
+            }
+            return 0;
+        }
+
+        private static string? RenderEventXml(nint hEvent)
+        {
+            EvtRender(0, hEvent, EvtRenderEventXml, 0, null, out var bufferUsed, out _);
+            if (bufferUsed == 0 || bufferUsed > 256 * 1024) return null;
+            var buffer = new System.Text.StringBuilder((int)(bufferUsed / sizeof(char)) + 1);
+            return EvtRender(0, hEvent, EvtRenderEventXml, bufferUsed, buffer, out _, out _)
+                ? buffer.ToString()
+                : null;
+        }
+
+        private void TriggerShutdown(string reason)
+        {
+            if (Volatile.Read(ref _disposed) != 0) return;
+            if (Interlocked.Exchange(ref _triggered, 1) != 0) return;
+            Logger.Log($"DEBUG: {reason}; shutting down local daemon to release deployment file locks.");
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try { _onTriggered(); }
+                catch (Exception ex) { Logger.Log(ex, "DEBUG: Trigger local daemon shutdown failed"); }
+            });
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            if (_fileWatcher is not null)
+            {
+                _fileWatcher.EnableRaisingEvents = false;
+                _fileWatcher.Dispose();
+            }
+            var subscription = Interlocked.Exchange(ref _eventSubscription, 0);
+            if (subscription != 0)
+            {
+                EvtClose(subscription);
+            }
+        }
+    }
+#endif
 }

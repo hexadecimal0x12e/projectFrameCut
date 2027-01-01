@@ -269,7 +269,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
 
         if (_resources is not null && !needsMigration)
         {
-            _resources.BindProject(root, history, _readOnly, FlushPendingSaveIfNeededAsync, CommitResourceHistoryAsync);
+            _resources.BindProject(root, _readOnly, FlushPendingSaveIfNeededAsync, CommitResourceHistoryAsync);
             if (!_readOnly)
             {
                 try
@@ -376,7 +376,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
                             _legacySlotCount = 0;
                             if (_resources is not null)
                             {
-                                _resources.BindProject(root, history, _readOnly, FlushPendingSaveIfNeededAsync, CommitResourceHistoryAsync);
+                                _resources.BindProject(root, _readOnly, FlushPendingSaveIfNeededAsync, CommitResourceHistoryAsync);
                                 var captured = await _resources.CaptureProjectSnapshotAsync().ConfigureAwait(false);
                                 _lastResources = captured.Resources;
                                 _lastResourceRevision = captured.Revision;
@@ -456,7 +456,7 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
             _migrationTask = null;
             _migrationStatus = new();
         }
-        _resources?.BindProject(null, null, true, null, null);
+        _resources?.BindProject(null, true, null, null);
         _history?.ClearMemoryCache();
         _history?.ReleaseDatabase();
         Sessions.CancelAllTimers();
@@ -1310,23 +1310,60 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         _pendingRpcParams = "";
     }
 
-    private async Task CommitResourceHistoryAsync(ProjectResourceHistoryCommit commit)
+    private async Task CommitResourceHistoryAsync(ResourceHistoryCommitNotification commit)
     {
         if (_storage is null || _readOnly || _needsHistoryMigration || _history?.HasDatabase != true) return;
         _lastResources = commit.Resources.Select(r => r.Clone()).ToList();
         _lastResourceRevision = commit.Revision;
-        _pendingChange = new()
-        {
-            ChangeReason = commit.ChangeReason,
-            Detail = commit.Detail,
-            Operator = (int)ClipChangeOperatorKind.User
-        };
-        await SaveCoreAsync(noSlot: false,
-            rpcDomain: HistoryDomains.Resource,
-            rpcOperation: commit.RpcOperation,
-            rpcParametersSummary: commit.ParametersSummary,
-            additionalResourceVersionRefs: commit.ReferencedVersionIds).ConfigureAwait(false);
-        _pendingChange = null;
+
+        var history = _history!;
+        var draft = ClipLocks.ProjectSnapshotDraft(_draft, null);
+        var parentId = _lastCommittedNodeId != Guid.Empty && history.Exists(_lastCommittedNodeId)
+            ? _lastCommittedNodeId
+            : (draft.SnapshotID != Guid.Empty && history.Exists(draft.SnapshotID) ? draft.SnapshotID : Guid.Empty);
+        var currentState = BuildCurrentMaterializedState(draft);
+        var owner = Sessions.DefaultOwner;
+        var changedByUser = _draft.ChangedByUser != Guid.Empty ? _draft.ChangedByUser : owner.UserId;
+        var changedByUserDisplayName = !string.IsNullOrWhiteSpace(_draft.ChangedByUserDisplayName)
+            ? _draft.ChangedByUserDisplayName
+            : owner.DisplayName ?? string.Empty;
+        var operatorDetailName = !string.IsNullOrWhiteSpace(_draft.OperatorDetailName)
+            ? _draft.OperatorDetailName
+            : changedByUserDisplayName;
+
+        var meta = new HistoryCommitMetadata(
+            ChangeReason: commit.ChangeReason,
+            DetailedChangeReason: commit.Detail,
+            Operator: ClipChangeOperatorKind.User,
+            OperatorDetailName: operatorDetailName,
+            ChangedByUser: changedByUser,
+            ChangedByUserDisplayName: changedByUserDisplayName,
+            RpcDomain: HistoryDomains.Resource,
+            RpcOperation: commit.RpcOperation,
+            RpcParametersSummary: commit.ParametersSummary);
+
+        var node = await history.CommitMappingSnapshotAsync(
+            parentId: parentId,
+            projectNodeId: parentId,
+            resourceHistoryNodeId: commit.ResourceHistoryNodeId,
+            currentState: currentState,
+            metadata: meta,
+            isDirty: true).ConfigureAwait(false);
+
+        _lastCommittedNodeId = node.Id;
+        _lastCommittedState = currentState.DeepClone();
+        _draft.SnapshotID = node.Id;
+        _draft.PreviousSnapshot = node.ParentId;
+        _draft.SavedAt = node.SavedAtLocal;
+        _draft.ChangeReason = meta.ChangeReason;
+        _draft.DetailedChangeReason = meta.DetailedChangeReason;
+        _draft.Operator = meta.Operator;
+        _project.LastSnapshotID = node.Id;
+        _project.NormallyExited = false;
+        _project.LastChanged = DateTime.Now;
+        if (_project.ProjectUniqueId == Guid.Empty) _project.ProjectUniqueId = Guid.NewGuid();
+        _current = ProjectSnapshotStore.CreateRecord(_draft, $"node_{node.Id}", true);
+        await _storage.WriteProjectAsync(_project).ConfigureAwait(false);
         _dirty = true;
         Advance();
     }
@@ -1607,10 +1644,29 @@ internal sealed partial class ProjectStateService(string? expectedRoot, AssetLib
         if (!history.Exists(targetId)) throw new KeyNotFoundException("Project history snapshot not found.");
 
         var state = history.MaterializeState(targetId, current, BuildCurrentMaterializedState(), projectOverride: _project);
-        if (_resources is not null && !_readOnly && history.Database is not null)
+        if (_resources is not null && !_readOnly)
         {
-            ProjectHistoryResourceFiles.SwitchResourceStateTo(_storage!.Root, history.HistoryRoot, history.Database, state.Resources);
-            await _resources.ApplyRestoredProjectStateAsync(state.Resources, state.ResourceRevision).ConfigureAwait(false);
+            var mappedResourceNodeId = history.ResolveResourceHistoryNodeId(targetId);
+            if (_resources.HasHistoryEnabled("project") && mappedResourceNodeId is { } resNodeId)
+            {
+                await _resources.RestoreProjectHistoryNodeAsync(resNodeId).ConfigureAwait(false);
+                var captured = await _resources.CaptureProjectSnapshotAsync().ConfigureAwait(false);
+                state.Resources = captured.Resources;
+                state.ResourceRevision = captured.Revision;
+            }
+            else if (_resources.HasHistoryEnabled("project") && mappedResourceNodeId is null)
+            {
+                await _resources.RestoreProjectHistoryNodeAsync(ResourceHistoryService.OriginNodeId).ConfigureAwait(false);
+                var captured = await _resources.CaptureProjectSnapshotAsync().ConfigureAwait(false);
+                state.Resources = captured.Resources;
+                state.ResourceRevision = captured.Revision;
+            }
+            else if (history.Database is not null)
+            {
+                ProjectHistoryResourceFiles.SwitchResourceStateTo(
+                    ProjectResourceService.GetProjectResourcesRoot(_storage!.Root), history.HistoryRoot, history.Database, state.Resources);
+                await _resources.ApplyRestoredProjectStateAsync(state.Resources, state.ResourceRevision).ConfigureAwait(false);
+            }
         }
 
         if (!_readOnly)

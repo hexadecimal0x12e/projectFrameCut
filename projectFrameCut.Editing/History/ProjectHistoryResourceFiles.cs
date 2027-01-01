@@ -60,7 +60,7 @@ internal static class ProjectHistoryResourceFiles
         return record;
     }
 
-    internal static ResourceVersionRecord ArchiveExistingDirectory(string projectRoot, string historyRoot,
+    internal static ResourceVersionRecord ArchiveExistingDirectory(string resourcesRoot, string historyRoot,
         ProjectHistoryIndexDatabase db, Guid resourceId, string kind, string contentHash, string liveRelPath,
         DateTime savedAtUtc, DateTime savedAtLocal, Guid existingVersionId = default)
     {
@@ -69,7 +69,7 @@ internal static class ProjectHistoryResourceFiles
         var vid = existing?.VersionId ?? (existingVersionId != Guid.Empty ? existingVersionId : Guid.CreateVersion7(new DateTimeOffset(savedAtUtc, TimeSpan.Zero)));
         var archiveRel = existing?.ArchiveRelPath ?? BuildArchiveRelativePath(savedAtLocal, vid, Path.GetFileName(normalizedLive));
 
-        var liveAbs = ResolveUnder(projectRoot, normalizedLive);
+        var liveAbs = ResolveUnder(resourcesRoot, normalizedLive);
         var archiveAbs = ResolveUnder(historyRoot, archiveRel);
 
         if (Directory.Exists(liveAbs))
@@ -93,7 +93,7 @@ internal static class ProjectHistoryResourceFiles
         return record;
     }
 
-    internal static ResourceVersionRecord ArchiveExistingPreview(string projectRoot, string historyRoot,
+    internal static ResourceVersionRecord ArchiveExistingPreview(string resourcesRoot, string historyRoot,
         ProjectHistoryIndexDatabase db, Guid resourceId, string kind, string contentHash, string livePreviewRelPath,
         DateTime savedAtUtc, DateTime savedAtLocal, Guid existingVersionId = default)
     {
@@ -102,7 +102,7 @@ internal static class ProjectHistoryResourceFiles
         var vid = existing?.VersionId ?? (existingVersionId != Guid.Empty ? existingVersionId : Guid.CreateVersion7(new DateTimeOffset(savedAtUtc, TimeSpan.Zero)));
         var archiveRel = existing?.ArchiveRelPath ?? BuildArchiveRelativePath(savedAtLocal, vid, "preview.png");
 
-        var liveAbs = ResolveUnder(projectRoot, normalizedLive);
+        var liveAbs = ResolveUnder(resourcesRoot, normalizedLive);
         var archiveAbs = ResolveUnder(historyRoot, archiveRel);
 
         if (File.Exists(liveAbs))
@@ -126,7 +126,7 @@ internal static class ProjectHistoryResourceFiles
         return record;
     }
 
-    internal static void SwitchResourceStateTo(string projectRoot, string historyRoot, ProjectHistoryIndexDatabase db,
+    internal static void SwitchResourceStateTo(string resourcesRoot, string historyRoot, ProjectHistoryIndexDatabase db,
         IReadOnlyCollection<ResourceHistoryEntry> targetResources)
     {
         var targetDirVersions = new HashSet<Guid>(targetResources.Where(r => !r.External && r.VersionId != Guid.Empty).Select(r => r.VersionId));
@@ -143,7 +143,7 @@ internal static class ProjectHistoryResourceFiles
             foreach (var rec in currentlyLive
                 .Where(r => r.EntryKind == ResourceVersionRecord.EntryPreviewFile && !targetAll.Contains(r.VersionId)))
             {
-                var liveAbs = ResolveUnder(projectRoot, rec.LiveRelPath);
+                var liveAbs = ResolveUnder(resourcesRoot, rec.LiveRelPath);
                 var archAbs = ResolveUnder(historyRoot, rec.ArchiveRelPath);
                 if (File.Exists(liveAbs))
                 {
@@ -157,7 +157,7 @@ internal static class ProjectHistoryResourceFiles
             foreach (var rec in currentlyLive
                 .Where(r => r.EntryKind == ResourceVersionRecord.EntryResourceDir && !targetAll.Contains(r.VersionId)))
             {
-                var liveAbs = ResolveUnder(projectRoot, rec.LiveRelPath);
+                var liveAbs = ResolveUnder(resourcesRoot, rec.LiveRelPath);
                 var archAbs = ResolveUnder(historyRoot, rec.ArchiveRelPath);
                 if (Directory.Exists(liveAbs))
                 {
@@ -173,7 +173,7 @@ internal static class ProjectHistoryResourceFiles
                 var rec = db.GetResourceVersion(vid);
                 if (rec is null || rec.LocationState == ResourceVersionRecord.StateLive) continue;
                 var archAbs = ResolveUnder(historyRoot, rec.ArchiveRelPath);
-                var liveAbs = ResolveUnder(projectRoot, rec.LiveRelPath);
+                var liveAbs = ResolveUnder(resourcesRoot, rec.LiveRelPath);
                 if (Directory.Exists(archAbs))
                 {
                     if (Directory.Exists(liveAbs))
@@ -190,7 +190,7 @@ internal static class ProjectHistoryResourceFiles
                 var rec = db.GetResourceVersion(vid);
                 if (rec is null || rec.LocationState == ResourceVersionRecord.StateLive) continue;
                 var archAbs = ResolveUnder(historyRoot, rec.ArchiveRelPath);
-                var liveAbs = ResolveUnder(projectRoot, rec.LiveRelPath);
+                var liveAbs = ResolveUnder(resourcesRoot, rec.LiveRelPath);
                 if (File.Exists(archAbs))
                 {
                     MoveFileCrossVolumeSafe(archAbs, liveAbs);

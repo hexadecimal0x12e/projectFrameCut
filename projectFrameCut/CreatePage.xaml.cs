@@ -24,7 +24,7 @@ namespace projectFrameCut;
 
 public partial class CreatePage : ContentPage
 {
-    private const double NarrowLayoutThreshold = 600d;
+    private const double NarrowLayoutThreshold = int.MaxValue;
 
     private readonly CreatePageViewModel _viewModel;
     private bool _isNarrowLayout;

@@ -2,8 +2,11 @@ using System.Collections.ObjectModel;
 using System.Text;
 using projectFrameCut.DraftStuff;
 using projectFrameCut.Editing;
+using projectFrameCut.Render.EncodeAndDecode;
+using projectFrameCut.Render.Plugin;
 using projectFrameCut.Render.RenderAPIBase.Project;
 using projectFrameCut.Render.RenderAPIBase.Resources;
+using projectFrameCut.Render.RenderAPIBase.Sources;
 using projectFrameCut.Services;
 using projectFrameCut.Template;
 
@@ -158,7 +161,13 @@ public partial class ProjectAddClipViewModel
             await _draftPage.DisplayAlertAsync(item.Name, item.UnavailableReason, Localized._OK);
     }
 
-    private async Task AddTemplateResourceAsync(CatalogResourceItemViewModel item, ProjectResourcePackageContent package)
+    internal Task AddTemplatePackageAsync(string name, ProjectResourcePackageContent package)
+        => AddTemplateResourceAsync(name, package);
+
+    private Task AddTemplateResourceAsync(CatalogResourceItemViewModel item, ProjectResourcePackageContent package)
+        => AddTemplateResourceAsync(item.Name, package);
+
+    private async Task AddTemplateResourceAsync(string name, ProjectResourcePackageContent package)
     {
         if (!package.Files.TryGetValue(ProjectResourceKinds.TemplatePayload, out var packageBytes)
             || !package.Files.TryGetValue(ProjectResourceKinds.TemplateListing, out var listingBytes))
@@ -174,7 +183,7 @@ public partial class ProjectAddClipViewModel
             temp = extracted;
             if (template is ScriptBasedTemplateStructure && (_draftPage.IsReadonly || _draftPage.IsRemoteProject || _draftPage.IsClosed))
                 throw new InvalidOperationException("Script templates require an open, writable local project.");
-            var values = await PromptTemplateValuesWithViewAsync(template, item.Name);
+            var values = await PromptTemplateValuesWithViewAsync(template, name);
             if (values is null) return;
             if (template is ScriptBasedTemplateStructure script)
             {
@@ -189,7 +198,7 @@ public partial class ProjectAddClipViewModel
             }
             if (_draftPage.IsClosed) return;
             if (template is JSONBasedTemplateStructure json)
-                await AddTemplateCoreAsync(new TemplateItemViewModel(this) { Name = item.Name, Template = template, TemplateId = listing.TemplateID },
+                await AddTemplateCoreAsync(new TemplateItemViewModel(this) { Name = name, Template = template, TemplateId = listing.TemplateID },
                     json, values, runner);
         }
         finally
@@ -200,4 +209,75 @@ public partial class ProjectAddClipViewModel
     }
 
     internal bool IsReadonly => _draftPage.IsReadonly;
+
+    internal static List<(string Type, string PluginId, string PluginName, bool Audio)> FindResourceBoundVirtualSources(string resourceKind)
+    {
+        var matches = new List<(string Type, string PluginId, string PluginName, bool Audio)>();
+        if (string.IsNullOrWhiteSpace(resourceKind)) return matches;
+
+        foreach (var plugin in PluginManager.LoadedPlugins.Values.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            string[] videoTypes = [];
+            string[] audioTypes = [];
+            try { videoTypes = plugin.VirtualVideoSourceProvider.Keys.ToArray(); }
+            catch (Exception ex) { Log(ex, $"List virtual video sources of plugin {plugin.PluginID}"); }
+            foreach (var type in videoTypes)
+            {
+                try
+                {
+                    using var instance = plugin.VirtualVideoSourceCreator(type);
+                    if (instance is IResourceBoundVirtualSource rb
+                        && string.Equals(rb.ResourceKind, resourceKind, StringComparison.OrdinalIgnoreCase))
+                        matches.Add((type, plugin.PluginID, plugin.Name, false));
+                }
+                catch (Exception ex) { Log(ex, $"Inspect virtual video source '{type}' of plugin {plugin.PluginID}"); }
+            }
+
+            try { audioTypes = plugin.VirtualAudioSourceProvider.Keys.ToArray(); }
+            catch (Exception ex) { Log(ex, $"List virtual audio sources of plugin {plugin.PluginID}"); }
+            foreach (var type in audioTypes)
+            {
+                try
+                {
+                    using var instance = plugin.VirtualAudioSourceCreator(type);
+                    if (instance is IResourceBoundVirtualSource rb
+                        && string.Equals(rb.ResourceKind, resourceKind, StringComparison.OrdinalIgnoreCase))
+                        matches.Add((type, plugin.PluginID, plugin.Name, true));
+                }
+                catch (Exception ex) { Log(ex, $"Inspect virtual audio source '{type}' of plugin {plugin.PluginID}"); }
+            }
+        }
+        return matches;
+    }
+
+    internal async Task<bool> TryPlaceResourceBoundVirtualSourceAsync(string resourceScope, ProjectResourceRecord record)
+    {
+        var matches = FindResourceBoundVirtualSources(record.Kind);
+        if (matches.Count == 0) return false;
+        if (_draftPage.IsReadonly) return true;
+
+        var editing = _draftPage.EditingClient;
+        if (editing is null)
+        {
+            try { editing = EditingRpcBootstrap.Client; }
+            catch (InvalidOperationException) { }
+        }
+        editing ??= LocalProjectResources.Editing;
+        if (!ProjectResourceSourceRuntime.IsAvailable)
+            ProjectResourceSourceRuntime.Attach(editing);
+
+        (string Type, string PluginId, string PluginName, bool Audio) chosen = matches[0];
+        if (matches.Count > 1)
+        {
+            var labels = matches.Select(m => $"{(string.IsNullOrWhiteSpace(m.PluginName) ? m.PluginId : m.PluginName)} · {m.Type}").ToArray();
+            var selected = await _draftPage.DisplayActionSheetAsync(record.Name, Localized._Cancel, null, labels);
+            var index = Array.IndexOf(labels, selected);
+            if (index < 0) return true;
+            chosen = matches[index];
+        }
+
+        var vm = new NonFileSourceItemViewModel(this, chosen.Type, chosen.PluginId, chosen.PluginName, chosen.Audio, resourceScope, record);
+        AddVirtualSourceClip(vm);
+        return true;
+    }
 }

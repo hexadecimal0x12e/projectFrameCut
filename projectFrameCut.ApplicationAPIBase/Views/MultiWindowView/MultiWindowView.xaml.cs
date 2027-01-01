@@ -127,6 +127,9 @@ namespace projectFrameCut.ApplicationAPIBase.Views.MultiWindowView
         public static readonly BindableProperty IsContentChooserEnabledProperty =
             BindableProperty.Create(nameof(IsContentChooserEnabled), typeof(bool), typeof(MultiWindowView), true);
 
+        public static readonly BindableProperty EmptyContentProperty =
+            BindableProperty.Create(nameof(EmptyContent), typeof(View), typeof(MultiWindowView), null, propertyChanged: OnEmptyContentChanged);
+
         /// <summary>
         /// Enable or disable edge/corner snapping while dragging windows.
         /// </summary>
@@ -233,6 +236,15 @@ namespace projectFrameCut.ApplicationAPIBase.Views.MultiWindowView
             set => SetValue(IsContentChooserEnabledProperty, value);
         }
 
+        /// <summary>
+        /// Optional placeholder content displayed in the MDI area when there are no windows.
+        /// </summary>
+        public View? EmptyContent
+        {
+            get => (View?)GetValue(EmptyContentProperty);
+            set => SetValue(EmptyContentProperty, value);
+        }
+
         private MultiWindowItem? _activeWindow;
 
         /// <summary>
@@ -327,6 +339,7 @@ namespace projectFrameCut.ApplicationAPIBase.Views.MultiWindowView
             _taskbar = Taskbar;
             _taskbarItemsContainer = TaskbarItemsContainer;
             ApplyTaskbarVisibility();
+            UpdateEmptyContentHost();
 
             Initialized = true;
         }
@@ -349,6 +362,7 @@ namespace projectFrameCut.ApplicationAPIBase.Views.MultiWindowView
             _snapTarget = null;
             _pendingSnapZone = WindowSnapZone.None;
             HideSnapPreview();
+            UpdateEmptyContentVisibility();
         }
 
         private void OnContainerSizeChanged(object? sender, EventArgs e)
@@ -748,6 +762,27 @@ namespace projectFrameCut.ApplicationAPIBase.Views.MultiWindowView
             }
         }
 
+        private static void OnEmptyContentChanged(BindableObject bindable, object oldValue, object newValue)
+        {
+            if (bindable is MultiWindowView view)
+            {
+                view.UpdateEmptyContentHost();
+            }
+        }
+
+        private void UpdateEmptyContentHost()
+        {
+            if (EmptyContentHost is null) return;
+            EmptyContentHost.Content = EmptyContent;
+            UpdateEmptyContentVisibility();
+        }
+
+        private void UpdateEmptyContentVisibility()
+        {
+            if (EmptyContentHost is null) return;
+            EmptyContentHost.IsVisible = EmptyContent is not null && !base.Children.OfType<MultiWindowItem>().Any();
+        }
+
         private double GetEffectiveMdiHeight()
         {
             var h = Math.Max(0, Height);
@@ -794,6 +829,7 @@ namespace projectFrameCut.ApplicationAPIBase.Views.MultiWindowView
                 }
 
                 WindowAdded?.Invoke(this, item);
+                UpdateEmptyContentVisibility();
 
                 if (AutoArrangeOnWindowAdded && Windows.Count > 1)
                 {
@@ -845,6 +881,7 @@ namespace projectFrameCut.ApplicationAPIBase.Views.MultiWindowView
                 }
 
                 WindowClosed?.Invoke(this, item);
+                UpdateEmptyContentVisibility();
             }
         }
 

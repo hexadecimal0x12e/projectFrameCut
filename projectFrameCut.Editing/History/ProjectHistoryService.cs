@@ -155,6 +155,8 @@ internal sealed class ProjectHistoryService
         var parentNode = db.GetNode(parentId);
         if (parentNode is null || parentNode.BaseSnapshotId == Guid.Empty || db.GetNode(parentNode.BaseSnapshotId) is null)
             return string.IsNullOrEmpty(reasonOverride) ? HistorySnapshotReasons.Initial : reasonOverride;
+        if (parentNode.Kind == HistoryNodeKinds.Mapping)
+            return string.IsNullOrEmpty(reasonOverride) ? HistorySnapshotReasons.Explicit : reasonOverride;
         if (forceFullSnapshot)
             return string.IsNullOrEmpty(reasonOverride) ? HistorySnapshotReasons.Explicit : reasonOverride;
         if (db.GetChildrenCount(parentId) > 0)
@@ -326,6 +328,143 @@ internal sealed class ProjectHistoryService
         return node;
     }
 
+    internal async Task<HistoryIndexNode> CommitMappingSnapshotAsync(
+        Guid parentId,
+        Guid projectNodeId,
+        Guid resourceHistoryNodeId,
+        HistoryMaterializedState currentState,
+        HistoryCommitMetadata metadata,
+        bool isDirty,
+        bool updateCurrentPointer = true)
+    {
+        var db = RequireDb();
+        var nowOffset = _timeProvider.GetUtcNow();
+        var savedAtUtc = nowOffset.UtcDateTime;
+        var savedAtLocal = nowOffset.LocalDateTime;
+        var id = Guid.CreateVersion7(nowOffset);
+
+        var effectiveProjectNodeId = projectNodeId != Guid.Empty && db.GetNode(projectNodeId) is not null
+            ? projectNodeId
+            : ResolveUnderlyingProjectNodeId(db, parentId);
+        var baseSnapshotId = ResolveBaseSnapshotId(db, effectiveProjectNodeId);
+
+        var stateCopy = currentState.DeepClone();
+        var doc = new HistoryMappingSnapshotDocument
+        {
+            Id = id,
+            ParentId = parentId,
+            BaseSnapshotId = baseSnapshotId,
+            ProjectNodeId = effectiveProjectNodeId,
+            ResourceHistoryNodeId = resourceHistoryNodeId,
+            ResourceRevision = stateCopy.ResourceRevision,
+            SavedAtUtc = savedAtUtc,
+            SavedAtLocal = savedAtLocal,
+            ChangeReason = metadata.ChangeReason,
+            DetailedChangeReason = metadata.DetailedChangeReason,
+            Operator = metadata.Operator,
+            OperatorDetailName = metadata.OperatorDetailName,
+            ChangedByUser = metadata.ChangedByUser,
+            ChangedByUserDisplayName = metadata.ChangedByUserDisplayName,
+            RpcDomain = string.IsNullOrEmpty(metadata.RpcDomain) ? HistoryDomains.Resource : metadata.RpcDomain,
+            RpcOperation = metadata.RpcOperation,
+            RpcParametersSummary = metadata.RpcParametersSummary,
+            ClipCount = stateCopy.Timeline.Clips?.Length ?? 0,
+            SoundtrackCount = stateCopy.Timeline.SoundTracks?.Length ?? 0,
+            AssetCount = stateCopy.Assets.Count,
+            ResourceCount = stateCopy.Resources.Count,
+            Duration = stateCopy.Timeline.Duration,
+            AudioDuration = stateCopy.Timeline.AudioDuration
+        };
+
+        var relPath = ProjectHistoryPatchCodec.BuildRelativePath(savedAtLocal, HistoryNodeKinds.Mapping, id);
+        var absPath = ProjectHistoryPatchCodec.ResolveAbsolutePath(HistoryRoot, relPath);
+        var (sha, size) = await ProjectHistoryPatchCodec.WriteJsonAtomicAsync(absPath, doc, ProjectPersistenceService.Options).ConfigureAwait(false);
+
+        var node = new HistoryIndexNode
+        {
+            Id = id,
+            ParentId = parentId,
+            Kind = HistoryNodeKinds.Mapping,
+            BaseSnapshotId = baseSnapshotId,
+            ProjectNodeId = effectiveProjectNodeId,
+            ResourceHistoryNodeId = resourceHistoryNodeId,
+            RelativePath = relPath,
+            SavedAtUtc = savedAtUtc,
+            SavedAtLocal = savedAtLocal,
+            ChangeReason = metadata.ChangeReason,
+            DetailedChangeReason = metadata.DetailedChangeReason,
+            Operator = metadata.Operator,
+            OperatorDetailName = metadata.OperatorDetailName,
+            ChangedByUser = metadata.ChangedByUser,
+            ChangedByUserName = metadata.ChangedByUserDisplayName,
+            RpcDomain = doc.RpcDomain,
+            RpcOperation = metadata.RpcOperation,
+            SnapshotReason = HistorySnapshotReasons.Explicit,
+            ClipCount = doc.ClipCount,
+            SoundtrackCount = doc.SoundtrackCount,
+            AssetCount = doc.AssetCount,
+            ResourceCount = doc.ResourceCount,
+            Duration = doc.Duration,
+            AudioDuration = doc.AudioDuration,
+            FileSizeBytes = size,
+            Sha256 = sha
+        };
+
+        db.InsertNodeAndAdvanceMeta(node, referencedVersionIds: null, isDirty: isDirty, resetSnapshotCounters: false, updateCurrentPointer: updateCurrentPointer);
+        ApplyNodeMetadata(node, stateCopy);
+        CacheState(id, stateCopy);
+        return node;
+    }
+
+    internal Guid? ResolveResourceHistoryNodeId(Guid nodeId)
+    {
+        if (_db is null || nodeId == Guid.Empty) return null;
+        var cursor = nodeId;
+        var visited = new HashSet<Guid>();
+        while (cursor != Guid.Empty && visited.Add(cursor))
+        {
+            var node = _db.GetNode(cursor);
+            if (node is null) break;
+            if (node.Kind == HistoryNodeKinds.Mapping)
+                return node.ResourceHistoryNodeId;
+            cursor = node.ParentId;
+        }
+        return null;
+    }
+
+    private static Guid ResolveUnderlyingProjectNodeId(ProjectHistoryIndexDatabase db, Guid nodeId)
+    {
+        var cursor = nodeId;
+        var visited = new HashSet<Guid>();
+        while (cursor != Guid.Empty && visited.Add(cursor))
+        {
+            var node = db.GetNode(cursor);
+            if (node is null) break;
+            if (node.Kind != HistoryNodeKinds.Mapping)
+                return node.Id;
+            cursor = node.ProjectNodeId != Guid.Empty ? node.ProjectNodeId : node.ParentId;
+        }
+        return Guid.Empty;
+    }
+
+    private static Guid ResolveBaseSnapshotId(ProjectHistoryIndexDatabase db, Guid nodeId)
+    {
+        var cursor = nodeId;
+        var visited = new HashSet<Guid>();
+        while (cursor != Guid.Empty && visited.Add(cursor))
+        {
+            var node = db.GetNode(cursor);
+            if (node is null) break;
+            if (node.Kind == HistoryNodeKinds.Snapshot) return node.Id;
+            if (node.BaseSnapshotId != Guid.Empty && db.GetNode(node.BaseSnapshotId)?.Kind == HistoryNodeKinds.Snapshot)
+                return node.BaseSnapshotId;
+            cursor = node.Kind == HistoryNodeKinds.Mapping && node.ProjectNodeId != Guid.Empty
+                ? node.ProjectNodeId
+                : node.ParentId;
+        }
+        return Guid.Empty;
+    }
+
     internal HistoryMaterializedState MaterializeState(Guid targetId, Guid currentId = default,
         HistoryMaterializedState? currentState = null, bool useCache = true, ProjectJSONStructure? projectOverride = null)
     {
@@ -395,6 +534,20 @@ internal sealed class ProjectHistoryService
             return state;
         }
 
+        if (targetNode.Kind == HistoryNodeKinds.Mapping)
+        {
+            var mappedProjectId = targetNode.ProjectNodeId != Guid.Empty && db.GetNode(targetNode.ProjectNodeId) is not null
+                ? targetNode.ProjectNodeId
+                : ResolveUnderlyingProjectNodeId(db, targetNode.ParentId);
+            HistoryMaterializedState mappedState;
+            if (mappedProjectId != Guid.Empty && db.GetNode(mappedProjectId) is { } mappedNode)
+                mappedState = MaterializeFromBaseSnapshot(db, mappedNode, currentState, projectOverride);
+            else
+                mappedState = CreateOriginState(currentState, projectOverride);
+            ApplyNodeMetadata(targetNode, mappedState);
+            return mappedState;
+        }
+
         // Walk up parent chain to find the nearest snapshot ancestor (fallback to virtual Origin snapshot if missing).
         var patchChain = new Stack<HistoryIndexNode>();
         HistoryIndexNode? cursor = targetNode;
@@ -406,6 +559,12 @@ internal sealed class ProjectHistoryService
             {
                 baseSnap = cursor;
                 break;
+            }
+            if (cursor.Kind == HistoryNodeKinds.Mapping)
+            {
+                var nextId = cursor.ProjectNodeId != Guid.Empty ? cursor.ProjectNodeId : cursor.ParentId;
+                cursor = nextId != Guid.Empty ? db.GetNode(nextId) : null;
+                continue;
             }
             patchChain.Push(cursor);
             cursor = cursor.ParentId != Guid.Empty ? db.GetNode(cursor.ParentId) : null;
@@ -576,6 +735,8 @@ internal sealed class ProjectHistoryService
                     if (targets.Contains(baseId) && newParent != Guid.Empty && allNodes.TryGetValue(newParent, out var np))
                         baseId = np.Kind == HistoryNodeKinds.Snapshot ? np.Id : np.BaseSnapshotId;
                     db.ReparentAndRebase(child.Id, newParent, baseId);
+                    if (child.Kind == HistoryNodeKinds.Mapping && targets.Contains(child.ProjectNodeId))
+                        db.UpdateMappedProjectNode(child.Id, ResolveUnderlyingProjectNodeId(db, newParent), baseId);
                 }
             }
 
@@ -688,7 +849,9 @@ internal sealed class ProjectHistoryService
             RpcDomain = n.RpcDomain,
             RpcOperation = n.RpcOperation,
             SnapshotReason = n.SnapshotReason,
-            ResourceCount = n.ResourceCount
+            ResourceCount = n.ResourceCount,
+            ResourceHistoryNodeId = n.ResourceHistoryNodeId,
+            MappedProjectNodeId = n.ProjectNodeId
         }).OrderByDescending(x => x.SavedAtUtc == default ? DateTime.MaxValue : x.SavedAtUtc)
             .ThenByDescending(x => x.SnapshotId.ToString())
             .ToList();
@@ -948,6 +1111,8 @@ public sealed class ProjectHistoryNodeDetail
     public bool FileExists { get; init; }
     public bool HasBeforeValues { get; init; }
     public int BeforeValuesCount { get; init; }
+    public Guid MappedProjectNodeId { get; init; }
+    public Guid ResourceHistoryNodeId { get; init; }
     public List<ProjectHistoryPatchOpSummary> PatchOperations { get; init; } = [];
     public string? ReadError { get; init; }
 }
@@ -1055,6 +1220,13 @@ public static class ProjectHistoryReader
                     foreach (var op in doc.Forward ?? [])
                         patchOps.Add(FormatPatchOp(op));
                 }
+                else if (string.Equals(node.Kind, HistoryNodeKinds.Mapping, StringComparison.OrdinalIgnoreCase))
+                {
+                    var doc = ProjectHistoryPatchCodec.ReadJsonVerified<HistoryMappingSnapshotDocument>(filePath, null, ProjectPersistenceService.Options);
+                    rpcParamsSummary = doc.RpcParametersSummary ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(detailedChangeReason) && !string.IsNullOrWhiteSpace(doc.DetailedChangeReason))
+                        detailedChangeReason = doc.DetailedChangeReason;
+                }
                 else
                 {
                     var doc = ProjectHistoryPatchCodec.ReadJsonVerified<HistorySnapshotDocument>(filePath, null, ProjectPersistenceService.Options);
@@ -1100,6 +1272,8 @@ public static class ProjectHistoryReader
             FileExists = fileExists,
             HasBeforeValues = hasBeforeValues,
             BeforeValuesCount = beforeValuesCount,
+            MappedProjectNodeId = node.ProjectNodeId,
+            ResourceHistoryNodeId = node.ResourceHistoryNodeId,
             PatchOperations = patchOps,
             ReadError = readError
         };
@@ -1174,6 +1348,18 @@ public static class ProjectHistoryReader
                     op.DurationFrames is { } df ? $"Duration={df}" : null,
                     op.SourceStartFrame is { } ssf ? $"SourceStart={ssf}" : null);
                 break;
+            case HistoryPatchOpKinds.ClipGeometry:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = JoinParts(
+                    op.StartingX is { } sx ? $"StartingX={sx}" : null,
+                    op.StartingY is { } sy ? $"StartingY={sy}" : null,
+                    op.XPixels is { } gx ? $"X={gx}" : null,
+                    op.YPixels is { } gy ? $"Y={gy}" : null,
+                    op.WidthPixels is { } gw ? $"Width={gw}" : null,
+                    op.HeightPixels is { } gh ? $"Height={gh}" : null,
+                    op.Rotation is { } gr ? $"Rotation={gr:0.##}" : null,
+                    op.Opacity is { } go ? $"Opacity={go:0.###}" : null);
+                break;
             case HistoryPatchOpKinds.SetClipPosition:
                 target = $"Clip {ShortId(op.ClipId)}";
                 summary = JoinParts(
@@ -1202,6 +1388,14 @@ public static class ProjectHistoryReader
                 target = $"Clip {ShortId(op.ClipId)}";
                 summary = $"FilePath=\"{Trunc(op.FilePath)}\"";
                 break;
+            case HistoryPatchOpKinds.SetClipBindedSoundTrack:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = op.Removed == true ? "BindedSoundTrack=<null>" : $"BindedSoundTrack=\"{op.BindedSoundTrack}\"";
+                break;
+            case HistoryPatchOpKinds.SetClipMetadata:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = $"MetaData[\"{op.FieldId}\"] = {(op.Removed == true ? "<removed>" : Trunc(op.Value?.GetRawText()))}";
+                break;
             case HistoryPatchOpKinds.AddClipEffectProvider:
                 target = $"Clip {ShortId(op.ClipId)}";
                 summary = JoinParts(
@@ -1219,6 +1413,10 @@ public static class ProjectHistoryReader
                 summary = op.Provider is { } upP
                     ? $"Provider=\"{upP.Name}\" ({upP.TypeName}, Id={ShortId(upP.Id)})"
                     : $"Provider={ShortId(op.ProviderId)}";
+                break;
+            case HistoryPatchOpKinds.ReorderClipEffectProviders:
+                target = $"Clip {ShortId(op.ClipId)}";
+                summary = $"Order=[{string.Join(", ", (op.ProviderOrder ?? []).Select(id => ShortId(id)))}]";
                 break;
             case HistoryPatchOpKinds.SetClipEffectProviderEnabled:
                 target = $"Clip {ShortId(op.ClipId)}";
@@ -1239,6 +1437,12 @@ public static class ProjectHistoryReader
             case HistoryPatchOpKinds.SetClipEffectAnchor:
                 target = $"Clip {ShortId(op.ClipId)}";
                 summary = $"Provider={ShortId(op.ProviderId)}, Anchor=\"{op.FieldId}\" = {(op.Removed == true ? "<removed>" : op.SourceId)}";
+                break;
+            case HistoryPatchOpKinds.AddClip:
+                target = $"Clip {ShortId(op.Clip?.Id ?? op.ClipId)}";
+                summary = op.Clip is { } addedClip
+                    ? JoinParts($"Name=\"{addedClip.Name}\"", $"Start={addedClip.StartFrame}", $"Duration={addedClip.Duration}")
+                    : "Add clip";
                 break;
             case HistoryPatchOpKinds.RemoveClip:
                 target = $"Clip {ShortId(op.ClipId)}";

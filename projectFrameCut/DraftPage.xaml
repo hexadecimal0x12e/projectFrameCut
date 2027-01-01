@@ -42,12 +42,6 @@
                                 Key="S" />
                 </MenuFlyoutItem.KeyboardAccelerators>
             </MenuFlyoutItem>
-            <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_Edit_History}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xe889;}" Command="{Binding ManageWindowCommand}" CommandParameter="history">
-                <MenuFlyoutItem.KeyboardAccelerators>
-                    <KeyboardAccelerator Modifiers="{OnPlatform WinUI=Ctrl, MacCatalyst=Command}"
-                                Key="H" />
-                </MenuFlyoutItem.KeyboardAccelerators>
-            </MenuFlyoutItem>
             <MenuFlyoutSeparator></MenuFlyoutSeparator>
             <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_Project_CleanRenderCache}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xe872;}" Command="{Binding CleanRenderCacheCommand}"/>
             <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_Project_Option}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xe8b8;}" Command="{Binding SettingsCommand}"/>
@@ -133,11 +127,6 @@
                     Key="C" />
                 </MenuFlyoutItem.KeyboardAccelerators>
             </MenuFlyoutItem>
-            <MenuFlyoutItem Text="{l:Localized Key=PropertyPanel}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xe8b8;}" Command="{Binding ShowClipInfoPanelCommand}" IsEnabled="{Binding SelectedAnyClip}">
-                <MenuFlyoutItem.KeyboardAccelerators>
-                </MenuFlyoutItem.KeyboardAccelerators>
-            </MenuFlyoutItem>
-            <MenuFlyoutItem Text="{l:Localized Key=DraftPage_CenterMenuBar_Asset}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xe413;}" Command="{Binding ShowAssetPanelCommand}" />
             <MenuFlyoutSeparator />
             <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_Clip_ExportCurrentFrame}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xe3f4;}" Command="{Binding ExportCurrentFrameCommand}" />
             <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_Clip_ExportSelectedClipFrame}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xe3f4;}" Command="{Binding ExportSelectedClipFrameCommand}" IsEnabled="{Binding SelectedAnyClip}" />
@@ -236,8 +225,6 @@
             <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_Timeline_AddSubTrack}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xe145;}" Command="{Binding AddSubTrackCommand}" />
         </MenuBarItem>
         <MenuBarItem x:Name="ViewMenuBarItem" Text="{l:Localized Key=DraftPage_MenuBar_View}">
-            <MenuFlyoutSeparator></MenuFlyoutSeparator>
-
             <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_View_ZoomIn}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xe8ff;}" Command="{Binding ZoomCommand}" CommandParameter="-" >
                 <MenuFlyoutItem.KeyboardAccelerators>
                     <KeyboardAccelerator Modifiers="{OnPlatform WinUI=Ctrl, MacCatalyst=Command}" 
@@ -264,34 +251,51 @@
             </MenuFlyoutItem>
 
             <MenuFlyoutSeparator></MenuFlyoutSeparator>
-
-            <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_View_Switch}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xf742;}" Command="{Binding ManageWindowCommand}" CommandParameter="switch" >
+            <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_View_PreviewMode}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xe5d0;}" Command="{Binding TogglePreviewFormCommand}">
                 <MenuFlyoutItem.KeyboardAccelerators>
-                    <KeyboardAccelerator Modifiers="{OnPlatform WinUI='Ctrl', MacCatalyst='Option'}" 
-                                Key="Tab" />
+                    <KeyboardAccelerator Key="{OnPlatform WinUI=F11, MacCatalyst=UIKeyInputF11, Default=F11}" />
                 </MenuFlyoutItem.KeyboardAccelerators>
             </MenuFlyoutItem>
+            <MenuFlyoutSeparator></MenuFlyoutSeparator>
             <!--   <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_View_ToggleTaskbar}" Command="{Binding ManageWindowCommand}" CommandParameter="taskbar" /> -->
-            <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_View_CloseAdditional}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xf230;}" Command="{Binding ManageWindowCommand}" CommandParameter="close-extra" >
-                <MenuFlyoutItem.KeyboardAccelerators>
-                    <KeyboardAccelerator Modifiers="{OnPlatform WinUI='Ctrl,Shift', MacCatalyst='Command,Alt'}" 
-                                Key="W" />
-                </MenuFlyoutItem.KeyboardAccelerators>
-            </MenuFlyoutItem>
-
-            <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_View_CloseActive}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xf745;}" Command="{Binding ManageWindowCommand}" CommandParameter="active" >
+            <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_View_CloseAdditional}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xf230;}" Command="{Binding ManageWindowCommand}" CommandParameter="close-extra" IsEnabled="{Binding IsWorkspaceForm}" />
+            <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_View_CloseActive}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xf745;}" Command="{Binding ManageWindowCommand}" CommandParameter="active" IsEnabled="{Binding IsWorkspaceForm}">
                 <MenuFlyoutItem.KeyboardAccelerators>
                     <KeyboardAccelerator Modifiers="{OnPlatform WinUI=Ctrl, MacCatalyst=Command}" 
                                 Key="W" />
                 </MenuFlyoutItem.KeyboardAccelerators>
             </MenuFlyoutItem>
-            <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_View_Reset}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xe042;}" Command="{Binding ResetMultiWindowViewCommand}"  >
+
+            <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_View_Reset}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xe042;}" Command="{Binding ResetMultiWindowViewCommand}" IsEnabled="{Binding IsWorkspaceForm}">
                 <MenuFlyoutItem.KeyboardAccelerators>
                     <KeyboardAccelerator Modifiers="{OnPlatform WinUI='Ctrl,Shift', MacCatalyst='Command,Alt'}" 
                                 Key="R" />
                 </MenuFlyoutItem.KeyboardAccelerators>
             </MenuFlyoutItem>
 
+
+        </MenuBarItem>
+
+        <MenuBarItem x:Name="WindowMenuBarItem" Text="{l:Localized Key=DraftPage_MenuBar_Window}">
+            <MenuFlyoutSeparator x:Name="WindowMenuSeparator" />
+            <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_Project_Option}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xe8b8;}" Command="{Binding SettingsCommand}">
+                <MenuFlyoutItem.KeyboardAccelerators>
+                    <KeyboardAccelerator Modifiers="{OnPlatform WinUI=Ctrl, MacCatalyst=Command}"
+                                Key="{OnPlatform WinUI=188, Default=OemComma}" />
+                </MenuFlyoutItem.KeyboardAccelerators>
+            </MenuFlyoutItem>
+            <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_Window_ShowHistory}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xe889;}" Command="{Binding ManageWindowCommand}" CommandParameter="setting-history">
+                <MenuFlyoutItem.KeyboardAccelerators>
+                    <KeyboardAccelerator Modifiers="{OnPlatform WinUI=Ctrl, MacCatalyst=Command}"
+                                Key="H" />
+                </MenuFlyoutItem.KeyboardAccelerators>
+            </MenuFlyoutItem>
+            <MenuFlyoutItem Text="{l:Localized Key=DraftPage_MenuBar_View_Switch}" IconImageSource="{FontImageSource FontFamily=Icons, Glyph=&#xf742;}" Command="{Binding ManageWindowCommand}" CommandParameter="switch" IsEnabled="{Binding IsWorkspaceForm}">
+                <MenuFlyoutItem.KeyboardAccelerators>
+                    <KeyboardAccelerator Modifiers="{OnPlatform WinUI='Ctrl', MacCatalyst='Option'}" 
+                                Key="Tab" />
+                </MenuFlyoutItem.KeyboardAccelerators>
+            </MenuFlyoutItem>
         </MenuBarItem>
 
         <MenuBarItem Text="{l:Localized Key=DraftPage_MenuBar_Extensions}" x:Name="ExtensionsMenuBar" x:FieldModifier="public">
@@ -359,7 +363,77 @@
                                 x:Name="MainMultiWindowView"
                                 ZIndex="0"
                                 HorizontalOptions="Fill"
-                                VerticalOptions="Fill" />
+                                VerticalOptions="Fill">
+                <mw:MultiWindowView.EmptyContent>
+                    <Grid Padding="24"
+                          AutomationId="Draft_EmptyWorkspacePlaceholder">
+                        <Border MaximumWidthRequest="520"
+                                MaximumHeightRequest="560"
+                                HorizontalOptions="Center"
+                                VerticalOptions="Center"
+                                Padding="24"
+                                StrokeShape="RoundRectangle 12"
+                                StrokeThickness="0"
+                                Stroke="{DynamicResource MultiWindowViewOverlayBorderColor}"
+                                BackgroundColor="{DynamicResource MultiWindowViewOverlayBackgroundColor}">
+                            <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="12">
+                                <Label Grid.Row="0"
+                                       Text="{l:Localized Key=DraftPage_Workspace_NoOpenWindows}"
+                                       TextColor="{DynamicResource MultiWindowViewOverlayTextColor}"
+                                       FontSize="18"
+                                       FontAttributes="Bold"
+                                       HorizontalOptions="Center" />
+                                <Button Grid.Row="1"
+                                        AutomationId="Draft_EmptyWorkspaceResetButton"
+                                        Text="{l:Localized Key=DraftPage_MenuBar_View_Reset}"
+                                        Command="{Binding ResetMultiWindowViewCommand}"
+                                        BackgroundColor="{DynamicResource MultiWindowViewOverlayButtonColor}"
+                                        TextColor="{DynamicResource MultiWindowViewOverlayTextColor}"
+                                        BorderWidth="1"
+                                        CornerRadius="6"
+                                        HeightRequest="34"
+                                        HorizontalOptions="Fill"
+                                        Margin="0,0,0,0" />
+                                <Label Grid.Row="2"
+                                       Text="{l:Localized Key=DraftPage_Workspace_NoOpenWindowsHint}"
+                                       TextColor="{DynamicResource MultiWindowViewOverlaySecondaryTextColor}"
+                                       FontSize="13"
+                                       HorizontalOptions="Center"
+                                       HorizontalTextAlignment="Center" />
+                                <ScrollView Grid.Row="3"
+                                            VerticalScrollBarVisibility="Default">
+                                    <VerticalStackLayout x:Name="EmptyWorkspaceWindowList"
+                                                         AutomationId="Draft_EmptyWorkspaceWindowList"
+                                                         Spacing="6"
+                                                         BindableLayout.ItemsSource="{Binding WorkspaceWindowEntries}">
+                                        <BindableLayout.ItemTemplate>
+                                            <DataTemplate x:DataType="local:DraftPage+WorkspaceWindowEntry">
+                                                <Button Text="{Binding Title}"
+                                                        AutomationId="{Binding AutomationId}"
+                                                        Command="{Binding Command}"
+                                                        CommandParameter="{Binding CommandParameter}"
+                                                        BackgroundColor="{DynamicResource MultiWindowViewOverlayButtonColor}"
+                                                        TextColor="{DynamicResource MultiWindowViewOverlayTextColor}"
+                                                        CornerRadius="6"
+                                                        HeightRequest="38"
+                                                        Padding="14,0"
+                                                        HorizontalOptions="Fill">
+                                                    <Button.ImageSource>
+                                                        <FontImageSource FontFamily="Icons"
+                                                                         Glyph="{Binding IconGlyph}"
+                                                                         Size="18"
+                                                                         Color="{DynamicResource MultiWindowViewOverlayTextColor}" />
+                                                    </Button.ImageSource>
+                                                </Button>
+                                            </DataTemplate>
+                                        </BindableLayout.ItemTemplate>
+                                    </VerticalStackLayout>
+                                </ScrollView>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </mw:MultiWindowView.EmptyContent>
+            </mw:MultiWindowView>
             <!-- These reusable views are detached and assigned to module windows by WorkspaceWindowHost.
                  No module-specific MultiWindowItem is declared in DraftPage XAML. -->
             <Grid x:Name="WorkspaceViewPool" IsVisible="False">

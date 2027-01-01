@@ -158,12 +158,23 @@ public partial class ProjectAddClipViewModel
     public async Task AddTextClipWithStyleProvider(TextStyleProviderItemViewModel item)
     {
         if (!HasTextToAdd || !item.CanAdd || _draftPage.IsReadonly) return;
+        await AddTextClipWithPresetAsync(item.Preset, TextToAdd, TextClipInSubTrack);
+        TextToAdd = "";
+    }
+
+    internal async Task AddTextClipWithPresetAsync(TextClipPreset sourcePreset, string text, bool inSubTrack = false)
+    {
+        if (string.IsNullOrWhiteSpace(text) || _draftPage.IsReadonly) return;
+        if (TextStyleStore.GetError(sourcePreset) is { } error)
+        {
+            await _draftPage.DisplayAlertAsync(Localized._Error, error, Localized._OK);
+            return;
+        }
         await TextStyleServices.RunAsync(_draftPage, () =>
         {
             // Each placement owns its provider graph and all mutable style state.
-            var preset = TextStyleStore.Instantiate(item.Preset);
-            var provider = TextStyleStore.Restore(preset, TextToAdd);
-            string text = TextToAdd;
+            var preset = TextStyleStore.Instantiate(sourcePreset);
+            var provider = TextStyleStore.Restore(preset, text);
             uint duration = preset.Clip.Duration > 0 ? preset.Clip.Duration
                 : SettingsManager.GetSettingAs<uint>("Edit_DefaultInfLengthClipLength", 300, 300);
             BeginTimelineClipPlacement((trackIndex, startX) =>
@@ -192,9 +203,8 @@ public partial class ProjectAddClipViewModel
                 element.CanSnapWhileResizing = provider.CanSnapWhileResizing;
                 DraftImportAndExportHelper.ApplyTextStyleEffects(element, preset.Clip, _draftPage.ProjectInfo.RelativeWidth, _draftPage.ProjectInfo.RelativeHeight);
                 return element;
-            }, TextClipInSubTrack, name: "Text");
+            }, inSubTrack, name: "Text");
             ClipAdded?.Invoke(this, EventArgs.Empty);
-            TextToAdd = "";
             return Task.CompletedTask;
         });
     }
@@ -246,7 +256,18 @@ public sealed class TextStyleProviderItemViewModel : INotifyPropertyChanged
     public Command MenuCommand { get; }
     private ImageSource? preview;
     private bool previewLoaded;
+    private bool isHighlighted;
     public event PropertyChangedEventHandler? PropertyChanged;
+    public bool IsHighlighted
+    {
+        get => isHighlighted;
+        set
+        {
+            if (isHighlighted == value) return;
+            isHighlighted = value;
+            PropertyChanged?.Invoke(this, new(nameof(IsHighlighted)));
+        }
+    }
     public ImageSource? PreviewSource
     {
         get

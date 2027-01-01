@@ -589,7 +589,7 @@ $clip | Get-ProjectClipFramePreview -FrameIndex 30
 Export-ProjectFrameSequence -StartFrame 120 -FrameCount 30 -WidthPixels 960 -HeightPixels 540 -TimeoutSeconds 300
 ```
 
-范围为 `[StartFrame, StartFrame + FrameCount)`，单位为项目帧；省略尺寸时使用项目尺寸。每张图片返回 `Path`、`FrameIndex`、`WidthPixels`、`HeightPixels` 和 `FrameRate`。图片保存在项目 `Temp/FrameSequences` 下的独立目录，以项目帧号命名。批处理必须先完成或取消。超时或失败时，已经写出的图片会保留。
+范围为 `[StartFrame, StartFrame + FrameCount)`，单位为项目帧；省略尺寸时使用项目尺寸。每张图片返回 `Path`、`FrameIndex`、`WidthPixels`、`HeightPixels` 和 `FrameRate`。图片保存在项目缓存目录 `cache/FrameSequences` 下的独立目录，以项目帧号命名。批处理必须先完成或取消。超时或失败时，已经写出的图片会保留。
 
 `Export-ProjectFrameSequence` 通过 PowerShell 进度条显示渲染百分比和预计剩余时间，可使用 `-ProgressAction SilentlyContinue` 隐藏。
 

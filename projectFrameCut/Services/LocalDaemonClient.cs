@@ -52,14 +52,14 @@ internal static class LocalDaemon
             active && Volatile.Read(ref _hostProcessMonitoringActive) != 0 ? 1 : 0);
 
     internal static async Task<DaemonServerConnection> EnsureStartedAsync(CancellationToken ct = default, int? hostProcessId = null,
-        string? projectIdentifier = null)
+        string? projectIdentifier = null, bool crashRestartEnabled = true)
     {
         await Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             if (_connection is not null && await PingAsync(_connection, ct).ConfigureAwait(false))
             {
-                if (hostProcessId.HasValue) await RegisterHostProcessAsync(_connection, hostProcessId.Value, projectIdentifier, ct).ConfigureAwait(false);
+                if (hostProcessId.HasValue) await RegisterHostProcessAsync(_connection, hostProcessId.Value, projectIdentifier, crashRestartEnabled, ct).ConfigureAwait(false);
                 return _connection;
             }
             _connection = null;
@@ -77,7 +77,7 @@ internal static class LocalDaemon
                 if (await PingAsync(existing, ct, 2).ConfigureAwait(false))
                 {
                     _connection = existing;
-                    if (hostProcessId.HasValue) await RegisterHostProcessAsync(existing, hostProcessId.Value, projectIdentifier, ct).ConfigureAwait(false);
+                    if (hostProcessId.HasValue) await RegisterHostProcessAsync(existing, hostProcessId.Value, projectIdentifier, crashRestartEnabled, ct).ConfigureAwait(false);
                     return existing;
                 }
                 await Task.Delay(100, ct).ConfigureAwait(false);
@@ -86,7 +86,7 @@ internal static class LocalDaemon
 
             var connection = await SpawnAsync(hostProcessId, ct).ConfigureAwait(false);
             _connection = connection;
-            if (hostProcessId.HasValue) await RegisterHostProcessAsync(connection, hostProcessId.Value, projectIdentifier, ct).ConfigureAwait(false);
+            if (hostProcessId.HasValue) await RegisterHostProcessAsync(connection, hostProcessId.Value, projectIdentifier, crashRestartEnabled, ct).ConfigureAwait(false);
             return connection;
         }
         finally { Gate.Release(); }
@@ -129,7 +129,8 @@ internal static class LocalDaemon
         catch (ArgumentException) { return false; }
     }
 
-    private static async Task RegisterHostProcessAsync(DaemonServerConnection connection, int processId, string? projectIdentifier, CancellationToken ct)
+    private static async Task RegisterHostProcessAsync(DaemonServerConnection connection, int processId, string? projectIdentifier,
+        bool crashRestartEnabled, CancellationToken ct)
     {
         try
         {
@@ -151,6 +152,7 @@ internal static class LocalDaemon
                     AppUserModelId = appUserModelId,
                     ExecutablePath = Environment.ProcessPath ?? "",
                     ClearProjectIdentifier = projectIdentifier is not null && projectIdentifier.Length == 0,
+                    CrashRestartDisabled = !crashRestartEnabled,
                 }),
             };
             var response = await transport.SendAsync(request, ct).ConfigureAwait(false);
@@ -163,9 +165,9 @@ internal static class LocalDaemon
                 return;
             }
             if (response.Error is { } error) throw new RenderRpcException(error);
-            Volatile.Write(ref _hostProcessMonitoringActive, processId > 0 ? 1 : 0);
-            if (processId == 0 || projectIdentifier is not null)
-                SetCrashRestartTargetActive(!string.IsNullOrWhiteSpace(projectIdentifier));
+            Volatile.Write(ref _hostProcessMonitoringActive, processId > 0 && crashRestartEnabled ? 1 : 0);
+            if (processId == 0 || !crashRestartEnabled || projectIdentifier is not null)
+                SetCrashRestartTargetActive(crashRestartEnabled && !string.IsNullOrWhiteSpace(projectIdentifier));
         }
         catch
         {
@@ -179,6 +181,18 @@ internal static class LocalDaemon
     {
         var executable = CliProcessLauncher.GetExecutableCandidates("daemon").FirstOrDefault(File.Exists)
             ?? throw new InvalidOperationException("Cannot locate the local daemon apphost.");
+        List<string> arguments =
+        [
+            "daemon",
+            $"--dataRoot={MauiProgram.BasicDataPath}",
+            $"--userDataRoot={MauiProgram.DataPath}",
+        ];
+        if (hostProcessId is > 0) arguments.Add($"--hostPid={hostProcessId.Value}");
+#if WINDOWS
+        arguments.Add("--forceRouteToCLI");
+        var processId = SpawnDetachedWindowsProcess(executable, arguments);
+        Logger.Log($"Started local daemon process {processId}.");
+#else
         var info = new ProcessStartInfo(executable)
         {
             UseShellExecute = false,
@@ -186,18 +200,172 @@ internal static class LocalDaemon
             RedirectStandardOutput = false,
             RedirectStandardError = false,
         };
-        info.ArgumentList.Add("daemon");
-        info.ArgumentList.Add($"--dataRoot={MauiProgram.BasicDataPath}");
-        info.ArgumentList.Add($"--userDataRoot={MauiProgram.DataPath}");
-        if (hostProcessId is > 0) info.ArgumentList.Add($"--hostPid={hostProcessId.Value}");
-#if WINDOWS
-        info.ArgumentList.Add("--forceRouteToCLI");
-#endif
+        foreach (var argument in arguments) info.ArgumentList.Add(argument);
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Cannot start the local daemon.");
         Logger.Log($"Started local daemon process {process.Id}.");
+#endif
     }
 
 #if WINDOWS
+    private const uint CreateNewProcessGroup = 0x00000200;
+    private const uint CreateBreakawayFromJob = 0x01000000;
+    private const uint CreateNoWindow = 0x08000000;
+    private const int ErrorAccessDenied = 5;
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private struct StartupInfo
+    {
+        public uint cb;
+        public string? lpReserved;
+        public string? lpDesktop;
+        public string? lpTitle;
+        public uint dwX;
+        public uint dwY;
+        public uint dwXSize;
+        public uint dwYSize;
+        public uint dwXCountChars;
+        public uint dwYCountChars;
+        public uint dwFillAttribute;
+        public uint dwFlags;
+        public ushort wShowWindow;
+        public ushort cbReserved2;
+        public nint lpReserved2;
+        public nint hStdInput;
+        public nint hStdOutput;
+        public nint hStdError;
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct ProcessInformation
+    {
+        public nint hProcess;
+        public nint hThread;
+        public uint dwProcessId;
+        public uint dwThreadId;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool CreateProcessW(
+        string? lpApplicationName,
+        System.Text.StringBuilder? lpCommandLine,
+        nint lpProcessAttributes,
+        nint lpThreadAttributes,
+        [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)] bool bInheritHandles,
+        uint dwCreationFlags,
+        nint lpEnvironment,
+        string? lpCurrentDirectory,
+        ref StartupInfo lpStartupInfo,
+        out ProcessInformation lpProcessInformation);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool CloseHandle(nint hObject);
+
+    private static int SpawnDetachedWindowsProcess(string executable, IReadOnlyList<string> arguments)
+    {
+        var commandLine = BuildWindowsCommandLine(executable, arguments);
+        var workingDirectory = Path.GetDirectoryName(Path.GetFullPath(executable));
+        var startupInfo = new StartupInfo
+        {
+            cb = (uint)System.Runtime.InteropServices.Marshal.SizeOf<StartupInfo>(),
+        };
+
+        // Avoid inheriting handles or staying inside the parent/debugger job object.
+        var flags = CreateNoWindow | CreateNewProcessGroup | CreateBreakawayFromJob;
+        var commandLineBuffer = new System.Text.StringBuilder(commandLine);
+        var created = CreateProcessW(
+            executable,
+            commandLineBuffer,
+            0,
+            0,
+            bInheritHandles: false,
+            flags,
+            0,
+            workingDirectory,
+            ref startupInfo,
+            out var processInfo);
+
+        if (!created)
+        {
+            var error = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+            if (error == ErrorAccessDenied)
+            {
+                Logger.Log("Parent job object disallowed CREATE_BREAKAWAY_FROM_JOB when starting local daemon; retrying without breakaway.", "warning");
+                commandLineBuffer = new System.Text.StringBuilder(commandLine);
+                created = CreateProcessW(
+                    executable,
+                    commandLineBuffer,
+                    0,
+                    0,
+                    bInheritHandles: false,
+                    CreateNoWindow | CreateNewProcessGroup,
+                    0,
+                    workingDirectory,
+                    ref startupInfo,
+                    out processInfo);
+                if (!created)
+                {
+                    error = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+                }
+            }
+
+            if (!created)
+            {
+                throw new System.ComponentModel.Win32Exception(error, "Cannot start the local daemon.");
+            }
+        }
+
+        if (processInfo.hThread != 0) CloseHandle(processInfo.hThread);
+        if (processInfo.hProcess != 0) CloseHandle(processInfo.hProcess);
+        return unchecked((int)processInfo.dwProcessId);
+    }
+
+    private static string BuildWindowsCommandLine(string executable, IReadOnlyList<string> arguments)
+    {
+        var builder = new System.Text.StringBuilder();
+        AppendWindowsArgument(builder, executable);
+        foreach (var argument in arguments)
+        {
+            builder.Append(' ');
+            AppendWindowsArgument(builder, argument);
+        }
+        return builder.ToString();
+    }
+
+    private static void AppendWindowsArgument(System.Text.StringBuilder builder, string argument)
+    {
+        if (argument.Length > 0 && argument.IndexOfAny([' ', '\t', '"']) < 0)
+        {
+            builder.Append(argument);
+            return;
+        }
+
+        builder.Append('"');
+        var backslashes = 0;
+        foreach (var ch in argument)
+        {
+            if (ch == '\\')
+            {
+                backslashes++;
+                continue;
+            }
+            if (ch == '"')
+            {
+                builder.Append('\\', backslashes * 2 + 1);
+                builder.Append('"');
+            }
+            else
+            {
+                builder.Append('\\', backslashes);
+                builder.Append(ch);
+            }
+            backslashes = 0;
+        }
+        builder.Append('\\', backslashes * 2);
+        builder.Append('"');
+    }
+
     [System.Runtime.InteropServices.ComImport]
     [System.Runtime.InteropServices.Guid("2E941141-7F97-4756-BA1D-9DECDE894A3D")]
     [System.Runtime.InteropServices.InterfaceType(System.Runtime.InteropServices.ComInterfaceType.InterfaceIsIUnknown)]

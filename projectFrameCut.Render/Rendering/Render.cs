@@ -222,7 +222,25 @@ namespace projectFrameCut.Render.Rendering
             ? (Volatile.Read(ref preparedFrames) + (double)Volatile.Read(ref Finished)) / (2d * OutputDuration)
             : CurrentFinishedPercentage;
         public string? AudioFilePath = null;
-        public IAudioSource ComposedAudio { get { if (field is not null) return field; field = PluginManager.CreateAudioSource(AudioFilePath ?? throw new FileNotFoundException("Audio is not set.")); return field; } private set { field = value; } }
+        public IAudioSource ComposedAudio
+        {
+            get
+            {
+                if (field is not null) return field;
+                if (AudioFilePath is not null)
+                {
+                    field = PluginManager.CreateAudioSource(AudioFilePath);
+                    return field;
+                }
+                if (AudioSamples is not null)
+                {
+                    field = new AudioSampleSourceAdapter(AudioSamples);
+                    return field;
+                }
+                throw new FileNotFoundException("Audio is not set.");
+            }
+            private set { field = value; }
+        }
         double IRenderContext.TargetSecondPerFrame => 1d / (builder?.Writer?.FramePerSecond ?? FrameRate);
 
         public ConcurrentBag<TimeSpan> EachElapsed = new(), EachElapsedForPreparing = new();

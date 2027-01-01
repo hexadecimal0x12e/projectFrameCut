@@ -77,6 +77,58 @@ public static class TimelineEditing
         return changed;
     }
 
+    public static ClipDraftDTO SetupGeometry(ClipDraftDTO clip, JsonElement args)
+    {
+        var changed = Clone(clip);
+        bool any = false;
+        if (args.TryGetProperty("StartingX", out var startingX)) { changed.StartingX = ReadInt32(startingX, "StartingX"); any = true; }
+        if (args.TryGetProperty("StartingY", out var startingY)) { changed.StartingY = ReadInt32(startingY, "StartingY"); any = true; }
+        if (args.TryGetProperty("XPixels", out var x)) { changed.TargetX = ReadInt32(x, "XPixels"); any = true; }
+        else if (args.TryGetProperty("TargetX", out x)) { changed.TargetX = ReadInt32(x, "TargetX"); any = true; }
+        if (args.TryGetProperty("YPixels", out var y)) { changed.TargetY = ReadInt32(y, "YPixels"); any = true; }
+        else if (args.TryGetProperty("TargetY", out y)) { changed.TargetY = ReadInt32(y, "TargetY"); any = true; }
+        if (args.TryGetProperty("WidthPixels", out var width))
+        {
+            changed.TargetWidth = ReadInt32(width, "WidthPixels");
+            if (changed.TargetWidth <= 0) throw new ArgumentException("Invalid WidthPixels.");
+            any = true;
+        }
+        else if (args.TryGetProperty("TargetWidth", out width))
+        {
+            changed.TargetWidth = ReadInt32(width, "TargetWidth");
+            if (changed.TargetWidth <= 0) throw new ArgumentException("Invalid TargetWidth.");
+            any = true;
+        }
+        if (args.TryGetProperty("HeightPixels", out var height))
+        {
+            changed.TargetHeight = ReadInt32(height, "HeightPixels");
+            if (changed.TargetHeight <= 0) throw new ArgumentException("Invalid HeightPixels.");
+            any = true;
+        }
+        else if (args.TryGetProperty("TargetHeight", out height))
+        {
+            changed.TargetHeight = ReadInt32(height, "TargetHeight");
+            if (changed.TargetHeight <= 0) throw new ArgumentException("Invalid TargetHeight.");
+            any = true;
+        }
+        if (args.TryGetProperty("RotationDegrees", out var rawRot) || args.TryGetProperty("Rotation", out rawRot))
+        {
+            var angle = ReadSingle(rawRot, "RotationDegrees");
+            if (!float.IsFinite(angle)) throw new ArgumentException("Invalid rotation angle.");
+            changed.Rotation = NormalizeAngle(angle);
+            any = true;
+        }
+        if (args.TryGetProperty("Opacity", out var rawOpacity))
+        {
+            var opacity = ReadSingle(rawOpacity, "Opacity");
+            if (!float.IsFinite(opacity) || opacity < 0f || opacity > 1f) throw new ArgumentException("Invalid opacity.");
+            changed.Opacity = opacity;
+            any = true;
+        }
+        if (!any) throw new ArgumentException("SetupClipGeometry requires at least one of StartingX, StartingY, XPixels/TargetX, YPixels/TargetY, WidthPixels/TargetWidth, HeightPixels/TargetHeight, RotationDegrees/Rotation, or Opacity.");
+        return changed;
+    }
+
     public static ClipDraftDTO SetPosition(ClipDraftDTO clip, JsonElement args)
     {
         var changed = Clone(clip);
@@ -143,6 +195,124 @@ public static class TimelineEditing
             throw new ArgumentException("A clip source update requires FilePath.");
         var changed = Clone(clip);
         changed.FilePath = raw.GetString();
+        return changed;
+    }
+
+    public static ClipDraftDTO SetBindedSoundTrack(ClipDraftDTO clip, JsonElement args)
+    {
+        if (!args.TryGetProperty("BindedSoundTrack", out var raw) || raw.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+            throw new ArgumentException("A clip soundtrack binding update requires BindedSoundTrack.");
+        var changed = Clone(clip);
+        changed.BindedSoundTrack = raw.GetString() ?? string.Empty;
+        return changed;
+    }
+
+    public static ClipDraftDTO SetMetadata(ClipDraftDTO clip, JsonElement args)
+    {
+        var changed = Clone(clip);
+        changed.MetaData ??= new();
+        bool any = false;
+
+        if (args.TryGetProperty("Key", out var keyProp) || args.TryGetProperty("FieldId", out keyProp))
+        {
+            if (keyProp.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(keyProp.GetString()))
+                throw new ArgumentException("Invalid metadata Key.");
+            var key = keyProp.GetString()!;
+            bool removed = args.TryGetProperty("Removed", out var remProp)
+                && remProp.ValueKind == JsonValueKind.True;
+            if (removed)
+            {
+                changed.MetaData.Remove(key);
+                any = true;
+            }
+            else if (args.TryGetProperty("Value", out var valProp))
+            {
+                changed.MetaData[key] = valProp.Clone();
+                any = true;
+            }
+            else if (args.TryGetProperty("ValueJson", out var valJsonProp))
+            {
+                if (valJsonProp.ValueKind == JsonValueKind.Null)
+                {
+                    using var nullDoc = JsonDocument.Parse("null");
+                    changed.MetaData[key] = nullDoc.RootElement.Clone();
+                }
+                else if (valJsonProp.ValueKind == JsonValueKind.String)
+                {
+                    using var doc = JsonDocument.Parse(valJsonProp.GetString()!);
+                    changed.MetaData[key] = doc.RootElement.Clone();
+                }
+                else
+                {
+                    changed.MetaData[key] = valJsonProp.Clone();
+                }
+                any = true;
+            }
+            else
+            {
+                throw new ArgumentException("A clip metadata update requires Value, ValueJson, or Removed=true.");
+            }
+        }
+
+        if (args.TryGetProperty("Entries", out var entriesProp) || args.TryGetProperty("MetaData", out entriesProp))
+        {
+            if (entriesProp.ValueKind != JsonValueKind.Object)
+                throw new ArgumentException("Invalid metadata Entries.");
+            foreach (var prop in entriesProp.EnumerateObject())
+            {
+                changed.MetaData[prop.Name] = prop.Value.Clone();
+                any = true;
+            }
+        }
+
+        if (args.TryGetProperty("RemoveKeys", out var removeKeysProp))
+        {
+            if (removeKeysProp.ValueKind != JsonValueKind.Array)
+                throw new ArgumentException("Invalid RemoveKeys.");
+            foreach (var item in removeKeysProp.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(item.GetString()))
+                    throw new ArgumentException("Invalid key in RemoveKeys.");
+                changed.MetaData.Remove(item.GetString()!);
+                any = true;
+            }
+        }
+
+        if (!any) throw new ArgumentException("SetClipMetadata requires Key/FieldId, Entries/MetaData, or RemoveKeys.");
+        return changed;
+    }
+
+    public static ClipDraftDTO ReorderEffectProviders(ClipDraftDTO clip, JsonElement args)
+    {
+        if (!args.TryGetProperty("ProviderOrder", out var orderProp) && !args.TryGetProperty("ProviderIds", out orderProp))
+            throw new ArgumentException("ReorderClipEffectProviders requires ProviderOrder or ProviderIds.");
+        if (orderProp.ValueKind != JsonValueKind.Array)
+            throw new ArgumentException("Invalid ProviderOrder.");
+
+        var order = new List<Guid>();
+        var seen = new HashSet<Guid>();
+        foreach (var item in orderProp.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String || !item.TryGetGuid(out var id))
+                throw new ArgumentException("Invalid provider id in ProviderOrder.");
+            if (!seen.Add(id))
+                throw new ArgumentException($"Duplicate provider id '{id}' in ProviderOrder.");
+            order.Add(id);
+        }
+
+        var changed = Clone(clip);
+        var current = changed.EffectProviders ?? [];
+        if (current.Length != order.Count)
+            throw new ArgumentException("ProviderOrder length must match the clip's EffectProviders count.");
+        var byId = current.ToDictionary(p => p.Id);
+        var reordered = new EffectProviderJSONStructure[order.Count];
+        for (int i = 0; i < order.Count; i++)
+        {
+            if (!byId.TryGetValue(order[i], out var provider))
+                throw new ArgumentException($"Effect provider '{order[i]}' was not found on clip.");
+            reordered[i] = provider;
+        }
+        changed.EffectProviders = reordered;
         return changed;
     }
 

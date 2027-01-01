@@ -3,6 +3,7 @@ using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Layouts;
 using projectFrameCut.Editing;
 using projectFrameCut.Services;
+using projectFrameCut.Setting.SettingManager;
 using projectFrameCut.Shared;
 using Color = Microsoft.Maui.Graphics.Color;
 using Point = Microsoft.Maui.Graphics.Point;
@@ -31,6 +32,8 @@ public partial class HistoryGraphView : ContentView
         public string RpcOperation { get; init; } = string.Empty;
         public string SnapshotReason { get; init; } = string.Empty;
         public int ResourceCount { get; init; }
+        public Guid ResourceHistoryNodeId { get; init; }
+        public Guid MappedProjectNodeId { get; init; }
 
         // Layout
         public double X { get; set; }
@@ -145,6 +148,8 @@ public partial class HistoryGraphView : ContentView
         ToolTipProperties.SetText(DetailsChangeReasonLabel, Localized.DraftSettingPage_Tab_History_DoubleClickForDetails);
         DetailedInfoTitleLabel.Text = Localized.DraftSettingPage_Tab_History_Detail_Title;
         DetailedInfoCloseButton.Text = Localized._Back;
+        PreferToWindowCheckbox.IsChecked = PreferToWindow;
+        PreferToWindowCheckbox.CheckedChanged += OnPreferToWindowCheckedChanged;
     }
 
     public HistoryGraphView(IHistoryGraphProvider provider) : this()
@@ -173,6 +178,34 @@ public partial class HistoryGraphView : ContentView
     #endregion
 
     #region Public API
+
+    public const string PreferToWindowSettingKey = "Edit_HistoryPreferToWindow";
+
+    public static bool PreferToWindow
+    {
+        get => SettingsManager.Settings is not null && SettingsManager.IsBoolSettingTrue(PreferToWindowSettingKey);
+        set
+        {
+            if (SettingsManager.Settings is not null)
+                SettingsManager.WriteSetting(PreferToWindowSettingKey, value.ToString());
+        }
+    }
+
+    public bool ShowPreferToWindowOption
+    {
+        get => PreferToWindowView.IsVisible;
+        set => PreferToWindowView.IsVisible = value;
+    }
+
+    private void OnPreferToWindowCheckedChanged(object? sender, CheckedChangedEventArgs e)
+    {
+        PreferToWindow = e.Value;
+    }
+
+    private void OnPreferToWindowLabelTapped(object? sender, TappedEventArgs e)
+    {
+        PreferToWindowCheckbox.IsChecked = !PreferToWindowCheckbox.IsChecked;
+    }
 
     public HistoryViewMode ViewMode
     {
@@ -260,9 +293,7 @@ public partial class HistoryGraphView : ContentView
 
         EmptyHint.IsVisible = false;
 
-        InfoLabel.Text = _provider is not null
-            ? $"{_provider.ProviderName}: {nodes.Count} snapshots"
-            : $"{nodes.Count} snapshots";
+        InfoLabel.Text = Localized.DraftSettingPage_Tab_History_SnapshotCounts(nodes.Count);
 
         UpdateViewMode();
 
@@ -319,6 +350,8 @@ public partial class HistoryGraphView : ContentView
                 RpcOperation = node.RpcOperation,
                 SnapshotReason = node.SnapshotReason,
                 ResourceCount = node.ResourceCount,
+                ResourceHistoryNodeId = node.ResourceHistoryNodeId,
+                MappedProjectNodeId = node.MappedProjectNodeId,
             };
             _nodeViewModels.Add(vm);
             nodeDict[vm.SnapshotID] = vm;

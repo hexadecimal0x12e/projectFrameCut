@@ -4,6 +4,11 @@ using projectFrameCut.ApplicationAPIBase.Interaction;
 
 namespace projectFrameCut.ApplicationAPIBase.VectorComponentHandler;
 
+/// <summary>
+/// <b>DO NOT USE THIS IN YOUR PLUGIN. VectorComponent IS NOT DESIGNED FOR EXPANSION.</b>
+/// <para />
+/// you can hardly expand the Drawing, which supports the Vector engine.
+/// </summary>
 public interface IVectorComponentHandler : projectFrameCut.Render.RenderAPIBase.Plugins.IExtensibleObject
 {
     /// <summary>

@@ -3999,6 +3999,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Edit_HistoryPreferToWindow",
+        "Value": "\u603B\u662F\u4F7F\u7528\u72EC\u7ACB\u7A97\u53E3\u6253\u5F00\u5386\u53F2\u8BB0\u5F55",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "en-US": [
@@ -8119,6 +8127,14 @@
       {
         "Id": "Edit_HistoryMemoryCacheSize_Invalid",
         "Value": "Please enter an integer between 0 and 200.",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Edit_HistoryPreferToWindow",
+        "Value": "Always open history in a standalone window",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -12244,6 +12260,14 @@
       {
         "Id": "Edit_HistoryMemoryCacheSize_Invalid",
         "Value": "Unset localization item:Edit_HistoryMemoryCacheSize_Invalid()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Edit_HistoryPreferToWindow",
+        "Value": "Unset localization item:Edit_HistoryPreferToWindow()",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -16377,6 +16401,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Edit_HistoryPreferToWindow",
+        "Value": "Unset localization item:Edit_HistoryPreferToWindow()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "ko-KR": [
@@ -20495,6 +20527,14 @@
       {
         "Id": "Edit_HistoryMemoryCacheSize_Invalid",
         "Value": "Unset localization item:Edit_HistoryMemoryCacheSize_Invalid()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Edit_HistoryPreferToWindow",
+        "Value": "Unset localization item:Edit_HistoryPreferToWindow()",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -24618,6 +24658,14 @@
       {
         "Id": "Edit_HistoryMemoryCacheSize_Invalid",
         "Value": "Unset localization item:Edit_HistoryMemoryCacheSize_Invalid()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Edit_HistoryPreferToWindow",
+        "Value": "Unset localization item:Edit_HistoryPreferToWindow()",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -28748,6 +28796,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Edit_HistoryPreferToWindow",
+        "Value": "Unset localization item:Edit_HistoryPreferToWindow()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "de-DE": [
@@ -32866,6 +32922,14 @@
       {
         "Id": "Edit_HistoryMemoryCacheSize_Invalid",
         "Value": "Unset localization item:Edit_HistoryMemoryCacheSize_Invalid()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Edit_HistoryPreferToWindow",
+        "Value": "Unset localization item:Edit_HistoryPreferToWindow()",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -36995,6 +37059,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Edit_HistoryPreferToWindow",
+        "Value": "Unset localization item:Edit_HistoryPreferToWindow()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "it-IT": [
@@ -41116,6 +41188,14 @@
       {
         "Id": "Edit_HistoryMemoryCacheSize_Invalid",
         "Value": "Unset localization item:Edit_HistoryMemoryCacheSize_Invalid()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Edit_HistoryPreferToWindow",
+        "Value": "Unset localization item:Edit_HistoryPreferToWindow()",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -45244,6 +45324,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Edit_HistoryPreferToWindow",
+        "Value": "Unset localization item:Edit_HistoryPreferToWindow()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "pt-BR": [
@@ -49364,6 +49452,14 @@
       {
         "Id": "Edit_HistoryMemoryCacheSize_Invalid",
         "Value": "Unset localization item:Edit_HistoryMemoryCacheSize_Invalid()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Edit_HistoryPreferToWindow",
+        "Value": "Unset localization item:Edit_HistoryPreferToWindow()",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],
@@ -53496,6 +53592,14 @@
         "Args": [],
         "ArgsComment": [],
         "DontTranslate": false
+      },
+      {
+        "Id": "Edit_HistoryPreferToWindow",
+        "Value": "Unset localization item:Edit_HistoryPreferToWindow()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
       }
     ],
     "tr-TR": [
@@ -57618,6 +57722,14 @@
       {
         "Id": "Edit_HistoryMemoryCacheSize_Invalid",
         "Value": "Unset localization item:Edit_HistoryMemoryCacheSize_Invalid()",
+        "Mode": "ConstString",
+        "Args": [],
+        "ArgsComment": [],
+        "DontTranslate": false
+      },
+      {
+        "Id": "Edit_HistoryPreferToWindow",
+        "Value": "Unset localization item:Edit_HistoryPreferToWindow()",
         "Mode": "ConstString",
         "Args": [],
         "ArgsComment": [],

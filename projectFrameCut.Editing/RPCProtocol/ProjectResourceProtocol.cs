@@ -6,7 +6,10 @@ public enum ProjectResourceOperation
 {
     ListLibraries = 1, Query, Get, Mutate,
     BeginUpload, AppendUpload, CommitUpload, CancelUpload,
-    ReadPackage, GetPreview, SetPreview, Scan, RegisterDirectory
+    ReadPackage, GetPreview, SetPreview, Scan, RegisterDirectory,
+    GetHistoryStatus, SetHistoryEnabled, ReadHistory,
+    RestoreHistory, UndoHistory, RedoHistory,
+    DeleteHistoryNodes, ClearHistory, CollectHistoryGarbage
 }
 
 [ProtoContract]

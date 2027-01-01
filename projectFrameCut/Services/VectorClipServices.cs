@@ -137,22 +137,33 @@ public static partial class VectorClipServices
         }
         else
         {
-            using var json = JsonDocument.Parse(File.ReadAllText(path));
-            if (json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("ClipType", out _) && json.RootElement.TryGetProperty(VectorComponentSerializer.ComponentsKey, out _))
-            {
-                var dto = JsonSerializer.Deserialize<ClipDraftDTO>(json.RootElement.GetRawText())!;
-                var asset = new ComponentGroup { Name = dto.Name };
-                asset.Parameters[AssetClipKey] = json.RootElement.GetRawText();
-                return asset;
-            }
-            components = json.RootElement.ValueKind == JsonValueKind.Array
-                ? json.RootElement.EnumerateArray().Select(VectorComponentSerializer.Restore).ToList()
-                : [VectorComponentSerializer.Restore(json.RootElement)];
+            return ImportFromJson(File.ReadAllText(path), Path.GetFileNameWithoutExtension(path));
         }
         if (components.Count == 0) throw new InvalidDataException("The vector file contains no components.");
         RegenerateIds(components);
         if (components.Count == 1) return components[0];
         var group = new ComponentGroup { Name = Path.GetFileNameWithoutExtension(path), IsImportedGroup = true };
+        group.SetChildren(components);
+        return group;
+    }
+
+    public static IVectorComponent ImportFromJson(string jsonText, string fallbackName = "Vector")
+    {
+        using var json = JsonDocument.Parse(jsonText);
+        if (json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("ClipType", out _) && json.RootElement.TryGetProperty(VectorComponentSerializer.ComponentsKey, out _))
+        {
+            var dto = JsonSerializer.Deserialize<ClipDraftDTO>(json.RootElement.GetRawText())!;
+            var asset = new ComponentGroup { Name = string.IsNullOrWhiteSpace(dto.Name) ? fallbackName : dto.Name };
+            asset.Parameters[AssetClipKey] = json.RootElement.GetRawText();
+            return asset;
+        }
+        var components = json.RootElement.ValueKind == JsonValueKind.Array
+            ? json.RootElement.EnumerateArray().Select(VectorComponentSerializer.Restore).ToList()
+            : [VectorComponentSerializer.Restore(json.RootElement)];
+        if (components.Count == 0) throw new InvalidDataException("The vector file contains no components.");
+        RegenerateIds(components);
+        if (components.Count == 1) return components[0];
+        var group = new ComponentGroup { Name = fallbackName, IsImportedGroup = true };
         group.SetChildren(components);
         return group;
     }
